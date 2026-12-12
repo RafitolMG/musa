@@ -461,6 +461,8 @@ export const es = {
   'login.unreachable': 'El servicio de acceso no responde',
   'login.register': 'Crear una cuenta',
   'playlist.exported': 'Guardada en {where}',
+  'device.downloads': 'Descargas',
+  'device.iosFiles': 'Archivos › ytDownloader',
   'radio.basedOn': 'A partir de {artist}',
   'search.searchVideos': 'Buscar «{q}» en vídeos de YouTube',
   'search.views': { one: '{count} visualización', other: '{count} visualizaciones' },

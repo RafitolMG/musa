@@ -491,7 +491,7 @@ function exportJson(
   const filename = `${playlist.name.replace(/[^\w.-]+/g, '_').slice(0, 80) || 'playlist'}.json`
   saveTextToDevice(filename, JSON.stringify(data, null, 2), 'application/json')
     .then(() => {
-      if (savesNatively()) toast({ message: t('playlist.exported', { where: SAVE_LOCATION }), variant: 'success' })
+      if (savesNatively()) toast({ message: t('playlist.exported', { where: t(SAVE_LOCATION) }), variant: 'success' })
     })
     .catch((e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }))
 }

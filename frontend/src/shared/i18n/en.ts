@@ -449,6 +449,8 @@ export const en: Dict = {
   'login.unreachable': 'The sign-in service is unreachable',
   'login.register': 'Create an account',
   'playlist.exported': 'Saved to {where}',
+  'device.downloads': 'Downloads',
+  'device.iosFiles': 'Files › ytDownloader',
   'radio.basedOn': 'Based on {artist}',
   'search.searchVideos': 'Search YouTube videos for “{q}”',
   'search.views': { one: '{count} view', other: '{count} views' },
