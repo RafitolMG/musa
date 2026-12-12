@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, Cards, CardItem } from "../state.slint";
-import { Icon, IconButton, Spinner } from "base.slint";
+import { Icon, IconButton, Spinner, GlyphText } from "base.slint";
 import { Cover, Collage, CoverPlaceholder } from "cover.slint";
 
 // The web's .media-card-w, and the shelf's gap-3 sm:gap-4.
@@ -281,7 +281,8 @@ export component Notice inherits Rectangle {
         Text { text: root.title; font-size: 18px; font-weight: 600; color: root.error ? Theme.crit : Theme.ink-hi; horizontal-alignment: center; wrap: word-wrap; }
         if root.hint != "": HorizontalLayout {
             alignment: center;
-            Text { text: root.hint; font-size: 14px; color: Theme.ink-mid; horizontal-alignment: center; wrap: word-wrap; max-width: 448px; }
+            if T.glyph-words(root.hint).length == 0: Text { text: root.hint; font-size: 14px; color: Theme.ink-mid; horizontal-alignment: center; wrap: word-wrap; max-width: 448px; }
+            if T.glyph-words(root.hint).length > 0: GlyphText { text: root.hint; alignment: center; preferred-width: 448px; max-width: 448px; }
         }
         FlexboxLayout { alignment: center; spacing: 8px; padding-top: 8px; @children }
     }

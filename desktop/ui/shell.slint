@@ -1,9 +1,9 @@
 import { Theme } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
-import { Session, Nav } from "state.slint";
+import { Session, Nav, Face } from "state.slint";
 import { Logo, Icon, Button, Variant, Hairline } from "widgets/base.slint";
-import { Cover, Collage, CoverPlaceholder } from "widgets/cover.slint";
+import { Cover, Collage, CoverPlaceholder, Covers } from "widgets/cover.slint";
 
 export struct PlaylistCard {
     id: string,
@@ -87,20 +87,35 @@ component SideNav inherits SideLink {
     }
 }
 
+// The HomeAuth profile picture inside the app's cool-violet-hot ring: the
+// photo, or until it loads (or offline, or without one) the identicon.
 export component Avatar inherits Rectangle {
-    in property <string> name;
+    in property <Face> face;
     in property <length> size: 32px;
+    property <image> photo: face.photo == "" ? @image-url("") : Covers.get(face.photo, size / 1px, Covers.rev);
     width: size;
     height: size;
     border-radius: size / 2;
     background: @linear-gradient(135deg, Theme.cool 0%, Theme.violet 55%, Theme.hot 100%);
-    border-width: 1px;
-    border-color: #fdf4ff26;
-    Text {
-        text: root.name == "" ? "" : root.name.to-uppercase();
-        font-family: Theme.display; font-size: root.size * 0.45; color: Theme.page;
-        horizontal-alignment: center; vertical-alignment: center;
-        width: parent.width; overflow: clip;
+    Rectangle {
+        x: 1.5px; y: 1.5px;
+        width: root.width - 3px; height: root.height - 3px;
+        border-radius: self.width / 2;
+        clip: true;
+        background: Theme.page;
+        if root.photo.width == 0: Rectangle {
+            x: parent.width * 0.15; y: parent.height * 0.15;
+            width: parent.width * 0.7; height: parent.height * 0.7;
+            for on[i] in root.face.cells: Rectangle {
+                x: mod(i, 5) * parent.width / 5;
+                y: floor(i / 5) * parent.height / 5;
+                // a hair wider than the step, so no seam shows between cells
+                width: parent.width / 5 + 0.4px;
+                height: parent.height / 5 + 0.4px;
+                background: !on ? transparent : root.face.hot ? Theme.hot : Theme.cool;
+            }
+        }
+        Image { source: root.photo; image-fit: cover; width: parent.width; height: parent.height; }
     }
 }
 
@@ -146,11 +161,16 @@ export component ProfileMenu inherits PopupWindow {
             box := VerticalLayout {
                 HorizontalLayout {
                     padding: 16px; padding-bottom: 12px; spacing: 12px;
-                    Avatar { name: Session.initial; size: 44px; }
+                    Avatar { face: Session.face; size: 44px; }
                     VerticalLayout {
                         alignment: center;
-                        Text { text: Session.username; font-family: Theme.pixel; font-size: 24px; color: Theme.cool; overflow: elide; }
-                        if Session.admin: Text { text: T.tr("account.role.admin").to-uppercase(); font-family: Theme.pixel; font-size: 16px; letter-spacing: 1.6px; color: Theme.hot-ink; }
+                        Text { text: Session.display-name; font-family: Theme.pixel; font-size: 24px; color: Theme.cool; overflow: elide; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            if Session.display-name != Session.username: Text { text: "@" + Session.username; font-family: Theme.pixel; font-size: 16px; color: Theme.ink-lo; overflow: elide; }
+                            if Session.admin: Text { text: T.tr("account.role.admin").to-uppercase(); font-family: Theme.pixel; font-size: 16px; letter-spacing: 1.6px; color: Theme.hot-ink; }
+                        }
                     }
                 }
                 Hairline { }
@@ -287,8 +307,8 @@ export component Sidebar inherits Rectangle {
                 background: ptouch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
                 HorizontalLayout {
                     padding: root.full ? 6px : 2px; padding-right: root.full ? 12px : 2px; spacing: 10px;
-                    Avatar { name: Session.initial; size: 32px; y: (parent.height - 32px) / 2; }
-                    if root.full: Text { text: Session.username; font-size: 14px; font-weight: 600; color: Theme.ink-hi; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Avatar { face: Session.face; size: 32px; y: (parent.height - 32px) / 2; }
+                    if root.full: Text { text: Session.display-name; font-size: 14px; font-weight: 600; color: Theme.ink-hi; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 }
                 ptouch := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
             }
@@ -364,7 +384,7 @@ export component MobileTopBar inherits Rectangle {
             Rectangle {
                 width: 36px; height: 36px; border-radius: 18px;
                 background: ptouch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-                Avatar { name: Session.initial; size: 32px; }
+                Avatar { face: Session.face; size: 32px; }
                 if Lists.active-jobs > 0: Rectangle {
                     x: 24px; y: 0px; width: 10px; height: 10px; border-radius: 5px;
                     background: Theme.cool;

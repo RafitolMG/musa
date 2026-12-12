@@ -10,4 +10,7 @@ export global T {
     pure callback p(string, string, string) -> string;
     // p2(key, name1, value1, name2, value2)
     pure callback p2(string, string, string, string, string) -> string;
+    // glyph-words("Añade desde el menú ⋯ de…"): its words, for GlyphText to
+    // draw the ♥ and ⋯ as icons; none when it has neither
+    pure callback glyph-words(string) -> [string];
 }

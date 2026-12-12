@@ -2,26 +2,14 @@ import { useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, type Location } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowUpRight, LogIn } from 'lucide-react'
-import { Browser } from '@capacitor/browser'
-import { Capacitor } from '@capacitor/core'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { openHomeAuthPage } from '@/features/auth/homeAuthPage'
 import { Logo } from '@/app/shell/Sidebar'
 import { Button } from '@/shared/ui/Button'
 import { setLangPref, useLang, useT } from '@/shared/i18n'
 import { ApiError, api } from '@/shared/api/client'
 
 type LocationState = { from?: string }
-
-/** HomeAuth's own sign-up page. In the phone apps it opens over the app (Custom
- *  Tabs, Safari View) instead of sending the user out to the browser; closing
- *  it leaves them on this form, ready for the new account. HomeAuth won't be
- *  framed (frame-ancestors 'none'), and on the web a new tab is fine. */
-function openRegister(e: React.MouseEvent, url: string, back: () => void) {
-  if (!Capacitor.isNativePlatform()) return
-  e.preventDefault()
-  void Browser.removeAllListeners().then(() => Browser.addListener('browserFinished', back))
-  void Browser.open({ url, presentationStyle: 'popover', toolbarColor: '#0d0420' })
-}
 
 export default function LoginPage() {
   const t = useT()
@@ -126,7 +114,7 @@ export default function LoginPage() {
             href={authConfig.data.register_url}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={(e) => openRegister(e, authConfig.data.register_url, () => userInput.current?.focus())}
+            onClick={(e) => openHomeAuthPage(e, authConfig.data.register_url, () => userInput.current?.focus())}
             className="focus-vis mx-auto mt-5 flex w-fit items-center gap-1 rounded-sm text-sm font-semibold text-cool hover:underline"
           >
             {t('login.register')} <ArrowUpRight className="inline-icon" aria-hidden />

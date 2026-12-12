@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import { FileTransfer } from '@capacitor/file-transfer'
+import type { MsgKey } from '@/shared/i18n'
 
 /** Native counterpart in android/.../FileSaverPlugin.java. */
 type FileSaverPlugin = {
@@ -23,8 +24,9 @@ const isIOS = Capacitor.getPlatform() === 'ios'
  *  cross-origin and silently ignored — the file never lands anywhere. */
 export const savesNatively = (): boolean => Capacitor.isNativePlatform()
 
-/** Where a saved file ends up, for user-facing copy. */
-export const SAVE_LOCATION = isIOS ? 'Files › ytDownloader' : 'Downloads'
+/** Where a saved file ends up, for user-facing copy: the folder as the
+ *  phone names it, in the UI's language. */
+export const SAVE_LOCATION: MsgKey = isIOS ? 'device.iosFiles' : 'device.downloads'
 
 /** A name not taken yet in Documents: "a.mp3", then "a (1).mp3"… */
 async function freeDocumentsPath(filename: string): Promise<string> {

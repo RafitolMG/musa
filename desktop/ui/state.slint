@@ -1,12 +1,27 @@
 // What Rust tells the screens, and what the screens ask of Rust.
 
+// A HomeAuth profile picture: the photo's URL if there is one, and the
+// identicon drawn from the username (25 cells, row by row) under it.
+export struct Face {
+    photo: string,
+    hot: bool,
+    cells: [bool],
+}
+
 export global Session {
     // Startup: the stored session is being checked.
     in property <bool> checking: true;
     in property <bool> signed-in;
     in property <string> username;
-    in property <string> initial;
     in property <bool> admin;
+    // The HomeAuth account, as of the last login or token refresh. Empty
+    // texts are things HomeAuth hasn't said.
+    in property <Face> face;
+    in property <string> display-name;
+    in property <string> email;
+    in property <string> two-step;
+    in property <string> member-since;
+    in property <string> account-url;
     // Login form
     in property <bool> busy;
     in property <string> error;

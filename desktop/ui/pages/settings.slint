@@ -84,20 +84,43 @@ export component SettingsPage inherits Page {
                     cross-axis-alignment: center;
                     HorizontalLayout {
                         spacing: 12px;
-                        Avatar { name: Session.initial; size: 56px; }
+                        Avatar { face: Session.face; size: 56px; }
                         VerticalLayout {
                             alignment: center;
                             Text {
                                 height: 30px; vertical-alignment: center;
-                                text: Session.username; font-family: Theme.pixel; font-size: 30px; color: Theme.cool; overflow: elide;
+                                text: Session.display-name; font-family: Theme.pixel; font-size: 30px; color: Theme.cool; overflow: elide;
                             }
-                            if Session.admin: Text {
-                                height: 20px; vertical-alignment: center;
-                                text: T.tr("account.role.admin").to-uppercase(); font-family: Theme.pixel; font-size: 16px; letter-spacing: 1.6px; color: Theme.hot-ink;
+                            if Session.admin || Session.display-name != Session.username: HorizontalLayout {
+                                height: 20px;
+                                spacing: 8px;
+                                alignment: start;
+                                if Session.display-name != Session.username: Text {
+                                    vertical-alignment: center;
+                                    text: "@" + Session.username; font-family: Theme.pixel; font-size: 16px; color: Theme.ink-lo; overflow: elide;
+                                }
+                                if Session.admin: Text {
+                                    vertical-alignment: center;
+                                    text: T.tr("account.role.admin").to-uppercase(); font-family: Theme.pixel; font-size: 16px; letter-spacing: 1.6px; color: Theme.hot-ink;
+                                }
                             }
                         }
                     }
                     Button { text: T.tr("nav.logout"); icon: Icons.log-out; variant: Variant.danger; clicked => { Session.logout(); } }
+                }
+                // What HomeAuth says about the account; it's edited there.
+                if Session.email != "" || Session.two-step != "" || Session.member-since != "": VerticalLayout {
+                    padding-top: 16px;
+                    if Session.email != "": Row { label: T.tr("settings.email"); value: Session.email; last: Session.two-step == "" && Session.member-since == ""; }
+                    if Session.two-step != "": Row { label: T.tr("settings.twoStep"); value: Session.two-step; last: Session.member-since == ""; }
+                    if Session.member-since != "": Row { label: T.tr("settings.memberSince"); value: Session.member-since; last: true; }
+                }
+                if Session.account-url != "": FlexboxLayout {
+                    padding-top: 16px;
+                    spacing: 16px;
+                    cross-axis-alignment: center;
+                    Button { text: T.tr("settings.manageAccount"); icon: Icons.arrow-up-right; clicked => { Session.open-url(Session.account-url); } }
+                    Hint { text: T.tr("settings.manageAccountHint"); }
                 }
             }
             Card {

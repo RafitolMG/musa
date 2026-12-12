@@ -9,6 +9,7 @@ a cross-site browser anyway.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
@@ -33,6 +34,24 @@ class HomeAuthError(Exception):
         self.unreachable = unreachable
 
 
+# HomeAuth serves profile photos at /avatars/<random token>.jpg on its public
+# origin. Anything else in that field is ignored rather than handed to clients.
+_AVATAR_PATH = re.compile(r"^/avatars/[A-Za-z0-9_-]{8,128}\.jpg$")
+
+
+@dataclass(frozen=True)
+class Profile:
+    """What HomeAuth says about the account besides who it is. Name, surname and
+    email can be edited there, so this is only ever the latest copy."""
+
+    name: str | None = None
+    surname: str | None = None
+    email: str | None = None
+    mfa_enabled: bool = False
+    member_since: str | None = None
+    avatar_path: str | None = None
+
+
 @dataclass(frozen=True)
 class AuthResult:
     access_token: str
@@ -41,6 +60,7 @@ class AuthResult:
     username: str
     role: str
     refresh_cookie: str | None
+    profile: Profile = Profile()
 
 
 def _client() -> httpx.Client:
@@ -61,6 +81,25 @@ def _extract_refresh_cookie(headers: httpx.Headers) -> str | None:
     return None
 
 
+def _text(v: Any, limit: int = 200) -> str | None:
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    return v[:limit] or None
+
+
+def _profile(user: dict[str, Any]) -> Profile:
+    avatar = user.get("avatarUrl")
+    return Profile(
+        name=_text(user.get("name")),
+        surname=_text(user.get("surname")),
+        email=_text(user.get("email"), 320),
+        mfa_enabled=user.get("mfaEnabled") is True,
+        member_since=_text(user.get("createdAt"), 40),
+        avatar_path=avatar if isinstance(avatar, str) and _AVATAR_PATH.match(avatar) else None,
+    )
+
+
 def _result_from_auth_response(resp: httpx.Response) -> AuthResult:
     body = resp.json()
     user = body.get("user") or {}
@@ -71,6 +110,7 @@ def _result_from_auth_response(resp: httpx.Response) -> AuthResult:
         username=str(user.get("username", "")),
         role=str(user.get("role", "USER")),
         refresh_cookie=_extract_refresh_cookie(resp.headers),
+        profile=_profile(user),
     )
 
 
@@ -119,6 +159,7 @@ def refresh(refresh_cookie_value: str) -> AuthResult:
             username=result.username,
             role=result.role,
             refresh_cookie=refresh_cookie_value,
+            profile=result.profile,
         )
     return result
 

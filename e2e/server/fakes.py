@@ -691,9 +691,24 @@ def suggestions_for(q: str) -> list[str]:
 
 # "rafa" maps onto the seeded dev user so a real login lands on a real library.
 HOMEAUTH_USERS = {
-    "rafa": {"password": "correct-horse", "id": "dev-user", "role": "ADMIN"},
-    "lola": {"password": "lola-pass-123", "id": "u-e2e-user", "role": "USER"},
+    "rafa": {"password": "correct-horse", "id": "dev-user", "role": "ADMIN",
+             "name": "Rafa", "surname": "Molina", "email": "rafa@example.test",
+             "mfaEnabled": True, "createdAt": "2026-09-14T18:02:11"},
+    "lola": {"password": "lola-pass-123", "id": "u-e2e-user", "role": "USER",
+             "name": "Lola", "surname": None, "email": "lola@example.test",
+             "mfaEnabled": False, "createdAt": "2026-11-02T10:31:00",
+             # Photos are on their way in HomeAuth; lola already has one.
+             "avatarUrl": "/avatars/lola-photo-e2e01.jpg"},
 }
+
+
+def _user_block(name: str) -> dict:
+    """The `user` HomeAuth returns on login and refresh (its UserResponse)."""
+    u = HOMEAUTH_USERS[name]
+    return {"id": u["id"], "username": name, "name": u["name"], "surname": u["surname"],
+            "email": u["email"], "role": u["role"], "enabled": True,
+            "mfaEnabled": u["mfaEnabled"], "createdAt": u["createdAt"],
+            **({"avatarUrl": u["avatarUrl"]} if "avatarUrl" in u else {})}
 _refresh_tokens: dict[str, str] = {}
 _refresh_lock = threading.Lock()
 
@@ -715,8 +730,7 @@ def _homeauth(request: httpx.Request) -> httpx.Response:
             _refresh_tokens[token] = name
         return _json(
             request, 200,
-            {"accessToken": "at-" + uuid.uuid4().hex, "expiresIn": 3600,
-             "user": {"id": user["id"], "username": name, "role": user["role"]}},
+            {"accessToken": "at-" + uuid.uuid4().hex, "expiresIn": 3600, "user": _user_block(name)},
             headers={"set-cookie": f"homeauth_refresh={token}; Path=/auth; HttpOnly"},
         )
     if path in ("/auth/refresh", "/auth/logout"):
@@ -730,9 +744,8 @@ def _homeauth(request: httpx.Request) -> httpx.Response:
                 return httpx.Response(204, request=request)
         if not name:
             return _json(request, 401, {"error": "invalid_refresh"})
-        user = HOMEAUTH_USERS[name]
         return _json(request, 200, {"accessToken": "at-" + uuid.uuid4().hex, "expiresIn": 3600,
-                                    "user": {"id": user["id"], "username": name, "role": user["role"]}})
+                                    "user": _user_block(name)})
     if path == "/auth/validate-token":
         if request.headers.get("x-api-key") != os.environ.get("HOMEAUTH_APP_API_KEY"):
             return _json(request, 401, {"error": "bad_api_key"})

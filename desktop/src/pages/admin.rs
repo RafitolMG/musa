@@ -32,6 +32,7 @@ struct User {
     last_seen_at: Option<String>,
     library_count: i64,
     play_count: i64,
+    avatar_url: Option<String>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -392,7 +393,7 @@ impl App {
                 .collect::<Vec<_>>()
                 .join(" · ");
                 AdmUser {
-                    initial: (if u.username.is_empty() { "?".to_string() } else { u.username.chars().next().unwrap().to_string() }).into(),
+                    face: crate::identicon::face(if u.username.is_empty() { &u.user_id } else { &u.username }, u.avatar_url.as_deref()),
                     name: name.into(),
                     admin: u.role == "ADMIN",
                     meta: meta.into(),

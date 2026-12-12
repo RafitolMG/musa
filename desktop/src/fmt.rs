@@ -32,6 +32,20 @@ pub fn number(lang: &str, n: i64) -> String {
     if n < 0 { format!("-{grouped}") } else { grouped }
 }
 
+pub const MONTHS_ES: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+pub const MONTHS_EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/// "14 de septiembre de 2026" / "September 14, 2026", like Intl with
+/// day numeric, month long, year numeric. Empty if it isn't a date.
+pub fn long_date(lang: &str, iso: &str) -> String {
+    let mut d = iso.trim().get(..10).unwrap_or("").split('-').map(|p| p.parse::<usize>().ok());
+    let (Some(Some(y)), Some(Some(m)), Some(Some(day))) = (d.next(), d.next(), d.next()) else { return String::new() };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return String::new();
+    }
+    if lang == "en" { format!("{} {day}, {y}", MONTHS_EN[m - 1]) } else { format!("{day} de {} de {y}", MONTHS_ES[m - 1]) }
+}
+
 /// Seconds since the epoch of an ISO 8601 timestamp (naive ones are UTC).
 pub fn epoch(iso: &str) -> Option<i64> {
     let s = iso.trim();

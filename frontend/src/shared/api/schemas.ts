@@ -10,7 +10,18 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null
 }
 
-export type Whoami = { user_id: string; username: string; role: 'ADMIN' | 'USER' }
+export type Whoami = {
+  user_id: string
+  username: string
+  role: 'ADMIN' | 'USER'
+  /** The rest is the HomeAuth account as of the last login or token refresh. */
+  name?: string | null
+  surname?: string | null
+  email?: string | null
+  mfa_enabled?: boolean | null
+  member_since?: string | null
+  avatar_url?: string | null
+}
 
 export const whoamiSchema: Validator<Whoami> = (d): d is Whoami =>
   isObject(d) &&

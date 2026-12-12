@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { TrackItem, CardItem, Rows } from "../state.slint";
-import { Icon, IconButton } from "base.slint";
+import { Icon, IconButton, GlyphText } from "base.slint";
 import { Cover } from "cover.slint";
 import { CardArt } from "cards.slint";
 import { TrackRow } from "tracks.slint";
@@ -55,7 +55,8 @@ component HeaderText inherits VerticalLayout {
     if root.description != "": VerticalLayout {
         padding-top: 9.5px;
         padding-bottom: 1.5px;
-        Text { text: root.description; horizontal-alignment: root.align; font-size: 14px; color: Theme.ink-mid; wrap: word-wrap; overflow: elide; max-height: 40px; }
+        if T.glyph-words(root.description).length == 0: Text { text: root.description; horizontal-alignment: root.align; font-size: 14px; color: Theme.ink-mid; wrap: word-wrap; overflow: elide; max-height: 40px; }
+        if T.glyph-words(root.description).length > 0: GlyphText { text: root.description; alignment: root.centered ? center : start; }
     }
     // flex-wrap: what doesn't fit goes on to the next line
     if root.meta.length > 0 || root.links.length > 0 || root.meta-cool != "": FlexboxLayout {

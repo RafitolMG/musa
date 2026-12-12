@@ -430,6 +430,25 @@ def _migrate_playlist_source_url(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_user_profiles(conn: sqlite3.Connection) -> None:
+    # The account as HomeAuth last described it, rewritten on every login and
+    # token refresh. One row per user, so the admin list can show everyone's.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_profiles (
+            user_id      TEXT PRIMARY KEY,
+            name         TEXT,
+            surname      TEXT,
+            email        TEXT,
+            mfa_enabled  INTEGER NOT NULL DEFAULT 0,
+            member_since TEXT,
+            avatar_path  TEXT,
+            updated_at   TEXT NOT NULL
+        )
+        """
+    )
+
+
 # (version, migration_fn) in apply order. Bump past `current` runs only the new ones.
 _MIGRATIONS: list[tuple[int, Any]] = [
     (1, _migrate_jobs_owner_id),
@@ -442,6 +461,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (8, _migrate_ytm_sync),
     (9, _migrate_artists),
     (10, _migrate_playlist_source_url),
+    (11, _migrate_user_profiles),
 ]
 
 
@@ -669,6 +689,42 @@ def create_session(
                 access_expires_at, now, now,
             ),
         )
+
+
+def save_user_profile(
+    user_id: str,
+    *,
+    name: str | None,
+    surname: str | None,
+    email: str | None,
+    mfa_enabled: bool,
+    member_since: str | None,
+    avatar_path: str | None,
+) -> None:
+    with _write() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_profiles (
+                user_id, name, surname, email, mfa_enabled, member_since, avatar_path, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                name = excluded.name,
+                surname = excluded.surname,
+                email = excluded.email,
+                mfa_enabled = excluded.mfa_enabled,
+                member_since = excluded.member_since,
+                avatar_path = excluded.avatar_path,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, name, surname, email, int(mfa_enabled), member_since, avatar_path, _now()),
+        )
+
+
+def get_user_profile(user_id: str) -> dict[str, Any] | None:
+    row = _get_conn().execute(
+        "SELECT * FROM user_profiles WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    return _row_to_dict(row)
 
 
 def get_session(session_id: str) -> dict[str, Any] | None:
@@ -1767,7 +1823,9 @@ def admin_list_users() -> list[dict[str, Any]]:
             (SELECT COUNT(*) FROM track_owners o
               WHERE o.owner_id = s.user_id) AS library_count,
             (SELECT COUNT(*) FROM plays p
-              WHERE p.user_id = s.user_id) AS play_count
+              WHERE p.user_id = s.user_id) AS play_count,
+            (SELECT u.avatar_path FROM user_profiles u
+              WHERE u.user_id = s.user_id) AS avatar_path
           FROM sessions s
          GROUP BY s.user_id
          ORDER BY last_seen_at DESC

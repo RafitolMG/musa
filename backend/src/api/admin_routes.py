@@ -18,7 +18,7 @@ import yt_dlp
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from src import config, db, ytDownloaderFunctions, ytmusic
+from src import auth, config, db, ytDownloaderFunctions, ytmusic
 from src.auth import CurrentUser, require_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -38,7 +38,10 @@ def overview(user: CurrentUser = Depends(require_admin)) -> dict:
 @router.get("/users")
 def users(user: CurrentUser = Depends(require_admin)) -> dict:
     """Per-user roster table."""
-    return {"users": db.admin_list_users()}
+    rows = db.admin_list_users()
+    for r in rows:
+        r["avatar_url"] = auth.avatar_url(r.pop("avatar_path", None))
+    return {"users": rows}
 
 
 @router.get("/jobs")

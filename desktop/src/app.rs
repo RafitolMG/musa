@@ -264,6 +264,10 @@ impl App {
             let lang = w.upgrade().map(|u| u.global::<T>().get_lang()).unwrap_or_default();
             i18n::t(&lang, &key, &[(&k1, &v1), (&k2, &v2)]).into()
         });
+        g.on_glyph_words(|s| {
+            let words: Vec<SharedString> = i18n::glyph_words(&s).into_iter().map(Into::into).collect();
+            ModelRc::new(VecModel::from(words))
+        });
     }
 
     pub fn set_lang(&self, pref: &str) {
@@ -328,9 +332,28 @@ impl App {
     fn signed_in(self: &Rc<Self>, me: model::WhoAmI) {
         let ui = self.ui();
         let g = ui.global::<Session>();
-        g.set_initial(me.username.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into());
+        let lang = self.lang();
+        g.set_face(crate::identicon::face(&me.username, me.avatar_url.as_deref()));
+        g.set_display_name(me.display_name().into());
+        g.set_email(me.email.clone().unwrap_or_default().into());
+        g.set_two_step(match me.mfa_enabled {
+            Some(true) => self.t("settings.twoStepOn").into(),
+            Some(false) => self.t("settings.twoStepOff").into(),
+            None => SharedString::default(),
+        });
+        g.set_member_since(me.member_since.as_deref().map(|d| fmt::long_date(&lang, d)).unwrap_or_default().into());
         g.set_username(me.username.into());
         g.set_admin(me.role == "ADMIN");
+        // Where the account is edited: HomeAuth's own page.
+        let api = self.api();
+        let w = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            if let Ok(Ok(cfg)) = rt().spawn(async move { api.auth_config().await }).await {
+                if let Some(u) = w.upgrade() {
+                    u.global::<Session>().set_account_url(cfg.account_url.unwrap_or_default().into());
+                }
+            }
+        });
         g.set_checking(false);
         g.set_signed_in(true);
         g.set_busy(false);

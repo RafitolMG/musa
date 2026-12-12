@@ -67,6 +67,14 @@ class WhoAmIResponse(BaseModel):
     user_id: str
     username: str
     role: str
+    # The rest comes from HomeAuth, refreshed with the token; editing happens
+    # on HomeAuth's own account page (account_url in /config).
+    name: str | None = None
+    surname: str | None = None
+    email: str | None = None
+    mfa_enabled: bool | None = None
+    member_since: str | None = None
+    avatar_url: str | None = None
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -159,10 +167,14 @@ def login(body: LoginRequest, response: Response):
         refresh_cookie=result.refresh_cookie,
         access_expires_at=_expires_at(result.expires_in),
     )
+    auth.remember_profile(result.user_id, result.profile)
     _set_session_cookie(response, session_id)
     _remember_account(ident)
     log.info("login user=%s role=%s", result.user_id, result.role)
-    return WhoAmIResponse(user_id=result.user_id, username=result.username, role=result.role)
+    return WhoAmIResponse(
+        user_id=result.user_id, username=result.username, role=result.role,
+        **auth.account_details(result.user_id),
+    )
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -181,7 +193,10 @@ def logout(response: Response, user: CurrentUser = Depends(current_user)):
 
 @router.get("/whoami", response_model=WhoAmIResponse)
 def whoami(user: CurrentUser = Depends(current_user)):
-    return WhoAmIResponse(user_id=user.user_id, username=user.username, role=user.role)
+    return WhoAmIResponse(
+        user_id=user.user_id, username=user.username, role=user.role,
+        **auth.account_details(user.user_id),
+    )
 
 
 @router.get("/media-token")
@@ -220,6 +235,7 @@ def auth_config():
     return {
         "homeauth_base_url": config.HOMEAUTH_PUBLIC_URL,
         "register_url": f"{config.HOMEAUTH_PUBLIC_URL}/register",
+        "account_url": f"{config.HOMEAUTH_PUBLIC_URL}/account",
     }
 
 

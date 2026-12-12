@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from fastapi import Cookie, Depends, HTTPException, Query, status
 
@@ -45,6 +46,39 @@ def _parse_iso(s: str) -> datetime:
 
 def _expires_in_seconds(seconds_ahead: int) -> str:
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds_ahead)).isoformat(timespec="seconds")
+
+
+def avatar_url(path: str | None) -> str | None:
+    """HomeAuth hands out a path on its own origin; browsers need the public one."""
+    return f"{config.HOMEAUTH_PUBLIC_URL}{path}" if path else None
+
+
+def remember_profile(user_id: str, profile: homeauth.Profile) -> None:
+    if not user_id:
+        return
+    db.save_user_profile(
+        user_id,
+        name=profile.name,
+        surname=profile.surname,
+        email=profile.email,
+        mfa_enabled=profile.mfa_enabled,
+        member_since=profile.member_since,
+        avatar_path=profile.avatar_path,
+    )
+
+
+def account_details(user_id: str) -> dict[str, Any]:
+    """The HomeAuth account as of the last login or refresh, for /whoami."""
+    p = db.get_user_profile(user_id) or {}
+    return {
+        "name": p.get("name"),
+        "surname": p.get("surname"),
+        "email": p.get("email"),
+        # Unknown until the first login or refresh after this was added.
+        "mfa_enabled": bool(p["mfa_enabled"]) if p else None,
+        "member_since": p.get("member_since"),
+        "avatar_url": avatar_url(p.get("avatar_path")),
+    }
 
 
 def _refresh_session(session: dict) -> dict:
@@ -83,6 +117,7 @@ def _refresh_session(session: dict) -> dict:
     if result.user_id and result.user_id == session["user_id"]:
         role_update = result.role
         username_update = result.username
+        remember_profile(result.user_id, result.profile)
     db.update_session_tokens(
         session["id"],
         access_token=result.access_token,

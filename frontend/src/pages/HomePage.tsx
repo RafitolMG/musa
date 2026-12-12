@@ -65,7 +65,7 @@ export default function HomePage() {
     <div>
       <h1 className="page-title mb-5 mt-1 text-3xl sm:text-4xl md:mt-0">
         {t(greetingKey())}
-        {user ? <span className="text-ink-mid">, {user.username}</span> : null}
+        {user ? <span className="text-ink-mid">, {user.name || user.username}</span> : null}
       </h1>
 
       {someFailed && <p className="mb-4 text-sm text-crit">{t('home.someFailed')}</p>}

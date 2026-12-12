@@ -1,18 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
-import { Car, Keyboard, LogOut, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, Car, Keyboard, LogOut, RefreshCw } from 'lucide-react'
 import { updatesSupported } from '@/features/appUpdate/appUpdate'
 import { UpdateSection, useAppVersion } from '@/features/appUpdate/UpdateSection'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { openHomeAuthPage } from '@/features/auth/homeAuthPage'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { NativeMedia } from '@/features/player/mediaSession'
 import { API_BASE, api } from '@/shared/api/client'
 import type { YtmSync } from '@/shared/api/types'
-import { fmtNumber, fmtRelative, setLangPref, useLangPref, useT, type LangPref } from '@/shared/i18n'
+import { fmtNumber, fmtRelative, setLangPref, useLang, useLangPref, useT, type LangPref } from '@/shared/i18n'
 import { openShortcuts } from '@/app/shell/Shortcuts'
 import { Identity } from '@/app/shell/ProfileMenu'
-import { Button } from '@/shared/ui/Button'
+import { Button, buttonClass } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useIsDesktop } from '@/shared/ui/Overlay'
 
@@ -41,6 +42,7 @@ export default function SettingsPage() {
             {t('nav.logout')}
           </Button>
         </div>
+        <AccountDetails />
       </section>
 
       <section className="settings-card">
@@ -88,6 +90,46 @@ export default function SettingsPage() {
         <Row label={t('settings.version')} value={version} />
         {updatesSupported && <UpdateSection />}
       </section>
+    </div>
+  )
+}
+
+/** What HomeAuth says about the account. It's edited there, not here: the
+ *  link opens HomeAuth's own account page. */
+function AccountDetails() {
+  const t = useT()
+  const lang = useLang()
+  const { user } = useAuth()
+  const cfg = useQuery({ queryKey: ['auth-config'], queryFn: api.authConfig, staleTime: Infinity })
+  if (!user) return null
+  const since = user.member_since ? Date.parse(user.member_since) : NaN
+  const url = cfg.data?.account_url
+  return (
+    <div className="mt-4">
+      {user.email && <Row label={t('settings.email')} value={user.email} />}
+      {user.mfa_enabled != null && (
+        <Row label={t('settings.twoStep')} value={user.mfa_enabled ? t('settings.twoStepOn') : t('settings.twoStepOff')} />
+      )}
+      {Number.isFinite(since) && (
+        <Row
+          label={t('settings.memberSince')}
+          value={new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', year: 'numeric' }).format(since)}
+        />
+      )}
+      {url && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => openHomeAuthPage(e, url)}
+            className={buttonClass('secondary')}
+          >
+            {t('settings.manageAccount')} <ArrowUpRight className="size-4" aria-hidden />
+          </a>
+          <p className="text-sm text-ink-lo">{t('settings.manageAccountHint')}</p>
+        </div>
+      )}
     </div>
   )
 }
