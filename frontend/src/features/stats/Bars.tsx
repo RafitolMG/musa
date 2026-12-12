@@ -21,7 +21,10 @@ export function Bars({ bars, caption, height = 132 }: { bars: Bar[]; caption: st
       <div className="flex items-end gap-[2px]" style={{ height }} aria-hidden>
         {bars.map((b, i) => {
           const pct = b.value > 0 ? Math.max(2, (b.value / max) * 100) : 0
-          const align = i < 2 ? 'left-0' : i > n - 3 ? 'right-0' : 'left-1/2 -translate-x-1/2'
+          // Centred only in the middle third: a long label ("octubre de 2026 13 min")
+          // centred nearer the edge poked out of a phone screen, hidden or not.
+          const at = (i + 0.5) / n
+          const align = at < 1 / 3 ? 'left-0' : at > 2 / 3 ? 'right-0' : 'left-1/2 -translate-x-1/2'
           return (
             <div key={b.key} className="group relative flex h-full min-w-0 flex-1 items-end">
               {pct > 0 && <div className="stats-bar w-full" style={{ height: `${pct}%` }} />}
