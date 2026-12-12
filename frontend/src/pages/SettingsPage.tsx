@@ -107,7 +107,7 @@ function AccountDetails() {
   return (
     <div className="mt-4">
       {user.email && <Row label={t('settings.email')} value={user.email} />}
-      {user.mfa_enabled !== undefined && (
+      {user.mfa_enabled != null && (
         <Row label={t('settings.twoStep')} value={user.mfa_enabled ? t('settings.twoStepOn') : t('settings.twoStepOff')} />
       )}
       {Number.isFinite(since) && (

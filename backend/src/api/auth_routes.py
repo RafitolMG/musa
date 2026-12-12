@@ -72,7 +72,7 @@ class WhoAmIResponse(BaseModel):
     name: str | None = None
     surname: str | None = None
     email: str | None = None
-    mfa_enabled: bool = False
+    mfa_enabled: bool | None = None
     member_since: str | None = None
     avatar_url: str | None = None
 

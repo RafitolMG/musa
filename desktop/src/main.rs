@@ -7,6 +7,7 @@ mod covers;
 mod downloads;
 mod fmt;
 mod i18n;
+mod identicon;
 mod lists;
 mod menu;
 mod model;

@@ -74,7 +74,8 @@ def account_details(user_id: str) -> dict[str, Any]:
         "name": p.get("name"),
         "surname": p.get("surname"),
         "email": p.get("email"),
-        "mfa_enabled": bool(p.get("mfa_enabled")),
+        # Unknown until the first login or refresh after this was added.
+        "mfa_enabled": bool(p["mfa_enabled"]) if p else None,
         "member_since": p.get("member_since"),
         "avatar_url": avatar_url(p.get("avatar_path")),
     }

@@ -5,6 +5,7 @@ import { Button, Variant, IconButton, Chip, Icon } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
 import { Notice, RowSkeletons } from "../widgets/cards.slint";
 import { Avatar } from "../shell.slint";
+import { Face } from "../state.slint";
 import { JobRow, JobItem, ChipStrip } from "downloads.slint";
 
 export struct AdmStat {
@@ -21,7 +22,7 @@ export struct Info {
 }
 
 export struct AdmUser {
-    initial: string,
+    face: Face,
     name: string,
     admin: bool,
     meta: string,
@@ -324,7 +325,7 @@ export component AdminPage inherits Page {
                 if Adm.tab == "users" && Adm.users.length == 0: Notice { icon: Icons.user-round; title: T.tr("admin.noUsers"); }
                 if Adm.tab == "users": Bleed {
                     for u in Adm.users: Row {
-                        VerticalLayout { alignment: center; Avatar { name: u.initial; size: 40px; } }
+                        VerticalLayout { alignment: center; Avatar { face: u.face; size: 40px; } }
                         VerticalLayout {
                             horizontal-stretch: 1;
                             alignment: center;

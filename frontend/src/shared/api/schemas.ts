@@ -18,7 +18,7 @@ export type Whoami = {
   name?: string | null
   surname?: string | null
   email?: string | null
-  mfa_enabled?: boolean
+  mfa_enabled?: boolean | null
   member_since?: string | null
   avatar_url?: string | null
 }

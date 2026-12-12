@@ -21,12 +21,35 @@ fn loose_bool<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 pub struct WhoAmI {
     pub username: String,
     pub role: String,
+    // The HomeAuth account as of the last login or refresh.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub surname: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub mfa_enabled: Option<bool>,
+    #[serde(default)]
+    pub member_since: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+impl WhoAmI {
+    /// "Name Surname" when HomeAuth has one, else the username.
+    pub fn display_name(&self) -> String {
+        let full = [self.name.as_deref(), self.surname.as_deref()].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        if full.is_empty() { self.username.clone() } else { full }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct AuthConfig {
     #[serde(default)]
     pub register_url: Option<String>,
+    #[serde(default)]
+    pub account_url: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default)]

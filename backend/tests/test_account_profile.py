@@ -87,7 +87,7 @@ def test_refresh_for_another_user_does_not_touch_the_profile(new_session, monkey
 def test_no_profile_yet_means_empty_details(new_session):
     _, uid = new_session()
     assert auth.account_details(uid) == {
-        "name": None, "surname": None, "email": None, "mfa_enabled": False,
+        "name": None, "surname": None, "email": None, "mfa_enabled": None,
         "member_since": None, "avatar_url": None,
     }
 
