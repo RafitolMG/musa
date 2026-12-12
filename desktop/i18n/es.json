@@ -472,6 +472,8 @@
  "login.unreachable": "El servicio de acceso no responde",
  "login.register": "Crear una cuenta",
  "playlist.exported": "Guardada en {where}",
+ "device.downloads": "Descargas",
+ "device.iosFiles": "Archivos › ytDownloader",
  "radio.basedOn": "A partir de {artist}",
  "search.searchVideos": "Buscar «{q}» en vídeos de YouTube",
  "search.views": {
@@ -525,6 +527,7 @@
  "import.uploadCsv": "Subir CSV",
  "import.nameLabel": "Nombre de la playlist",
  "import.namePlaceholder": "El de la playlist original",
+ "import.defaultName": "Lista importada",
  "import.start": "Importar",
  "import.importing": "Importando…",
  "import.failed": "No se pudo importar",
