@@ -353,7 +353,10 @@ function SystemView() {
           {t('admin.cookies')}
         </h2>
         <InfoRow label={t('admin.configured')} value={ok(s.cookies.configured, t('admin.yes'), t('admin.no'))} />
-        <InfoRow label={t('admin.source')} value={s.cookies.source} />
+        <InfoRow
+          label={t('admin.source')}
+          value={s.cookies.source === 'none' ? <span className="text-ink-lo">—</span> : (COOKIE_SOURCES[s.cookies.source] ?? s.cookies.source)}
+        />
         {s.cookies.expiry && <InfoRow label={t('admin.expiry')} value={<CookieExpiry expiry={s.cookies.expiry} />} />}
         {s.cookies.error && <p className="mt-2 break-words text-sm text-crit">{s.cookies.error}</p>}
       </div>
@@ -382,6 +385,14 @@ function SystemView() {
       </div>
     </div>
   )
+}
+
+// Where the server read its cookies from, by the setting's own name: the API
+// sends a bare English word.
+const COOKIE_SOURCES: Record<Exclude<AdminSystem['cookies']['source'], 'none'>, string> = {
+  data: 'YT_COOKIES_DATA',
+  file: 'YT_COOKIES_FILE',
+  repo: 'cookies.txt',
 }
 
 /** Lapsed YouTube cookies are the quietest way prod breaks (extraction starts
