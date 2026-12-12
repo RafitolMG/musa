@@ -27,11 +27,11 @@ export class ErrorBoundary extends Component<Props, State> {
     const tr = (k: MsgKey) => translate(getLang(), k)
     return (
       <div className="login-screen">
-        <div className="login-card text-center">
+        <div className="login-form text-center">
           <TriangleAlert className="mx-auto mb-3 size-10 text-crit" />
           <h1 className="mb-2 text-2xl font-extrabold text-ink-hi">{tr('error.title')}</h1>
           <p className="mb-5 text-ink-mid">{tr('error.hint')}</p>
-          <pre className="mb-6 overflow-x-auto rounded-md bg-page/60 p-3 text-left font-pixel text-base leading-snug text-ink-lo">
+          <pre className="mb-6 whitespace-pre-wrap break-words rounded-md bg-page/60 p-3 text-left font-pixel text-base leading-snug text-ink-lo">
             {this.state.error.message || String(this.state.error)}
           </pre>
           <button type="button" onClick={() => window.location.reload()} className={buttonClass('primary', 'lg', 'w-full')}>
