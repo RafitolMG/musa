@@ -333,6 +333,13 @@ export const en: Dict = {
 
   'settings.title': 'Settings',
   'settings.account': 'Account',
+  'settings.email': 'Email',
+  'settings.twoStep': 'Two-step verification',
+  'settings.twoStepOn': 'On',
+  'settings.twoStepOff': 'Off',
+  'settings.memberSince': 'Member since',
+  'settings.manageAccount': 'Manage account',
+  'settings.manageAccountHint': 'Name, email, photo and password are changed in HomeAuth.',
   'settings.user': 'User',
   'settings.role': 'Role',
   'settings.language': 'Language',

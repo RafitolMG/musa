@@ -4,9 +4,11 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 
+// first/shown: the name HomeAuth has for them, as the greeting and the
+// account readout print it.
 const USERS = {
-  rafa: { password: 'correct-horse', role: 'ADMIN' },
-  lola: { password: 'lola-pass-123', role: 'USER' },
+  rafa: { password: 'correct-horse', role: 'ADMIN', first: 'Rafa', shown: 'Rafa Molina' },
+  lola: { password: 'lola-pass-123', role: 'USER', first: 'Lola', shown: 'Lola' },
 } as const
 
 const main = (page: Page) => page.getByRole('main')
@@ -25,7 +27,7 @@ async function login(page: Page, name: keyof typeof USERS) {
   await page.goto('/login')
   await fillLogin(page, name, USERS[name].password)
   await expect(page).toHaveURL(/\/$/)
-  await expect(greeting(page, name)).toBeVisible()
+  await expect(greeting(page, USERS[name].first)).toBeVisible()
 }
 
 /** The account menu behind the avatar at the bottom of the sidebar. */
@@ -125,7 +127,8 @@ test('the session survives a reload', async ({ page }) => {
 test('signing out from the Profile menu locks the app again', async ({ page }) => {
   await login(page, 'rafa')
   const menu = await openProfileMenu(page)
-  await expect(menu.getByText('rafa', { exact: true })).toBeVisible()
+  await expect(menu.getByText('Rafa Molina', { exact: true })).toBeVisible()
+  await expect(menu.getByText('@rafa', { exact: true })).toBeVisible()
   await menu.getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/login$/)
   await expect(signIn(page)).toBeVisible()
@@ -140,7 +143,7 @@ test('signing out from settings', async ({ page }) => {
   await login(page, 'rafa')
   await page.goto('/settings')
   const account = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Account' }) })
-  await expect(account.getByText('rafa', { exact: true })).toBeVisible()
+  await expect(account.getByText('Rafa Molina', { exact: true })).toBeVisible()
   await expect(account.getByText('Administrator', { exact: true })).toBeVisible()
   await account.getByRole('button', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/login$/)
@@ -174,7 +177,7 @@ test('an admin sees the admin console', async ({ page }) => {
 test('a regular user has no admin console', async ({ page }) => {
   await login(page, 'lola')
   const menu = await openProfileMenu(page)
-  await expect(menu.getByText('lola', { exact: true })).toBeVisible()
+  await expect(menu.getByText('Lola', { exact: true })).toBeVisible()
   await expect(menu.getByRole('menuitem', { name: 'Stats' })).toBeVisible()
   await expect(menu.getByRole('menuitem', { name: 'Admin' })).toHaveCount(0)
   await page.keyboard.press('Escape')
@@ -182,11 +185,11 @@ test('a regular user has no admin console', async ({ page }) => {
 
   await page.goto('/admin')
   await expect(page).toHaveURL(/\/$/)
-  await expect(greeting(page, 'lola')).toBeVisible()
+  await expect(greeting(page, 'Lola')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Admin', level: 1 })).toHaveCount(0)
 
   await page.goto('/settings')
-  await expect(main(page).getByText('lola', { exact: true })).toBeVisible()
+  await expect(main(page).getByText('Lola', { exact: true })).toBeVisible()
   await expect(main(page).getByText('Administrator', { exact: true })).toHaveCount(0)
 })
 
@@ -201,4 +204,59 @@ test('a new user starts with an empty library and no stats', async ({ page }) =>
   await expect(main(page).getByRole('button', { name: /Create your first playlist/ })).toBeVisible()
   // Other people's public playlists are still there to browse.
   await expect(main(page).getByRole('link', { name: /Gym Rotation/ })).toBeVisible()
+})
+
+// HomeAuth's identicon for these usernames (its Identicon.tsx): the colour it
+// picks and the 5x5 grid, row by row. YTDL must draw the same picture.
+const HOMEAUTH_IDENTICONS = {
+  rafa: { color: 'cool', rows: ['#####', '.....', '#...#', '.###.', '.#.#.'] },
+  lola: { color: 'cool', rows: ['#.#.#', '##.##', '.###.', '..#..', '#.#.#'] },
+  Esther: { color: 'hot', rows: ['.###.', '#...#', '#...#', '#####', '.....'] },
+}
+
+/** Reads the grid back from the avatar's path: every cell starts with M x y. */
+async function drawnIdenticon(avatar: ReturnType<Page['locator']>) {
+  const path = avatar.locator('svg path')
+  const d = (await path.getAttribute('d')) ?? ''
+  const rows = Array.from({ length: 5 }, () => Array(5).fill('.'))
+  for (const [, x, y] of d.matchAll(/M([\d.]+) ([\d.]+)/g)) {
+    rows[Math.round((Number(y) - 1.5) / 1.4)][Math.round((Number(x) - 1.5) / 1.4)] = '#'
+  }
+  const fill = (await path.getAttribute('fill')) ?? ''
+  return { color: fill.includes('hot') ? 'hot' : 'cool', rows: rows.map((r) => r.join('')) }
+}
+
+test('the account comes from HomeAuth, with its picture', async ({ page }) => {
+  await login(page, 'rafa')
+  await page.goto('/settings')
+  const account = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Account' }) })
+  await expect(account.getByText('Rafa Molina', { exact: true })).toBeVisible()
+  await expect(account.getByText('@rafa', { exact: true })).toBeVisible()
+  await expect(account.getByText('rafa@example.test')).toBeVisible()
+  await expect(account.getByText('On', { exact: true })).toBeVisible()
+  await expect(account.getByText('September 14, 2026')).toBeVisible()
+  // Editing is HomeAuth's: the button leads to its account page.
+  await expect(account.getByRole('link', { name: 'Manage account' })).toHaveAttribute(
+    'href', 'http://homeauth.e2e.test/account')
+  // No photo in HomeAuth: the same identicon HomeAuth shows.
+  expect(await drawnIdenticon(account.locator('.avatar').first())).toEqual(HOMEAUTH_IDENTICONS.rafa)
+})
+
+test('a HomeAuth photo replaces the identicon, which comes back if it fails', async ({ page }) => {
+  const jpeg = Buffer.from(
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAgf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCYAS5v/9k=',
+    'base64')
+  let fail = false
+  await page.route('http://homeauth.e2e.test/avatars/**', (route) =>
+    fail ? route.abort() : route.fulfill({ contentType: 'image/jpeg', body: jpeg }))
+  await login(page, 'lola')
+  await page.goto('/settings')
+  const avatar = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Account' }) }).locator('.avatar').first()
+  await expect(avatar.locator('img')).toHaveAttribute('src', 'http://homeauth.e2e.test/avatars/lola-photo-e2e01.jpg')
+  await expect(avatar.locator('img')).toHaveJSProperty('naturalWidth', 1)
+
+  fail = true
+  await page.reload()
+  await expect(avatar.locator('img')).toHaveCount(0)
+  expect(await drawnIdenticon(avatar)).toEqual(HOMEAUTH_IDENTICONS.lola)
 })

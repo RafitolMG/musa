@@ -118,7 +118,7 @@ function UsersView() {
     <ul className="track-list">
       {users.map((u: AdminUser) => (
         <li key={u.user_id} className="track-row !cursor-default">
-          <Avatar name={u.username || '?'} className="size-10 shrink-0 text-base" />
+          <Avatar name={u.username || u.user_id} src={u.avatar_url} className="size-10 shrink-0" />
           <div className="min-w-0 flex-1 py-1.5">
             <div className="flex items-center gap-2">
               <span className="track-title">{u.username || u.user_id}</span>

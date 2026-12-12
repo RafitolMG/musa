@@ -458,6 +458,7 @@ export type AdminUser = {
   user_id: string
   username: string
   role: string
+  avatar_url?: string | null
   last_seen_at: string
   library_count: number
   play_count: number

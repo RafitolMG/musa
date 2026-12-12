@@ -1,39 +1,75 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Capacitor } from '@capacitor/core'
 import { ChartColumn, Download, FileUp, Keyboard, LogOut, MonitorDown, Settings, Shield } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useT } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
+import { identicon } from '@/shared/ui/identicon'
 import { Popover, Sheet, useIsDesktop } from '@/shared/ui/Overlay'
 import { countActive, useJobs } from '@/shared/api/useJobs'
 import { openShortcuts } from './Shortcuts'
 
-export function Avatar({ name, className = '' }: { name: string; className?: string }) {
+/** The HomeAuth profile picture: the photo uploaded there, or, without one (or
+ *  offline), the same pixel pattern HomeAuth draws from the username. Round,
+ *  inside the app's cool-violet-hot ring. */
+export function Avatar({ name, src, className = '' }: { name: string; src?: string | null; className?: string }) {
+  const [broken, setBroken] = useState<string | null>(null)
+  const photo = src && src !== broken ? src : null
   return (
-    <span
-      aria-hidden
-      className={`avatar inline-flex items-center justify-center rounded-full font-display text-page select-none ${className}`}
-    >
-      {name.slice(0, 1).toUpperCase()}
+    <span aria-hidden className={`avatar inline-flex shrink-0 select-none rounded-full p-[1.5px] ${className}`}>
+      {photo ? (
+        <img
+          src={photo}
+          alt=""
+          draggable={false}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setBroken(photo)}
+          className="size-full rounded-full bg-page object-cover"
+        />
+      ) : (
+        <IdenticonFace seed={name} />
+      )}
     </span>
   )
 }
 
+function IdenticonFace({ seed }: { seed: string }) {
+  const { hot, cells } = useMemo(() => identicon(seed), [seed])
+  // One path, cells a hair wider than the step so no seam shows between them.
+  const d = cells
+    .flatMap((row, y) => row.map((on, x) => (on ? `M${1.5 + x * 1.4} ${1.5 + y * 1.4}h1.42v1.42h-1.42z` : '')))
+    .join('')
+  return (
+    <svg viewBox="0 0 10 10" className="size-full rounded-full bg-page">
+      <path d={d} fill={hot ? 'var(--color-hot)' : 'var(--color-cool)'} />
+    </svg>
+  )
+}
+
+/** "Name Surname" when HomeAuth has one, else the username. */
+export function displayName(u: { username: string; name?: string | null; surname?: string | null }): string {
+  return [u.name, u.surname].filter(Boolean).join(' ') || u.username
+}
+
 /** Who is signed in, printed like the logo's "· 1989": the name in the cyan
- *  readout, the role under it. */
+ *  readout, the username and role under it. */
 export function Identity({ large = false }: { large?: boolean }) {
   const { user } = useAuth()
   const t = useT()
   if (!user) return null
+  const shown = displayName(user)
+  const admin = user.role === 'ADMIN'
   return (
     <div className="flex min-w-0 items-center gap-3">
-      <Avatar name={user.username} className={large ? 'size-14 text-2xl' : 'size-11 text-lg'} />
+      <Avatar name={user.username} src={user.avatar_url} className={large ? 'size-14' : 'size-11'} />
       <div className="min-w-0">
-        <div className={`identity-name truncate ${large ? 'text-3xl' : 'text-2xl'}`}>{user.username}</div>
-        {user.role === 'ADMIN' && (
-          <div className="truncate font-pixel text-base uppercase leading-tight tracking-widest text-hot-ink">
-            {t('account.role.admin')}
+        <div className={`identity-name truncate ${large ? 'text-3xl' : 'text-2xl'}`}>{shown}</div>
+        {(shown !== user.username || admin) && (
+          <div className="flex min-w-0 items-baseline gap-2 font-pixel text-base leading-tight">
+            {shown !== user.username && <span className="truncate text-ink-lo">@{user.username}</span>}
+            {admin && <span className="shrink-0 uppercase tracking-widest text-hot-ink">{t('account.role.admin')}</span>}
           </div>
         )}
       </div>
@@ -58,8 +94,8 @@ export function ProfileButton({ compact = false }: { compact?: boolean }) {
         aria-haspopup="menu"
         className={`focus-vis relative flex items-center gap-2.5 rounded-full transition hover:bg-violet/10 ${compact ? 'p-0.5' : 'w-full p-1.5 pr-3'}`}
       >
-        <Avatar name={user.username} className="size-8 text-sm" />
-        {!compact && <span className="min-w-0 flex-1 truncate text-left font-sans text-sm font-semibold text-ink-hi">{user.username}</span>}
+        <Avatar name={user.username} src={user.avatar_url} className="size-8" />
+        {!compact && <span className="min-w-0 flex-1 truncate text-left font-sans text-sm font-semibold text-ink-hi">{displayName(user)}</span>}
         {active > 0 && (
           <span className="absolute -top-0.5 left-6 size-2.5 rounded-full bg-cool shadow-[var(--shadow-glow-cool)] animate-pulse" />
         )}

@@ -16,12 +16,9 @@ import {
   ensureMediaToken,
   setUnauthorizedHandler,
 } from '@/shared/api/client'
+import type { Whoami } from '@/shared/api/schemas'
 
-export type AuthedUser = {
-  user_id: string
-  username: string
-  role: 'ADMIN' | 'USER'
-}
+export type AuthedUser = Whoami
 
 type AuthState = {
   user: AuthedUser | null
