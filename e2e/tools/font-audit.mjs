@@ -343,6 +343,27 @@ const SCENES = [
     },
   },
   {
+    // The HomeAuth account: name, @username, details, menu and the roster.
+    name: 'account',
+    stack: 'auth',
+    run: async (h) => {
+      await h.go('/login')
+      await h.page.getByLabel(h.t('login.user')).fill('rafa')
+      await h.page.getByLabel(h.t('login.password')).fill('correct-horse')
+      await h.page.getByRole('button', { name: h.rx('login.submit') }).click()
+      await h.page.waitForURL((u) => !u.pathname.startsWith('/login'))
+      await h.visit('/settings', 'account-settings')
+      await h.page.getByRole('button', { name: h.rx('nav.profile') }).first().click()
+      await h.page.waitForTimeout(500)
+      await h.snap('account-menu')
+      await h.page.keyboard.press('Escape')
+      await h.go('/admin')
+      await h.main().getByRole('tab', { name: h.rx('admin.tab.users') }).click()
+      await h.page.waitForTimeout(600)
+      await h.snap('account-roster')
+    },
+  },
+  {
     // A USER with nothing in the library: every empty state at once.
     name: 'empty',
     stack: 'auth',
