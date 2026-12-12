@@ -78,7 +78,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
             toast.action!.onClick()
             onDismiss()
           }}
-          className="focus-vis shrink-0 rounded-sm px-2 py-1 text-sm font-bold text-cool hover:bg-cool/10"
+          className="focus-vis shrink-0 rounded-sm px-2 py-1 font-pixel text-lg uppercase leading-none tracking-widest text-cool hover:bg-cool/10"
         >
           {toast.action.label}
         </button>
