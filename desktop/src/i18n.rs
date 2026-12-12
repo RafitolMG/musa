@@ -79,9 +79,25 @@ pub fn t(lang: &str, key: &str, params: &[(&str, &str)]) -> String {
     s
 }
 
+/// The words of a string that points at a control with ♥ or ⋯ (GlyphText
+/// draws those as the like and menu icons); none when it has neither.
+pub fn glyph_words(s: &str) -> Vec<String> {
+    if !s.contains(['♥', '⋯']) {
+        return Vec::new();
+    }
+    s.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::t;
+    use super::{glyph_words, t};
+
+    #[test]
+    fn glyphs_are_words_of_their_own() {
+        assert_eq!(glyph_words(&t("en", "playlist.emptyHint", &[])), ["Add", "songs", "from", "the", "⋯", "menu", "on", "any", "song."]);
+        assert_eq!(glyph_words(&t("es", "playlist.likedSub", &[])).last().map(String::as_str), Some("♥"));
+        assert!(glyph_words(&t("es", "home.emptyHint", &[])).is_empty());
+    }
 
     #[test]
     fn plurals_and_params() {

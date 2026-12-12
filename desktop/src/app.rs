@@ -264,6 +264,10 @@ impl App {
             let lang = w.upgrade().map(|u| u.global::<T>().get_lang()).unwrap_or_default();
             i18n::t(&lang, &key, &[(&k1, &v1), (&k2, &v2)]).into()
         });
+        g.on_glyph_words(|s| {
+            let words: Vec<SharedString> = i18n::glyph_words(&s).into_iter().map(Into::into).collect();
+            ModelRc::new(VecModel::from(words))
+        });
     }
 
     pub fn set_lang(&self, pref: &str) {

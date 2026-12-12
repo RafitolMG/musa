@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 
 // A lucide glyph tinted like the web's `currentColor`.
@@ -70,6 +71,33 @@ export component Logo inherits Rectangle {
         font-family: Theme.pixel;
         font-size: hero ? 30px : 20px;
         color: Theme.cool;
+    }
+}
+
+// Copy that points at a control ("the songs you save with ♥", "the ⋯ menu")
+// draws that control's icon, like the web's withGlyphs: Inter has no ⋯, and
+// the ♥ is the like button's. For text T.glyph-words splits; the words wrap
+// like the Text it stands in for (Inter, one line per 1.21em).
+export component GlyphText inherits FlexboxLayout {
+    in property <string> text;
+    in property <length> font-size: 14px;
+    in property <color> color: Theme.ink-mid;
+    spacing-horizontal: 0.28125 * root.font-size; // Inter's space
+    spacing-vertical: 0px;
+    cross-axis-line-alignment: start;
+    for w in T.glyph-words(root.text): Rectangle {
+        property <bool> glyph: w == "♥" || w == "⋯";
+        width: glyph ? 0.9 * root.font-size : word.preferred-width;
+        height: word.preferred-height;
+        word := Text { text: glyph ? "" : w; font-size: root.font-size; color: root.color; }
+        // `.inline-icon`: 0.9em, its bottom 0.1em under the baseline
+        if glyph: Image {
+            width: 0.9 * root.font-size;
+            height: self.width;
+            y: word.font-metrics.ascent + 0.1 * root.font-size - self.height;
+            source: w == "♥" ? Icons.heart-filled : Icons.ellipsis;
+            colorize: w == "♥" ? Theme.hot : root.color;
+        }
     }
 }
 
