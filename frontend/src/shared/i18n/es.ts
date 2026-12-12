@@ -507,6 +507,7 @@ export const es = {
   'import.uploadCsv': 'Subir CSV',
   'import.nameLabel': 'Nombre de la playlist',
   'import.namePlaceholder': 'El de la playlist original',
+  'import.defaultName': 'Lista importada',
   'import.start': 'Importar',
   'import.importing': 'Importando…',
   'import.failed': 'No se pudo importar',

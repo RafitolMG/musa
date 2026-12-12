@@ -495,6 +495,7 @@ export const en: Dict = {
   'import.uploadCsv': 'Upload CSV',
   'import.nameLabel': 'Playlist name',
   'import.namePlaceholder': "The original playlist's",
+  'import.defaultName': 'Imported list',
   'import.start': 'Import',
   'import.importing': 'Importing…',
   'import.failed': 'Import failed',

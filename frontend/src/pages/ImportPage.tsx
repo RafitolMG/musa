@@ -158,15 +158,17 @@ export default function ImportPage() {
     setPhase('running')
     try {
       const ytUrl = youtubePlaylistUrl(source)
+      // A pasted list has no name of its own, and the server's stand-in is English.
+      const unnamed = /^https?:\/\/\S+$/.test(source.trim()) ? '' : t('import.defaultName')
       const { job_id } = ytUrl
         ? await api.downloadPlaylist(ytUrl, { name: name.trim() })
-        : await api.importTracklist(source.trim(), name.trim())
+        : await api.importTracklist(source.trim(), name.trim() || unnamed)
       subscribe(job_id)
     } catch (e) {
       setErrorMsg(e instanceof ApiError ? e.message : String(e))
       setPhase('error')
     }
-  }, [source, name, phase, subscribe])
+  }, [source, name, phase, subscribe, t])
 
   const importYtm = useCallback(
     async (p: YtmPlaylist) => {
