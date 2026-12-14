@@ -1,10 +1,10 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
-import { Session, Nav, Toasts, Toast, Player, Act, Cards, CardItem, TrackItem, QueueState, QueueRow, Rows } from "state.slint";
+import { Session, Nav, Toasts, Toast, ToastKind, Player, Act, Cards, CardItem, TrackItem, QueueState, QueueRow, Rows } from "state.slint";
 import { Backdrop, Sunset, Scanlines } from "widgets/backdrop.slint";
 import { Covers } from "widgets/cover.slint";
-import { Logo, Icon, Spinner } from "widgets/base.slint";
+import { Logo, Icon, Spinner, Tip, TipTouch, TipLayer } from "widgets/base.slint";
 import { Sidebar, TopBar, MobileTopBar, BottomNav, Lists, PlaylistCard } from "shell.slint";
 import { LoginPage } from "pages/login.slint";
 import { HomePage, HomeState } from "pages/home.slint";
@@ -22,29 +22,63 @@ import { StatsPage, St, BarItem, GenreItem, Reading } from "pages/stats.slint";
 import { AdminPage, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard } from "pages/admin.slint";
 import { ShortcutsSheet } from "shortcuts.slint";
 import { Menu, MenuEntry, MenuHost, AddTo, AddToSheet } from "overlays.slint";
+import { MenuAnchor } from "widgets/menu.slint";
 import { PlEdit, PlaylistEditSheet, PlaylistDeleteSheet } from "playlist.slint";
 import { Upd, UpdateNotice } from "update.slint";
 
-export { Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
+export { ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
 
+// `.toast`: what kind it is, the text, its action and an ✕. It pops in, and
+// its clock stops while the pointer is over it.
 component ToastView inherits Rectangle {
     in property <Toast> toast;
+    property <bool> err: toast.kind == ToastKind.error;
     width: min(416px, self.preferred-width);
-    border-radius: 6px;
-    background: #231536;
+    border-radius: Theme.r-md;
+    background: #231536f5;
     border-width: 1px;
-    border-color: toast.error ? Theme.crit.with-alpha(0.55) : Theme.violet.with-alpha(0.25);
+    border-color: err ? Theme.crit.with-alpha(0.55) : Theme.violet.with-alpha(0.25);
     drop-shadow-blur: 30px; drop-shadow-offset-y: 10px; drop-shadow-color: #00000073;
-    HorizontalLayout {
-        padding: 10px; padding-left: 14px; padding-right: 12px; spacing: 12px;
-        Text { text: root.toast.text; color: Theme.ink-hi; font-size: 14px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-        if root.toast.action != "": TouchArea {
-            mouse-cursor: pointer;
-            clicked => { Toasts.act(root.toast.id); }
-            Text { text: root.toast.action.to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; color: Theme.cool; vertical-alignment: center; }
+    // pop-in: 0.18s ease-out from 97% and clear
+    property <float> shown: 0;
+    init => { self.shown = 1; }
+    animate shown { duration: 180ms; easing: ease-out; }
+    opacity: shown;
+    transform-scale: 0.97 + 0.03 * shown;
+    // its parts' TouchAreas sit inside this one, so it stays hovered over them
+    TouchArea {
+        changed has-hover => { Toasts.hold(root.toast.id, self.has-hover); }
+        HorizontalLayout {
+            padding: 10px; padding-left: 14px; padding-right: 8px; spacing: 12px;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                source: root.err ? Icons.circle-alert : root.toast.kind == ToastKind.success ? Icons.circle-check : Icons.info;
+                tint: root.err ? Theme.crit : Theme.cool;
+                size: 20px;
+            }
+            Text { text: root.toast.text; color: Theme.ink-hi; font-size: 14px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+            if root.toast.action != "": Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: act.preferred-height + 8px;
+                width: act.preferred-width + 16px;
+                border-radius: Theme.r-sm;
+                background: act-touch.has-hover ? Theme.cool.with-alpha(0.1) : transparent;
+                animate background { duration: Theme.fast; easing: Motion.ease; }
+                act := Text { text: root.toast.action.to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; color: Theme.cool; }
+                act-touch := TouchArea { mouse-cursor: pointer; clicked => { Toasts.act(root.toast.id); } }
+            }
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 24px; height: 24px;
+                border-radius: Theme.r-sm;
+                Icon {
+                    source: Icons.x; size: 16px; tint: x-touch.has-hover ? Theme.ink-hi : Theme.ink-lo;
+                    animate tint { duration: Theme.fast; easing: Motion.ease; }
+                }
+                x-touch := TipTouch { tip: T.tr("common.dismiss"); mouse-cursor: pointer; clicked => { Toasts.dismiss(root.toast.id); } }
+            }
         }
     }
-    TouchArea { clicked => { Toasts.dismiss(root.toast.id); } }
 }
 
 export component AppWindow inherits Window {
@@ -59,6 +93,9 @@ export component AppWindow inherits Window {
     default-font-size: 16px;
     changed width => { Theme.width = self.width; root.resized(); }
     changed height => { Theme.height = self.height; root.resized(); }
+    // a new scale (another monitor) redraws what's laid out in device pixels
+    property <length> device-px: 1phx;
+    changed device-px => { root.resized(); }
     callback resized();
 
     // Page body, swapped by the Rust side per route.
@@ -71,8 +108,15 @@ export component AppWindow inherits Window {
     keys := FocusScope {
     init => { self.focus(); }
     key-pressed(e) => {
+        // Escape closes what's on top first: a menu, then a sheet, then the
+        // full player or the queue (the web's back stack). Closing a sheet
+        // brings the keys back here, from the field that had them.
         if e.text == Key.Escape {
-            if Nav.shortcuts-open { Nav.shortcuts-open = false; return accept; }
+            if Menu.open { MenuAnchor.w = 0; MenuAnchor.h = 0; Menu.close(); return accept; }
+            if PlEdit.deleting { PlEdit.close-delete(); self.focus(); return accept; }
+            if PlEdit.open { PlEdit.close(); self.focus(); return accept; }
+            if AddTo.open { AddTo.close(); self.focus(); return accept; }
+            if Nav.shortcuts-open { Nav.shortcuts-open = false; self.focus(); return accept; }
             if Player.now-open { Player.open-now(false); return accept; }
             if Player.queue-open { Player.open-queue(false); return accept; }
             return reject;
@@ -188,6 +232,14 @@ export component AppWindow inherits Window {
         }
     }
     }
+
+    // A tooltip left by a control that's gone (a page changed, a sheet
+    // opened) goes with it.
+    property <string> route: Nav.page + Nav.arg;
+    changed route => { Tip.clear(); }
+    property <bool> covered: Menu.open || AddTo.open || PlEdit.open || PlEdit.deleting || Nav.shortcuts-open || Player.now-open;
+    changed covered => { Tip.clear(); }
+    TipLayer { }
 
     Scanlines { }
 }

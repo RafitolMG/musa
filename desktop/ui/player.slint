@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Player } from "state.slint";
-import { Icon, Spinner } from "widgets/base.slint";
+import { Icon, Spinner, TipTouch } from "widgets/base.slint";
 import { Cover } from "widgets/cover.slint";
 
 // The web's `filter: drop-shadow(0 0 Npx …)` round a lit icon: a soft halo
@@ -39,7 +39,7 @@ export component TransportButton inherits Rectangle {
         size: root.icon-size;
         tint: root.ink;
     }
-    touch := TouchArea { mouse-cursor: root.enabled ? pointer : not-allowed; clicked => { if root.enabled { root.clicked(); } } }
+    touch := TipTouch { tip: root.tip; mouse-cursor: root.enabled ? pointer : not-allowed; clicked => { if root.enabled { root.clicked(); } } }
 }
 
 // `.like-btn` for the playing song: the heart, hot and glowing once liked.
@@ -145,7 +145,7 @@ export component PlayPause inherits Rectangle {
     // hover:scale-[1.04], active:scale-95
     transform-scale: bare ? 1 : touch.pressed ? 0.95 : touch.has-hover ? 1.04 : 1;
     animate transform-scale { duration: 150ms; easing: ease-in-out; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { Player.toggle(); } }
+    touch := TipTouch { tip: T.tr(Player.loading ? "player.buffering" : Player.playing ? "common.pause" : "common.play"); mouse-cursor: pointer; clicked => { Player.toggle(); } }
 }
 
 export component Transport inherits HorizontalLayout {
@@ -158,23 +158,24 @@ export component Transport inherits HorizontalLayout {
     property <length> small: big ? 24px : 18px;
     TransportButton {
         y: (parent.height - self.height) / 2;
-        icon: Icons.shuffle; icon-size: small; on: Player.shuffle;
+        icon: Icons.shuffle; icon-size: small; on: Player.shuffle; tip: T.tr(Player.shuffle ? "player.shuffleOn" : "player.shuffleOff");
         clicked => { Player.toggle-shuffle(); }
     }
     TransportButton {
         y: (parent.height - self.height) / 2;
-        icon: Icons.skip-back-filled; icon-size: ic; enabled: Player.has-prev;
+        icon: Icons.skip-back-filled; icon-size: ic; enabled: Player.has-prev; tip: T.tr("player.prev");
         clicked => { Player.prev(); }
     }
     PlayPause { size: root.big ? "lg" : "md"; }
     TransportButton {
         y: (parent.height - self.height) / 2;
-        icon: Icons.skip-forward-filled; icon-size: ic; enabled: Player.has-next;
+        icon: Icons.skip-forward-filled; icon-size: ic; enabled: Player.has-next; tip: T.tr("player.next");
         clicked => { Player.next(); }
     }
     TransportButton {
         y: (parent.height - self.height) / 2;
         icon: Player.repeat == 2 ? Icons.repeat-1 : Icons.repeat; icon-size: small; on: Player.repeat != 0;
+        tip: T.tr(Player.repeat == 2 ? "player.repeatOne" : Player.repeat == 1 ? "player.repeatAll" : "player.repeatOff");
         clicked => { Player.cycle-repeat(); }
     }
 }
@@ -247,6 +248,7 @@ export component VolumeControl inherits HorizontalLayout {
         y: (parent.height - self.height) / 2;
         icon: Player.muted ? Icons.volume-x : Player.volume < 0.5 ? Icons.volume-1 : Icons.volume-2;
         danger: Player.muted;
+        tip: T.tr(Player.muted ? "player.unmute" : "player.mute");
         clicked => { Player.mute(); }
     }
     slide := TouchArea {
@@ -341,18 +343,18 @@ export component PlayerBar inherits Rectangle {
             }
             TransportButton {
                 y: (parent.height - self.height) / 2;
-                icon: Icons.list-music; on: Player.queue-open;
+                icon: Icons.list-music; on: Player.queue-open; tip: T.tr("player.queue");
                 clicked => { Player.open-queue(!Player.queue-open); }
             }
             VolumeControl { width: root.vol-w; }
             TransportButton {
                 y: (parent.height - self.height) / 2;
-                icon: Icons.maximize-2; icon-size: 18px;
+                icon: Icons.maximize-2; icon-size: 18px; tip: T.tr("player.openNowPlaying");
                 clicked => { Player.open-now(true); }
             }
             TransportButton {
                 y: (parent.height - self.height) / 2;
-                icon: Icons.x; icon-size: 18px;
+                icon: Icons.x; icon-size: 18px; tip: T.tr("player.stop");
                 clicked => { Player.stop(); }
             }
         }

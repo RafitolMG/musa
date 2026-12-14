@@ -334,7 +334,7 @@ impl App {
             self.download_track(t, self.owns_downloads());
         }
         if n > 0 {
-            self.toast(&self.tp("entity.queuedCount", &[("n", &n.to_string())]));
+            self.toast_for(&self.tp("entity.queuedCount", &[("n", &n.to_string())]), ToastKind::Success, 2500);
         }
         self.coll_rest_text();
     }

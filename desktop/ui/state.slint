@@ -50,10 +50,12 @@ export global Nav {
     callback back();
 }
 
+export enum ToastKind { info, success, error }
+
 export struct Toast {
     id: int,
     text: string,
-    error: bool,
+    kind: ToastKind,
     action: string,
 }
 
@@ -61,6 +63,8 @@ export global Toasts {
     in property <[Toast]> items;
     callback act(int);
     callback dismiss(int);
+    // the pointer is over it: its clock stops
+    callback hold(int, bool);
 }
 
 // One song as every list draws it: downloaded (plays from the server) or a

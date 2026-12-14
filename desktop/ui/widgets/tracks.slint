@@ -2,7 +2,8 @@ import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, Act, TrackItem } from "../state.slint";
-import { Icon, Spinner } from "base.slint";
+import { Icon, Spinner, TipTouch } from "base.slint";
+import { MenuAnchor } from "menu.slint";
 import { Cover } from "cover.slint";
 import { NowPlayingTick } from "lyre.slint";
 
@@ -57,7 +58,7 @@ component RowKey inherits Rectangle {
         source: root.icon; tint: root.tint; size: root.icon-size;
         animate tint { duration: 150ms; easing: ease; }
     }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    touch := TipTouch { tip: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
 }
 
@@ -234,7 +235,11 @@ export component TrackRow inherits Rectangle {
             icon: Icons.ellipsis;
             icon-size: 20px;
             tip: T.tr("common.more");
-            clicked => { Act.menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y + self.height); }
+            clicked => {
+                MenuAnchor.w = self.width;
+                MenuAnchor.h = self.height;
+                Act.menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y);
+            }
         }
     }
     }

@@ -363,6 +363,7 @@ impl App {
                 let keys: Vec<SharedString> = match (cmd, arg) {
                     ("key", "tab") => vec![Key::Tab.into()],
                     ("key", "enter") => vec![Key::Return.into()],
+                    ("key", "esc") => vec![Key::Escape.into()],
                     ("key", _) => vec![],
                     _ => arg.chars().map(|c| SharedString::from(c.to_string())).collect(),
                 };
@@ -446,7 +447,7 @@ impl App {
         }
         self.player.borrow_mut().queue.insert(crate::lists::resolved(t), next);
         self.player_changed();
-        self.toast(&self.t(if next { "track.playingNext" } else { "track.queued" }));
+        self.toast_for(&self.t(if next { "track.playingNext" } else { "track.queued" }), ToastKind::Success, crate::app::TOAST_QUICK_MS);
     }
 
     fn report_previous(self: &Rc<Self>) {
@@ -847,7 +848,7 @@ impl App {
                         app.load_current(true);
                     } else {
                         app.player.borrow_mut().playing = false;
-                        app.toast(&app.t("player.queueEnd"));
+                        app.toast_info(&app.t("player.queueEnd"));
                         app.player_changed();
                     }
                 } else if added > 0 {

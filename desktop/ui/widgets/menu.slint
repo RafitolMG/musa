@@ -1,16 +1,41 @@
-import { Theme } from "../theme.slint";
-import { Icon } from "base.slint";
+import { Theme, Motion } from "../theme.slint";
+import { Icon, Hairline } from "base.slint";
 
-// The web's Popover box: page-mid, violet hairline, deep shadow.
+// The button a menu hangs from (a ⋯), set by its caller just before it asks
+// for the menu, whose x and y are then the button's top left. The menu lines
+// up with the button's right edge, under it or over it, like the web's
+// Popover. Zero for a menu at a point (right-click); closing resets it.
+export global MenuAnchor {
+    in-out property <length> w;
+    in-out property <length> h;
+}
+
+// The web's Popover box: page-mid, violet hairline, a deep shadow and the
+// violet glow (a second shadow, on a box of its own), popping in.
 export component MenuFrame inherits Rectangle {
-    background: Theme.page-mid;
-    border-width: 1px;
-    border-color: Theme.violet.with-alpha(0.4);
-    border-radius: 6px;
-    drop-shadow-blur: 40px; drop-shadow-offset-y: 12px; drop-shadow-color: #00000099;
-    VerticalLayout {
-        padding-top: 6px; padding-bottom: 6px;
-        @children
+    // `pop-in`: 0.12s ease-out from 97% and clear, growing from the top
+    property <float> shown: 0;
+    init => { self.shown = 1; }
+    animate shown { duration: 120ms; easing: ease-out; }
+    opacity: shown;
+    transform-scale: 0.97 + 0.03 * shown;
+    transform-origin: { x: self.width / 2, y: 0 };
+    Rectangle {
+        border-radius: Theme.r-md;
+        background: Theme.page-mid;
+        drop-shadow-blur: Theme.glow-violet-blur;
+        drop-shadow-color: Theme.glow-violet;
+    }
+    Rectangle {
+        background: Theme.page-mid;
+        border-width: 1px;
+        border-color: Theme.violet.with-alpha(0.4);
+        border-radius: Theme.r-md;
+        drop-shadow-blur: 40px; drop-shadow-offset-y: 12px; drop-shadow-color: #00000099;
+        VerticalLayout {
+            padding-top: 6px; padding-bottom: 6px;
+            @children
+        }
     }
 }
 
@@ -24,6 +49,7 @@ export component MenuItem inherits Rectangle {
     height: 40px;
     opacity: enabled ? 1 : 0.4;
     background: !touch.has-hover || !enabled ? transparent : danger ? Theme.crit.with-alpha(0.1) : Theme.violet.with-alpha(0.15);
+    animate background { duration: Theme.fast; easing: Motion.ease; }
     HorizontalLayout {
         padding-left: 12px; padding-right: 12px; spacing: 12px;
         Icon { y: (parent.height - 18px) / 2; source: root.icon; size: 18px; tint: root.danger ? Theme.crit : Theme.ink-mid; }
@@ -33,7 +59,8 @@ export component MenuItem inherits Rectangle {
     touch := TouchArea { mouse-cursor: root.enabled ? pointer : default; clicked => { if root.enabled { root.clicked(); } } }
 }
 
+// `my-1.5 border-t border-border/60`
 export component MenuDivider inherits Rectangle {
     height: 13px;
-    Rectangle { height: 1px; background: Theme.border.with-alpha(0.6); }
+    Hairline { y: 6px; }
 }

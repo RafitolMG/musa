@@ -4,6 +4,7 @@ import { Icons } from "../icons.slint";
 import { Player, TrackItem, CardItem, Nav, Session } from "../state.slint";
 import { Button, Variant, IconButton, PlayFab, Chip, Icon } from "../widgets/base.slint";
 import { Page } from "../widgets/page.slint";
+import { MenuAnchor } from "../widgets/menu.slint";
 import { Section, Notice, RowSkeletons, Shelf, CardSkeletons } from "../widgets/cards.slint";
 import { TrackRow } from "../widgets/tracks.slint";
 import { EntityHeader, HeaderSkeleton, FilterField, TrackRows, RowList } from "../widgets/collection.slint";
@@ -162,6 +163,7 @@ export component CollectionPage inherits Page {
         if Coll.can-play && !Coll.reordering: PlayFab {
             size: "xl";
             playing: Coll.playing;
+            tip: T.tr(Coll.preview ? "track.preview" : "common.play");
             clicked => { if Coll.current { Player.toggle(); } else { Coll.play(); } }
         }
         if Coll.can-play && !Coll.reordering: IconButton {
@@ -192,7 +194,7 @@ export component CollectionPage inherits Page {
         }
         if Coll.owner && !Coll.reordering: IconButton {
             size: "lg"; icon: Icons.ellipsis; icon-size: 24px; label: T.tr("common.more");
-            clicked => { Coll.more(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+            clicked => { MenuAnchor.w = self.width; MenuAnchor.h = self.height; Coll.more(self.absolute-position.x, self.absolute-position.y); }
         }
     }
 

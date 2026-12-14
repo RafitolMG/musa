@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { LyreMark } from "lyre.slint";
@@ -13,6 +13,7 @@ export component Icon inherits Image {
 }
 
 // Text with the RGB split of `.text-chromatic`: magenta right, cyan left.
+// CSS paints the first shadow on top, so the magenta lies over the cyan.
 export component ChromaText inherits Rectangle {
     in property <string> text;
     in property <length> font-size: 16px;
@@ -30,14 +31,14 @@ export component ChromaText inherits Rectangle {
     min-width: wrap == TextWrap.no-wrap && overflow == TextOverflow.clip ? main.min-width : 0px;
     preferred-height: main.preferred-height;
     Text {
+        x: -split; width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
+        font-weight: root.font-weight; letter-spacing: root.letter-spacing; overflow: root.overflow; wrap: root.wrap;
+        horizontal-alignment: root.horizontal-alignment; color: Theme.cool.with-alpha(root.split-alpha);
+    }
+    Text {
         x: split; width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
         font-weight: root.font-weight; letter-spacing: root.letter-spacing; overflow: root.overflow; wrap: root.wrap;
         horizontal-alignment: root.horizontal-alignment; color: Theme.magenta.with-alpha(root.split-alpha);
-    }
-    Text {
-        x: -split; width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
-        font-weight: root.font-weight; letter-spacing: root.letter-spacing; overflow: root.overflow; wrap: root.wrap;
-        horizontal-alignment: root.horizontal-alignment; color: Theme.cool.with-alpha(root.split-alpha * 0.82);
     }
     main := Text {
         width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
@@ -47,7 +48,8 @@ export component ChromaText inherits Rectangle {
 }
 
 // The lyre and "MUSA". `compact` for the rail: the word alone. `hero` for
-// login: a bigger lyre over the word.
+// login: a bigger lyre over the word, the word glowing magenta
+// (`.text-chromatic-strong`) and the whole of it jolted by `.vhs-tracking`.
 export component Logo inherits Rectangle {
     in property <bool> compact;
     in property <bool> hero;
@@ -56,26 +58,52 @@ export component Logo inherits Rectangle {
     // Monoton's letter spacing comes after the last letter too; a box that
     // took it in would centre the word a little to the left.
     property <length> word-w: word.preferred-width - word.letter-spacing;
+    // Every 8 s, over its last 3 %: up 2px, down 1px, back. Only the hero
+    // reads the clock, so the sidebar's logo never repaints.
+    property <float> vhs: mod(animation-tick() / 1ms, 8000) / 80;
+    property <length> jolt: !hero || vhs < 97 ? 0px
+        : vhs < 98 ? -2px * (vhs - 97)
+        : vhs < 99 ? -2px + 3px * (vhs - 98)
+        : 1px - 1px * (vhs - 99);
     width: hero ? max(mark, word-w) : compact ? word-w : mark + gap + word-w;
     height: hero ? mark + gap + word.font-size : max(compact ? 0px : mark, word.font-size);
-    if !root.compact: LyreMark {
-        hero: root.hero;
-        size: root.mark;
-        x: root.hero ? (root.width - self.width) / 2 : 0;
-        y: root.hero ? 0 : (root.height - self.height) / 2;
+    Rectangle {
+        y: root.jolt;
+        if !root.compact: LyreMark {
+            hero: root.hero;
+            size: root.mark;
+            x: root.hero ? (root.width - self.width) / 2 : 0;
+            y: root.hero ? 0 : (root.height - self.height) / 2;
+        }
+        // text-shadow 0 0 16px magenta/60. Text can't blur here: faint copies
+        // of the word in rings around it make the haze, hugging the letters.
+        if root.hero: Rectangle {
+            x: word.x; y: word.y; width: word.width; height: word.height;
+            for o in [
+                { x: 3, y: 0, a: 0.07 }, { x: -3, y: 0, a: 0.07 }, { x: 0, y: 3, a: 0.07 }, { x: 0, y: -3, a: 0.07 },
+                { x: 2, y: 2, a: 0.07 }, { x: -2, y: 2, a: 0.07 }, { x: 2, y: -2, a: 0.07 }, { x: -2, y: -2, a: 0.07 },
+                { x: 7, y: 0, a: 0.035 }, { x: -7, y: 0, a: 0.035 }, { x: 0, y: 7, a: 0.035 }, { x: 0, y: -7, a: 0.035 },
+                { x: 5, y: 5, a: 0.035 }, { x: -5, y: 5, a: 0.035 }, { x: 5, y: -5, a: 0.035 }, { x: -5, y: -5, a: 0.035 },
+            ]: Text {
+                x: o.x * 1px; y: o.y * 1px; width: parent.width; height: parent.height;
+                text: word.text; font-family: word.font-family; font-size: word.font-size; letter-spacing: word.letter-spacing;
+                color: Theme.magenta.with-alpha(o.a);
+            }
+        }
+        // `leading-none`: the word's box is one font-size tall, glyphs centred in it.
+        word := ChromaText {
+            x: root.hero ? (root.width - root.word-w) / 2 : root.compact ? 0 : root.mark + root.gap;
+            y: (root.hero ? root.mark + root.gap : (root.height - self.font-size) / 2) + (self.font-size - self.preferred-height) / 2;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            text: "MUSA";
+            font-family: Theme.display;
+            font-size: hero ? (Theme.md ? 72px : 56px) : compact ? 16px : 24px;
+            letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size;
+            split: hero ? 3px : 2px;
+        }
     }
-    // `leading-none`: the word's box is one font-size tall, glyphs centred in it.
-    word := ChromaText {
-        x: root.hero ? (root.width - root.word-w) / 2 : root.compact ? 0 : root.mark + root.gap;
-        y: (root.hero ? root.mark + root.gap : (root.height - self.font-size) / 2) + (self.font-size - self.preferred-height) / 2;
-        width: self.preferred-width;
-        height: self.preferred-height;
-        text: "MUSA";
-        font-family: Theme.display;
-        font-size: hero ? (Theme.md ? 72px : 56px) : compact ? 16px : 24px;
-        letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size;
-        split: hero ? 3px : 2px;
-    }
+    @children
 }
 
 // Copy that points at a control ("the songs you save with ♥", "the ⋯ menu")
@@ -122,6 +150,158 @@ export component Spinner inherits Rectangle {
 
 export enum Variant { primary, secondary, ghost, danger, cool }
 
+// The one tooltip (the web's `title`). A control's TipTouch asks for it on
+// hover; the overlay in app.slint draws it after a short wait. Each request
+// gets a ticket, so a control can't take down the one that replaced its own.
+export global Tip {
+    out property <string> text;
+    // what it points at, in window coordinates
+    out property <length> x;
+    out property <length> y;
+    out property <length> w;
+    out property <length> h;
+    out property <int> ticket;
+    public function show(what: string, ax: length, ay: length, aw: length, ah: length) -> int {
+        ticket += 1;
+        text = what;
+        x = ax;
+        y = ay;
+        w = aw;
+        h = ah;
+        ticket
+    }
+    public function retext(mine: int, what: string) {
+        if mine == ticket { text = what; }
+    }
+    public function hide(mine: int) {
+        if mine == ticket { text = ""; }
+    }
+    public function clear() {
+        ticket += 1;
+        text = "";
+    }
+}
+
+// A TouchArea whose `tip` shows as the app's tooltip while it's hovered.
+export component TipTouch inherits TouchArea {
+    in property <string> tip;
+    property <int> ticket: -1;
+    changed has-hover => {
+        if self.has-hover && root.tip != "" {
+            root.ticket = Tip.show(root.tip, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+        } else {
+            Tip.hide(root.ticket);
+        }
+    }
+    changed tip => {
+        if root.tip == "" { Tip.hide(root.ticket); } else { Tip.retext(root.ticket, root.tip); }
+    }
+    changed pressed => {
+        if self.pressed { Tip.hide(root.ticket); }
+    }
+}
+
+// The tooltip itself, over the whole window: under what it points at (above
+// it near the bottom edge), after half a second of hover. Once one has shown,
+// the next comes at once, like the system's.
+export component TipLayer inherits Rectangle {
+    property <int> ticket: Tip.ticket;
+    property <bool> want: Tip.text != "";
+    property <bool> shown;
+    property <bool> warm;
+    changed ticket => { root.shown = root.warm && root.want; }
+    changed want => { if !root.want { root.shown = false; } }
+    Timer { interval: 500ms; running: root.want && !root.shown; triggered => { root.shown = true; root.warm = true; } }
+    Timer { interval: 400ms; running: !root.want && root.warm; triggered => { root.warm = false; } }
+    if root.shown: Rectangle {
+        property <length> below: Tip.y + Tip.h + 6px;
+        width: min(label.preferred-width + 16px, 280px);
+        height: label.height + 8px;
+        x: clamp(Tip.x + (Tip.w - self.width) / 2, 8px, root.width - self.width - 8px);
+        y: self.below + self.height > root.height - 8px ? Tip.y - 6px - self.height : self.below;
+        border-radius: Theme.r-sm;
+        background: Theme.page-mid;
+        border-width: 1px;
+        border-color: Theme.violet.with-alpha(0.4);
+        drop-shadow-blur: 12px; drop-shadow-offset-y: 4px; drop-shadow-color: #00000080;
+        opacity: 0;
+        init => { self.opacity = 1; }
+        animate opacity { duration: 120ms; easing: ease-out; }
+        label := Text {
+            x: 8px; width: parent.width - 16px; height: self.preferred-height;
+            text: Tip.text; font-size: 13px; color: Theme.ink-hi; wrap: word-wrap;
+        }
+    }
+}
+
+// `.focus-vis:focus-visible`: a 2px cyan outline 2px out, for keyboard focus.
+export component FocusRing inherits Rectangle {
+    in property <length> radius: Theme.r-xs;
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-width: 2px;
+        border-radius: root.radius + 4px;
+        border-color: Theme.cool;
+    }
+}
+
+// Keyboard focus for a control drawn by hand: Tab reaches it, Enter or
+// Space presses it, and only focus that came from the keyboard lights the
+// ring. Clicks leave the focus where it was (the app's shortcuts).
+export component KeyFocus inherits FocusScope {
+    out property <bool> ring;
+    callback activate();
+    focus-on-click: false;
+    key-pressed(e) => {
+        if e.text == Key.Return || e.text == " " { root.activate(); return accept; }
+        reject
+    }
+    focus-gained(reason) => { root.ring = reason == FocusReason.tab-navigation; }
+    focus-lost(reason) => { root.ring = false; }
+}
+
+// The web's `filter: drop-shadow(0 0 <blur> <color>)` on a lit glyph. An
+// Image can't cast a shadow in Slint: faint copies of the glyph in two rings
+// around it make the haze instead, hugging its strokes. Put it just before
+// the Icon, the same size and on the same spot.
+export component Halo inherits Rectangle {
+    in property <image> source;
+    in property <length> size: 22px;
+    in property <length> blur: 6px;
+    in property <color> ink: Theme.hot.with-alpha(0.6);
+    width: root.size;
+    height: root.size;
+    for o in [
+        { x: 1, y: 0, a: 0.09 }, { x: -1, y: 0, a: 0.09 }, { x: 0, y: 1, a: 0.09 }, { x: 0, y: -1, a: 0.09 },
+        { x: 0.7, y: 0.7, a: 0.09 }, { x: -0.7, y: 0.7, a: 0.09 }, { x: 0.7, y: -0.7, a: 0.09 }, { x: -0.7, y: -0.7, a: 0.09 },
+        { x: 2, y: 0, a: 0.045 }, { x: -2, y: 0, a: 0.045 }, { x: 0, y: 2, a: 0.045 }, { x: 0, y: -2, a: 0.045 },
+        { x: 1.4, y: 1.4, a: 0.045 }, { x: -1.4, y: 1.4, a: 0.045 }, { x: 1.4, y: -1.4, a: 0.045 }, { x: -1.4, y: -1.4, a: 0.045 },
+    ]: Image {
+        x: o.x * root.blur / 3; y: o.y * root.blur / 3;
+        width: root.size; height: root.size;
+        source: root.source;
+        colorize: root.ink.transparentize(1 - o.a);
+    }
+}
+
+// CSS's 1px dashed border, which Slint lacks: short dashes along each side.
+export component DashedBorder inherits Rectangle {
+    in property <color> ink: Theme.cool.with-alpha(0.6);
+    in property <length> dash: 3px;
+    property <int> nx: max(1, floor((root.width + root.dash) / (2 * root.dash)));
+    property <int> ny: max(1, floor((root.height + root.dash) / (2 * root.dash)));
+    // centred on each side, so the corners match
+    property <length> x0: (root.width - (2 * root.nx - 1) * root.dash) / 2;
+    property <length> y0: (root.height - (2 * root.ny - 1) * root.dash) / 2;
+    for i in root.nx: Rectangle { x: root.x0 + 2 * i * root.dash; y: 0; width: root.dash; height: 1px; background: root.ink; }
+    for i in root.nx: Rectangle { x: root.x0 + 2 * i * root.dash; y: root.height - 1px; width: root.dash; height: 1px; background: root.ink; }
+    for i in root.ny: Rectangle { x: 0; y: root.y0 + 2 * i * root.dash; width: 1px; height: root.dash; background: root.ink; }
+    for i in root.ny: Rectangle { x: root.width - 1px; y: root.y0 + 2 * i * root.dash; width: 1px; height: root.dash; background: root.ink; }
+}
+
 // The deck key (`Button` on the web): pixel font, uppercase, sharp corners.
 export component Button inherits Rectangle {
     in property <string> text;
@@ -134,39 +314,43 @@ export component Button inherits Rectangle {
     callback clicked();
     property <bool> unlit: variant == Variant.primary && !enabled && !busy;
     property <Variant> look: unlit ? Variant.secondary : variant;
+    property <bool> hot: touch.has-hover && enabled && !busy;
     property <color> fg:
         look == Variant.primary ? Theme.page
         : look == Variant.danger ? Theme.crit
         : look == Variant.cool ? Theme.cool
-        : touch.has-hover && enabled ? Theme.ink-hi : Theme.ink-mid;
+        : hot ? Theme.ink-hi : Theme.ink-mid;
+    // primary: hover:brightness-110, active:brightness-95
+    property <float> lift: look != Variant.primary || !hot ? 0 : touch.pressed ? -0.05 : 0.1;
     height: size == "sm" ? 32px : size == "lg" ? 48px : 40px;
     horizontal-stretch: stretch ? 1 : 0;
-    border-radius: 4px;
+    border-radius: Theme.r-sm;
     border-width: look == Variant.primary || look == Variant.ghost ? 0px : 1px;
     border-color:
-        look == Variant.danger ? (touch.has-hover ? Theme.crit : Theme.crit.with-alpha(0.5))
+        look == Variant.danger ? (hot ? Theme.crit : Theme.crit.with-alpha(0.5))
         : look == Variant.cool ? Theme.cool.with-alpha(0.7)
-        : touch.has-hover && enabled ? Theme.cool.with-alpha(0.7) : Theme.border;
+        : hot ? Theme.cool.with-alpha(0.7) : Theme.border;
     background:
-        look == Variant.primary ? @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 50%, Theme.hot-lo 100%)
-        : !touch.has-hover || !enabled ? transparent
+        look == Variant.primary ? (root.lift > 0 ? @linear-gradient(135deg, Theme.hot-hi.brighter(0.1) 0%, Theme.hot.brighter(0.1) 50%, Theme.hot-lo.brighter(0.1) 100%)
+            : root.lift < 0 ? @linear-gradient(135deg, Theme.hot-hi.darker(0.05) 0%, Theme.hot.darker(0.05) 50%, Theme.hot-lo.darker(0.05) 100%)
+            : @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 50%, Theme.hot-lo 100%))
+        : !hot ? transparent
         : look == Variant.danger ? Theme.crit.with-alpha(0.1)
         : look == Variant.cool ? Theme.cool.with-alpha(0.1)
         : look == Variant.ghost ? Theme.violet.with-alpha(0.1)
         : Theme.cool.with-alpha(0.05);
-    drop-shadow-blur: look == Variant.primary ? 18px : 0px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: look == Variant.primary ? Theme.hot.with-alpha(0.35) : transparent;
+    // primary: a hot shadow under it; cool: hover:shadow-glow-cool
+    drop-shadow-blur: look == Variant.primary ? 18px : Theme.glow-cool-blur;
+    drop-shadow-offset-y: look == Variant.primary ? 6px : 0px;
+    drop-shadow-color: look == Variant.primary ? Theme.hot.with-alpha(0.35) : look == Variant.cool && hot ? Theme.glow-cool : transparent;
     opacity: !enabled && !busy && !unlit ? 0.4 : unlit || busy ? 0.8 : 1;
     preferred-width: row.preferred-width;
     min-width: row.min-width;
-    states [
-        hover when touch.has-hover && enabled && look == Variant.primary: { opacity: 1; }
-    ]
+    animate background, border-color, drop-shadow-color { duration: Theme.fast; easing: Motion.ease; }
     row := HorizontalLayout {
         padding-left: size == "sm" ? 10px : size == "lg" ? 20px : 14px;
         padding-right: self.padding-left;
-        spacing: size == "md" ? 8px : 6px;
+        spacing: size == "sm" ? 6px : 8px;
         alignment: center;
         if busy: Spinner { size: 16px; tint: root.fg; y: (parent.height - self.height) / 2; }
         if !busy && root.icon.width > 0: Icon {
@@ -174,10 +358,13 @@ export component Button inherits Rectangle {
         }
         if root.text != "": Text {
             text: root.text.to-uppercase(); color: root.fg; font-family: Theme.pixel; vertical-alignment: center;
-            font-size: size == "sm" ? 15px : size == "lg" ? 18px : 16px;
+            font-size: size == "sm" ? 14px : size == "lg" ? 18px : 16px;
             letter-spacing: 0.1 * self.font-size;
+            animate color { duration: Theme.fast; easing: Motion.ease; }
         }
     }
+    kf := KeyFocus { enabled: root.enabled && !root.busy; activate => { root.clicked(); } }
+    if kf.ring: FocusRing { }
     touch := TouchArea {
         mouse-cursor: enabled ? pointer : not-allowed;
         clicked => { if enabled && !busy { root.clicked(); } }
@@ -196,32 +383,50 @@ export component IconButton inherits Rectangle {
     callback clicked();
     width: size == "sm" ? 32px : size == "lg" ? 48px : 40px;
     height: self.width;
-    border-radius: 4px;
+    border-radius: Theme.r-sm;
     border-width: variant == "ghost" ? 0px : 1px;
-    border-color: variant == "active" || (variant == "outline" && touch.has-hover) ? Theme.cool.with-alpha(0.7) : Theme.border;
+    border-color: variant == "active" || (variant == "outline" && touch.has-hover && enabled) ? Theme.cool.with-alpha(0.7) : Theme.border;
     background: variant == "active" ? Theme.cool.with-alpha(0.1) : touch.has-hover && enabled && variant == "ghost" ? Theme.violet.with-alpha(0.1) : transparent;
+    // active: shadow-glow-cool
+    drop-shadow-blur: Theme.glow-cool-blur;
+    drop-shadow-color: variant == "active" ? Theme.glow-cool : transparent;
     opacity: enabled ? 1 : 0.3;
-    Icon { source: root.icon; tint: root.tint; size: root.icon-size; }
-    touch := TouchArea {
+    animate background, border-color, drop-shadow-color { duration: Theme.fast; easing: Motion.ease; }
+    Icon {
+        source: root.icon; tint: root.tint; size: root.icon-size;
+        animate tint { duration: Theme.fast; easing: Motion.ease; }
+    }
+    kf := KeyFocus { enabled: root.enabled; activate => { root.clicked(); } }
+    if kf.ring: FocusRing { }
+    touch := TipTouch {
+        tip: root.label;
         mouse-cursor: enabled ? pointer : not-allowed;
         clicked => { if enabled { root.clicked(); } }
     }
 }
 
-// The round play button that leads headers and cards.
+// The round play button that leads headers and cards: hover lifts it a
+// little (scale 1.04, brightness 1.1), a press sinks it (0.95).
 export component PlayFab inherits Rectangle {
     in property <bool> playing;
     in property <bool> busy;
     in property <string> size: "lg";
+    in property <string> tip;
     callback clicked();
     width: size == "xl" ? 64px : size == "lg" ? 56px : 44px;
     height: self.width;
     border-radius: self.width / 2;
-    background: @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
+    background: touch.has-hover
+        ? @linear-gradient(135deg, Theme.hot-hi.brighter(0.1) 0%, Theme.hot.brighter(0.1) 45%, Theme.hot-lo.brighter(0.1) 100%)
+        : @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
     drop-shadow-blur: 18px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.hot.with-alpha(0.45);
+    transform-scale: touch.pressed ? 0.95 : touch.has-hover ? 1.04 : 1;
+    animate background, transform-scale { duration: Theme.fast; easing: Motion.ease; }
     property <length> glyph: size == "md" ? 20px : 24px;
+    // the inset 1px white/12 ring of `.play-fab`
+    Rectangle { border-radius: parent.border-radius; border-width: 1px; border-color: #ffffff1f; }
     if busy: Spinner { size: glyph; tint: Theme.page; }
     if !busy: Icon {
         source: playing ? Icons.pause-filled : Icons.play-filled;
@@ -229,8 +434,9 @@ export component PlayFab inherits Rectangle {
         size: glyph;
         x: (parent.width - self.width) / 2 + (playing ? 0px : 1px);
     }
-    Rectangle { border-radius: parent.border-radius; background: touch.has-hover ? #ffffff1a : transparent; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    kf := KeyFocus { activate => { root.clicked(); } }
+    if kf.ring: FocusRing { radius: root.width / 2; }
+    touch := TipTouch { tip: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 // A deck chip: pixel caps, lit hot when on.
@@ -242,16 +448,17 @@ export component Chip inherits Rectangle {
     in property <string> count;
     callback clicked();
     height: 34px;
-    border-radius: 2px;
+    border-radius: Theme.r-xs;
     border-width: 1px;
     border-color: on ? Theme.hot : touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
     background: on ? Theme.hot.with-alpha(0.12) : #2d1b4e59;
-    drop-shadow-blur: on ? 24px : 0px;
-    // without blur a shadow still paints, a hard block under the chip
-    drop-shadow-color: on ? Theme.hot.with-alpha(0.45) : transparent;
+    // shadow-glow-hot; without blur a shadow still paints, a hard block under the chip
+    drop-shadow-blur: Theme.glow-hot-blur;
+    drop-shadow-color: on ? Theme.glow-hot : transparent;
     preferred-width: row.preferred-width;
     min-width: row.min-width;
     horizontal-stretch: 0;
+    animate background, border-color, drop-shadow-color { duration: Theme.fast; easing: Motion.ease; }
     row := HorizontalLayout {
         padding-left: 13px; padding-right: 13px; spacing: 8px; alignment: center;
         if root.icon.width > 0: Icon { source: root.icon; size: 16px; tint: label.color; y: (parent.height - self.height) / 2; }
@@ -263,6 +470,7 @@ export component Chip inherits Rectangle {
             font-weight: root.plain ? 600 : 400;
             letter-spacing: root.plain ? 0px : 1.8px;
             vertical-alignment: center;
+            animate color { duration: Theme.fast; easing: Motion.ease; }
         }
         if root.count != "": Text {
             text: root.count; color: label.color; opacity: 0.7;
@@ -273,17 +481,110 @@ export component Chip inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// `.input`: a text field. Focus lights its border cyan and rings it with a
+// 3px cyan haze, like the web's box-shadow.
+export component Field inherits Rectangle {
+    in property <bool> multi;
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> autofocus;
+    in property <length> font-size: 16px;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted();
+    public function grab() { input.focus(); }
+    // min-h-20 for a textarea
+    height: multi ? 80px : 44px;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.cool : Theme.border;
+    background: #0d042099;
+    animate border-color { duration: Theme.fast; easing: Motion.ease; }
+    Rectangle {
+        x: -3px; y: -3px;
+        width: parent.width + 6px; height: parent.height + 6px;
+        border-radius: Theme.r-sm + 3px;
+        border-width: 3px;
+        border-color: input.has-focus ? Theme.cool.with-alpha(0.15) : Theme.cool.with-alpha(0);
+        animate border-color { duration: Theme.fast; easing: Motion.ease; }
+    }
+    Rectangle {
+        clip: true;
+        if root.placeholder != "" && root.text == "": Text {
+            x: 14px; y: input.y; height: root.multi ? self.preferred-height : parent.height;
+            text: root.placeholder; font-size: root.font-size; color: Theme.ink-lo;
+            vertical-alignment: root.multi ? top : center;
+        }
+        input := TextInput {
+            x: 14px; y: root.multi ? 8px : 0px;
+            width: parent.width - 28px;
+            height: root.multi ? parent.height - 16px : parent.height;
+            text <=> root.text;
+            font-size: root.font-size; color: Theme.ink-hi;
+            single-line: !root.multi;
+            wrap: root.multi ? word-wrap : no-wrap;
+            vertical-alignment: root.multi ? top : center;
+            init => { if root.autofocus { self.focus(); } }
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+// A key cap (.kbd): text, or arrows drawn as icons.
+export component Kbd inherits Rectangle {
+    in property <string> prefix;
+    in property <[image]> arrows;
+    in property <string> suffix;
+    // `!min-w-0`: as narrow as its text
+    in property <bool> narrow;
+    width: max(narrow ? 0px : 32px, row.preferred-width + 16px + 2px);
+    // a 25.5px line, 2px padding, 1px border and a 2px bottom one
+    height: 32.5px;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: #0d042099;
+    // border-bottom-width 2px: one more row over the border's own
+    Rectangle { x: 1px; width: parent.width - 2px; y: parent.height - 2px; height: 1px; background: Theme.border; }
+    row := HorizontalLayout {
+        x: 9px;
+        y: 3px;
+        height: 25.5px;
+        alignment: start;
+        spacing: 4px;
+        if root.prefix != "": Text { text: root.prefix; font-family: Theme.pixel; font-size: 17px; color: Theme.cool; vertical-alignment: center; }
+        for a in root.arrows: VerticalLayout { alignment: center; Icon { source: a; size: 14px; tint: Theme.cool; } }
+        if root.suffix != "": Text { text: root.suffix; font-family: Theme.pixel; font-size: 17px; color: Theme.cool; vertical-alignment: center; }
+    }
+}
+
 // `.settings-card` / `.stats-panel`: the panel every form and readout sits on.
 export component Card inherits Rectangle {
-    border-radius: 6px;
+    border-radius: Theme.r-md;
     background: #24124099;
     border-width: 1px;
     border-color: Theme.violet.with-alpha(0.15);
 }
 
-// The violet hairline between sections.
+// `border-border/60`: the violet hairline between sections. Like the web's
+// border it is one device pixel, on a whole one, so it stays sharp at any
+// scale instead of smearing over two rows.
 export component Hairline inherits Rectangle {
+    in property <color> ink: Theme.divider;
     height: 1px;
-    background: Theme.border.with-alpha(0.6 * 0.35 / 0.35);
-    opacity: 0.6;
+    Rectangle {
+        y: round(parent.absolute-position.y / 1phx) * 1phx - parent.absolute-position.y;
+        height: 1phx;
+        background: root.ink;
+    }
+}
+
+// The same, standing: one device pixel at the right edge of its box.
+export component VHairline inherits Rectangle {
+    in property <color> ink: Theme.divider;
+    width: 1px;
+    Rectangle {
+        x: round((parent.absolute-position.x + parent.width) / 1phx) * 1phx - 1phx - parent.absolute-position.x;
+        width: 1phx;
+        background: root.ink;
+    }
 }
