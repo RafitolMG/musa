@@ -144,7 +144,7 @@ export component JobRow inherits Rectangle {
                     height: 24px;
                     spacing: 12px;
                     Text { horizontal-stretch: 1; text: root.job.track; font-size: 13px; color: Theme.ink-mid; overflow: elide; vertical-alignment: center; }
-                    Text { text: round(root.job.pct) + "%"; font-family: Theme.pixel; font-size: 16px; color: Theme.cool; vertical-alignment: center; }
+                    Text { text: round(root.job.pct) + (T.lang == "en" ? "%" : "\u{a0}%"); font-family: Theme.pixel; font-size: 16px; color: Theme.cool; vertical-alignment: center; }
                 }
             }
             if root.job.error != "": HorizontalLayout {

@@ -44,6 +44,38 @@ component Card inherits Rectangle {
     }
 }
 
+// A voice's chip: the base chip with a dot of the voice's own colour
+// (not the one in use) before its name.
+component VoiceChip inherits Rectangle {
+    in property <string> text;
+    in property <color> dot;
+    in property <bool> on;
+    callback clicked();
+    height: 34px;
+    border-radius: 2px;
+    border-width: 1px;
+    border-color: on ? Theme.hot : touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
+    animate border-color { duration: 150ms; }
+    background: on ? Theme.hot.with-alpha(0.12) : #2d1b4e59;
+    drop-shadow-blur: on ? 24px : 0px;
+    drop-shadow-color: on ? Theme.hot.with-alpha(0.45) : transparent;
+    preferred-width: row.preferred-width;
+    min-width: row.min-width;
+    horizontal-stretch: 0;
+    row := HorizontalLayout {
+        padding-left: 13px; padding-right: 13px; spacing: 8px; alignment: center;
+        Rectangle { width: 10px; height: 10px; y: (parent.height - self.height) / 2; border-radius: 5px; background: root.dot; }
+        Text {
+            text: root.text.to-uppercase();
+            color: root.on || touch.has-hover ? Theme.ink-hi : Theme.ink-mid;
+            animate color { duration: 150ms; }
+            font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // text-sm leading-relaxed: 22.75px lines
 component Hint inherits Text {
     font-size: 14px;
@@ -139,9 +171,9 @@ export component SettingsPage inherits Page {
                 title: T.tr("settings.voice");
                 FlexboxLayout {
                     spacing: 8px;
-                    Chip { text: T.tr("settings.voiceMagenta"); on: Prefs.voice == "magenta"; clicked => { Prefs.set-voice("magenta"); } }
-                    Chip { text: T.tr("settings.voiceCian"); on: Prefs.voice == "cian"; clicked => { Prefs.set-voice("cian"); } }
-                    Chip { text: T.tr("settings.voiceViolet"); on: Prefs.voice == "violeta"; clicked => { Prefs.set-voice("violeta"); } }
+                    VoiceChip { text: T.tr("settings.voiceMagenta"); dot: Theme.magenta; on: Prefs.voice == "magenta"; clicked => { Prefs.set-voice("magenta"); } }
+                    VoiceChip { text: T.tr("settings.voiceCian"); dot: Theme.cool; on: Prefs.voice == "cian"; clicked => { Prefs.set-voice("cian"); } }
+                    VoiceChip { text: T.tr("settings.voiceViolet"); dot: Theme.violet; on: Prefs.voice == "violeta"; clicked => { Prefs.set-voice("violeta"); } }
                 }
             }
             Card {
@@ -181,43 +213,45 @@ export component SettingsPage inherits Page {
             Card {
                 title: T.tr("settings.app");
                 Row { label: T.tr("settings.backend"); value: Prefs.server; }
-                Row { label: T.tr("settings.version"); value: Prefs.version; last: true; }
-                if Upd.checking || Upd.said() != "": VerticalLayout {
-                    padding-top: 8px;
-                    Hint { text: Upd.checking ? T.tr("update.checking") : Upd.said(); color: Upd.error != "" && !Upd.checking ? Theme.crit : Theme.ink-mid; }
-                }
-                if Upd.stage == "downloading": HorizontalLayout {
-                    padding-top: 10px;
-                    spacing: 12px;
-                    VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 1;
-                        Rectangle {
-                            height: 4px;
-                            border-radius: 2px;
-                            background: #fdf4ff24;
-                            clip: true;
-                            Rectangle {
-                                x: 0;
-                                width: parent.width * Upd.pct / 100;
-                                background: @linear-gradient(90deg, Theme.violet 0%, Theme.hot 55%, Theme.cool 100%);
-                            }
-                        }
-                    }
-                    Text { text: Upd.pct + "%"; font-family: Theme.pixel; font-size: 16px; color: Theme.cool; vertical-alignment: center; }
-                }
-                Rectangle { height: 16px; }
+                // not the card's last line: the update one follows
+                Row { label: T.tr("settings.version"); value: Prefs.version; }
+                // UpdateSection: what there is, and the one key that fits it
                 FlexboxLayout {
-                    spacing: 8px;
-                    Button {
-                        text: T.tr("update.check"); icon: Icons.refresh-cw;
-                        busy: Upd.checking; enabled: !Upd.checking && Upd.stage != "downloading";
+                    padding-top: 16px;
+                    spacing: 12px;
+                    alignment: space-between;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: Upd.said();
+                        font-size: 14px; wrap: word-wrap; vertical-alignment: center;
+                        color: Upd.stage == "" || Upd.stage == "latest" || Upd.stage == "check-failed" ? Theme.ink-lo : Theme.ink-hi;
+                    }
+                    if Upd.offer(): Button {
+                        text: Upd.action(); variant: Variant.primary;
+                        icon: Upd.stage == "swapped" ? Icons.rotate-ccw : Icons.download;
+                        clicked => { Upd.act(); }
+                    }
+                    if !Upd.offer() && Upd.stage != "downloading": Button {
+                        text: T.tr("appUpdate.check"); icon: Icons.refresh-cw;
+                        busy: Upd.checking;
                         clicked => { Upd.check(); }
                     }
-                    if Upd.action() != "": Button {
-                        text: Upd.action(); variant: Variant.cool;
-                        icon: Upd.stage == "out" ? Icons.arrow-up-right : Upd.kind == "mac" ? Icons.arrow-down-to-line : Icons.rotate-ccw;
-                        clicked => { Upd.act(); }
+                }
+                // the installer's download, on its way
+                if Upd.stage == "downloading": Rectangle {
+                    height: 10px + 4px;
+                    Rectangle {
+                        y: 10px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #fdf4ff24;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * Upd.pct / 100;
+                            animate width { duration: 300ms; }
+                            background: @linear-gradient(90deg, Theme.violet 0%, Theme.hot 55%, Theme.cool 100%);
+                        }
                     }
                 }
             }

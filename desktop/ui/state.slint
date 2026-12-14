@@ -90,6 +90,13 @@ export struct TrackItem {
     trail: string,
 }
 
+// One of the playing song's artists, and the text before it in the line
+// ("A, B, " for the third): where its link sits.
+export struct ArtistLink {
+    name: string,
+    before: string,
+}
+
 // What's playing, for every row and card that lights up with it.
 export global Player {
     in property <string> key;
@@ -100,6 +107,7 @@ export global Player {
     in property <int> beat;
     in property <string> title;
     in property <string> artist;
+    in property <[ArtistLink]> artists;
     in property <string> album;
     in property <string> cover;
     in property <bool> remote;
@@ -137,7 +145,7 @@ export global Player {
     callback like();
     callback open-now(bool);
     callback open-queue(bool);
-    callback go-artist();
+    callback go-artist(/* name */ string);
     callback go-album();
     callback go-context();
     // minutes, 0 = when the song ends, -1 = off

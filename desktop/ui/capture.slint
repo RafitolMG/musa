@@ -66,6 +66,8 @@ component TargetOption inherits Rectangle {
     in property <string> title;
     in property <string> hint;
     callback clicked();
+    // side by side, both take the taller one's height (a grid row)
+    out property <length> natural: row.preferred-height;
     height: row.preferred-height;
     border-radius: 6px;
     border-width: on ? 2px : 1px;
@@ -99,7 +101,7 @@ component TargetOption inherits Rectangle {
             Text { height: 24px; vertical-alignment: center; text: root.title; font-size: 16px; font-weight: 600; color: Theme.ink-hi; overflow: elide; }
             // leading-snug (1.375): Inter's own lines are ~1.21, so the
             // box gets the web's height and the text sits in the middle
-            Rectangle {
+            if root.hint != "": Rectangle {
                 property <int> lines: max(1, round(hint.preferred-height / (1.213 * 13px)));
                 height: self.lines * 17.875px;
                 hint := Text { y: (parent.height - self.preferred-height) / 2; width: parent.width; text: root.hint; font-size: 13px; color: Theme.ink-lo; wrap: word-wrap; }
@@ -212,8 +214,9 @@ export component LinkPanel inherits Rectangle {
             // what to do: side by side when there's room
             if Theme.sm: HorizontalLayout {
                 spacing: 8px;
-                TargetOption {
+                lib := TargetOption {
                     width: (parent.width - 8px) / 2;
+                    height: max(self.natural, file.natural);
                     on: Cap.target == "library";
                     enabled: !Cap.library-disabled;
                     icon: Icons.heart;
@@ -221,12 +224,12 @@ export component LinkPanel inherits Rectangle {
                     hint: Cap.library-hint;
                     clicked => { Cap.set-target("library"); }
                 }
-                TargetOption {
+                file := TargetOption {
                     width: (parent.width - 8px) / 2;
+                    height: max(self.natural, lib.natural);
                     on: Cap.target == "file";
                     icon: Icons.file-down;
                     title: Cap.is-playlist ? T.tr("capture.zip") : T.tr("capture.toDevice");
-                    hint: Cap.is-playlist ? T.tr("capture.zipHint") : T.tr("capture.toDeviceHint");
                     clicked => { Cap.set-target("file"); }
                 }
             }
@@ -244,7 +247,6 @@ export component LinkPanel inherits Rectangle {
                     on: Cap.target == "file";
                     icon: Icons.file-down;
                     title: Cap.is-playlist ? T.tr("capture.zip") : T.tr("capture.toDevice");
-                    hint: Cap.is-playlist ? T.tr("capture.zipHint") : T.tr("capture.toDeviceHint");
                     clicked => { Cap.set-target("file"); }
                 }
             }
@@ -306,7 +308,7 @@ export component LinkPanel inherits Rectangle {
                 Text { text: Cap.status; font-size: 14px; font-weight: 600; color: Theme.ink-hi; vertical-alignment: bottom; overflow: elide; }
                 if Cap.track != "": Text { text: Cap.track; font-size: 14px; color: Theme.ink-mid; vertical-alignment: bottom; overflow: elide; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: round(Cap.progress) + "%"; font-family: Theme.pixel; font-size: 18px; color: Theme.cool; vertical-alignment: bottom; }
+                Text { text: round(Cap.progress) + (T.lang == "en" ? "%" : "\u{a0}%"); font-family: Theme.pixel; font-size: 18px; color: Theme.cool; vertical-alignment: bottom; }
             }
             Rectangle {
                 height: 6px;

@@ -482,6 +482,7 @@ impl App {
                         401 => app.t("login.failed"),
                         503 => app.t("login.unreachable"),
                         0 => app.t("login.unreachable"),
+                        _ if e.message.is_empty() => app.t("login.error"),
                         _ => e.message.clone(),
                     };
                     let ui = app.ui();
