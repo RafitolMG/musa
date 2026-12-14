@@ -101,6 +101,21 @@ pub fn track_url(t: &Track) -> String {
     }
 }
 
+/// Each artist of a song with the text before it in "A, B, C", so the line
+/// can show as one text with a link over each name, like the web's.
+fn artist_links(artist: &str) -> Vec<ArtistLink> {
+    let mut before = String::new();
+    crate::menu::split_artists(artist)
+        .into_iter()
+        .map(|name| {
+            let link = ArtistLink { name: name.clone().into(), before: before.clone().into() };
+            before.push_str(&name);
+            before.push_str(", ");
+            link
+        })
+        .collect()
+}
+
 impl App {
     pub fn player_init(self: &Rc<Self>) {
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(self));
@@ -143,13 +158,12 @@ impl App {
                 a.sync_player();
             }
         });
-        on!(on_go_artist, |a: &Rc<App>| {
-            let t = a.player.borrow().queue.current().cloned();
-            if let Some(t) = t {
-                let first = t.artist.split(", ").next().unwrap_or("").to_string();
-                if !first.is_empty() {
+        let app = Rc::downgrade(self);
+        g.on_go_artist(move |name| {
+            if let Some(a) = app.upgrade() {
+                if !name.is_empty() {
                     a.ui().global::<Player>().set_now_open(false);
-                    a.go("artist", &first);
+                    a.go("artist", &name);
                 }
             }
         });
@@ -955,7 +969,11 @@ impl App {
                 g.set_active(true);
                 g.set_key(crate::lists::key(t).into());
                 g.set_title(if t.title.is_empty() { t.video_id.clone() } else { t.title.clone() }.into());
-                g.set_artist(if t.artist.is_empty() { self.t("common.unknownArtist") } else { t.artist.clone() }.into());
+                // the names as the links read them: "A, B"
+                let artists = artist_links(&t.artist);
+                let line = artists.last().map(|a| format!("{}{}", a.before, a.name)).unwrap_or_else(|| self.t("common.unknownArtist"));
+                g.set_artist(line.into());
+                g.set_artists(slint::ModelRc::new(slint::VecModel::from(artists)));
                 g.set_album(t.album.clone().into());
                 g.set_year(t.release_year.map(|y| y.to_string()).unwrap_or_default().into());
                 g.set_remote(!t.playable());
@@ -1080,5 +1098,19 @@ impl App {
             self.find_cover(&t);
         }
         self.sync_player();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_artist_knows_what_comes_before_it() {
+        let links = artist_links("Dirty Suc,l0rna ,  Rico Rosa");
+        let got: Vec<(&str, &str)> = links.iter().map(|a| (a.name.as_str(), a.before.as_str())).collect();
+        assert_eq!(got, [("Dirty Suc", ""), ("l0rna", "Dirty Suc, "), ("Rico Rosa", "Dirty Suc, l0rna, ")]);
+        assert!(artist_links("").is_empty());
+        assert!(artist_links(" , ").is_empty());
     }
 }
