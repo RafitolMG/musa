@@ -336,8 +336,7 @@ impl App {
                         CardItem {
                             kind: "liked".into(),
                             title: self.t("playlist.liked").into(),
-                            sub: self.t("library.likedSub").into(),
-                            label: self.tp("common.tracks", &[("n", &n.to_string())]).into(),
+                            sub: self.tp("common.tracks", &[("n", &n.to_string())]).into(),
                             ..Default::default()
                         },
                         Target::Liked,

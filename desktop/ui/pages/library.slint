@@ -4,7 +4,7 @@ import { Icons } from "../icons.slint";
 import { CardItem, TrackItem } from "../state.slint";
 import { Button, IconButton, Chip, Icon } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
-import { Section, Notice, RowSkeletons, CardGrid } from "../widgets/cards.slint";
+import { Section, Notice, RowSkeletons, CardGrid, CardSize, Skeleton } from "../widgets/cards.slint";
 import { FilterField, TrackRows } from "../widgets/collection.slint";
 
 // The library: your playlists, albums and artists, and the whole catalog.
@@ -37,6 +37,29 @@ export global Lib {
     callback more();
     callback import();
     callback new-playlist();
+}
+
+// The web's CardSkeletons in a CardGrid: shelf-wide cards at the grid's
+// columns (narrower when the columns are).
+export component CardGridSkeletons inherits Rectangle {
+    in property <int> count: 8;
+    property <int> cols: Theme.xl ? 6 : Theme.lg ? 5 : Theme.md ? 4 : Theme.width >= 520px ? 3 : 2;
+    property <length> gap: 12px;
+    property <length> w: (root.width - (root.cols - 1) * root.gap) / root.cols;
+    property <length> side: min(CardSize.shelf, root.w);
+    // art, 8px, 14px, 6px, 12px; rows 20px apart
+    height: ceil(root.count / root.cols) * (root.side + 60px) - 20px;
+    for i in root.count: VerticalLayout {
+        x: mod(i, root.cols) * (root.w + root.gap);
+        y: floor(i / root.cols) * (root.side + 60px);
+        width: root.side;
+        height: root.side + 40px;
+        Skeleton { height: root.side; }
+        Rectangle { height: 8px; }
+        Skeleton { width: root.side * 0.75; height: 14px; }
+        Rectangle { height: 6px; }
+        Skeleton { width: root.side * 0.5; height: 12px; }
+    }
 }
 
 component TabChip inherits Chip {
@@ -89,11 +112,22 @@ export component LibraryPage inherits Page {
             border-radius: 2px;
             border-width: 1px;
             border-color: sort-touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
+            animate border-color { duration: 150ms; easing: ease; }
             background: #2d1b4e59;
+            // a <select> is as wide as its longest option
+            property <length> widest: max(max(o1.preferred-width, o2.preferred-width), Lib.tab == "playlists" ? 0px : o3.preferred-width);
+            o1 := Text { visible: false; text: T.tr("library.sort.recent").to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; }
+            o2 := Text { visible: false; text: T.tr("library.sort.name").to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; }
+            o3 := Text { visible: false; text: T.tr("library.sort.count").to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; }
             sort-row := HorizontalLayout {
                 padding-left: 13px; padding-right: 10px; spacing: 8px;
-                Text { text: Lib.sort-text.to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; color: sort-touch.has-hover ? Theme.ink-hi : Theme.ink-mid; vertical-alignment: center; }
-                Icon { y: (parent.height - 14px) / 2; source: Icons.chevron-down; size: 14px; tint: #c9a4f0; }
+                Text {
+                    min-width: sort-box.widest;
+                    text: Lib.sort-text.to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; vertical-alignment: center;
+                    color: sort-touch.has-hover ? Theme.ink-hi : Theme.ink-mid;
+                    animate color { duration: 150ms; easing: ease; }
+                }
+                Icon { y: (parent.height - 14px) / 2; source: Icons.select-chevron; size: 14px; tint: #c9a4f0; }
             }
             sort-touch := TouchArea {
                 mouse-cursor: pointer;
@@ -102,33 +136,20 @@ export component LibraryPage inherits Page {
         }
     }
 
-    // the note, with the sort chips beside it while there's room (flex-wrap)
-    if Lib.tab == "catalog": Rectangle {
-        property <length> chips-w: c1.preferred-width + c2.preferred-width + c3.preferred-width + c4.preferred-width + 3 * 8px;
-        property <bool> one-row: note.preferred-width + 12px + self.chips-w <= self.width;
-        property <length> line-h: max(note.preferred-height, 34px);
-        height: (self.one-row ? self.line-h : note.height + 12px + chips.height) + 16px;
-        note := Text {
-            x: 0px; y: 0px;
-            width: parent.one-row ? parent.width - parent.chips-w - 12px : parent.width;
-            height: parent.one-row ? parent.line-h : self.preferred-height;
-            text: T.tr("library.catalogNote"); font-size: 14px; color: Theme.ink-lo; vertical-alignment: center; wrap: word-wrap;
-        }
-        chips := FlexboxLayout {
-            x: parent.one-row ? parent.width - parent.chips-w : 0px;
-            y: parent.one-row ? 0px : note.height + 12px;
-            width: parent.one-row ? parent.chips-w : parent.width;
-            height: self.preferred-height;
-            spacing: 8px;
-            c1 := Chip { text: T.tr("library.sort.newest"); on: Lib.cat-sort == 0; clicked => { Lib.cat-sorted(0); } }
-            c2 := Chip { text: T.tr("library.sort.popular"); on: Lib.cat-sort == 1; clicked => { Lib.cat-sorted(1); } }
-            c3 := Chip { text: T.tr("library.sort.title"); on: Lib.cat-sort == 2; clicked => { Lib.cat-sorted(2); } }
-            c4 := Chip { text: T.tr("library.sort.artist"); on: Lib.cat-sort == 3; clicked => { Lib.cat-sorted(3); } }
-        }
+    // the catalog's sort chips: on the right from sm up (sm:justify-end)
+    if Lib.tab == "catalog": FlexboxLayout {
+        padding-bottom: 16px;
+        spacing: 8px;
+        alignment: Theme.sm ? LayoutAlignment.end : LayoutAlignment.start;
+        Chip { text: T.tr("library.sort.newest"); on: Lib.cat-sort == 0; clicked => { Lib.cat-sorted(0); } }
+        Chip { text: T.tr("library.sort.popular"); on: Lib.cat-sort == 1; clicked => { Lib.cat-sorted(1); } }
+        Chip { text: T.tr("library.sort.title"); on: Lib.cat-sort == 2; clicked => { Lib.cat-sorted(2); } }
+        Chip { text: T.tr("library.sort.artist"); on: Lib.cat-sort == 3; clicked => { Lib.cat-sorted(3); } }
     }
 
-    if Lib.loading: RowSkeletons { count: 8; }
-    if !Lib.loading && Lib.error != "": Notice { error: true; icon: Icons.triangle-alert; title: Lib.error; }
+    if Lib.loading && Lib.tab == "catalog": RowSkeletons { count: 10; }
+    if Lib.loading && Lib.tab != "catalog": CardGridSkeletons { count: Lib.tab == "playlists" ? 8 : 12; }
+    if !Lib.loading && Lib.error != "": Notice { error: true; title: Lib.error; }
     if !Lib.loading && Lib.error == "" && Lib.notice != "": Notice { title: Lib.notice; hint: Lib.notice-hint; }
 
     if !Lib.loading && Lib.tab != "catalog" && (Lib.cards.length > 0 || Lib.new-tile): CardGrid {

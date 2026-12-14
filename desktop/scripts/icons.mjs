@@ -42,6 +42,12 @@ for (const name of ICONS) {
   writeFileSync(join(out, `${kebab(name)}.svg`), svg('none'))
   if (FILLED.includes(name)) writeFileSync(join(out, `${kebab(name)}-filled.svg`), svg('#fff'))
 }
+// Not lucide: the chevron the web's select chips draw (.chip-select), heavier
+// and square-capped.
+writeFileSync(
+  join(out, 'select-chevron.svg'),
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="square"><path d="m6 9 6 6 6-6"/></svg>\n',
+)
 // One global with every icon, so screens write `Icons.play` instead of paths.
 const names = readdirSync(out).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)).sort()
 writeFileSync(

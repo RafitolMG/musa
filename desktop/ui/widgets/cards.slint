@@ -25,9 +25,9 @@ export component CardArt inherits Rectangle {
     if card.kind == "liked": Rectangle {
         border-radius: 4px;
         background: @linear-gradient(135deg, #5b2bd4 0%, Theme.hot 60%, Theme.sun 130%);
-        // the library's tile: heart up top, the count below
-        if card.label == "": Icon { source: Icons.heart-filled; tint: Theme.ink-hi; size: side * 0.3; }
-        if card.label != "": Icon { x: 12px; y: 16px; source: Icons.heart-filled; tint: Theme.ink-hi; size: 32px; }
+        // a card (the library's) has the heart up top; the header's, in the middle
+        if card.title == "": Icon { source: Icons.heart-filled; tint: Theme.ink-hi; size: side * 0.3; }
+        if card.title != "": Icon { x: 12px; y: 16px; source: Icons.heart-filled; tint: Theme.ink-hi; size: 32px; }
     }
     if card.kind == "artist" && card.cover == "": CoverPlaceholder {
         border-radius: side / 2;
