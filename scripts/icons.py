@@ -15,7 +15,12 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-INK, HOT, PAGE = '#fdf4ff', '#ff2975', '#0d0420'
+INK, HOT, PAGE, CYAN = '#fdf4ff', '#ff2975', '#0d0420', '#00f0ff'
+# The cut of the MUSA wordmark: the frame again, a few units to the side, in
+# cyan (and magenta on the dark page). Flat, no blur.
+CUT = 4
+ON_HOT = ((CYAN, -CUT),)
+ON_PAGE = ((CYAN, -CUT), (HOT, CUT))
 
 # 120-unit grid. Both arms meet at the bottom of the bowl; the crossbar sticks
 # out past them. Strings run from the crossbar into the bowl.
@@ -35,15 +40,27 @@ PIXEL_FRAME = [
 PIXEL_STRINGS = [(5, 5, 1, 8), (7, 5, 2, 9), (10, 5, 1, 8)]
 
 
-def lyre(frame=INK, strings=INK, small=False):
+def frame(colour, width, dx=0):
+    paths = ''.join(f'<path d="{d}"/>' for d in FRAME)
+    return (f'<g transform="translate({dx} 0)" fill="none" stroke="{colour}" stroke-width="{width}" '
+            f'stroke-linecap="round" stroke-linejoin="round">{paths}</g>')
+
+
+def lyre(frame_colour=INK, strings=INK, small=False, cut=()):
     """Strokes in the 120 grid; strings first so the frame covers their ends.
-    `small`, for 64 px and under, thickens every line."""
+    `small`, for 64 px and under, thickens every line. `cut`: copies of the
+    frame, (colour, shift), drawn under everything."""
     fw, sw = (11.5, 8.5) if small else (9, 6)
-    out = f'<g fill="none" stroke="{strings}" stroke-width="{sw}" stroke-linecap="round">'
+    out = ''.join(frame(colour, fw, dx) for colour, dx in cut)
+    out += f'<g fill="none" stroke="{strings}" stroke-width="{sw}" stroke-linecap="round">'
     out += ''.join(f'<path d="M{x} {a}V{b}"/>' for x, a, b in STRINGS)
-    out += f'</g><g fill="none" stroke="{frame}" stroke-width="{fw}" stroke-linecap="round" stroke-linejoin="round">'
-    out += ''.join(f'<path d="{d}"/>' for d in FRAME)
-    return out + '</g>'
+    return out + '</g>' + frame(frame_colour, fw)
+
+
+def sized(px):
+    """Line weight and cut for an icon drawn at px: thick lines up to 64, the
+    cut from 48 (smaller, it is a smear)."""
+    return {'small': px <= 64, 'cut': ON_HOT if px >= 48 else ()}
 
 
 def placed(body, scale, box=120):
@@ -57,16 +74,16 @@ def svg(inner, box=120):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {box} {box}">{inner}</svg>'
 
 
-def app_icon(small=False, radius=26.0):
+def app_icon(px, radius=26.0):
     """Magenta tile, white lyre. radius 0: full bleed, for iOS and Android."""
-    return svg(f'<rect width="120" height="120" rx="{radius}" fill="{HOT}"/>' + placed(lyre(small=small), 0.78))
+    return svg(f'<rect width="120" height="120" rx="{radius}" fill="{HOT}"/>' + placed(lyre(**sized(px)), 0.78))
 
 
-def mac_icon(small=False):
+def mac_icon(px):
     """macOS draws no mask: the tile is 824 of 1024, rounded 185, as Apple's."""
     k = 120 / 1024
     tile = f'<rect x="{100 * k:.3f}" y="{100 * k:.3f}" width="{824 * k:.3f}" height="{824 * k:.3f}" rx="{185 * k:.3f}" fill="{HOT}"/>'
-    return svg(tile + placed(lyre(small=small), 0.78 * 824 / 1024))
+    return svg(tile + placed(lyre(**sized(px)), 0.78 * 824 / 1024))
 
 
 def pixel(bg=None, frame=INK, strings=INK):
@@ -89,34 +106,33 @@ def save(im, path, rgb=False):
 
 def desktop():
     d = 'desktop/assets/icons'
-    sized = lambda px: render(app_icon(small=px <= 64), px)
-    save(sized(32), f'{d}/32x32.png')
-    save(sized(128), f'{d}/128x128.png')
-    save(sized(256), f'{d}/128x128@2x.png')
-    save(sized(512), f'{d}/icon.png')
+    at = lambda px: render(app_icon(px), px)
+    save(at(32), f'{d}/32x32.png')
+    save(at(128), f'{d}/128x128.png')
+    save(at(256), f'{d}/128x128@2x.png')
+    save(at(512), f'{d}/icon.png')
     # Windows: 16 in pixels, the thick lyre up to 64, the regular one above
-    ico = [render(pixel(HOT), 16)] + [sized(px) for px in (24, 32, 48, 64, 128, 256)]
+    ico = [render(pixel(HOT), 16)] + [at(px) for px in (24, 32, 48, 64, 128, 256)]
     ico[-1].save(ROOT / f'{d}/icon.ico', sizes=[im.size for im in ico], append_images=ico[:-1])
-    icns = [render(mac_icon(small=px <= 64), px) for px in (16, 32, 64, 128, 256, 512, 1024)]
+    icns = [render(mac_icon(px), px) for px in (16, 32, 64, 128, 256, 512, 1024)]
     icns[-1].save(ROOT / f'{d}/icon.icns', append_images=icns[:-1])
 
 
 def mobile():
     a = 'frontend/assets'
-    save(render(app_icon(radius=0), 1024), f'{a}/icon-only.png', rgb=True)
+    save(render(app_icon(1024, radius=0), 1024), f'{a}/icon-only.png', rgb=True)
     save(render(svg(f'<rect width="120" height="120" fill="{HOT}"/>'), 1024), f'{a}/icon-background.png', rgb=True)
     # Adaptive icons: the launcher's mask may be a circle 66 of 108 wide, so
     # the horns have to stay inside it.
-    save(render(svg(placed(lyre(), 0.58)), 1024), f'{a}/icon-foreground.png')
-    splash = svg(f'<rect width="120" height="120" fill="{PAGE}"/>' + placed(lyre(strings=HOT), 0.24))
+    save(render(svg(placed(lyre(cut=ON_HOT), 0.55)), 1024), f'{a}/icon-foreground.png')
     for name in ('splash.png', 'splash-dark.png'):
-        save(render(splash, 2732), f'{a}/{name}', rgb=True)
+        save(splash_at(2732, 2732), f'{a}/{name}', rgb=True)
 
 
 def splash_at(w, h):
     """The splash filling w x h: drawn square on the long side, cropped."""
     side = max(w, h)
-    im = render(svg(f'<rect width="120" height="120" fill="{PAGE}"/>' + placed(lyre(strings=HOT), 0.24)), side)
+    im = render(svg(f'<rect width="120" height="120" fill="{PAGE}"/>' + placed(lyre(strings=HOT, cut=ON_PAGE), 0.24)), side)
     x, y = (side - w) // 2, (side - h) // 2
     return im.crop((x, y, x + w, y + h))
 
@@ -128,14 +144,13 @@ ANDROID_SPLASH = {'ldpi': (240, 320), 'mdpi': (320, 480), 'hdpi': (480, 800), 'x
 
 def android():
     res = 'frontend/android/app/src/main/res'
-    square = svg(f'<rect x="4.4" y="4.4" width="111.2" height="111.2" rx="13" fill="{HOT}"/>' + placed(lyre(), 0.72))
-    round_ = svg(f'<circle cx="60" cy="60" r="57.5" fill="{HOT}"/>' + placed(lyre(), 0.66))
-    foreground = svg(placed(lyre(), 0.58))
+    square = lambda px: svg(f'<rect x="4.4" y="4.4" width="111.2" height="111.2" rx="13" fill="{HOT}"/>' + placed(lyre(**sized(px)), 0.72))
+    round_ = lambda px: svg(f'<circle cx="60" cy="60" r="57.5" fill="{HOT}"/>' + placed(lyre(**sized(px)), 0.66))
+    foreground = svg(placed(lyre(cut=ON_HOT), 0.55))
     for name, k in ANDROID_DENSITIES.items():
         launcher, adaptive = round(48 * k), round(108 * k)
-        small = launcher <= 64
-        save(render(square.replace(lyre(), lyre(small=small)), launcher), f'{res}/mipmap-{name}/ic_launcher.png')
-        save(render(round_.replace(lyre(), lyre(small=small)), launcher), f'{res}/mipmap-{name}/ic_launcher_round.png')
+        save(render(square(launcher), launcher), f'{res}/mipmap-{name}/ic_launcher.png')
+        save(render(round_(launcher), launcher), f'{res}/mipmap-{name}/ic_launcher_round.png')
         save(render(foreground, adaptive), f'{res}/mipmap-{name}/ic_launcher_foreground.png')
         save(Image.new('RGB', (adaptive, adaptive), HOT), f'{res}/mipmap-{name}/ic_launcher_background.png')
         w, h = ANDROID_SPLASH[name]
@@ -149,7 +164,7 @@ def android():
 def ios():
     xc = 'frontend/ios/App/App/Assets.xcassets'
     # iOS refuses an icon with an alpha channel and puts its own mask on it
-    save(render(app_icon(radius=0), 1024), f'{xc}/AppIcon.appiconset/AppIcon-512@2x.png', rgb=True)
+    save(render(app_icon(1024, radius=0), 1024), f'{xc}/AppIcon.appiconset/AppIcon-512@2x.png', rgb=True)
     for name in ('splash-2732x2732.png', 'splash-2732x2732-1.png', 'splash-2732x2732-2.png'):
         save(splash_at(2732, 2732), f'{xc}/Splash.imageset/{name}', rgb=True)
 
@@ -175,7 +190,7 @@ def vector_drawable(width, viewport, scale, stroke):
 
 def android_vectors():
     res = ROOT / 'frontend/android/app/src/main/res/drawable'
-    (res / 'ic_launcher_monochrome.xml').write_text(vector_drawable(108, 108, 0.58, (9, 6)))
+    (res / 'ic_launcher_monochrome.xml').write_text(vector_drawable(108, 108, 0.55, (9, 6)))
     (res / 'ic_stat_music.xml').write_text(vector_drawable(24, 120, 1, (11.5, 8.5)))
 
 
@@ -189,13 +204,13 @@ def tube_frame():
             f'{paths("#fff", 13)}{paths("#000", 9.5)}{paths("#fff", 6)}{paths("#000", 2.5)}</mask>')
     fill = lambda colour, dx: f'<g transform="translate({dx} 0)"><rect x="-20" y="-20" width="160" height="160" fill="{colour}" mask="url(#m)"/></g>'
     return svg(f'<defs>{mask}<filter id="g" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter></defs>'
-               f'<g filter="url(#g)" opacity="0.55">{fill(HOT, 0)}</g>{fill(HOT, 2)}{fill("#00f0ff", -2)}{fill(INK, 0)}')
+               f'<g filter="url(#g)" opacity="0.55">{fill(HOT, 0)}</g>{fill(HOT, 2)}{fill(CYAN, -2)}{fill(INK, 0)}')
 
 
 def app_logos():
     img = ROOT / 'desktop/ui/img'
-    frame = ''.join(f'<path d="{d}" fill="none" stroke="{INK}" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>' for d in FRAME)
-    (img / 'lyre-frame-small.svg').write_text(svg(frame))
+    # the strings are drawn apart, under this
+    (img / 'lyre-frame-small.svg').write_text(svg(''.join(frame(c, 11, dx) for c, dx in ON_PAGE) + frame(INK, 11)))
     (img / 'lyre-frame.svg').write_text(tube_frame())
     (ROOT / 'frontend/public/favicon.svg').write_text(pixel(HOT))
 
