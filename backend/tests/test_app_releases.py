@@ -7,7 +7,7 @@ from src.api.routes import app
 
 client = TestClient(app)
 
-REPO = "https://github.com/RafitolMG/ytDownloader"
+REPO = "https://github.com/RafitolMG/musa-releases"
 
 
 def _asset(tag, name, digest="sha256:" + "ab" * 32):
@@ -182,12 +182,10 @@ def test_sidestore_source_without_ipas_has_no_apps():
     assert app_releases.sidestore_source([])["apps"] == []
 
 
-def test_downloads_keep_the_old_repo_name(monkeypatch):
-    # Apps installed before the rename only trust the old prefix; GitHub
-    # redirects it to the renamed repo.
-    monkeypatch.setattr(app_releases.config, "APP_RELEASES_REPO", "RafitolMG/musa")
-    new = "https://github.com/RafitolMG/musa/releases/download/mobile-v1.1.0/YTDL-android.apk"
+def test_download_urls_are_handed_out_as_github_gives_them(monkeypatch):
+    monkeypatch.setattr(app_releases.config, "APP_RELEASES_REPO", "RafitolMG/musa-releases")
+    url = f"{REPO}/releases/download/mobile-v1.1.0/YTDL-android.apk"
     rel = _release("mobile-v1.1.0", "YTDL-android.apk")
-    rel["assets"][0]["browser_download_url"] = new
+    assert rel["assets"][0]["browser_download_url"] == url
     apk = app_releases.parse([rel])["mobile"]["files"]["YTDL-android.apk"]
-    assert apk["url"] == app_releases.LEGACY_DOWNLOADS + "mobile-v1.1.0/YTDL-android.apk"
+    assert apk["url"] == url

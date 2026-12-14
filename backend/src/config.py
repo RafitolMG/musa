@@ -222,5 +222,6 @@ MAX_PLAYLISTS_PER_USER: int = int(_env("YTDL_MAX_PLAYLISTS_PER_USER", "500"))
 FFMPEG_TIMEOUT_SEC: float = float(_env("YTDL_FFMPEG_TIMEOUT_SEC", "1800"))
 
 # GitHub "owner/repo" whose releases are the apps' builds (desktop-v*, mobile-v*).
-# /api/app/releases and the SideStore source are read from it.
-APP_RELEASES_REPO: str = _env("YTDL_APP_RELEASES_REPO", "RafitolMG/musa")
+# /api/app/releases and the SideStore source are read from it. It only holds
+# the binaries, built there from tags pushed to the code repo.
+APP_RELEASES_REPO: str = _env("YTDL_APP_RELEASES_REPO", "RafitolMG/musa-releases")

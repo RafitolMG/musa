@@ -101,7 +101,10 @@ service to route).
 
 In Coolify:
 
-1. **New Resource → Application → Public Repository** pointing at this repo.
+1. **New Resource → Application → Private Repository (with deploy key)**
+   pointing at this repo (`git@github.com:RafitolMG/musa.git`). The repo is
+   private: create a key under Keys & Tokens → Private Keys in Coolify and add
+   its public half as a read-only deploy key in the repo settings.
 2. **Build Pack:** Dockerfile. **Base Directory:** `/` (the root `Dockerfile`).
 3. **Exposed Port:** `9877`. (HomeAuth lives on `:9876` in the same Coolify
    instance — this is the next port in the pair. Override with `PORT` env if
@@ -168,6 +171,15 @@ Linux needs the ALSA and fontconfig headers (`libasound2-dev libfontconfig1-dev`
 to build. The `desktop` workflow builds the three systems on every change;
 pushing a `desktop-vX.Y.Z` tag (matching `desktop/Cargo.toml`) publishes the
 release that `/app` links to.
+
+## Releases
+
+The app binaries are published in
+[RafitolMG/musa-releases](https://github.com/RafitolMG/musa-releases), built
+there from a tag pushed here (`desktop-vX.Y.Z` or `mobile-vX.Y.Z`). The server
+and the apps' updates read them from there. How to put out a version is in
+[docs/releases.md](docs/releases.md), how the apps update in
+[docs/app-updates.md](docs/app-updates.md).
 
 ## Stack
 
