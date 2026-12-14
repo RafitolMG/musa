@@ -60,7 +60,7 @@ export default defineConfig<TestOptions>({
     {
       name: 'desktop',
       workers: 1,
-      testIgnore: ['auth.spec.ts', 'mobile.spec.ts'],
+      testIgnore: ['auth.spec.ts', 'devices.spec.ts', 'mobile.spec.ts'],
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1440, height: 900 },
@@ -73,7 +73,7 @@ export default defineConfig<TestOptions>({
       // @mobile in the shared specs.
       name: 'mobile',
       workers: 1,
-      testIgnore: ['auth.spec.ts'],
+      testIgnore: ['auth.spec.ts', 'devices.spec.ts'],
       grep: /@mobile/,
       use: {
         ...devices['Pixel 7'],
@@ -82,9 +82,10 @@ export default defineConfig<TestOptions>({
       },
     },
     {
+      // Real sign-ins: devices are sessions, which the bypass never opens.
       name: 'auth',
       workers: 1,
-      testMatch: ['auth.spec.ts'],
+      testMatch: ['auth.spec.ts', 'devices.spec.ts'],
       use: {
         ...devices['Desktop Chrome'],
         baseURL: STACKS.auth.webURL,

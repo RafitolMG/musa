@@ -123,6 +123,14 @@ fn newer(remote: &str, current: &str) -> bool {
     matches!((version(remote), version(current)), (Some(r), Some(c)) if r > c)
 }
 
+/// The version as the server takes it: digits only, `X.Y.Z`, or "dev".
+/// Not `version()`, which lets a `+1` through.
+fn plain(v: &str) -> &str {
+    let parts: Vec<&str> = v.split('.').collect();
+    let ok = parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if ok { v } else { "dev" }
+}
+
 /// Only files from the repo's releases: a server that's been tampered with
 /// can't make the app run anything else. Parsed first, so `..` and the like
 /// can't climb out of the prefix.
@@ -304,6 +312,20 @@ impl App {
             }
         });
         self.update_later(FIRST);
+    }
+
+    /// Tells the server which version runs here, for the admin panel's list
+    /// of devices. Once a session works: at startup or after a login. Nothing
+    /// is said to the user if it fails, and it isn't tried again.
+    pub fn report_version(&self) {
+        let api = self.api();
+        let version = plain(env!("CARGO_PKG_VERSION"));
+        let variant = Kind::here().variant();
+        rt().spawn(async move {
+            if let Err(e) = api.report_client(version, variant).await {
+                eprintln!("version report: {e}");
+            }
+        });
     }
 
     fn update_later(self: &Rc<Self>, after: Duration) {
@@ -506,6 +528,20 @@ mod tests {
         assert!(!newer("", "1.0.5"));
         assert!(!newer("1.0.6", "dev"));
         assert!(version(env!("CARGO_PKG_VERSION")).is_some());
+    }
+
+    #[test]
+    fn reports_the_install_and_a_plain_version() {
+        assert_eq!(Kind::AppImage.variant(), "linux-appimage");
+        assert_eq!(Kind::Manual.variant(), "linux");
+        assert_eq!(Kind::Windows.variant(), "windows");
+        assert_eq!(Kind::Mac.variant(), "macos");
+        assert_eq!(plain("1.0.9"), "1.0.9");
+        assert_eq!(plain("10.0.123"), "10.0.123");
+        assert_eq!(plain(env!("CARGO_PKG_VERSION")), env!("CARGO_PKG_VERSION"));
+        for v in ["1.0", "1.0.9.1", "1.0.9-beta.1", "1.0.9+abc", "v1.0.9", "+1.0.9", "1..9", " 1.0.9", "", "dev"] {
+            assert_eq!(plain(v), "dev", "{v}");
+        }
     }
 
     #[test]

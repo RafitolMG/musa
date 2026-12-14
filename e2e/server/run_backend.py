@@ -75,6 +75,12 @@ def _clear_process_caches() -> None:
     for name, mod in list(sys.modules.items()):
         if not name.startswith("src") or mod is None:
             continue
+        # A module that knows how to reset itself does (app_releases: its cache
+        # has fixed keys, and emptying it made the next request a KeyError).
+        reset = getattr(mod, "_reset_for_tests", None)
+        if callable(reset):
+            reset()
+            continue
         for attr, val in list(vars(mod).items()):
             low = attr.lower()
             if not ("cache" in low or attr in ("_roll_memory", "_last_touch", "_mem")):

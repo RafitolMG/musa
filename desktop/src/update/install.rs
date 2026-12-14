@@ -39,6 +39,16 @@ impl Kind {
         }
     }
 
+    /// How the server's admin panel tells installs apart.
+    pub fn variant(self) -> &'static str {
+        match self {
+            Kind::AppImage => "linux-appimage",
+            Kind::Windows => "windows",
+            Kind::Mac => "macos",
+            Kind::Manual => "linux",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Kind::AppImage => "appimage",

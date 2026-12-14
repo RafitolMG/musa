@@ -1,11 +1,11 @@
 import { useId } from 'react'
 
-// The lyre's frame: both arms, the crossbar and the base.
+// The lyre's frame, as scripts/icons.py draws it: both arms, meeting at the
+// bottom of the bowl, and the crossbar.
 const FRAME = [
-  'M34 104C14 92 12 60 26 44C34 35 30 22 20 14',
-  'M86 104C106 92 108 60 94 44C86 35 90 22 100 14',
-  'M29.8 29H90.2',
-  'M34 104H86',
+  'M22 13C31 19 36 30 32 42C28 54 16 63 18 80C20 97 41 105 60 105',
+  'M98 13C89 19 84 30 88 42C92 54 104 63 102 80C100 97 79 105 60 105',
+  'M24 30H96',
 ]
 
 /** useId() is not safe inside url(#…): keep the word characters. */
@@ -13,9 +13,16 @@ function useSvgId() {
   return useId().replace(/[^\w-]/g, '')
 }
 
-function Frame({ stroke, width }: { stroke: string; width: number }) {
+function Frame({ stroke, width, dx = 0 }: { stroke: string; width: number; dx?: number }) {
   return (
-    <g fill="none" stroke={stroke} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
+    <g
+      transform={dx ? `translate(${dx} 0)` : undefined}
+      fill="none"
+      stroke={stroke}
+      strokeWidth={width}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       {FRAME.map((d) => (
         <path key={d} d={d} />
       ))}
@@ -33,38 +40,31 @@ function StringGradient({ id, y1, y2 }: { id: string; y1: number; y2: number }) 
   )
 }
 
-/** The logo's lyre for sizes up to 64px: the frame with the logo's
- *  magenta/cyan split and three strings in the user's voice. */
+/** The logo's lyre for sizes up to 64px: a white frame cut in cyan and
+ *  magenta like the wordmark, and three strings from the crossbar into the
+ *  bowl, in the user's voice. */
 export function LyreMark({ className = '' }: { className?: string }) {
-  const id = useSvgId()
   return (
     <svg viewBox="0 0 120 120" aria-hidden className={className}>
-      <g transform="translate(2.5 0)">
-        <Frame stroke="#ff2975" width={10} />
+      <Frame stroke="#00f0ff" width={11} dx={-4} />
+      <Frame stroke="#ff2975" width={11} dx={4} />
+      <g style={{ stroke: 'var(--color-hot)' }} strokeWidth={8.5} strokeLinecap="round">
+        <line x1="46" y1="30" x2="46" y2="103.5" />
+        <line x1="60" y1="30" x2="60" y2="105" />
+        <line x1="74" y1="30" x2="74" y2="103.5" />
       </g>
-      <g transform="translate(-2.5 0)">
-        <Frame stroke="#00f0ff" width={10} />
-      </g>
-      <Frame stroke="#fdf4ff" width={10} />
-      <defs>
-        <StringGradient id={`st${id}`} y1={84} y2={40} />
-      </defs>
-      <g stroke={`url(#st${id})`} strokeWidth={9} strokeLinecap="round">
-        <line x1="45" y1="84" x2="45" y2="62" />
-        <line x1="60" y1="84" x2="60" y2="46" />
-        <line x1="75" y1="84" x2="75" y2="62" />
-      </g>
+      <Frame stroke="#fdf4ff" width={11} />
     </svg>
   )
 }
 
 const HERO_STRINGS = (
   <>
-    <line className="lyre-string" x1="40" y1="90" x2="40" y2="64" />
-    <line className="lyre-string" x1="50" y1="90" x2="50" y2="52" />
-    <line className="lyre-string" x1="60" y1="90" x2="60" y2="43" />
-    <line className="lyre-string" x1="70" y1="90" x2="70" y2="52" />
-    <line className="lyre-string" x1="80" y1="90" x2="80" y2="64" />
+    <line className="lyre-string" x1="45" y1="94" x2="45" y2="40" />
+    <line className="lyre-string" x1="52.5" y1="95.5" x2="52.5" y2="40" />
+    <line className="lyre-string" x1="60" y1="96" x2="60" y2="40" />
+    <line className="lyre-string" x1="67.5" y1="95.5" x2="67.5" y2="40" />
+    <line className="lyre-string" x1="75" y1="94" x2="75" y2="40" />
   </>
 )
 
@@ -85,7 +85,7 @@ export function LyreHero({ className = '' }: { className?: string }) {
         <filter id={`fg${id}`} x="-30%" y="-30%" width="160%" height="160%">
           <feGaussianBlur stdDeviation="2.5" />
         </filter>
-        <StringGradient id={`st${id}`} y1={90} y2={40} />
+        <StringGradient id={`st${id}`} y1={96} y2={40} />
         <filter id={`bl${id}`} x="-50%" y="-50%" width="200%" height="200%">
           <feGaussianBlur stdDeviation="2.2" />
         </filter>
@@ -110,42 +110,37 @@ export function LyreHero({ className = '' }: { className?: string }) {
   )
 }
 
-// x, y, width, height of the 16x16 lyre's frame, one rect per run of pixels.
+// x, y, width, height of the 16x16 lyre's frame, one rect per run of pixels
+// (PIXEL_FRAME in scripts/icons.py).
 const PIXEL_FRAME = [
-  [1, 2, 2, 1],
-  [13, 2, 2, 1],
+  [2, 2, 1, 1],
+  [13, 2, 1, 1],
   [3, 3, 1, 1],
   [12, 3, 1, 1],
-  [3, 4, 10, 1],
-  [3, 5, 1, 1],
-  [12, 5, 1, 1],
-  [2, 6, 1, 5],
-  [13, 6, 1, 5],
-  [3, 11, 1, 1],
-  [12, 11, 1, 1],
-  [4, 12, 8, 1],
+  [1, 4, 14, 1],
+  [3, 5, 1, 2],
+  [12, 5, 1, 2],
+  [2, 7, 1, 5],
+  [13, 7, 1, 5],
+  [3, 12, 1, 1],
+  [12, 12, 1, 1],
+  [4, 13, 2, 1],
+  [10, 13, 2, 1],
+  [6, 14, 4, 1],
 ]
 
 /** The lyre drawn on a 16x16 grid. Keep it at 16px or a whole multiple so
  *  every square lands on a pixel. */
 export function PixelLyre({ className = '' }: { className?: string }) {
-  const id = useSvgId()
-  const fill = `url(#px${id})`
   return (
     <svg viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden className={className}>
-      <defs>
-        <linearGradient id={`px${id}`} x1="0" y1="1" x2="0" y2="0">
-          <stop offset="0" style={{ stopColor: 'var(--color-hot)' }} />
-          <stop offset="1" style={{ stopColor: 'var(--color-hot-ink)' }} />
-        </linearGradient>
-      </defs>
       {PIXEL_FRAME.map(([x, y, width, height]) => (
         <rect key={`${x}/${y}`} x={x} y={y} width={width} height={height} fill="#fdf4ff" />
       ))}
-      <g>
-        <rect className="lyre-string" x="5" y="8" width="1" height="3" fill={fill} />
-        <rect className="lyre-string" x="7" y="6" width="2" height="5" fill={fill} />
-        <rect className="lyre-string" x="10" y="8" width="1" height="3" fill={fill} />
+      <g style={{ fill: 'var(--color-hot)' }}>
+        <rect className="lyre-string" x="5" y="5" width="1" height="8" />
+        <rect className="lyre-string" x="7" y="5" width="2" height="9" />
+        <rect className="lyre-string" x="10" y="5" width="1" height="8" />
       </g>
     </svg>
   )

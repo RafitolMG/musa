@@ -466,6 +466,24 @@ export type AdminUser = {
 
 export type AdminUsersResponse = { users: AdminUser[] }
 
+/** One signed-in device. platform is null until its app says what it is:
+ *  builds from before the apps did, and browsers that haven't loaded since. */
+export type AdminDevice = {
+  username: string
+  platform: 'web' | 'android' | 'ios' | 'desktop' | null
+  variant: string | null
+  version: string | null
+  last_seen_at: string
+  reported_at: string | null
+  created_at: string
+}
+
+export type AdminDevicesResponse = {
+  devices: AdminDevice[]
+  /** Newest published version of each app; null when unknown. */
+  latest: { desktop: string | null; mobile: string | null }
+}
+
 // Reuses the existing JobRow type (admin sees the same rows across all owners).
 export type AdminJobsResponse = { jobs: JobRow[] }
 

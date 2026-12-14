@@ -17,6 +17,7 @@ import {
   setUnauthorizedHandler,
 } from '@/shared/api/client'
 import type { Whoami } from '@/shared/api/schemas'
+import { reportClient } from '@/features/appUpdate/clientReport'
 
 export type AuthedUser = Whoami
 
@@ -78,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Native build only: prefetch the media token so <audio>/download can
         // authenticate cross-origin. No-op on the web.
         void ensureMediaToken()
+        reportClient()
       })
       .catch((e) => {
         if (e instanceof ApiError && e.status === 401) {
@@ -109,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // shared device would briefly see the first user's library/playlists/etc.
       queryClient.clear()
       setUser(u as AuthedUser)
+      reportClient(true)
       await ensureMediaToken(true)
     },
     [setUser, queryClient],

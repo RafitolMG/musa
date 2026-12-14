@@ -1,17 +1,31 @@
 //! Artwork cache behind the `Covers` global. A cover is fetched, cropped
 //! square and scaled to the size it's drawn at once, then kept decoded; the
 //! least recently used go when the cache passes its budget.
+//!
+//! Only covers on screen ask (`get` runs as they're drawn, and again each time
+//! `Covers.rev` moves), so the queue serves the newest asks first and forgets
+//! the ones that stopped asking: a page left behind doesn't hold up the next.
 
 use crate::api::Api;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
-use tokio::sync::Semaphore;
+use std::time::{Duration, Instant};
 
 const BUDGET: usize = 48 * 1024 * 1024;
 const BUCKETS: [u32; 8] = [64, 96, 128, 192, 256, 384, 512, 768];
+/// Downloads at once.
+const PARALLEL: usize = 8;
+/// Asks this close together count as the same frame, served top to bottom.
+const FRAME: Duration = Duration::from_millis(200);
+/// Not asked for in this long: off screen, out of the queue.
+const STALE: Duration = Duration::from_secs(5);
+const TIMEOUT: Duration = Duration::from_secs(20);
+/// A cover that failed is tried again after this, if it's still on screen.
+const RETRY: Duration = Duration::from_secs(60);
+
+type Key = (String, u32);
 
 #[derive(Clone)]
 pub struct Covers(Rc<Inner>);
@@ -19,12 +33,16 @@ pub struct Covers(Rc<Inner>);
 struct Inner {
     api: RefCell<Api>,
     scale: Cell<f32>,
-    map: RefCell<HashMap<(String, u32), (Image, usize, u64)>>,
-    pending: RefCell<HashSet<(String, u32)>>,
-    failed: RefCell<HashSet<(String, u32)>>,
+    /// image, bytes, tick it was last asked for
+    map: RefCell<HashMap<Key, (Image, usize, u64)>>,
+    /// waiting for a slot: when and at which tick it was last asked for
+    queue: RefCell<HashMap<Key, (Instant, u64)>>,
+    /// downloading: tick it was last asked for
+    running: RefCell<HashMap<Key, u64>>,
+    failed: RefCell<HashMap<Key, Instant>>,
     bytes: Cell<usize>,
     clock: Cell<u64>,
-    gate: Arc<Semaphore>,
+    start: Instant,
     rev_pending: Cell<bool>,
     on_rev: RefCell<Option<Box<dyn Fn()>>>,
 }
@@ -33,7 +51,8 @@ struct Inner {
 /// bar-free 320×180 frame, big ones the 480×360 one (letterboxed: its 16:9
 /// picture is the middle 270 rows). Anything else passes through.
 fn source(url: &str, px: u32) -> (String, bool) {
-    if let Some(rest) = url.split("i.ytimg.com/vi/").nth(1) {
+    let rest = url.split_once("i.ytimg.com/vi/").or_else(|| url.split_once("i.ytimg.com/vi_webp/")).map(|(_, r)| r);
+    if let Some(rest) = rest {
         if let Some(id) = rest.split('/').next() {
             return if px <= 192 {
                 (format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"), false)
@@ -85,11 +104,12 @@ impl Covers {
             api: RefCell::new(api),
             scale: Cell::new(1.0),
             map: RefCell::default(),
-            pending: RefCell::default(),
+            queue: RefCell::default(),
+            running: RefCell::default(),
             failed: RefCell::default(),
             bytes: Cell::new(0),
             clock: Cell::new(0),
-            gate: Arc::new(Semaphore::new(8)),
+            start: Instant::now(),
             rev_pending: Cell::new(false),
             on_rev: RefCell::new(None),
         }))
@@ -121,21 +141,40 @@ impl Covers {
             e.2 = tick;
             return e.0.clone();
         }
-        if self.0.failed.borrow().contains(&key) || !self.0.pending.borrow_mut().insert(key.clone()) {
+        if let Some(t) = self.0.running.borrow_mut().get_mut(&key) {
+            *t = tick;
             return Image::default();
         }
-        self.fetch(key);
+        if self.0.failed.borrow().get(&key).is_some_and(|at| at.elapsed() < RETRY) {
+            return Image::default();
+        }
+        self.0.queue.borrow_mut().insert(key, (Instant::now(), tick));
+        self.pump();
         Image::default()
     }
 
-    fn fetch(&self, key: (String, u32)) {
+    /// Fill the free slots: the latest frame's asks first, top to bottom.
+    fn pump(&self) {
+        while self.0.running.borrow().len() < PARALLEL {
+            let next = {
+                let mut queue = self.0.queue.borrow_mut();
+                queue.retain(|_, (at, _)| at.elapsed() < STALE);
+                let frame = |at: &Instant| at.duration_since(self.0.start).as_millis() / FRAME.as_millis();
+                let best = queue.iter().max_by_key(|(_, (at, tick))| (frame(at), std::cmp::Reverse(*tick))).map(|(k, _)| k.clone());
+                best.and_then(|k| queue.remove_entry(&k))
+            };
+            let Some((key, (_, tick))) = next else { return };
+            self.0.running.borrow_mut().insert(key.clone(), tick);
+            self.fetch(key);
+        }
+    }
+
+    fn fetch(&self, key: Key) {
         let api = self.0.api.borrow().clone();
-        let gate = self.0.gate.clone();
         let (src, letterboxed) = source(&key.0, key.1);
         let px = key.1;
         let job = crate::rt().spawn(async move {
-            let _permit = gate.acquire_owned().await.ok()?;
-            let res = api.http.get(api.url(&src)).send().await.ok()?;
+            let res = api.http.get(api.url(&src)).timeout(TIMEOUT).send().await.ok()?;
             if !res.status().is_success() {
                 return None;
             }
@@ -145,20 +184,24 @@ impl Covers {
         let this = self.clone();
         let _ = slint::spawn_local(async move {
             let buf = job.await.ok().flatten();
-            this.0.pending.borrow_mut().remove(&key);
+            let tick = this.0.running.borrow_mut().remove(&key).unwrap_or_default();
             match buf {
                 Some(buf) => {
+                    this.0.failed.borrow_mut().remove(&key);
                     let size = (buf.width() * buf.height() * 4) as usize;
                     let img = Image::from_rgba8(buf);
-                    this.0.map.borrow_mut().insert(key, (img, size, this.0.clock.get()));
+                    // Aged by when it was asked for, not when it came: what
+                    // scrolled away while loading is the first to go.
+                    this.0.map.borrow_mut().insert(key, (img, size, tick));
                     this.0.bytes.set(this.0.bytes.get() + size);
                     this.evict();
                     this.bump();
                 }
                 None => {
-                    this.0.failed.borrow_mut().insert(key);
+                    this.0.failed.borrow_mut().insert(key, Instant::now());
                 }
             }
+            this.pump();
         });
     }
 
@@ -202,6 +245,19 @@ impl Covers {
                 self.0.bytes.set(self.0.bytes.get() - size);
             }
         }
-        self.0.failed.borrow_mut().retain(|k| k.0 != url);
+        self.0.failed.borrow_mut().retain(|k, _| k.0 != url);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::source;
+
+    #[test]
+    fn video_frames_take_the_small_stills() {
+        assert_eq!(source("https://i.ytimg.com/vi_webp/abc/maxresdefault.webp", 96), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
+        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 384), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
+        let art = "https://yt3.googleusercontent.com/x=w544-h544-l90-rj";
+        assert_eq!(source(art, 96), (art.into(), false));
     }
 }
