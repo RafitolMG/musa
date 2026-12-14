@@ -95,7 +95,8 @@ mod tests {
     #[test]
     fn glyphs_are_words_of_their_own() {
         assert_eq!(glyph_words(&t("en", "playlist.emptyHint", &[])), ["Add", "songs", "from", "the", "⋯", "menu", "on", "any", "song."]);
-        assert_eq!(glyph_words(&t("es", "playlist.likedSub", &[])).last().map(String::as_str), Some("♥"));
+        assert!(glyph_words(&t("es", "playlist.emptyHint", &[])).iter().any(|w| w == "⋯"));
+        assert_eq!(glyph_words("Las canciones que guardas con ♥").last().map(String::as_str), Some("♥"));
         assert!(glyph_words(&t("es", "home.emptyHint", &[])).is_empty());
     }
 
