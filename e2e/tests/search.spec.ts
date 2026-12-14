@@ -146,6 +146,16 @@ test.describe('results', () => {
     await expect(section(page, 'Top result').getByText('Song', { exact: true })).toBeVisible()
   })
 
+  test('without songs there is no empty Songs block', async ({ page }) => {
+    await page.route(/\/api\/catalog\/discover\?/, (route) => route.fulfill({ json: { db: [], external: [] } }))
+    await search(page, 'glass harbor')
+    await expect(section(page, 'Albums').getByRole('link', { name: /Low Tide Letters/ })).toBeVisible()
+    await expect(section(page, 'Songs')).toHaveCount(0)
+    await expect(section(page, 'Top result')).toHaveCount(0)
+    await tab(page, 'Songs').click()
+    await expect(page.getByText('Nothing matches "glass harbor"')).toBeVisible()
+  })
+
   test('the Videos tab lists YouTube videos and previews one', async ({ page }) => {
     const bike = video(/Bike Chain/)
     await search(page, 'bike chain')
