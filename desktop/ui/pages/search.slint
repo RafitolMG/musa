@@ -178,6 +178,7 @@ component TopResult inherits Rectangle {
         y: parent.height - self.height - 20px;
         size: "lg";
         playing: Srch.top-playing;
+        tip: Srch.top-tag == T.tr("track.preview") ? T.tr("track.preview") : T.tr("common.play");
         clicked => { Srch.top-play(); }
     }
 }

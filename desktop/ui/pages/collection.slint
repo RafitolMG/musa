@@ -138,6 +138,7 @@ export component CollectionPage inherits Page {
         if Coll.can-play && !Coll.reordering: PlayFab {
             size: "xl";
             playing: Coll.playing;
+            tip: T.tr(Coll.preview ? "track.preview" : "common.play");
             clicked => { if Coll.playing { Player.toggle(); } else { Coll.play(); } }
         }
         if Coll.can-play && !Coll.reordering: IconButton {

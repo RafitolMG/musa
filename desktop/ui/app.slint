@@ -233,5 +233,13 @@ export component AppWindow inherits Window {
     }
     }
 
+    // A tooltip left by a control that's gone (a page changed, a sheet
+    // opened) goes with it.
+    property <string> route: Nav.page + Nav.arg;
+    changed route => { Tip.clear(); }
+    property <bool> covered: Menu.open || AddTo.open || PlEdit.open || PlEdit.deleting || Nav.shortcuts-open || Player.now-open;
+    changed covered => { Tip.clear(); }
+    TipLayer { }
+
     Scanlines { }
 }

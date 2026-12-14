@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, Act, TrackItem } from "../state.slint";
-import { Icon, Spinner, Button, Variant } from "base.slint";
+import { Icon, Spinner, Button, Variant, TipTouch } from "base.slint";
 import { MenuAnchor } from "menu.slint";
 import { Cover } from "cover.slint";
 import { NowPlayingTick } from "lyre.slint";
@@ -45,7 +45,7 @@ component RowKey inherits Rectangle {
     border-radius: 2px;
     background: touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
     Icon { source: root.icon; tint: root.tint; size: 18px; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    touch := TipTouch { tip: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
 }
 
@@ -148,12 +148,14 @@ export component TrackRow inherits Rectangle {
             tint: root.item.liked ? Theme.hot : self.hovered ? Theme.ink-hi : Theme.ink-lo;
             opacity: root.item.liked || root.hovered ? 1 : 0;
             y: (parent.height - self.height) / 2;
+            tip: T.tr(root.item.liked ? "track.unlike" : "track.like");
             clicked => { Act.like(root.list, root.index); }
         }
         if root.item.remote && !root.adds: dlk := RowKey {
             y: (parent.height - self.height) / 2;
             icon: root.item.dl == 2 ? Icons.check : root.item.dl == 1 ? @image-url("") : Icons.cloud-download;
             tint: Theme.cool;
+            tip: root.item.dl == 0 || root.item.dl == 3 ? T.tr("track.download") : "";
             clicked => { if root.item.dl == 0 || root.item.dl == 3 { Act.download(root.list, root.index); } }
             if root.item.dl == 1 && root.item.pct == 0: Spinner { size: 18px; tint: Theme.cool; }
             if root.item.dl == 1 && root.item.pct > 0: Text { text: root.item.pct; font-family: Theme.pixel; font-size: 15px; color: Theme.cool; }
@@ -179,6 +181,7 @@ export component TrackRow inherits Rectangle {
         more := RowKey {
             y: (parent.height - self.height) / 2;
             icon: Icons.ellipsis;
+            tip: T.tr("common.more");
             clicked => {
                 MenuAnchor.w = self.width;
                 MenuAnchor.h = self.height;

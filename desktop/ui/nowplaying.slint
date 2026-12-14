@@ -134,7 +134,7 @@ export component NowPlaying inherits Rectangle {
         spacing: 8px;
         TransportButton {
             y: (parent.height - self.height) / 2 + 4px;
-            icon: Theme.md ? Icons.x : Icons.chevron-down; icon-size: Theme.md ? 24px : 28px;
+            icon: Theme.md ? Icons.x : Icons.chevron-down; icon-size: Theme.md ? 24px : 28px; tip: T.tr("player.closeNowPlaying");
             clicked => { Player.open-now(false); }
         }
         VerticalLayout {

@@ -208,8 +208,8 @@ component ReorderRow inherits Rectangle {
             Text { text: root.item.title; font-size: 15px; font-weight: 550; color: Theme.ink-hi; overflow: elide; }
             Text { text: root.item.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
         }
-        IconButton { y: (parent.height - self.height) / 2; icon: Icons.arrow-up; enabled: root.item.pos > 0; clicked => { root.move(root.item.pos, root.item.pos - 1); } }
-        IconButton { y: (parent.height - self.height) / 2; icon: Icons.arrow-down; enabled: root.item.pos < root.count - 1; clicked => { root.move(root.item.pos, root.item.pos + 1); } }
+        IconButton { y: (parent.height - self.height) / 2; icon: Icons.arrow-up; label: T.tr("playlist.moveUp"); enabled: root.item.pos > 0; clicked => { root.move(root.item.pos, root.item.pos - 1); } }
+        IconButton { y: (parent.height - self.height) / 2; icon: Icons.arrow-down; label: T.tr("playlist.moveDown"); enabled: root.item.pos < root.count - 1; clicked => { root.move(root.item.pos, root.item.pos + 1); } }
     }
 }
 
