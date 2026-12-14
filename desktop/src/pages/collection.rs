@@ -266,9 +266,8 @@ impl App {
         };
         let all = self.coll.borrow().tracks.clone();
         self.coll_meta(vec![self.tp("common.tracks", &[("n", &total.to_string())]), self.total_duration(&all).unwrap_or_default()]);
-        // the web leaves the album out on an album and on a playlist (its rows
-        // come without one)
-        let show_album = from.as_ref().map(|r| r.page != "album" && r.page != "playlist").unwrap_or(true);
+        // the web leaves the album out only on an album's own page
+        let show_album = from.as_ref().map(|r| r.page != "album").unwrap_or(true);
         let items: Vec<TrackItem> = shown.iter().map(|t| self.track_item(t, show_album)).collect();
         let count = items.len();
         let model = self.set_long_rows(LIST, shown, items, label, from, menu);

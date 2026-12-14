@@ -154,7 +154,7 @@ export component SettingsPage inherits Page {
                     padding-top: 16px;
                     spacing: 16px;
                     cross-axis-alignment: center;
-                    Button { text: T.tr("settings.manageAccount"); icon: Icons.arrow-up-right; clicked => { Session.open-url(Session.account-url); } }
+                    Button { text: T.tr("settings.manageAccount"); icon-after: Icons.arrow-up-right; clicked => { Session.open-url(Session.account-url); } }
                     Hint { text: T.tr("settings.manageAccountHint"); }
                 }
             }

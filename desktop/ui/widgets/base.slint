@@ -306,6 +306,8 @@ export component DashedBorder inherits Rectangle {
 export component Button inherits Rectangle {
     in property <string> text;
     in property <image> icon;
+    // after the text, as a link out (`… <ArrowUpRight/>` on the web)
+    in property <image> icon-after;
     in property <Variant> variant: secondary;
     in property <string> size: "md";
     in property <bool> enabled: true;
@@ -361,6 +363,9 @@ export component Button inherits Rectangle {
             font-size: size == "sm" ? 14px : size == "lg" ? 18px : 16px;
             letter-spacing: 0.1 * self.font-size;
             animate color { duration: Theme.fast; easing: Motion.ease; }
+        }
+        if !busy && root.icon-after.width > 0: Icon {
+            source: root.icon-after; tint: root.fg; size: 16px; y: (parent.height - self.height) / 2;
         }
     }
     kf := KeyFocus { enabled: root.enabled && !root.busy; activate => { root.clicked(); } }
