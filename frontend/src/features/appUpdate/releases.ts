@@ -16,10 +16,12 @@ export type Releases = {
   mobile: MobileRelease | null
 }
 
-/** Only files from the repo's own releases get downloaded or offered. The repo
- *  used to be RafitolMG/ytDownloader; the server still hands out those URLs
- *  (GitHub redirects them) for the installs that only trust the old name. */
+/** Only files from the app's own releases get downloaded or offered: in
+ *  musa-releases once the code repo goes private, in the code repo until then.
+ *  That one used to be RafitolMG/ytDownloader; the server still hands out those
+ *  URLs (GitHub redirects them) for the installs that only trust the old name. */
 export const RELEASE_DOWNLOADS = [
+  'https://github.com/RafitolMG/musa-releases/releases/download/',
   'https://github.com/RafitolMG/musa/releases/download/',
   'https://github.com/RafitolMG/ytDownloader/releases/download/',
 ]

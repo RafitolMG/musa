@@ -72,7 +72,9 @@ All of them check at start and then at most every 6 hours, keeping the last
 downloads, and check the file's sha256 when the server gives one. The repo was
 renamed from RafitolMG/ytDownloader to RafitolMG/musa: current builds accept
 both prefixes, and the server keeps handing out the old one (GitHub redirects
-it) because the builds from before the rename only accept that one.
+it) because the builds from before the rename only accept that one. They also
+accept RafitolMG/musa-releases, a public repo with only the binaries, where the
+releases go once the code repo is private.
 
 - **Desktop**: compares `desktop.version` with its own. The AppImage downloads
   the new one next to itself and swaps it in, so the next start is already the

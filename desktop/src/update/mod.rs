@@ -17,9 +17,11 @@ use std::rc::Rc;
 use std::time::Duration;
 use url::Url;
 
-/// The repo's releases, by its name now and the one it had before: GitHub
-/// redirects the old links, and the server may still hand them out.
-const RELEASES: [&str; 2] = [
+/// The app's releases: in musa-releases once the code repo goes private, in
+/// the code repo until then, by its name now and the one it had before
+/// (GitHub redirects the old links, and the server may still hand them out).
+const RELEASES: [&str; 3] = [
+    "https://github.com/RafitolMG/musa-releases/releases/download/",
     "https://github.com/RafitolMG/musa/releases/download/",
     "https://github.com/RafitolMG/ytDownloader/releases/download/",
 ];
@@ -511,6 +513,7 @@ mod tests {
         for ok in [
             "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-windows-x64-setup.exe",
             "https://github.com/RafitolMG/musa/releases/download/desktop-v1.0.9/YTDL-windows-x64-setup.exe",
+            "https://github.com/RafitolMG/musa-releases/releases/download/desktop-v1.1.0/YTDL-windows-x64-setup.exe",
         ] {
             assert_eq!(allowed(ok).map(String::from).as_deref(), Some(ok));
         }
@@ -535,6 +538,9 @@ mod tests {
             "https://github.com/RafitolMG/musa/releases/download/%2e%2e/%2E%2E/../evil/x.exe",
             "https://github.com/RafitolMG/musa/releases/download/../../ytDownloader-evil/releases/download/v1/x.exe",
             "/RafitolMG/musa/releases/download/desktop-v1.0.9/x.exe",
+            "https://github.com/RafitolMG/musa-releases-evil/releases/download/desktop-v1.1.0/x.exe",
+            "https://github.com/RafitolMG/musa-releases/releases/download/../../../evil/repo/releases/download/v1/x.exe",
+            "https://github.com/RafitolMG/musa-releases/releases/tag/desktop-v1.1.0",
             "",
         ] {
             assert!(allowed(bad).is_none(), "{bad}");
