@@ -140,7 +140,14 @@ pub struct App {
     pub update: RefCell<crate::update::UpdateState>,
     pub clipboard: RefCell<Option<Option<arboard::Clipboard>>>,
     toast_actions: RefCell<HashMap<i32, Box<dyn Fn(&Rc<App>)>>>,
+    /// Each toast's time on screen and its running clock (none while hovered).
+    toast_clocks: RefCell<HashMap<i32, (u64, Option<slint::Timer>)>>,
 }
+
+/// How long a toast stays: the web's default, for errors too.
+pub const TOAST_MS: u64 = 6000;
+/// A quick confirmation (queued, link copied).
+pub const TOAST_QUICK_MS: u64 = 1600;
 
 impl App {
     pub fn start(ui: &AppWindow) -> Rc<App> {
@@ -188,6 +195,7 @@ impl App {
             update: RefCell::default(),
             clipboard: RefCell::new(None),
             toast_actions: RefCell::default(),
+            toast_clocks: RefCell::default(),
         });
         ui.global::<T>().set_lang(lang.into());
         app.show_voice();
@@ -779,8 +787,14 @@ impl App {
     }
 
     pub fn toggle_like(self: &Rc<Self>, t: &Track) {
+        let like = !self.liked.borrow().contains(&crate::lists::key(t));
+        self.set_like(t, like);
+    }
+
+    /// Like or unlike a song now, undone if the server says no. Unliking
+    /// offers to undo it, as on the web.
+    pub fn set_like(self: &Rc<Self>, t: &Track, like: bool) {
         let key = crate::lists::key(t);
-        let like = !self.liked.borrow().contains(&key);
         if like {
             self.liked.borrow_mut().insert(key.clone());
         } else {
@@ -791,19 +805,30 @@ impl App {
         let track = t.clone();
         self.fetch(
             async move { if like { api.adopt(&track).await } else { api.unown(&track).await } },
-            move |app, r| match r {
-                Ok(_) => {
-                    app.toast(&app.t(if like { "track.liked" } else { "track.unliked" }));
-                    app.refresh_lists();
-                }
-                Err(_) => {
-                    if like {
-                        app.liked.borrow_mut().remove(&key);
-                    } else {
-                        app.liked.borrow_mut().insert(key.clone());
+            {
+                let track = t.clone();
+                move |app, r| match r {
+                    Ok(_) => {
+                        if like {
+                            app.toast_for(&app.t("track.liked"), ToastKind::Success, 1800);
+                        } else {
+                            app.toast_action(&app.t("track.unliked"), &app.t("playlist.undo"), move |app| {
+                                if !app.liked.borrow().contains(&crate::lists::key(&track)) {
+                                    app.set_like(&track, true);
+                                }
+                            });
+                        }
+                        app.refresh_lists();
                     }
-                    app.refresh_liked(&key, !like);
-                    app.toast_error(&app.t("track.likeFailed"));
+                    Err(_) => {
+                        if like {
+                            app.liked.borrow_mut().remove(&key);
+                        } else {
+                            app.liked.borrow_mut().insert(key.clone());
+                        }
+                        app.refresh_liked(&key, !like);
+                        app.toast_error(&app.t("track.likeFailed"));
+                    }
                 }
             },
         );
@@ -829,44 +854,78 @@ impl App {
                 }
             }
         });
+        // Hovering a toast stops its clock, so an undo can't go from under
+        // the pointer; leaving starts it again from the top, like the web.
+        let app = Rc::downgrade(self);
+        g.on_hold(move |id, held| {
+            if let Some(app) = app.upgrade() {
+                if held {
+                    if let Some(c) = app.toast_clocks.borrow_mut().get_mut(&id) {
+                        c.1 = None;
+                    }
+                } else {
+                    app.wind_toast(id);
+                }
+            }
+        });
     }
 
-    /// A toast with a key (undo...), kept a little longer.
+    /// A toast with a key (undo...): a success with a way back.
     pub fn toast_action(self: &Rc<Self>, text: &str, action: &str, f: impl Fn(&Rc<App>) + 'static) {
-        let id = self.push_toast_full(text, false, action, 6000);
+        let id = self.push_toast(text, ToastKind::Success, action, TOAST_MS);
         self.toast_actions.borrow_mut().insert(id, Box::new(f));
     }
 
+    /// Something done: a success.
     pub fn toast(self: &Rc<Self>, text: &str) {
-        self.push_toast(text, false);
+        self.push_toast(text, ToastKind::Success, "", TOAST_MS);
+    }
+
+    /// Something to know that isn't a success (nothing new, already there).
+    pub fn toast_info(self: &Rc<Self>, text: &str) {
+        self.push_toast(text, ToastKind::Info, "", TOAST_MS);
     }
 
     pub fn toast_error(self: &Rc<Self>, text: &str) {
-        self.push_toast(text, true);
+        self.push_toast(text, ToastKind::Error, "", TOAST_MS);
     }
 
-    fn push_toast(self: &Rc<Self>, text: &str, error: bool) {
-        self.push_toast_full(text, error, "", if error { 6000 } else { 3500 });
+    /// Any kind for its own time, as the web's quick confirmations (1.6 s).
+    pub fn toast_for(self: &Rc<Self>, text: &str, kind: ToastKind, ms: u64) {
+        self.push_toast(text, kind, "", ms);
     }
 
-    fn push_toast_full(self: &Rc<Self>, text: &str, error: bool, action: &str, ms: u64) -> i32 {
+    fn push_toast(self: &Rc<Self>, text: &str, kind: ToastKind, action: &str, ms: u64) -> i32 {
         let id = self.toast_id.get() + 1;
         self.toast_id.set(id);
-        self.toasts.push(Toast { id, text: text.into(), error, action: action.into() });
+        self.toasts.push(Toast { id, text: text.into(), kind, action: action.into() });
+        // three at most: the oldest goes
         while self.toasts.row_count() > 3 {
             let gone = self.toasts.row_data(0).map(|t| t.id);
-            self.toasts.remove(0);
             if let Some(gone) = gone {
-                self.toast_actions.borrow_mut().remove(&gone);
+                self.drop_toast(gone);
+            } else {
+                self.toasts.remove(0);
             }
         }
+        self.toast_clocks.borrow_mut().insert(id, (ms, None));
+        self.wind_toast(id);
+        id
+    }
+
+    /// Starts a toast's clock over.
+    fn wind_toast(self: &Rc<Self>, id: i32) {
+        let Some(ms) = self.toast_clocks.borrow().get(&id).map(|c| c.0) else { return };
+        let timer = slint::Timer::default();
         let app = Rc::downgrade(self);
-        slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+        timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(ms), move || {
             if let Some(app) = app.upgrade() {
                 app.drop_toast(id);
             }
         });
-        id
+        if let Some(c) = self.toast_clocks.borrow_mut().get_mut(&id) {
+            c.1 = Some(timer);
+        }
     }
 
     fn drop_toast(&self, id: i32) {
@@ -874,6 +933,9 @@ impl App {
             self.toasts.remove(i);
         }
         self.toast_actions.borrow_mut().remove(&id);
+        // its clock goes with it (taken out first: it may be the one running)
+        let clock = self.toast_clocks.borrow_mut().remove(&id);
+        drop(clock);
     }
 
     // ── covers ──

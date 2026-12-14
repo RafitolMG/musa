@@ -229,9 +229,9 @@ impl App {
     pub fn copy_link(self: &Rc<Self>, url: &str) {
         let copied = self.clipboard.borrow_mut().get_or_insert_with(|| arboard::Clipboard::new().ok()).as_mut().map(|c| c.set_text(url.to_string()).is_ok()).unwrap_or(false);
         if copied {
-            self.toast(&self.t("common.linkCopied"));
+            self.toast_for(&self.t("common.linkCopied"), ToastKind::Success, crate::app::TOAST_QUICK_MS);
         } else {
-            self.toast(url);
+            self.toast_info(url);
         }
     }
 
@@ -275,8 +275,8 @@ impl App {
                 match r {
                     Ok(added) => {
                         a.set_open(false);
-                        let key = if added > 0 { "track.addedTo" } else { "track.alreadyIn" };
-                        app.toast(&app.tp(key, &[("name", &name)]));
+                        let text = app.tp(if added > 0 { "track.addedTo" } else { "track.alreadyIn" }, &[("name", &name)]);
+                        if added > 0 { app.toast(&text) } else { app.toast_info(&text) }
                         app.refresh_lists();
                         app.playlist_changed(&id);
                     }

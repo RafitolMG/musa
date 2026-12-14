@@ -85,7 +85,7 @@ impl App {
         } else if s.last_added > 0 {
             self.toast(&self.tp("settings.ytmQueued", &[("n", &s.last_added.to_string())]));
         } else {
-            self.toast(&self.t("settings.ytmNothingNew"));
+            self.toast_info(&self.t("settings.ytmNothingNew"));
         }
     }
 

@@ -358,7 +358,7 @@ impl App {
                     match r {
                         Ok(id) => {
                             app.ui().global::<PlEdit>().set_open(false);
-                            app.toast(&app.t("playlist.created"));
+                            app.toast_for(&app.t("playlist.created"), ToastKind::Success, 1800);
                             app.refresh_lists();
                             app.go("playlist", &id);
                         }
