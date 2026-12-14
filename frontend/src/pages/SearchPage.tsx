@@ -371,7 +371,7 @@ function Results({
             inGrid
             art={<Cover src={a.thumbnail} size="md" />}
             title={a.title ?? '—'}
-            subtitle={[a.artist, t('entity.album')].filter(Boolean).join(' · ')}
+            subtitle={a.artist ?? t('entity.album')}
             to={`/albums/${encodeURIComponent(a.album_id)}`}
           />
         ))}
@@ -458,7 +458,7 @@ function Results({
 
       <RemoteSection items={remote.slice(topSongs.filter((s) => s.kind === 'remote').length)} loading={external.isLoading} failed={external.isError} limit={8} />
 
-      <Section title={t('search.videos')} note={t('search.videosNote')}>
+      <Section title={t('search.videos')}>
         <button type="button" onClick={() => goTab('videos')} className="chip chip-text">
           <Search className="size-4" /> {t('search.searchVideos', { q })}
         </button>

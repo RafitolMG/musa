@@ -135,11 +135,10 @@ function PlaylistsTab({ filter, q, sort, onCreate }: { filter: string; q: string
             art={
               <div className="liked-tile aspect-square rounded-sm flex flex-col justify-end p-3">
                 <Heart className="size-8 fill-current mb-auto mt-1" />
-                <span className="font-pixel text-lg tabular-nums">{t('common.tracks', { n: liked })}</span>
               </div>
             }
             title={t('playlist.liked')}
-            subtitle={t('library.likedSub')}
+            subtitle={t('common.tracks', { n: liked })}
             to="/playlists/liked"
           />
         )}

@@ -458,7 +458,7 @@ export const en: Dict = {
   'device.downloads': 'Downloads',
   'device.iosFiles': 'Files › MUSA',
   'radio.basedOn': 'Based on {artist}',
-  'search.searchVideos': 'Search YouTube videos for “{q}”',
+  'search.searchVideos': 'Search YouTube for “{q}”',
   'search.views': { one: '{count} view', other: '{count} views' },
   'search.moreOptions': 'More download options',
   'stats.window': 'Period',

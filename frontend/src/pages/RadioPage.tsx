@@ -51,7 +51,6 @@ export default function RadioPage() {
             <span className="radio-badge">{t('entity.radio')}</span>
           </div>
         }
-        kicker={t('entity.radio')}
         title={title}
         description={seed?.artist ? t('radio.basedOn', { artist: seed.artist }) : undefined}
         meta={[t('common.tracks', { n: local.length }), external.length ? <span className="text-cool">{t('mix.toDiscover', { n: external.length })}</span> : null]}

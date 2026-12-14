@@ -151,7 +151,6 @@ export function LinkPanel({ link, onClose }: { link: string; onClose: () => void
               onClick={() => setTarget('file')}
               icon={<FileDown className="size-5" />}
               title={c.meta.is_playlist ? t('capture.zip') : t('capture.toDevice')}
-              hint={c.meta.is_playlist ? t('capture.zipHint') : t('capture.toDeviceHint')}
             />
           </div>
 
@@ -282,7 +281,7 @@ function TargetOption({
   onClick: () => void
   icon: React.ReactNode
   title: string
-  hint: string
+  hint?: string
 }) {
   return (
     <button
@@ -296,7 +295,7 @@ function TargetOption({
       <span className="target-option-icon">{icon}</span>
       <span className="min-w-0">
         <span className="block font-semibold text-ink-hi">{title}</span>
-        <span className="block text-[13px] leading-snug text-ink-lo">{hint}</span>
+        {hint && <span className="block text-[13px] leading-snug text-ink-lo">{hint}</span>}
       </span>
     </button>
   )

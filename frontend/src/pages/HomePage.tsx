@@ -114,7 +114,6 @@ export default function HomePage() {
       {(mixes.isLoading || (mixes.data?.mixes.length ?? 0) > 0) && (
         <Section
           title={mixes.data?.personalized === false ? t('home.mixesGeneric') : t('home.mixes')}
-          note={t('home.mixesNote')}
           action={
             <IconButton label={t('home.reroll')} onClick={() => setMixRoll((r) => r + 1)} disabled={mixes.isFetching}>
               <RefreshCw className={`size-[18px] ${mixes.isFetching ? 'animate-spin' : ''}`} />

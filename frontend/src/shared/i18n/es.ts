@@ -470,7 +470,7 @@ export const es = {
   'device.downloads': 'Descargas',
   'device.iosFiles': 'Archivos › MUSA',
   'radio.basedOn': 'A partir de {artist}',
-  'search.searchVideos': 'Buscar «{q}» en vídeos de YouTube',
+  'search.searchVideos': 'Buscar «{q}» en YouTube',
   'search.views': { one: '{count} visualización', other: '{count} visualizaciones' },
   'search.moreOptions': 'Más opciones de descarga',
   'stats.window': 'Periodo',
