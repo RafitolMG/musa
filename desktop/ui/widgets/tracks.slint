@@ -64,7 +64,7 @@ component RowKey inherits Rectangle {
 // A download's progress: the web's 20px ring (r 8, 2.5px stroke), the
 // border colour under the cyan arc, which starts at the top and runs
 // clockwise.
-component ProgressRing inherits Rectangle {
+export component ProgressRing inherits Rectangle {
     in property <int> pct;
     property <float> f: clamp(root.pct / 100, 0.001, 0.999);
     width: 20px;

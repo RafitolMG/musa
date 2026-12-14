@@ -5,7 +5,7 @@ import { Player, CardItem, TrackItem, Nav } from "../state.slint";
 import { Button, Variant, IconButton, PlayFab, Chip, Icon } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
 import { Section, Notice, RowSkeletons, CardSkeletons, Shelf, CardGrid, CardArt, TileGrid } from "../widgets/cards.slint";
-import { TrackRow } from "../widgets/tracks.slint";
+import { TrackRow, ProgressRing } from "../widgets/tracks.slint";
 import { Cover } from "../widgets/cover.slint";
 import { TrackRows, RowList } from "../widgets/collection.slint";
 import { LinkPanel, Cap } from "../capture.slint";
@@ -257,7 +257,7 @@ component VideoRow inherits Rectangle {
             Rectangle {
                 x: 0; y: 0;
                 width: 40px; height: 40px;
-                if root.v.dl == 1: Text { text: root.v.pct + "%"; font-family: Theme.pixel; font-size: 15px; color: Theme.cool; horizontal-alignment: center; vertical-alignment: center; }
+                if root.v.dl == 1: ProgressRing { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; pct: root.v.pct; }
                 if root.v.dl != 1: IconButton {
                     icon: root.v.dl == 2 ? Icons.check : Icons.cloud-download;
                     tint: Theme.cool;
