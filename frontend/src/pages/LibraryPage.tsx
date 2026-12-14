@@ -259,11 +259,30 @@ function ArtistsTab({ filter, q, sort }: { filter: string; q: string; sort: Sort
 }
 
 const PAGE = 200
+const CATALOG_SORT_KEY = 'ytdl.catalog.sort'
+const CATALOG_SORTS: CatalogSort[] = ['newest', 'popular', 'title', 'artist']
+
+function savedCatalogSort(): CatalogSort {
+  try {
+    const v = localStorage.getItem(CATALOG_SORT_KEY) as CatalogSort | null
+    return v && CATALOG_SORTS.includes(v) ? v : 'newest'
+  } catch {
+    return 'newest'
+  }
+}
 
 function CatalogTab({ filter }: { filter: string }) {
   const t = useT()
   const playFrom = usePlayFrom()
-  const [sort, setSort] = useState<CatalogSort>('newest')
+  const [sort, setSort] = useState<CatalogSort>(savedCatalogSort)
+  const pickSort = (s: CatalogSort) => {
+    setSort(s)
+    try {
+      localStorage.setItem(CATALOG_SORT_KEY, s)
+    } catch {
+      /* private mode: just not remembered */
+    }
+  }
   const q = useInfiniteQuery({
     queryKey: ['catalog', 'browse', sort, filter],
     queryFn: ({ pageParam }) => api.catalog({ q: filter || undefined, sort, limit: PAGE, offset: pageParam }),
@@ -277,12 +296,12 @@ function CatalogTab({ filter }: { filter: string }) {
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <p className="flex-1 text-sm text-ink-lo">{t('library.catalogNote')}</p>
+      <div className="mb-4 flex sm:justify-end">
         <Chips<CatalogSort>
+          className="min-w-0"
           label={t('library.sort')}
           value={sort}
-          onChange={setSort}
+          onChange={pickSort}
           options={[
             { value: 'newest', label: t('library.sort.newest') },
             { value: 'popular', label: t('library.sort.popular') },
