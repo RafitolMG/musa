@@ -13,9 +13,16 @@ function useSvgId() {
   return useId().replace(/[^\w-]/g, '')
 }
 
-function Frame({ stroke, width }: { stroke: string; width: number }) {
+function Frame({ stroke, width, dx = 0 }: { stroke: string; width: number; dx?: number }) {
   return (
-    <g fill="none" stroke={stroke} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
+    <g
+      transform={dx ? `translate(${dx} 0)` : undefined}
+      fill="none"
+      stroke={stroke}
+      strokeWidth={width}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       {FRAME.map((d) => (
         <path key={d} d={d} />
       ))}
@@ -33,11 +40,14 @@ function StringGradient({ id, y1, y2 }: { id: string; y1: number; y2: number }) 
   )
 }
 
-/** The logo's lyre for sizes up to 64px: a white frame and three strings
- *  from the crossbar into the bowl, in the user's voice. */
+/** The logo's lyre for sizes up to 64px: a white frame cut in cyan and
+ *  magenta like the wordmark, and three strings from the crossbar into the
+ *  bowl, in the user's voice. */
 export function LyreMark({ className = '' }: { className?: string }) {
   return (
     <svg viewBox="0 0 120 120" aria-hidden className={className}>
+      <Frame stroke="#00f0ff" width={11} dx={-4} />
+      <Frame stroke="#ff2975" width={11} dx={4} />
       <g style={{ stroke: 'var(--color-hot)' }} strokeWidth={8.5} strokeLinecap="round">
         <line x1="46" y1="30" x2="46" y2="103.5" />
         <line x1="60" y1="30" x2="60" y2="105" />
