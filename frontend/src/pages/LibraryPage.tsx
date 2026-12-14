@@ -119,7 +119,7 @@ function PlaylistsTab({ filter, q, sort, onCreate }: { filter: string; q: string
   if (mine.isLoading)
     return (
       <CardGrid>
-        <CardSkeletons count={8} />
+        <CardSkeletons count={8} grid />
       </CardGrid>
     )
   if (mine.isError) return <Notice tone="error" title={t('common.loadError')} />
@@ -207,7 +207,7 @@ function AlbumsTab({ filter, q, sort }: { filter: string; q: string; sort: Sort 
   if (lib.isLoading)
     return (
       <CardGrid>
-        <CardSkeletons count={12} />
+        <CardSkeletons count={12} grid />
       </CardGrid>
     )
   if (albums.length === 0) return <Notice title={t('library.emptyAlbums')} hint={t('library.emptyAlbumsHint')} />
@@ -244,7 +244,7 @@ function ArtistsTab({ filter, q, sort }: { filter: string; q: string; sort: Sort
   if (lib.isLoading)
     return (
       <CardGrid>
-        <CardSkeletons count={12} />
+        <CardSkeletons count={12} grid />
       </CardGrid>
     )
   if (artists.length === 0) return <Notice title={t('library.emptyArtists')} />
