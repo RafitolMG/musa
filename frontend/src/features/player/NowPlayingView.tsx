@@ -73,7 +73,14 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
         <div className="min-w-0 flex-1 text-center">
           {ctx && (
             <>
-              <div className="text-xs font-medium text-ink-lo">{t('player.playingFrom')}</div>
+              <div className="text-xs font-medium text-ink-lo">
+                <span className="eq-tick" data-playing={p.isPlaying ? 'true' : 'false'} aria-hidden>
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                {t('player.playingFrom')}
+              </div>
               {ctx.to ? (
                 <Link to={ctx.to} onClick={onClose} className="block truncate text-sm font-semibold text-ink-hi hover:underline">
                   {ctx.label}

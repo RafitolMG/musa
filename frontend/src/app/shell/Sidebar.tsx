@@ -6,34 +6,37 @@ import { api } from '@/shared/api/client'
 import { countActive, useJobs } from '@/shared/api/useJobs'
 import { useT } from '@/shared/i18n'
 import { useOnlineStatus } from '@/shared/lib/useOnlineStatus'
+import { LyreHero, LyreMark } from '@/shared/ui/Lyre'
 import { PlaylistArt } from '@/features/playlists/PlaylistArt'
 import { playlistPath } from '@/features/tracks/links'
 import { ProfileButton } from './ProfileMenu'
 
 const CreatePlaylistSheet = lazy(() => import('@/features/playlists/CreatePlaylistSheet').then((m) => ({ default: m.CreatePlaylistSheet })))
 
-/** The wordmark; `hero` is the big one of the login screen, not a link. */
+/** The lyre and the wordmark. `hero` is the big one of the login screen, not a
+ *  link; `compact` (the icon rail) is the word alone. */
 export function Logo({ compact = false, hero = false }: { compact?: boolean; hero?: boolean }) {
-  const mark = (
-    <>
-      <span
-        className={`font-display uppercase leading-none ${hero ? 'login-logo text-chromatic-strong tracking-[0.12em]' : compact ? 'text-base text-chromatic tracking-[0.04em]' : 'text-2xl text-chromatic tracking-[0.12em]'}`}
-      >
-        YTDL
-      </span>
-      {!compact && <span className={`font-pixel leading-none text-cool ${hero ? 'text-3xl' : 'text-xl'}`}>· 1989</span>}
-    </>
+  // Monoton's tracking also trails the last letter; the negative margin takes
+  // it back so the word sits centred under (or next to) the lyre.
+  const word = (
+    <span
+      className={`font-display uppercase leading-none ${hero ? 'login-logo text-chromatic-strong tracking-[0.12em] -mr-[0.12em]' : compact ? 'text-base text-chromatic tracking-[0.04em] -mr-[0.04em]' : 'text-2xl text-chromatic tracking-[0.12em] -mr-[0.12em]'}`}
+    >
+      MUSA
+    </span>
   )
   if (hero) {
     return (
-      <span role="img" aria-label="YTDL · 1989" className="vhs-tracking inline-flex items-baseline gap-3">
-        {mark}
+      <span role="img" aria-label="MUSA" className="vhs-tracking inline-flex flex-col items-center gap-5">
+        <LyreHero className="size-24" />
+        {word}
       </span>
     )
   }
   return (
-    <Link to="/" className="focus-vis inline-flex items-baseline gap-2 rounded-sm" aria-label="YTDL · 1989">
-      {mark}
+    <Link to="/" className="focus-vis inline-flex items-center gap-2 rounded-sm" aria-label="MUSA">
+      {!compact && <LyreMark className="size-7 shrink-0" />}
+      {word}
     </Link>
   )
 }

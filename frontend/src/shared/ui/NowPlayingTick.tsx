@@ -1,21 +1,21 @@
+import { PixelLyre } from './Lyre'
+
 /**
- * Three-bar equalizer marking the track currently loaded in the player. Bars
- * animate while playing and sit static when paused (and under
+ * The pixel lyre marking the track currently loaded in the player. Its strings
+ * play while the track plays and sit still when paused (and under
  * prefers-reduced-motion). Rendered in place of a row's index/number when its
- * (video_id, codec, bitrate) matches the player's current track. Pure CSS — see
- * `.nptick` in index.css.
+ * (video_id, codec, bitrate) matches the player's current track. See `.nptick`
+ * in index.css.
  */
-export function NowPlayingTick({ playing }: { playing: boolean }) {
+export function NowPlayingTick({ playing, className = '' }: { playing: boolean; className?: string }) {
   return (
     <span
-      className="nptick"
+      className={`nptick ${className}`}
       data-playing={playing ? 'true' : 'false'}
       aria-label="now playing"
       title="now playing"
     >
-      <span />
-      <span />
-      <span />
+      <PixelLyre />
     </span>
   )
 }

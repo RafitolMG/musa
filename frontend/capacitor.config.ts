@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
   appId: 'com.rafitol.ytdownloader',
-  appName: 'ytDownloader',
+  appName: 'MUSA',
   // The compiled Vite SPA is bundled into the app (served from the native
   // origin). Build it with `npm run build:mobile` so VITE_API_BASE points at
   // the public backend before `cap sync` copies dist/ here.

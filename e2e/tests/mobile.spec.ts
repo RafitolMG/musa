@@ -16,7 +16,7 @@ const lateNight = seedPlaylist('late_night')
 const lateNightTitles = lateNight.track_ids.map((id) => byId(id).title)
 
 const bottomNav = (page: Page) => page.getByRole('navigation', { name: 'Primary navigation' })
-const logo = (page: Page) => page.getByRole('link', { name: 'YTDL · 1989' })
+const logo = (page: Page) => page.getByRole('link', { name: 'MUSA', exact: true })
 const backButton = (page: Page) => page.getByRole('button', { name: 'Back', exact: true })
 const profileButton = (page: Page) => page.getByRole('button', { name: 'Profile' })
 
