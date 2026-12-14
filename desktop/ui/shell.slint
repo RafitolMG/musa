@@ -1,8 +1,8 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Session, Nav, Face } from "state.slint";
-import { Logo, Icon, Button, Variant, Hairline } from "widgets/base.slint";
+import { Logo, Icon, Button, Variant, Hairline, VHairline, Halo, TipTouch, Kbd, KeyFocus, FocusRing } from "widgets/base.slint";
 import { Cover, Collage, CoverPlaceholder, Covers } from "widgets/cover.slint";
 
 export struct PlaylistCard {
@@ -24,11 +24,12 @@ export global Lists {
     callback new-playlist();
 }
 
-// The playlist's own art, or the collage of its first albums.
+// The playlist's own art, or the collage of its first albums. A small cover
+// is rounded-xs on the web; a collage and the placeholder are rounded-sm.
 export component PlaylistArt inherits Rectangle {
     in property <PlaylistCard> list;
     in property <int> px: 32;
-    in property <length> radius: px <= 56 ? 2px : 4px;
+    in property <length> radius: list.cover != "" && px <= 56 ? Theme.r-xs : Theme.r-sm;
     border-radius: radius;
     clip: true;
     if list.cover != "": Cover { url: list.cover; px: root.px; radius: root.radius; }
@@ -39,7 +40,8 @@ export component PlaylistArt inherits Rectangle {
     }
 }
 
-// `.side-link`: lit in the hot colour with a bar on its left when it's where you are.
+// `.side-link`: lit in the hot colour with a bar on its left when it's where
+// you are. `tip` is its tooltip (the rail's, where the label is hidden).
 export component SideLink inherits Rectangle {
     in property <bool> active;
     in property <bool> full: Theme.lg;
@@ -47,10 +49,13 @@ export component SideLink inherits Rectangle {
     out property <bool> hovered: touch.has-hover;
     callback clicked();
     min-height: 44px;
-    border-radius: 6px;
+    border-radius: Theme.r-md;
     background: active ? Theme.hot.with-alpha(0.12) : touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-    Rectangle { visible: root.active; x: 0; width: 3px; background: Theme.hot; border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    animate background { duration: Theme.fast; easing: Motion.ease; }
+    Rectangle { visible: root.active; x: 0; width: 3px; background: Theme.hot; border-top-left-radius: Theme.r-md; border-bottom-left-radius: Theme.r-md; }
+    kf := KeyFocus { activate => { root.clicked(); } }
+    if kf.ring: FocusRing { }
+    touch := TipTouch { tip: root.full ? "" : root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
 }
 
@@ -60,7 +65,7 @@ component Badge inherits Rectangle {
     width: max(17px, t.preferred-width + 8px); height: 17px;
     border-radius: 8.5px;
     background: Theme.cool;
-    drop-shadow-blur: 18px; drop-shadow-color: Theme.cool.with-alpha(0.4);
+    drop-shadow-blur: Theme.glow-cool-blur; drop-shadow-color: Theme.glow-cool;
     t := Text { text: root.n; font-family: Theme.pixel; font-size: 14px; color: Theme.page; horizontal-alignment: center; vertical-alignment: center; }
 }
 
@@ -68,6 +73,7 @@ component SideNav inherits SideLink {
     in property <image> icon;
     in property <string> label;
     in property <int> badge;
+    tip: root.label;
     HorizontalLayout {
         padding: 6px;
         padding-left: root.full ? 12px : 6px;
@@ -76,13 +82,19 @@ component SideNav inherits SideLink {
         alignment: root.full ? start : center;
         Rectangle {
             width: 22px;
-            Icon { source: root.icon; tint: root.active ? Theme.hot : root.hovered ? Theme.ink-hi : Theme.ink-mid; size: 22px; }
+            // the lit icon's drop-shadow(0 0 6px hot/60%)
+            if root.active: Halo { source: root.icon; size: 22px; blur: 6px; ink: Theme.hot.with-alpha(0.6); }
+            Icon {
+                source: root.icon; tint: root.active ? Theme.hot : root.hovered ? Theme.ink-hi : Theme.ink-mid; size: 22px;
+                animate tint { duration: Theme.fast; easing: Motion.ease; }
+            }
             if root.badge > 0: Badge { x: 22px - 9px; y: (parent.height - 22px) / 2 - 6px; n: root.badge; }
         }
         if root.full: Text {
             text: root.label; vertical-alignment: center; horizontal-stretch: 1;
             font-size: 15px; font-weight: 600; overflow: elide;
             color: root.active || root.hovered ? Theme.ink-hi : Theme.ink-mid;
+            animate color { duration: Theme.fast; easing: Motion.ease; }
         }
     }
 }
@@ -119,28 +131,38 @@ export component Avatar inherits Rectangle {
     }
 }
 
+// A destination in the profile menu, drawn and lit like the sidebar's links.
 component MenuLink inherits SideLink {
     in property <image> icon;
     in property <string> label;
     in property <string> keys;
     in property <int> badge;
     full: true;
+    property <color> ink: root.active || root.hovered ? Theme.ink-hi : Theme.ink-mid;
     HorizontalLayout {
         padding: 6px; padding-left: 12px; padding-right: 12px; spacing: 14px;
         Rectangle {
             width: 22px;
-            Icon { source: root.icon; tint: root.active ? Theme.hot : Theme.ink-mid; size: 22px; }
+            if root.active: Halo { source: root.icon; size: 22px; blur: 6px; ink: Theme.hot.with-alpha(0.6); }
+            Icon {
+                source: root.icon; tint: root.active ? Theme.hot : root.ink; size: 22px;
+                animate tint { duration: Theme.fast; easing: Motion.ease; }
+            }
             if root.badge > 0: Badge { x: 22px - 9px; y: (parent.height - 22px) / 2 - 6px; n: root.badge; }
         }
-        Text { text: root.label; vertical-alignment: center; horizontal-stretch: 1; font-size: 15px; font-weight: 600; color: root.active ? Theme.ink-hi : Theme.ink-mid; overflow: elide; }
-        if root.keys != "": Rectangle {
-            y: (parent.height - 26px) / 2; height: 26px; width: k.preferred-width + 16px;
-            border-radius: 4px; border-width: 1px; border-color: Theme.border; background: #0d042099;
-            k := Text { text: root.keys; font-family: Theme.pixel; font-size: 17px; color: Theme.cool; horizontal-alignment: center; vertical-alignment: center; }
+        Text {
+            text: root.label; vertical-alignment: center; horizontal-stretch: 1; font-size: 15px; font-weight: 600; color: root.ink; overflow: elide;
+            animate color { duration: Theme.fast; easing: Motion.ease; }
+        }
+        if root.keys != "": VerticalLayout {
+            alignment: center;
+            Kbd { prefix: root.keys; narrow: true; }
         }
     }
 }
 
+// The account popover (the web's ProfileMenu on desktop): who you are, the
+// pages that aren't in the sidebar, and sign-out. It pops in like a menu.
 export component ProfileMenu inherits PopupWindow {
     callback shortcuts();
     // The phone layout has no sidebar: Downloads is reached from here.
@@ -148,45 +170,58 @@ export component ProfileMenu inherits PopupWindow {
     // Height the window leaves for it; past that it scrolls.
     in property <length> room: Theme.height - 16px;
     width: 260px;
-    height: min(box.preferred-height, root.room);
+    height: min(box.preferred-height + 2px, root.room);
     close-policy: close-on-click-outside;
     Rectangle {
-        border-radius: 6px;
-        background: #140826fa;
-        border-width: 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: 48px; drop-shadow-offset-y: 12px; drop-shadow-color: #00000099;
-        Flickable {
-            content-height: box.preferred-height;
-            box := VerticalLayout {
-                HorizontalLayout {
-                    padding: 16px; padding-bottom: 12px; spacing: 12px;
-                    Avatar { face: Session.face; size: 44px; }
-                    VerticalLayout {
-                        alignment: center;
-                        Text { text: Session.display-name; font-family: Theme.pixel; font-size: 24px; color: Theme.cool; overflow: elide; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            if Session.display-name != Session.username: Text { text: "@" + Session.username; font-family: Theme.pixel; font-size: 16px; color: Theme.ink-lo; overflow: elide; }
-                            if Session.admin: Text { text: T.tr("account.role.admin").to-uppercase(); font-family: Theme.pixel; font-size: 16px; letter-spacing: 1.6px; color: Theme.hot-ink; }
+        property <float> shown: 0;
+        init => { self.shown = 1; }
+        animate shown { duration: 120ms; easing: ease-out; }
+        opacity: shown;
+        transform-scale: 0.97 + 0.03 * shown;
+        transform-origin: { x: self.width / 2, y: 0 };
+        // shadow-[0_12px_40px_rgba(0,0,0,0.6),var(--shadow-glow-violet)]
+        Rectangle { border-radius: Theme.r-md; background: Theme.page-mid; drop-shadow-blur: Theme.glow-violet-blur; drop-shadow-color: Theme.glow-violet; }
+        Rectangle {
+            border-radius: Theme.r-md;
+            background: Theme.page-mid;
+            border-width: 1px;
+            border-color: Theme.violet.with-alpha(0.4);
+            drop-shadow-blur: 40px; drop-shadow-offset-y: 12px; drop-shadow-color: #00000099;
+            Flickable {
+                x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+                content-height: box.preferred-height;
+                box := VerticalLayout {
+                    HorizontalLayout {
+                        padding: 16px; padding-bottom: 12px; spacing: 12px;
+                        Avatar { face: Session.face; size: 44px; y: (parent.height - self.height) / 2; }
+                        VerticalLayout {
+                            alignment: center;
+                            // `.identity-name`, text-2xl: a 32px line
+                            Text { height: 32px; text: Session.display-name; font-family: Theme.pixel; font-size: 24px; color: Theme.cool; vertical-alignment: center; overflow: elide; }
+                            if Session.display-name != Session.username || Session.admin: HorizontalLayout {
+                                height: 20px;
+                                spacing: 8px;
+                                alignment: start;
+                                if Session.display-name != Session.username: Text { text: "@" + Session.username; font-family: Theme.pixel; font-size: 16px; color: Theme.ink-lo; vertical-alignment: center; overflow: elide; }
+                                if Session.admin: Text { text: T.tr("account.role.admin").to-uppercase(); font-family: Theme.pixel; font-size: 16px; letter-spacing: 1.6px; color: Theme.hot-ink; vertical-alignment: center; }
+                            }
                         }
                     }
-                }
-                Hairline { }
-                VerticalLayout {
-                    padding: 8px; spacing: 2px;
-                    if root.downloads: MenuLink { icon: Icons.download; label: T.tr("nav.downloads"); badge: Lists.active-jobs; active: Nav.page == "downloads"; clicked => { Nav.go("downloads", ""); root.close(); } }
-                    MenuLink { icon: Icons.chart-column; label: T.tr("nav.stats"); active: Nav.page == "stats"; clicked => { Nav.go("stats", ""); root.close(); } }
-                    MenuLink { icon: Icons.file-up; label: T.tr("nav.import"); active: Nav.page == "import"; clicked => { Nav.go("import", ""); root.close(); } }
-                    MenuLink { icon: Icons.settings; label: T.tr("nav.settings"); active: Nav.page == "settings"; clicked => { Nav.go("settings", ""); root.close(); } }
-                    if Session.admin: MenuLink { icon: Icons.shield; label: T.tr("nav.admin"); active: Nav.page == "admin"; clicked => { Nav.go("admin", ""); root.close(); } }
-                    MenuLink { icon: Icons.keyboard; label: T.tr("keys.title"); keys: "?"; clicked => { root.close(); root.shortcuts(); } }
-                }
-                Hairline { }
-                VerticalLayout {
-                    padding: 12px;
-                    Button { text: T.tr("nav.logout"); icon: Icons.log-out; variant: Variant.danger; clicked => { root.close(); Session.logout(); } }
+                    Hairline { }
+                    VerticalLayout {
+                        padding: 8px; spacing: 2px;
+                        if root.downloads: MenuLink { icon: Icons.download; label: T.tr("nav.downloads"); badge: Lists.active-jobs; active: Nav.page == "downloads"; clicked => { Nav.go("downloads", ""); root.close(); } }
+                        MenuLink { icon: Icons.chart-column; label: T.tr("nav.stats"); active: Nav.page == "stats"; clicked => { Nav.go("stats", ""); root.close(); } }
+                        MenuLink { icon: Icons.file-up; label: T.tr("nav.import"); active: Nav.page == "import"; clicked => { Nav.go("import", ""); root.close(); } }
+                        MenuLink { icon: Icons.settings; label: T.tr("nav.settings"); active: Nav.page == "settings"; clicked => { Nav.go("settings", ""); root.close(); } }
+                        if Session.admin: MenuLink { icon: Icons.shield; label: T.tr("nav.admin"); active: Nav.page == "admin"; clicked => { Nav.go("admin", ""); root.close(); } }
+                        MenuLink { icon: Icons.keyboard; label: T.tr("keys.title"); keys: "?"; clicked => { root.close(); root.shortcuts(); } }
+                    }
+                    Hairline { }
+                    VerticalLayout {
+                        padding: 12px;
+                        Button { text: T.tr("nav.logout"); icon: Icons.log-out; variant: Variant.danger; clicked => { root.close(); Session.logout(); } }
+                    }
                 }
             }
         }
@@ -197,9 +232,12 @@ export component ProfileMenu inherits PopupWindow {
 component SideTop inherits VerticalLayout {
     in property <bool> full;
     vertical-stretch: 0;
+    // pt-6 pb-5, and the logo sits on a text line of the web's: 6px more
+    // under the full one, 8px under the rail's word
     HorizontalLayout {
         padding-left: root.full ? 20px : 12px; padding-right: self.padding-left;
-        padding-top: Theme.short ? 16px : 24px; padding-bottom: Theme.short ? 12px : 20px;
+        padding-top: Theme.short ? 16px : 24px;
+        padding-bottom: (Theme.short ? 12px : 20px) + (root.full ? 6px : 8px);
         alignment: root.full ? start : center;
         Logo {
             compact: !root.full;
@@ -215,12 +253,28 @@ component SideTop inherits VerticalLayout {
     }
 }
 
+// A playlist row's two lines, as the web's: the name on a 22.5px line
+// (15px × 1.5), the count on a 16px one.
+component RowText inherits VerticalLayout {
+    in property <string> title;
+    in property <string> sub;
+    in property <bool> lit;
+    alignment: center; horizontal-stretch: 1;
+    Text {
+        height: 22.5px; vertical-alignment: center;
+        text: root.title; font-size: 15px; font-weight: 600; overflow: elide;
+        color: root.lit ? Theme.ink-hi : Theme.ink-mid;
+        animate color { duration: Theme.fast; easing: Motion.ease; }
+    }
+    if root.sub != "": Text { height: 16px; vertical-alignment: center; text: root.sub; font-size: 12px; color: Theme.ink-lo; }
+}
+
 export component Sidebar inherits Rectangle {
     callback shortcuts();
     property <bool> full: Theme.lg;
     width: Theme.sidebar-w;
     background: @linear-gradient(180deg, #0d0420eb 0%, #140826eb 100%);
-    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.violet.with-alpha(0.22); }
+    VHairline { x: parent.width - 1px; height: parent.height; ink: Theme.violet.with-alpha(0.22); }
     VerticalLayout {
         if !Theme.short: SideTop { full: root.full; }
         // Sideways-phone heights: the playlists are gone and the links scroll
@@ -239,10 +293,14 @@ export component Sidebar inherits Rectangle {
             padding-left: 20px; padding-right: 20px; padding-top: 16px; padding-bottom: 8px;
             Text { text: T.tr("nav.yourPlaylists"); font-size: 12px; font-weight: 600; color: Theme.ink-lo; vertical-alignment: center; horizontal-stretch: 1; }
             plus := Rectangle {
-                width: 28px; height: 28px; border-radius: 2px;
+                width: 28px; height: 28px; border-radius: Theme.r-sm;
                 background: plus-touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-                Icon { source: Icons.plus; size: 16px; tint: plus-touch.has-hover ? Theme.ink-hi : Theme.ink-lo; }
-                plus-touch := TouchArea { mouse-cursor: pointer; clicked => { Lists.new-playlist(); } }
+                animate background { duration: Theme.fast; easing: Motion.ease; }
+                Icon {
+                    source: Icons.plus; size: 16px; tint: plus-touch.has-hover ? Theme.ink-hi : Theme.ink-lo;
+                    animate tint { duration: Theme.fast; easing: Motion.ease; }
+                }
+                plus-touch := TipTouch { tip: T.tr("nav.newPlaylist"); mouse-cursor: pointer; clicked => { Lists.new-playlist(); } }
             }
         }
         if !root.full && !Theme.short: VerticalLayout {
@@ -257,34 +315,36 @@ export component Sidebar inherits Rectangle {
                 padding-left: root.full ? 12px : 8px; padding-right: self.padding-left; padding-bottom: 12px; spacing: 2px;
                 liked-link := SideLink {
                     active: Nav.page == "liked";
+                    tip: T.tr("playlist.liked");
                     clicked => { Nav.go("liked", ""); }
                     HorizontalLayout {
                         padding: 6px; padding-left: root.full ? 12px : 6px; padding-right: self.padding-left; spacing: 14px;
                         alignment: root.full ? start : center;
                         Rectangle {
                             width: root.full ? 32px : 36px; height: self.width; y: (parent.height - self.height) / 2;
-                            border-radius: 2px;
+                            border-radius: Theme.r-sm;
                             background: @linear-gradient(135deg, #5b2bd4 0%, Theme.hot 60%, Theme.sun 130%);
                             Icon { source: Icons.heart-filled; tint: Theme.ink-hi; size: 16px; }
                         }
-                        if root.full: VerticalLayout {
-                            alignment: center; horizontal-stretch: 1;
-                            Text { text: T.tr("playlist.liked"); font-size: 15px; font-weight: 600; color: liked-link.active || liked-link.hovered ? Theme.ink-hi : Theme.ink-mid; overflow: elide; }
-                            if Lists.liked-count >= 0: Text { text: T.n("common.tracks", Lists.liked-count); font-size: 12px; color: Theme.ink-lo; }
+                        if root.full: RowText {
+                            title: T.tr("playlist.liked");
+                            sub: Lists.liked-count >= 0 ? T.n("common.tracks", Lists.liked-count) : "";
+                            lit: liked-link.active || liked-link.hovered;
                         }
                     }
                 }
                 for p in Lists.mine: pl-link := SideLink {
                     active: Nav.page == "playlist" && Nav.arg == p.id;
+                    tip: p.name;
                     clicked => { Nav.go("playlist", p.id); }
                     HorizontalLayout {
                         padding: 6px; padding-left: root.full ? 12px : 6px; padding-right: self.padding-left; spacing: 14px;
                         alignment: root.full ? start : center;
                         PlaylistArt { list: p; px: root.full ? 32 : 36; width: root.full ? 32px : 36px; height: self.width; y: (parent.height - self.height) / 2; }
-                        if root.full: VerticalLayout {
-                            alignment: center; horizontal-stretch: 1;
-                            Text { text: p.name; font-size: 15px; font-weight: 600; color: pl-link.active || pl-link.hovered ? Theme.ink-hi : Theme.ink-mid; overflow: elide; }
-                            Text { text: T.n("common.tracks", p.tracks); font-size: 12px; color: Theme.ink-lo; }
+                        if root.full: RowText {
+                            title: p.name;
+                            sub: T.n("common.tracks", p.tracks);
+                            lit: pl-link.active || pl-link.hovered;
                         }
                     }
                 }
@@ -305,18 +365,27 @@ export component Sidebar inherits Rectangle {
                 x: root.full ? parent.padding : (parent.width - self.width) / 2;
                 border-radius: self.height / 2;
                 background: ptouch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
+                animate background { duration: Theme.fast; easing: Motion.ease; }
                 HorizontalLayout {
                     padding: root.full ? 6px : 2px; padding-right: root.full ? 12px : 2px; spacing: 10px;
                     Avatar { face: Session.face; size: 32px; y: (parent.height - 32px) / 2; }
                     if root.full: Text { text: Session.display-name; font-size: 14px; font-weight: 600; color: Theme.ink-hi; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 }
+                // downloads under way: a cyan dot on the avatar
+                if Lists.active-jobs > 0: Rectangle {
+                    x: 24px; y: -2px; width: 10px; height: 10px; border-radius: 5px;
+                    background: Theme.cool;
+                    drop-shadow-blur: Theme.glow-cool-blur; drop-shadow-color: Theme.glow-cool;
+                }
                 ptouch := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
             }
         }
     }
+    // the web's Popover: right edges lined up (clamped 8px from the window's),
+    // 6px over the button
     menu := ProfileMenu {
-        x: root.full ? 12px : 8px;
-        y: root.height - self.height - 48px;
+        x: 8px;
+        y: root.height - (root.full ? 56px : 44px) - 6px - self.height;
         shortcuts => { root.shortcuts(); }
     }
 }
@@ -328,8 +397,9 @@ export component TopBar inherits Rectangle {
         padding-left: Theme.page-pad;
         alignment: start;
         back := Rectangle {
-            y: 8px; width: 40px; height: 40px; border-radius: 2px;
+            y: 8px; width: 40px; height: 40px; border-radius: Theme.r-sm;
             background: btouch.has-hover ? Theme.violet.with-alpha(0.15) : #0d042099;
+            animate background { duration: Theme.fast; easing: Motion.ease; }
             Icon { source: Icons.arrow-left; tint: Theme.ink-hi; size: 24px; }
             btouch := TouchArea { mouse-cursor: pointer; clicked => { Nav.back(); } }
         }
@@ -339,8 +409,9 @@ export component TopBar inherits Rectangle {
 // A 40px square icon button of the phone bars.
 component BarButton inherits Rectangle {
     callback clicked();
-    width: 40px; height: 40px; border-radius: 2px;
+    width: 40px; height: 40px; border-radius: Theme.r-sm;
     background: touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
+    animate background { duration: Theme.fast; easing: Motion.ease; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
 }
@@ -434,7 +505,7 @@ export component BottomNav inherits Rectangle {
     height: 56px;
     background: @linear-gradient(180deg, #0d0420e0 0%, #0d0420fa 40%);
     TouchArea { } // the bar swallows clicks meant for the page under it
-    Rectangle { y: 0; height: 1px; background: Theme.violet.with-alpha(0.22); }
+    Hairline { y: 0; ink: Theme.violet.with-alpha(0.22); }
     HorizontalLayout {
         BottomTab { width: root.width / 3; icon: Icons.house; label: T.tr("nav.home"); active: root.owner == "home"; clicked => { Nav.go("home", ""); } }
         BottomTab { width: root.width / 3; icon: Icons.search; label: T.tr("nav.search"); active: root.owner == "search"; clicked => { Nav.go("search", ""); } }
