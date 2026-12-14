@@ -4,7 +4,7 @@ import { Icons } from "../icons.slint";
 import { TrackItem, CardItem, Rows } from "../state.slint";
 import { Icon, IconButton, GlyphText } from "base.slint";
 import { Cover } from "cover.slint";
-import { CardArt } from "cards.slint";
+import { CardArt, Skeleton } from "cards.slint";
 import { TrackRow } from "tracks.slint";
 
 // A collection's art, with "RADIO" over the seed's cover.
@@ -35,13 +35,16 @@ component HeaderText inherits VerticalLayout {
     in property <[string]> links;
     in property <string> meta-cool;
     in property <string> meta-lead;
+    in property <string> source-text;
+    in property <string> source-name;
     callback link(string);
+    callback source();
     property <TextHorizontalAlignment> align: root.centered ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
     alignment: end;
     spacing: 0;
     // the web's lines are 20px tall for 14px text: center in them
-    Text { height: 20px; vertical-alignment: center; horizontal-alignment: root.align; text: root.kicker; font-size: 14px; font-weight: 600; color: Theme.ink-mid; }
-    Rectangle { height: 4px; }
+    if root.kicker != "": Text { height: 20px; vertical-alignment: center; horizontal-alignment: root.align; text: root.kicker; font-size: 14px; font-weight: 600; color: Theme.ink-mid; }
+    if root.kicker != "": Rectangle { height: 4px; }
     Rectangle {
         // line-height 1.05 like the web; Inter's own is ~1.21, so
         // the box loses that much and the text is lifted half of it
@@ -59,7 +62,7 @@ component HeaderText inherits VerticalLayout {
         if T.glyph-words(root.description).length > 0: GlyphText { text: root.description; alignment: root.centered ? center : start; }
     }
     // flex-wrap: what doesn't fit goes on to the next line
-    if root.meta.length > 0 || root.links.length > 0 || root.meta-cool != "": FlexboxLayout {
+    if root.meta.length > 0 || root.links.length > 0 || root.meta-cool != "" || root.source-name != "": FlexboxLayout {
         padding-top: 9.5px;
         padding-bottom: 1.5px;
         spacing-horizontal: 6px;
@@ -83,6 +86,21 @@ component HeaderText inherits VerticalLayout {
             Text { text: "·"; font-size: 14px; color: Theme.ink-lo; }
             Text { text: root.meta-cool; font-size: 14px; color: Theme.cool; }
         }
+        // "Importada de YouTube Music", the name linked to the original
+        if root.source-name != "": HorizontalLayout {
+            spacing: 6px;
+            if root.meta.length > 0: Text { text: "·"; font-size: 14px; color: Theme.ink-lo; }
+            // a space between the two, not the meta's gap
+            HorizontalLayout {
+                spacing: 4px;
+                Text { text: root.source-text; font-size: 14px; color: Theme.ink-mid; }
+                Text {
+                    text: root.source-name; font-size: 14px; color: Theme.cool;
+                    Rectangle { y: parent.height - 2px; height: 1px; background: source-touch.has-hover ? Theme.cool : transparent; }
+                    source-touch := TouchArea { mouse-cursor: pointer; clicked => { root.source(); } }
+                }
+            }
+        }
     }
 }
 
@@ -102,6 +120,10 @@ export component EntityHeader inherits Rectangle {
     in property <string> meta-cool;
     // a first meta item in bold (a playlist's author)
     in property <string> meta-lead;
+    // where an imported playlist came from: "Importada de" and the site
+    in property <string> source-text;
+    in property <string> source-name;
+    callback source();
     in property <string> badge;
     // the page's own colour (hot is magenta whatever the voice), or "voice"
     in property <string> accent: "violet";
@@ -132,7 +154,9 @@ export component EntityHeader inherits Rectangle {
                 horizontal-stretch: 1;
                 kicker: root.kicker; title: root.title; title-size: root.title-size; description: root.description;
                 meta: root.meta; links: root.links; meta-cool: root.meta-cool; meta-lead: root.meta-lead;
+                source-text: root.source-text; source-name: root.source-name;
                 link(name) => { root.link(name); }
+                source => { root.source(); }
             }
         }
         if root.stacked: HorizontalLayout {
@@ -143,7 +167,9 @@ export component EntityHeader inherits Rectangle {
             centered: true;
             kicker: root.kicker; title: root.title; title-size: root.title-size; description: root.description;
             meta: root.meta; links: root.links; meta-cool: root.meta-cool; meta-lead: root.meta-lead;
+            source-text: root.source-text; source-name: root.source-name;
             link(name) => { root.link(name); }
+            source => { root.source(); }
         }
         // the keys wrap too, centred when stacked
         FlexboxLayout {
@@ -151,6 +177,48 @@ export component EntityHeader inherits Rectangle {
             alignment: root.stacked ? center : start;
             cross-axis-alignment: center;
             @children
+        }
+    }
+}
+
+// What an album (or a YouTube Music playlist) shows while it loads, as the
+// web: the art and two or three bars where the text goes, no gradient.
+export component HeaderSkeleton inherits Rectangle {
+    in property <int> lines: 3;
+    property <length> side: Theme.md ? 224px : 192px;
+    height: lay.preferred-height;
+    lay := VerticalLayout {
+        // mb-6
+        padding-bottom: 24px;
+        if Theme.md: HorizontalLayout {
+            spacing: 20px;
+            Skeleton { width: root.side; height: root.side; border-radius: 6px; }
+            VerticalLayout {
+                alignment: end;
+                spacing: 12px;
+                max-width: 448px;
+                horizontal-stretch: 1;
+                Skeleton { width: 80px; height: 16px; }
+                Skeleton { height: 48px; }
+                if root.lines > 2: Skeleton { width: 50%; height: 16px; }
+            }
+            // what the column leaves
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if !Theme.md: VerticalLayout {
+            spacing: 20px;
+            HorizontalLayout { alignment: center; Skeleton { width: root.side; height: root.side; border-radius: 6px; } }
+            HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    spacing: 12px;
+                    max-width: 448px;
+                    horizontal-stretch: 1;
+                    Skeleton { width: 80px; height: 16px; }
+                    Skeleton { height: 48px; }
+                    if root.lines > 2: Skeleton { width: 50%; height: 16px; }
+                }
+            }
         }
     }
 }
@@ -190,26 +258,82 @@ export component FilterField inherits Rectangle {
     }
 }
 
-// A playlist row while reordering: ↑ / ↓ (drag needs a mouse; these don't).
+// A playlist row while reordering (the web's ReorderList): drag it by the
+// grip (or anywhere but the arrows), or move it a step with ↑ / ↓. The
+// list keeps the drag: a row only says where the pointer is, in window
+// coordinates, since the window of rows can hand this one another song
+// while it's held.
 component ReorderRow inherits Rectangle {
     in property <TrackItem> item;
     in property <int> count;
+    // a row is being dragged: the others slide `offset` out of its way, and
+    // its own slot goes where it would land, dimmed
+    in property <bool> dragging;
+    in property <bool> lifted;
+    in property <length> offset;
+    // the copy that follows the pointer
+    in property <bool> ghost;
     callback move(int, int);
+    callback grab(TrackItem, length, length);
+    callback drag(length);
+    callback drop();
     height: 60px;
-    border-radius: 6px;
-    background: touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-    touch := TouchArea { }
-    HorizontalLayout {
-        padding-left: 8px; padding-right: 4px; spacing: 12px;
-        Icon { y: (parent.height - 20px) / 2; source: Icons.grip-vertical; size: 20px; tint: Theme.ink-lo; }
-        Cover { url: root.item.cover; px: 40; width: 40px; height: 40px; y: (parent.height - self.height) / 2; }
-        VerticalLayout {
-            alignment: center; horizontal-stretch: 1;
-            Text { text: root.item.title; font-size: 15px; font-weight: 550; color: Theme.ink-hi; overflow: elide; }
-            Text { text: root.item.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
+    body := Rectangle {
+        y: root.offset;
+        animate y { duration: 150ms; easing: ease; }
+        height: root.height;
+        border-radius: 6px;
+        background: root.ghost ? Theme.page-mid
+            : root.lifted ? Theme.cool.with-alpha(0.06)
+            : !root.dragging && touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
+        animate background { duration: 120ms; easing: ease; }
+        border-width: root.ghost || root.lifted ? 1px : 0px;
+        border-color: Theme.cool.with-alpha(root.ghost ? 0.45 : 0.3);
+        drop-shadow-blur: root.ghost ? 24px : 0px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: root.ghost ? #00000080 : transparent;
+        touch := TouchArea {
+            enabled: !root.ghost;
+            // `cursor-grab` on the grip; held, anywhere
+            mouse-cursor: root.dragging ? MouseCursor.grabbing : Theme.md && self.mouse-x < 32px ? MouseCursor.grab : MouseCursor.default;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.grab(root.item, self.absolute-position.y + self.mouse-y, self.mouse-y);
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    root.drop();
+                }
+            }
+            moved => {
+                if self.pressed { root.drag(self.absolute-position.y + self.mouse-y); }
+            }
         }
-        IconButton { y: (parent.height - self.height) / 2; icon: Icons.arrow-up; enabled: root.item.pos > 0; clicked => { root.move(root.item.pos, root.item.pos - 1); } }
-        IconButton { y: (parent.height - self.height) / 2; icon: Icons.arrow-down; enabled: root.item.pos < root.count - 1; clicked => { root.move(root.item.pos, root.item.pos + 1); } }
+        HorizontalLayout {
+            padding-left: 8px; padding-right: 4px; spacing: 4px;
+            opacity: root.lifted ? 0.3 : 1;
+            // hidden below md, like the web's
+            if Theme.md: Icon { y: (parent.height - 20px) / 2; source: Icons.grip-vertical; size: 20px; tint: Theme.ink-lo; }
+            HorizontalLayout {
+                spacing: 12px;
+                horizontal-stretch: 1;
+                Cover { url: root.item.cover; px: 40; width: 40px; height: 40px; y: (parent.height - self.height) / 2; }
+                VerticalLayout {
+                    alignment: center; horizontal-stretch: 1;
+                    Text { text: root.item.title; font-size: 15px; font-weight: 550; color: Theme.ink-hi; overflow: elide; }
+                    Text { text: root.item.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
+                }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2; icon: Icons.arrow-up; label: T.tr("playlist.moveUp");
+                enabled: root.item.pos > 0;
+                clicked => { root.move(root.item.pos, root.item.pos - 1); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2; icon: Icons.arrow-down; label: T.tr("playlist.moveDown");
+                enabled: root.item.pos < root.count - 1;
+                clicked => { root.move(root.item.pos, root.item.pos + 1); }
+            }
+        }
     }
 }
 
@@ -220,13 +344,50 @@ export component TrackRows inherits Rectangle {
     in property <[TrackItem]> rows;
     in property <int> count;
     in property <length> scroll-top;
+    // the viewport's height: a drag near its edges scrolls the page
+    in property <length> view-height;
     in property <bool> numbered: true;
     in property <bool> show-duration: true;
     in property <bool> reorder;
     callback move(int, int);
+    // scroll the page by this much (a drag at the edge)
+    callback autoscroll(length);
     height: root.count * 60px;
     property <int> first: max(0, floor(root.scroll-top / 60px));
     changed first => { Rows.window(root.list, root.first); }
+
+    // The drag: the song held, where it was pressed (window y), the pointer
+    // within its row then, the pointer now (window y and in the list), and
+    // where the song would land. It only lifts past a few pixels, so a
+    // click is still a click.
+    property <int> drag-from: -1;
+    property <bool> drag-on;
+    property <TrackItem> drag-item;
+    property <length> drag-press;
+    property <length> drag-grip;
+    property <length> drag-win;
+    property <length> drag-y;
+    // the slot nearest the middle of the row under the pointer
+    property <int> drag-to: clamp(floor((root.drag-y - root.drag-grip + 30px) / 60px), 0, root.count - 1);
+    // the pointer against the viewport, for the edge scroll
+    property <length> drag-view: root.drag-y - root.scroll-top;
+    function follow() {
+        root.drag-y = root.drag-win - root.absolute-position.y;
+    }
+    function stop() {
+        root.drag-on = false;
+        root.drag-from = -1;
+    }
+    changed scroll-top => { if root.drag-on { root.follow(); } }
+    // a new list (the playlist reloaded) drops what was held
+    changed rows => { root.stop(); }
+    changed reorder => { root.stop(); }
+    Timer {
+        interval: 16ms;
+        running: root.drag-on && root.view-height > 0 && ((root.drag-view < 48px && root.scroll-top > -root.y) || (root.drag-view > root.view-height - 48px && root.scroll-top + root.view-height < root.height + 32px));
+        triggered => { root.autoscroll(root.drag-view < 48px ? -10px : 10px); }
+    }
+
     // rows bleed 8px out on both sides, as the web's -mx-2 does
     if root.reorder: Rectangle {
         x: -8px; width: root.width + 16px;
@@ -235,20 +396,54 @@ export component TrackRows inherits Rectangle {
             width: parent.width;
             item: r;
             count: root.count;
+            dragging: root.drag-on;
+            lifted: root.drag-on && r.pos == root.drag-from;
+            // the rows between where it was and where it goes make room
+            offset: !root.drag-on ? 0px
+                : r.pos == root.drag-from ? (root.drag-to - root.drag-from) * 60px
+                : r.pos > root.drag-from && r.pos <= root.drag-to ? -60px
+                : r.pos < root.drag-from && r.pos >= root.drag-to ? 60px
+                : 0px;
             move(a, b) => { root.move(a, b); }
+            grab(it, y, within) => {
+                root.drag-from = it.pos;
+                root.drag-item = it;
+                root.drag-press = y;
+                root.drag-grip = within;
+                root.drag-win = y;
+                root.follow();
+            }
+            drag(y) => {
+                if root.drag-from >= 0 {
+                    root.drag-win = y;
+                    root.follow();
+                    if !root.drag-on && abs(y - root.drag-press) > 4px { root.drag-on = true; }
+                }
+            }
+            drop => {
+                if root.drag-on && root.drag-to != root.drag-from { root.move(root.drag-from, root.drag-to); }
+                root.stop();
+            }
+        }
+        if root.drag-on: ReorderRow {
+            ghost: true;
+            y: clamp(root.drag-y - root.drag-grip, -30px, root.height - 30px);
+            width: parent.width;
+            item: root.drag-item;
+            count: root.count;
         }
     }
     if !root.reorder: Rectangle {
         x: -8px; width: root.width + 16px;
-    for r in root.rows: TrackRow {
-        y: r.pos * 60px;
-        width: parent.width;
-        item: r;
-        list: root.list;
-        index: r.pos;
-        number: root.numbered ? r.pos + 1 : 0;
-        show-duration: root.show-duration;
-    }
+        for r in root.rows: TrackRow {
+            y: r.pos * 60px;
+            width: parent.width;
+            item: r;
+            list: root.list;
+            index: r.pos;
+            number: root.numbered ? r.pos + 1 : 0;
+            show-duration: root.show-duration;
+        }
     }
 }
 
@@ -260,6 +455,7 @@ export component RowList inherits Rectangle {
     in property <string> list;
     in property <int> number-from: -1;
     in property <bool> adds;
+    in property <string> added-tip;
     callback add(int);
     height: lay.preferred-height;
     lay := VerticalLayout {
@@ -269,6 +465,7 @@ export component RowList inherits Rectangle {
             item: r; list: root.list; index: i;
             number: root.number-from >= 0 ? root.number-from + i + 1 : 0;
             adds: root.adds;
+            added-tip: root.added-tip;
             add => { root.add(i); }
         }
     }

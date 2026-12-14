@@ -214,8 +214,9 @@ impl App {
             app.coll.borrow_mut().recs_adding.remove(&t.video_id);
             let here = app.playlist_shown(&id);
             match r {
-                Ok(_) => {
-                    app.toast(&app.tp("track.addedTo", &[("name", &name)]));
+                Ok(r) => {
+                    let added = r.get("added").and_then(|v| v.as_bool()).unwrap_or(true);
+                    app.toast(&app.tp(if added { "track.addedTo" } else { "track.alreadyIn" }, &[("name", &name)]));
                     if here {
                         app.coll.borrow_mut().recs.retain(|x| x.video_id != t.video_id);
                         app.recs_trim(true);
@@ -228,7 +229,7 @@ impl App {
                     if here {
                         app.recs_mark(&t.video_id, 0);
                     }
-                    app.api_error(&e);
+                    app.playlist_error(&e);
                 }
             }
         });
@@ -388,7 +389,7 @@ impl App {
                             app.refresh_lists();
                             app.playlist_changed(&id);
                         }
-                        Err(e) => app.api_error(&e),
+                        Err(e) => app.playlist_error(&e),
                     }
                 },
             ),
@@ -410,9 +411,20 @@ impl App {
                     app.refresh_lists();
                     app.replace_route(Route { page: "library".into(), arg: String::new() });
                 }
-                Err(e) => app.api_error(&e),
+                Err(e) => app.playlist_error(&e),
             }
         });
+    }
+
+    /// A change to a playlist that didn't go through: the web's generic
+    /// text rather than the server's, unless the session or the network is
+    /// what failed.
+    pub fn playlist_error(self: &Rc<Self>, e: &api::ApiError) {
+        if e.offline() || e.status == 401 {
+            self.api_error(e);
+        } else {
+            self.toast_error(&self.t("common.error"));
+        }
     }
 
     fn playlist_move(self: &Rc<Self>, from: usize, to: usize) {

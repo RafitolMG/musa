@@ -47,12 +47,16 @@ export component ScrollBar inherits Rectangle {
 export component Page inherits Rectangle {
     in property <length> top: Theme.md ? 32px : 8px;
     in property <length> content-max: 1312px;
+    // dragging with the mouse pans the page; off while something on it is
+    // dragged (a playlist's rows while reordering)
+    in property <bool> mouse-pan: true;
     in-out property <length> scroll-y <=> flick.content-y;
     out property <length> visible-height: flick.height;
     property <length> debug-scroll: Nav.debug-scroll;
     changed debug-scroll => { flick.content-y = -min(self.debug-scroll, max(0px, flick.content-height - flick.height)); }
     flick := Flickable {
         content-height: body.preferred-height;
+        mouse-drag-pan-enabled: root.mouse-pan;
         body := VerticalLayout {
             x: max(0px, (root.width - root.content-max) / 2);
             width: min(root.width, root.content-max);

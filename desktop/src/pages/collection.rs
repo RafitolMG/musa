@@ -47,6 +47,28 @@ pub struct CollState {
     pub refresh_gen: u64,
 }
 
+/// Where an imported playlist came from, as the web's SourceLink names it:
+/// the service for the ones it knows, the host otherwise; None for a url
+/// that isn't a web page.
+pub fn source_name(url: &str) -> Option<String> {
+    let u = reqwest::Url::parse(url.trim()).ok()?;
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return None;
+    }
+    let host = u.host_str()?.to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    let under = |d: &str| host == d || host.ends_with(&format!(".{d}"));
+    Some(if host == "music.youtube.com" {
+        "YouTube Music".into()
+    } else if under("youtube.com") || host == "youtu.be" {
+        "YouTube".into()
+    } else if under("spotify.com") {
+        "Spotify".into()
+    } else {
+        host
+    })
+}
+
 /// Lowercase without accents, for the filter.
 pub fn fold(s: &str) -> String {
     s.chars()
@@ -130,8 +152,18 @@ impl App {
         let ui = self.ui();
         let g = ui.global::<Coll>();
         g.set_loading(true);
+        g.set_head_skeleton(0);
         g.set_error(SharedString::default());
+        g.set_error_hint(SharedString::default());
+        g.set_error_neutral(false);
         g.set_kind(route.page.clone().into());
+        // not the last page's colour while this one loads
+        g.set_accent("violet".into());
+        g.set_current(false);
+        g.set_playing(false);
+        g.set_source_name(SharedString::default());
+        g.set_source_url(SharedString::default());
+        g.set_empty_search(true);
         g.set_title(SharedString::default());
         g.set_description(SharedString::default());
         g.set_kicker(SharedString::default());
@@ -249,15 +281,30 @@ impl App {
         self.coll_sync_playing();
     }
 
-    /// Light the big play button while this collection plays.
+    /// The big play key: lit while this collection plays, and a pause /
+    /// resume key while the player is in it (its song is one of these,
+    /// played from here), as the web's useCollectionPlayback.
     pub fn coll_sync_playing(&self) {
-        let here = self.coll.borrow().route.clone();
-        let (from, playing) = {
+        let current = {
+            let c = self.coll.borrow();
             let p = self.player.borrow();
-            (p.from.clone(), p.is_playing())
+            match (p.queue.current(), &c.route) {
+                (Some(now), Some(here)) if p.from.as_ref() == Some(here) => {
+                    let key = crate::lists::key(now);
+                    c.tracks
+                        .iter()
+                        .chain(&c.remote)
+                        .chain(c.queue.iter().flatten())
+                        .any(|t| crate::lists::key(t) == key || crate::lists::key(&crate::lists::resolved(t)) == key)
+                }
+                _ => false,
+            }
         };
+        let playing = current && self.player.borrow().is_playing();
         let ui = self.ui();
-        ui.global::<Coll>().set_playing(here.is_some() && from == here && playing);
+        let g = ui.global::<Coll>();
+        g.set_current(current);
+        g.set_playing(playing);
     }
 
     fn coll_play(self: &Rc<Self>, shuffle: bool) {
@@ -374,7 +421,6 @@ impl App {
         g.set_accent("voice".into());
         g.set_kicker(self.t("entity.playlist").into());
         g.set_title(self.t("playlist.liked").into());
-        g.set_description(self.t("playlist.likedSub").into());
         g.set_sort(sort as i32);
         g.set_sorts(crate::lists::strings(&[self.t("library.sort.recent"), self.t("library.sort.title"), self.t("library.sort.artist")]));
         g.set_empty_title(self.t("playlist.likedEmpty").into());
@@ -415,11 +461,15 @@ impl App {
         self.coll_render();
     }
 
+    /// The page didn't load: the web's error notice, with the server's
+    /// message under it (liked songs show none).
     pub fn coll_failed(self: &Rc<Self>, e: &api::ApiError) {
         let ui = self.ui();
         let g = ui.global::<Coll>();
         g.set_loading(false);
         g.set_error(self.t("common.loadError").into());
+        let liked = self.coll.borrow().route.as_ref().map(|r| r.page == "liked").unwrap_or(false);
+        g.set_error_hint(if liked { String::new() } else { e.message.clone() }.into());
         if e.status == 401 {
             self.api_error(e);
         }
@@ -500,6 +550,10 @@ impl App {
         g.set_owner(true); // the ⋯ menu: copy link and export are for everyone
         g.set_empty_title(self.t("playlist.empty").into());
         g.set_empty_hint(if p.is_owner { self.t("playlist.emptyHint") } else { String::new() }.into());
+        g.set_empty_search(p.is_owner);
+        let source = if p.source_url.is_empty() { None } else { source_name(&p.source_url) };
+        g.set_source_name(source.clone().unwrap_or_default().into());
+        g.set_source_url(if source.is_some() { p.source_url.clone() } else { String::new() }.into());
         g.set_loading(false);
         {
             let mut c = self.coll.borrow_mut();
@@ -550,7 +604,7 @@ impl App {
                     app.coll.borrow_mut().tracks = before;
                     app.coll_render();
                 }
-                app.api_error(&e);
+                app.playlist_error(&e);
             }
         });
     }
@@ -573,8 +627,25 @@ impl App {
                     app.refresh_lists();
                     app.playlist_changed(&pid);
                 }
-                Err(e) => app.api_error(&e),
+                Err(e) => app.playlist_error(&e),
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::source_name;
+
+    #[test]
+    fn imported_from_names_the_service_or_the_host() {
+        assert_eq!(source_name("https://music.youtube.com/playlist?list=PL1").as_deref(), Some("YouTube Music"));
+        assert_eq!(source_name("https://www.youtube.com/playlist?list=PL1").as_deref(), Some("YouTube"));
+        assert_eq!(source_name("https://m.youtube.com/playlist?list=PL1").as_deref(), Some("YouTube"));
+        assert_eq!(source_name("https://youtu.be/abc").as_deref(), Some("YouTube"));
+        assert_eq!(source_name("https://open.spotify.com/playlist/1").as_deref(), Some("Spotify"));
+        assert_eq!(source_name("https://www.Example.org/list").as_deref(), Some("example.org"));
+        assert_eq!(source_name("ftp://example.org/list"), None);
+        assert_eq!(source_name("not a url"), None);
     }
 }

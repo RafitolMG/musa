@@ -57,6 +57,7 @@ impl App {
             g.set_kicker(self.t("entity.album").into());
             g.set_title(title.clone().into());
             g.set_accent("violet".into());
+            g.set_head_skeleton(3);
             g.set_art(CardItem { kind: "album".into(), ..Default::default() });
             g.set_note(self.t("album.finding").into());
         }
@@ -153,6 +154,7 @@ impl App {
         if !loading && detail.is_none() && owned.is_empty() {
             g.set_loading(false);
             g.set_error(self.t("common.notFound").into());
+            g.set_error_hint(err.map(|e| e.message).unwrap_or_default().into());
             return;
         }
         g.set_title(title.clone().into());
