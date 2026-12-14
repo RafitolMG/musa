@@ -8,6 +8,8 @@ export global Backdrop {
     in property <string> grid-v;
     in property <length> grid-top; // height the grid reaches, from the bottom
     in property <float> grid-solid; // share of that height drawn fully opaque
+    // the scanlines, a device pixel per row (src/backdrop.rs)
+    in property <image> scanlines;
 }
 
 export component Sunset inherits Rectangle {
@@ -46,10 +48,14 @@ export component Sunset inherits Rectangle {
     }
 }
 
-// VHS scanlines (body::after), over everything.
+// VHS scanlines (body::after), over everything. A strip one device pixel per
+// row, stretched across: a tiled 4px image fell between device pixels at
+// fractional scales and blurred away.
 export component Scanlines inherits Image {
-    source: @image-url("../img/scanlines.png");
-    horizontal-tiling: repeat;
-    vertical-tiling: repeat;
+    source: Backdrop.scanlines;
+    // an Image is the size of its source unless told otherwise
+    width: 100%;
+    height: 100%;
     image-fit: fill;
+    image-rendering: pixelated;
 }

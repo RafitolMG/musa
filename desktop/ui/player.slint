@@ -2,10 +2,21 @@ import { Theme } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Player } from "state.slint";
-import { Icon, Spinner } from "widgets/base.slint";
+import { Icon, Spinner, TipTouch } from "widgets/base.slint";
 import { Cover } from "widgets/cover.slint";
 
-// `.transport-btn`: lit cyan when on.
+// The web's `filter: drop-shadow(0 0 Npx …)` round a lit icon: a soft halo
+// under it (Slint can't shadow an image).
+export component Halo inherits Rectangle {
+    in property <color> glow;
+    in property <length> size;
+    // centred, like any child of a plain element
+    width: size;
+    height: size;
+    background: @radial-gradient(circle, glow 0%, glow 25%, glow.with-alpha(0) 50%);
+}
+
+// `.transport-btn`: lit cyan, with its glow, when on.
 export component TransportButton inherits Rectangle {
     in property <image> icon;
     in property <length> icon-size: 20px;
@@ -17,14 +28,95 @@ export component TransportButton inherits Rectangle {
     width: 40px;
     height: 40px;
     border-radius: 2px;
-    background: touch.has-hover && enabled ? Theme.violet.with-alpha(0.15) : transparent;
+    background: touch.has-hover && enabled ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
+    animate background { duration: 150ms; }
     opacity: enabled ? 1 : 0.3;
+    property <color> ink: root.danger ? Theme.crit : root.on ? Theme.cool : touch.has-hover && root.enabled ? Theme.ink-hi : Theme.ink-mid;
+    animate ink { duration: 150ms; }
+    if root.on && !root.danger: Halo { size: root.icon-size + 14px; glow: Theme.cool.with-alpha(0.32); }
     Icon {
         source: root.icon;
         size: root.icon-size;
-        tint: root.danger ? Theme.crit : root.on ? Theme.cool : touch.has-hover && root.enabled ? Theme.ink-hi : Theme.ink-mid;
+        tint: root.ink;
     }
-    touch := TouchArea { mouse-cursor: root.enabled ? pointer : not-allowed; clicked => { if root.enabled { root.clicked(); } } }
+    touch := TipTouch { tip: root.tip; mouse-cursor: root.enabled ? pointer : not-allowed; clicked => { if root.enabled { root.clicked(); } } }
+}
+
+// `.like-btn` for the playing song: the heart, hot and glowing once liked.
+export component LikeButton inherits Rectangle {
+    in property <length> icon-size: 20px;
+    width: 40px;
+    height: 40px;
+    border-radius: 2px;
+    background: touch.has-hover ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
+    animate background { duration: 150ms; }
+    property <color> ink: Player.liked ? Theme.hot : touch.has-hover ? Theme.ink-hi : Theme.ink-lo;
+    animate ink { duration: 150ms; }
+    if Player.liked: Halo { size: root.icon-size + 12px; glow: Theme.hot.with-alpha(0.5); }
+    Icon { source: Player.liked ? Icons.heart-filled : Icons.heart; size: root.icon-size; tint: root.ink; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { Player.like(); } }
+}
+
+// A link over its part of an ArtistLinks line, found by measuring the text
+// before it; hovered, it's drawn again lit and underlined.
+component Link inherits Rectangle {
+    in property <length> font-size;
+    in property <string> before;
+    in property <string> name;
+    // the line's width: a name past it isn't there to click
+    in property <length> room;
+    callback clicked();
+    // measured with the name, so a trailing space can't throw it off
+    property <length> end: upto.preferred-width;
+    x: self.end - own.preferred-width;
+    width: max(0px, min(own.preferred-width, root.room - self.x));
+    visible: self.width > 0;
+    upto := Text { visible: false; text: root.before + root.name; font-size: root.font-size; }
+    own := Text { visible: false; text: root.name; font-size: root.font-size; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if touch.has-hover: Text {
+        x: 0; width: parent.width;
+        text: root.name; font-size: root.font-size; color: Theme.ink-hi;
+        overflow: elide;
+    }
+    if touch.has-hover: Rectangle {
+        x: 0; y: parent.height - 2px; height: 1px;
+        width: parent.width;
+        background: Theme.ink-hi;
+    }
+}
+
+// ArtistLinks: the song's artists in one line that elides as a whole, each
+// name a link to its page; `tail` follows them (" · album · year"), with the
+// album a link too when `album-link`.
+export component ArtistLinks inherits Rectangle {
+    in property <length> font-size: 13px;
+    in property <color> ink: Theme.ink-lo;
+    in property <string> tail;
+    in property <bool> album-link;
+    callback go-album();
+    height: line.preferred-height;
+    min-width: 0;
+    line := Text {
+        width: parent.width;
+        text: Player.artist + root.tail;
+        font-size: root.font-size; color: root.ink;
+        overflow: elide;
+    }
+    for a in Player.artists: Link {
+        font-size: root.font-size;
+        before: a.before;
+        name: a.name;
+        room: root.width;
+        clicked => { Player.go-artist(a.name); }
+    }
+    if root.album-link && Player.album != "": Link {
+        font-size: root.font-size;
+        before: Player.artist + " · ";
+        name: Player.album;
+        room: root.width;
+        clicked => { root.go-album(); }
+    }
 }
 
 // "sm" is the mini player's: a bare glyph, no disc.
@@ -38,14 +130,22 @@ export component PlayPause inherits Rectangle {
     drop-shadow-blur: bare ? 0px : 18px; drop-shadow-offset-y: 6px; drop-shadow-color: bare ? transparent : Theme.hot.with-alpha(0.45);
     property <length> glyph: size == "lg" ? 32px : 20px;
     property <color> ink: !bare ? Theme.page : touch.has-hover ? #ffffff : Theme.ink-hi;
+    animate ink { duration: 150ms; }
     if Player.loading: Spinner { size: glyph; tint: root.ink; }
     if !Player.loading: Icon {
         source: Player.playing ? Icons.pause-filled : Icons.play-filled;
         tint: root.ink; size: glyph;
         x: (parent.width - self.width) / 2 + (Player.playing ? 0px : 1px);
     }
-    if !bare: Rectangle { border-radius: parent.border-radius; background: touch.has-hover ? #ffffff1a : transparent; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { Player.toggle(); } }
+    if !bare: Rectangle {
+        border-radius: parent.border-radius;
+        background: touch.has-hover ? #ffffff1a : #ffffff00;
+        animate background { duration: 150ms; easing: ease-in-out; }
+    }
+    // hover:scale-[1.04], active:scale-95
+    transform-scale: bare ? 1 : touch.pressed ? 0.95 : touch.has-hover ? 1.04 : 1;
+    animate transform-scale { duration: 150ms; easing: ease-in-out; }
+    touch := TipTouch { tip: T.tr(Player.loading ? "player.buffering" : Player.playing ? "common.pause" : "common.play"); mouse-cursor: pointer; clicked => { Player.toggle(); } }
 }
 
 export component Transport inherits HorizontalLayout {
@@ -58,23 +158,24 @@ export component Transport inherits HorizontalLayout {
     property <length> small: big ? 24px : 18px;
     TransportButton {
         y: (parent.height - self.height) / 2;
-        icon: Icons.shuffle; icon-size: small; on: Player.shuffle;
+        icon: Icons.shuffle; icon-size: small; on: Player.shuffle; tip: T.tr(Player.shuffle ? "player.shuffleOn" : "player.shuffleOff");
         clicked => { Player.toggle-shuffle(); }
     }
     TransportButton {
         y: (parent.height - self.height) / 2;
-        icon: Icons.skip-back-filled; icon-size: ic; enabled: Player.has-prev;
+        icon: Icons.skip-back-filled; icon-size: ic; enabled: Player.has-prev; tip: T.tr("player.prev");
         clicked => { Player.prev(); }
     }
     PlayPause { size: root.big ? "lg" : "md"; }
     TransportButton {
         y: (parent.height - self.height) / 2;
-        icon: Icons.skip-forward-filled; icon-size: ic; enabled: Player.has-next;
+        icon: Icons.skip-forward-filled; icon-size: ic; enabled: Player.has-next; tip: T.tr("player.next");
         clicked => { Player.next(); }
     }
     TransportButton {
         y: (parent.height - self.height) / 2;
         icon: Player.repeat == 2 ? Icons.repeat-1 : Icons.repeat; icon-size: small; on: Player.repeat != 0;
+        tip: T.tr(Player.repeat == 2 ? "player.repeatOne" : Player.repeat == 1 ? "player.repeatAll" : "player.repeatOff");
         clicked => { Player.cycle-repeat(); }
     }
 }
@@ -118,12 +219,14 @@ export component Scrubber inherits HorizontalLayout {
                 background: @linear-gradient(90deg, Theme.violet 0%, Theme.hot 55%, Theme.cool 100%);
             }
         }
-        if drag.has-hover || drag.pressed: Rectangle {
+        Rectangle {
             x: parent.width * root.ratio - 6.4px;
             width: 12.8px; height: 12.8px;
             border-radius: 6.4px;
             background: Theme.ink-hi;
             drop-shadow-blur: 24px; drop-shadow-color: Theme.hot.with-alpha(0.45);
+            opacity: drag.has-hover || drag.pressed ? 1 : 0;
+            animate opacity { duration: 120ms; }
         }
     }
     Text {
@@ -131,8 +234,11 @@ export component Scrubber inherits HorizontalLayout {
         text: Player.duration-text;
         font-family: Theme.pixel; font-size: 16px; color: Theme.ink-lo;
     }
+    // m:ss, h:mm:ss from an hour, as fmt::duration
     function fmt(s: float) -> string {
-        floor(s / 60) + ":" + (mod(floor(s), 60) < 10 ? "0" : "") + mod(floor(s), 60)
+        floor(s / 3600) > 0
+            ? floor(s / 3600) + ":" + (mod(floor(s / 60), 60) < 10 ? "0" : "") + mod(floor(s / 60), 60) + ":" + (mod(floor(s), 60) < 10 ? "0" : "") + mod(floor(s), 60)
+            : floor(s / 60) + ":" + (mod(floor(s), 60) < 10 ? "0" : "") + mod(floor(s), 60)
     }
 }
 
@@ -142,6 +248,7 @@ export component VolumeControl inherits HorizontalLayout {
         y: (parent.height - self.height) / 2;
         icon: Player.muted ? Icons.volume-x : Player.volume < 0.5 ? Icons.volume-1 : Icons.volume-2;
         danger: Player.muted;
+        tip: T.tr(Player.muted ? "player.unmute" : "player.mute");
         clicked => { Player.mute(); }
     }
     slide := TouchArea {
@@ -208,20 +315,9 @@ export component PlayerBar inherits Rectangle {
                     tt := Text { width: parent.width; text: Player.title; font-size: 14px; font-weight: 600; color: Theme.ink-hi; overflow: elide; }
                     Rectangle { visible: title.has-hover; y: tt.height - 2px; height: 1px; width: min(parent.width, tt.preferred-width); x: 0; background: Theme.ink-hi; }
                 }
-                ar := TouchArea {
-                    height: at.preferred-height;
-                    mouse-cursor: Player.remote ? default : pointer;
-                    clicked => { if !Player.remote { Player.go-artist(); } }
-                    at := Text { width: parent.width; text: Player.artist; font-size: 13px; color: ar.has-hover && !Player.remote ? Theme.ink-hi : Theme.ink-lo; overflow: elide; }
-                }
+                ArtistLinks { font-size: 13px; ink: Theme.ink-lo; }
             }
-            if !Player.remote: like := Rectangle {
-                width: 40px; height: 40px; y: (parent.height - self.height) / 2;
-                border-radius: 2px;
-                background: lt.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-                Icon { source: Player.liked ? Icons.heart-filled : Icons.heart; size: 20px; tint: Player.liked ? Theme.hot : lt.has-hover ? Theme.ink-hi : Theme.ink-lo; }
-                lt := TouchArea { mouse-cursor: pointer; clicked => { Player.like(); } }
-            }
+            if !Player.remote: LikeButton { y: (parent.height - self.height) / 2; }
             Rectangle { horizontal-stretch: 1; }
         }
         // centre: transport and position
@@ -247,18 +343,18 @@ export component PlayerBar inherits Rectangle {
             }
             TransportButton {
                 y: (parent.height - self.height) / 2;
-                icon: Icons.list-music; on: Player.queue-open;
+                icon: Icons.list-music; on: Player.queue-open; tip: T.tr("player.queue");
                 clicked => { Player.open-queue(!Player.queue-open); }
             }
             VolumeControl { width: root.vol-w; }
             TransportButton {
                 y: (parent.height - self.height) / 2;
-                icon: Icons.maximize-2; icon-size: 18px;
+                icon: Icons.maximize-2; icon-size: 18px; tip: T.tr("player.openNowPlaying");
                 clicked => { Player.open-now(true); }
             }
             TransportButton {
                 y: (parent.height - self.height) / 2;
-                icon: Icons.x; icon-size: 18px;
+                icon: Icons.x; icon-size: 18px; tip: T.tr("player.stop");
                 clicked => { Player.stop(); }
             }
         }
@@ -297,13 +393,7 @@ export component MiniPlayer inherits Rectangle {
                 }
             }
         }
-        if !Player.remote: Rectangle {
-            width: 40px; height: 40px; y: (parent.height - self.height) / 2;
-            border-radius: 2px;
-            background: lt.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-            Icon { source: Player.liked ? Icons.heart-filled : Icons.heart; size: 20px; tint: Player.liked ? Theme.hot : lt.has-hover ? Theme.ink-hi : Theme.ink-lo; }
-            lt := TouchArea { mouse-cursor: pointer; clicked => { Player.like(); } }
-        }
+        if !Player.remote: LikeButton { y: (parent.height - self.height) / 2; }
         PlayPause { size: "sm"; y: (parent.height - self.height) / 2; }
     }
     // `.scrubber.is-thin`: where the song is, not draggable

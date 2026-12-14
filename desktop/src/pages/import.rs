@@ -61,6 +61,14 @@ fn youtube_playlist_url(text: &str) -> Option<String> {
     (youtube && list).then(|| s.to_string())
 }
 
+/// One http(s) link and nothing else (a Spotify playlist): the server names
+/// the list after it, so it isn't sent a stand-in name.
+fn is_link(text: &str) -> bool {
+    let s = text.trim();
+    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"));
+    rest.is_some_and(|r| !r.is_empty() && !r.contains(char::is_whitespace))
+}
+
 /// Exportify names its files after the playlist, lowercased and with `_` for
 /// spaces: "late_night_drive.csv" → "Late night drive".
 fn name_from_file(file: &str) -> String {
@@ -116,10 +124,19 @@ impl App {
         if source.is_empty() {
             return;
         }
-        let name = if name.is_empty() { Value::Null } else { Value::String(name) };
         let (path, body) = match youtube_playlist_url(&source) {
-            Some(url) => ("/api/download-playlist", json!({ "url": url, "name": name })),
-            None => ("/api/import/tracklist", json!({ "source": source, "name": name })),
+            Some(url) => ("/api/download-playlist", json!({ "url": url, "name": (!name.is_empty()).then_some(name) })),
+            None => {
+                // A pasted list has no name of its own, and the server's stand-in is English.
+                let name = if !name.is_empty() {
+                    Some(name)
+                } else if !is_link(&source) {
+                    Some(self.t("import.defaultName"))
+                } else {
+                    None
+                };
+                ("/api/import/tracklist", json!({ "source": source, "name": name }))
+            }
         };
         self.import_run(path, body, String::new());
     }
@@ -192,11 +209,16 @@ impl App {
         let weak = Rc::downgrade(self);
         let _ = slint::spawn_local(async move {
             let mut ended = false;
+            let mut lost = false;
             let mut snapshot = String::new();
             while let Some(ev) = rx.recv().await {
                 let Some(app) = weak.upgrade() else { return };
                 if app.import.borrow().gen != gen {
                     return;
+                }
+                if ev.get("type").and_then(Value::as_str) == Some(crate::downloads::SOCKET_LOST) {
+                    lost = true;
+                    continue;
                 }
                 if let Some(s) = ev.get("job").and_then(|j| j.get("status")).and_then(Value::as_str) {
                     snapshot = s.to_string();
@@ -221,7 +243,8 @@ impl App {
                 app.import_render();
                 return;
             }
-            let msg = app.t("import.maybeRunning");
+            // still running on the server, we just can't follow it
+            let msg = app.t(if lost { "import.lostConnection" } else { "import.maybeRunning" });
             app.import_failed(gen, msg);
         });
     }
@@ -402,6 +425,15 @@ mod tests {
         ];
         for u in no {
             assert_eq!(youtube_playlist_url(u), None, "{u}");
+        }
+    }
+
+    #[test]
+    fn only_a_lone_link_goes_without_a_name() {
+        assert!(is_link("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"));
+        assert!(is_link("  http://example.com/x \n"));
+        for no in ["Quevedo - Columbia", "https://a.com/x\nRosalía - Despechá", "https://", "title,artist\nA,B", "ftp://x"] {
+            assert!(!is_link(no), "{no}");
         }
     }
 }

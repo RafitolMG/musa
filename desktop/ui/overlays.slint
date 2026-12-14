@@ -1,8 +1,8 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
-import { Icon, Button, Spinner } from "widgets/base.slint";
-import { MenuFrame, MenuItem, MenuDivider } from "widgets/menu.slint";
+import { Icon, Button, Spinner, Field, DashedBorder, Hairline } from "widgets/base.slint";
+import { MenuFrame, MenuItem, MenuDivider, MenuAnchor } from "widgets/menu.slint";
 import { PlaylistArt, PlaylistCard } from "shell.slint";
 
 export struct MenuEntry {
@@ -51,22 +51,32 @@ global MenuIcons {
     }
 }
 
+// Pinned to a point (right-click) or hung from a ⋯ button (MenuAnchor), and
+// flipped to stay in the window, as the web's Popover.
 export component MenuHost inherits Rectangle {
     TouchArea {
-        clicked => { Menu.close(); }
-        pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { Menu.close(); } }
-        scroll-event(e) => { Menu.close(); accept }
+        clicked => { root.close(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.close(); } }
+        scroll-event(e) => { root.close(); accept }
     }
     // clicks inside the menu don't close it
     TouchArea { x: frame.x; y: frame.y; width: frame.width; height: frame.height; }
-    // Taller than the window, it scrolls.
+    // max-h-[70vh]: taller, it scrolls
     property <length> full-h: items.preferred-height + 2 * 6px + 2px;
-    property <length> menu-h: min(self.full-h, root.height - 16px);
+    property <length> menu-h: min(self.full-h, root.height * 0.7);
+    property <bool> hung: MenuAnchor.w > 0;
+    property <length> below: hung ? Menu.y + MenuAnchor.h + 6px : Menu.y;
+    property <length> above: hung ? Menu.y - 6px - root.menu-h : Menu.y - root.menu-h;
+    function close() {
+        MenuAnchor.w = 0;
+        MenuAnchor.h = 0;
+        Menu.close();
+    }
     frame := MenuFrame {
         width: 264px;
         height: root.menu-h;
-        x: clamp(Menu.x, 8px, root.width - self.width - 8px);
-        y: Menu.y + root.menu-h > root.height - 8px ? max(8px, Menu.y - root.menu-h) : Menu.y;
+        x: clamp(root.hung ? Menu.x + MenuAnchor.w - self.width : Menu.x, 8px, root.width - self.width - 8px);
+        y: clamp(root.below + root.menu-h > root.height - 8px ? root.above : root.below, 8px, root.height - root.menu-h - 8px);
         Flickable {
             content-height: items.preferred-height;
             items := VerticalLayout {
@@ -78,7 +88,11 @@ export component MenuHost inherits Rectangle {
                         hint: e.hint;
                         danger: e.danger;
                         enabled: e.enabled;
-                        clicked => { Menu.pick(e.id); }
+                        clicked => {
+                            MenuAnchor.w = 0;
+                            MenuAnchor.h = 0;
+                            Menu.pick(e.id);
+                        }
                     }
                 }
             }
@@ -86,22 +100,30 @@ export component MenuHost inherits Rectangle {
     }
 }
 
-// A centred dialog over a dimmed page (the web's Sheet on desktop).
+// A centred dialog over a dimmed page (the web's Sheet on desktop): the
+// page dims in (`fade-in`) and the panel rises into place (`sheet-in`).
 export component Sheet inherits Rectangle {
     in property <string> title;
     in property <length> panel-width: 448px;
     callback close();
-    background: #0d0420bf;
+    property <float> dim: 0;
+    property <float> rise: 0;
+    init => { self.dim = 1; self.rise = 1; }
+    animate dim { duration: 160ms; easing: ease-out; }
+    animate rise { duration: 200ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    background: Theme.page.with-alpha(0.75 * root.dim);
     TouchArea { clicked => { root.close(); } scroll-event(e) => { accept } }
     panel := Rectangle {
         width: min(root.panel-width, root.width - 32px);
         // Past the window's height the body scrolls under the title.
         height: min(head.preferred-height + 1px + content.preferred-height, root.height * 0.88);
+        y: (root.height - self.height) / 2 + 24px * (1 - root.rise);
+        opacity: root.rise;
         background: Theme.page-mid;
         border-width: 1px;
         border-color: Theme.violet.with-alpha(0.4);
-        border-radius: 6px;
-        drop-shadow-blur: 40px; drop-shadow-color: Theme.violet.with-alpha(0.35);
+        border-radius: Theme.r-md;
+        drop-shadow-blur: Theme.glow-violet-blur; drop-shadow-color: Theme.glow-violet;
         TouchArea { }
         VerticalLayout {
             head := HorizontalLayout {
@@ -109,13 +131,17 @@ export component Sheet inherits Rectangle {
                 spacing: 12px;
                 Text { text: root.title; font-size: 16px; font-weight: 600; color: Theme.ink-hi; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                 Rectangle {
-                    width: 32px; height: 32px; border-radius: 2px;
+                    width: 32px; height: 32px; border-radius: Theme.r-sm;
                     background: cl.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-                    Icon { source: Icons.x; size: 16px; tint: cl.has-hover ? Theme.ink-hi : Theme.ink-lo; }
+                    animate background { duration: Theme.fast; easing: Motion.ease; }
+                    Icon {
+                        source: Icons.x; size: 16px; tint: cl.has-hover ? Theme.ink-hi : Theme.ink-lo;
+                        animate tint { duration: Theme.fast; easing: Motion.ease; }
+                    }
                     cl := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
                 }
             }
-            Rectangle { height: 1px; background: Theme.border.with-alpha(0.6); }
+            Hairline { }
             Flickable {
                 vertical-stretch: 1;
                 content-height: content.preferred-height;
@@ -140,12 +166,16 @@ export global AddTo {
     callback close();
 }
 
+// A row to pick; dimmed and dead while an add is under way.
 component PickRow inherits Rectangle {
+    in property <bool> enabled: true;
     callback clicked();
     height: 64px;
-    border-radius: 2px;
-    background: touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    border-radius: Theme.r-sm;
+    opacity: enabled ? 1 : 0.5;
+    background: touch.has-hover && enabled ? Theme.violet.with-alpha(0.15) : transparent;
+    animate background { duration: Theme.fast; easing: Motion.ease; }
+    touch := TouchArea { mouse-cursor: root.enabled ? pointer : default; clicked => { if root.enabled { root.clicked(); } } }
     HorizontalLayout { padding: 8px; spacing: 12px; @children }
 }
 
@@ -157,28 +187,20 @@ export component AddToSheet inherits Sheet {
         if !AddTo.creating: PickRow {
             clicked => { AddTo.creating = true; }
             Rectangle {
-                width: 48px; height: 48px; border-radius: 2px;
-                border-width: 1px; border-color: Theme.cool.with-alpha(0.6);
+                width: 48px; height: 48px; border-radius: Theme.r-sm;
+                DashedBorder { ink: Theme.cool.with-alpha(0.6); }
                 Icon { source: Icons.plus; size: 20px; tint: Theme.cool; }
             }
             Text { text: T.tr("track.newPlaylistFromTrack"); font-size: 16px; font-weight: 600; color: Theme.ink-hi; vertical-alignment: center; horizontal-stretch: 1; }
         }
         if AddTo.creating: HorizontalLayout {
             padding: 8px; spacing: 8px;
-            Rectangle {
-                horizontal-stretch: 1; height: 44px;
-                border-radius: 2px; border-width: 1px;
-                border-color: nm.has-focus ? Theme.cool : Theme.border;
-                background: #0d042099;
-                clip: true;
-                nm := TextInput {
-                    x: 14px; width: parent.width - 28px;
-                    text <=> AddTo.name;
-                    font-size: 16px; color: Theme.ink-hi; vertical-alignment: center; single-line: true;
-                    init => { self.focus(); }
-                    accepted => { if AddTo.name != "" { AddTo.create(AddTo.name); } }
-                }
-                if AddTo.name == "": Text { x: 14px; text: T.tr("track.playlistName"); font-size: 16px; color: Theme.ink-lo; vertical-alignment: center; }
+            Field {
+                horizontal-stretch: 1;
+                text <=> AddTo.name;
+                placeholder: T.tr("track.playlistName");
+                autofocus: true;
+                accepted => { if AddTo.name != "" && !AddTo.busy { AddTo.create(AddTo.name); } }
             }
             Button {
                 variant: primary; text: T.tr("common.save"); busy: AddTo.busy; enabled: AddTo.name != "";
@@ -195,6 +217,7 @@ export component AddToSheet inherits Sheet {
             content-height: picks.preferred-height;
             picks := VerticalLayout {
                 for p in AddTo.lists: PickRow {
+                    enabled: !AddTo.busy;
                     clicked => { AddTo.pick(p.id); }
                     PlaylistArt { list: p; px: 48; width: 48px; height: 48px; }
                     VerticalLayout {

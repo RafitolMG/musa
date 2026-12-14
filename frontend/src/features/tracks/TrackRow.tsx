@@ -7,7 +7,7 @@ import { usePreviewWarm } from '@/features/player/previewWarm'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useExternalDownload } from '@/features/catalog/useExternalDownload'
 import { fmtDuration } from '@/shared/lib/format'
-import { useT } from '@/shared/i18n'
+import { fmtPercent, useT } from '@/shared/i18n'
 import { Cover } from '@/shared/ui/Cover'
 import { NowPlayingTick } from '@/shared/ui/NowPlayingTick'
 import { useToast } from '@/shared/ui/ToastProvider'
@@ -111,7 +111,7 @@ export const TrackRow = memo(function TrackRow({
       </button>
       {action}
       {track.duration_sec != null && (
-        <span className="hidden md:block w-12 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
+        <span className="hidden md:block min-w-12 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
           {fmtDuration(track.duration_sec)}
         </span>
       )}
@@ -189,7 +189,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
           <span className="flex items-center gap-1.5 text-[13px] text-ink-lo min-w-0">
             {dl.isPending ? (
               <span className="font-pixel text-sm text-cool tabular-nums">
-                {t('track.downloading')} {Math.round(dl.pct)}%
+                {t('track.downloading')} {fmtPercent(dl.pct)}
               </span>
             ) : dl.failed ? (
               <span className="truncate text-crit">{dl.failed}</span>
@@ -214,7 +214,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
         <DownloadButton state={dl} onStart={dl.start} />
       )}
       {item.duration_sec != null && (
-        <span className="hidden md:block w-12 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
+        <span className="hidden md:block min-w-12 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
           {fmtDuration(item.duration_sec)}
         </span>
       )}

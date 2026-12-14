@@ -5,8 +5,8 @@ import { Player } from "state.slint";
 import { Icon } from "widgets/base.slint";
 import { Cover, Covers } from "widgets/cover.slint";
 import { ScrollBar } from "widgets/page.slint";
-import { MenuFrame, MenuItem } from "widgets/menu.slint";
-import { Transport, Scrubber, VolumeControl, TransportButton } from "player.slint";
+import { MenuFrame, MenuItem, MenuAnchor } from "widgets/menu.slint";
+import { Transport, Scrubber, VolumeControl, TransportButton, LikeButton, ArtistLinks, Halo } from "player.slint";
 import { QueueList } from "queue.slint";
 import { EqualizerTick } from "widgets/tracks.slint";
 
@@ -39,6 +39,8 @@ component Art inherits Rectangle {
     border-radius: 6px;
     background: Theme.page-mid;
     drop-shadow-blur: 60px; drop-shadow-offset-y: 24px; drop-shadow-color: #00000099;
+    // the web's second shadow, a faint cyan glow all round
+    Rectangle { border-radius: 6px; background: Theme.page-mid; drop-shadow-blur: 40px; drop-shadow-color: #00f0ff26; }
     Cover { url: Player.cover; px: 480; radius: 6px; }
 }
 
@@ -51,21 +53,15 @@ component Controls inherits VerticalLayout {
         VerticalLayout {
             horizontal-stretch: 1; min-width: 0;
             Text { text: Player.title; font-size: Theme.sm ? 27px : 24px; font-weight: 700; color: Theme.ink-hi; overflow: elide; }
-            HorizontalLayout {
-                alignment: start;
-                LinkText { text: Player.artist; link: !Player.remote; clicked => { if !Player.remote { Player.go-artist(); } } }
-                if Player.album != "": Text { text: " · "; font-size: 16px; color: Theme.ink-mid; }
-                if Player.album != "": LinkText { text: Player.album; clicked => { Player.go-album(); } }
-                if Player.year != "": Text { text: " · " + Player.year; font-size: 16px; color: Theme.ink-mid; }
+            // one line, cut as a whole: artists · album · year
+            ArtistLinks {
+                font-size: 16px; ink: Theme.ink-mid;
+                tail: (Player.album != "" ? " · " + Player.album : "") + (Player.year != "" ? " · " + Player.year : "");
+                album-link: true;
+                go-album => { Player.go-album(); }
             }
         }
-        if !Player.remote: Rectangle {
-            width: 44px; height: 44px; y: (parent.height - self.height) / 2;
-            border-radius: 2px;
-            background: lt.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-            Icon { source: Player.liked ? Icons.heart-filled : Icons.heart; size: 22px; tint: Player.liked ? Theme.hot : lt.has-hover ? Theme.ink-hi : Theme.ink-lo; }
-            lt := TouchArea { mouse-cursor: pointer; clicked => { Player.like(); } }
-        }
+        if !Player.remote: LikeButton { width: 44px; height: 44px; y: (parent.height - self.height) / 2; }
     }
     Rectangle { height: 20px; }
     Scrubber { }
@@ -78,10 +74,17 @@ component Controls inherits VerticalLayout {
             height: 40px;
             width: sl.preferred-width;
             border-radius: 2px;
+            // lit cyan with its glow while set; `transition` on hover
+            property <color> ink: Player.sleep-on ? Theme.cool : st.has-hover ? Theme.ink-hi : Theme.ink-lo;
+            animate ink { duration: 150ms; }
             sl := HorizontalLayout {
                 padding-left: 8px; padding-right: 8px; spacing: 8px;
-                Icon { y: (parent.height - 18px) / 2; source: Icons.moon; size: 18px; tint: Player.sleep-on ? Theme.cool : st.has-hover ? Theme.ink-hi : Theme.ink-lo; }
-                if Player.sleep-on: Text { text: Player.sleep-text; font-family: Theme.pixel; font-size: 18px; color: Theme.cool; vertical-alignment: center; }
+                Rectangle {
+                    width: 18px;
+                    if Player.sleep-on: Halo { size: 32px; glow: Theme.cool.with-alpha(0.32); }
+                    Icon { y: (parent.height - 18px) / 2; source: Icons.moon; size: 18px; tint: sleep.ink; }
+                }
+                if Player.sleep-on: Text { text: Player.sleep-text; font-family: Theme.pixel; font-size: 18px; color: sleep.ink; vertical-alignment: center; }
             }
             st := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
             menu := SleepMenu { x: 0; y: parent.height + 6px; }
@@ -91,10 +94,13 @@ component Controls inherits VerticalLayout {
     }
 }
 
+// `.now-playing-queue`: as tall as the queue, up to what `height-cap` allows
 component QueueBox inherits Rectangle {
+    in property <length> height-cap;
+    height: min(self.height-cap, list.natural + 24px);
     border-radius: 6px;
     background: #0d042073;
-    VerticalLayout { padding: 12px; QueueList { } }
+    VerticalLayout { padding: 12px; list := QueueList { } }
 }
 
 // Full-window player: big art over its own blurred colours, where the
@@ -102,6 +108,12 @@ component QueueBox inherits Rectangle {
 export component NowPlaying inherits Rectangle {
     background: @linear-gradient(180deg, #1d0b33 0%, #0d0420 70%);
     clip: true;
+    // animate-sheet-in: up 24px and in
+    property <bool> shown;
+    init => { self.shown = true; }
+    y: self.shown ? 0px : 24px;
+    opacity: self.shown ? 1 : 0;
+    animate y, opacity { duration: 200ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
     TouchArea { scroll-event(e) => { reject } }
     // ~ `filter: blur(70px)`: the art shrunk to a few pixels, smoothly
     // stretched back; faded under a dark wash.
@@ -134,7 +146,7 @@ export component NowPlaying inherits Rectangle {
         spacing: 8px;
         TransportButton {
             y: (parent.height - self.height) / 2 + 4px;
-            icon: Theme.md ? Icons.x : Icons.chevron-down; icon-size: Theme.md ? 24px : 28px;
+            icon: Theme.md ? Icons.x : Icons.chevron-down; icon-size: Theme.md ? 24px : 28px; tip: T.tr("player.closeNowPlaying");
             clicked => { Player.open-now(false); }
         }
         VerticalLayout {
@@ -164,7 +176,7 @@ export component NowPlaying inherits Rectangle {
             y: (parent.height - self.height) / 2 + 4px;
             icon: Icons.ellipsis; icon-size: 24px; tip: T.tr("common.more");
             enabled: !Player.remote;
-            clicked => { Player.menu(self.absolute-position.x + self.width - 264px, self.absolute-position.y + self.height + 6px); }
+            clicked => { MenuAnchor.w = self.width; MenuAnchor.h = self.height; Player.menu(self.absolute-position.x, self.absolute-position.y); }
         }
     }
 
@@ -199,11 +211,15 @@ export component NowPlaying inherits Rectangle {
                     Controls { alignment: center; gap: 20px; }
                 }
                 if !root.wide: Rectangle { height: 32px; }
-                if !root.wide: QueueBox { height: min(480px, root.height - 88px); }
+                if !root.wide: QueueBox { height-cap: min(480px, root.height - 88px); }
             }
-            if root.wide: QueueBox {
-                width: 384px;
-                height: root.side ? root.art-w : root.height - 128px;
+            // lg:items-start: at the top, not stretched to the column
+            if root.wide: VerticalLayout {
+                alignment: start;
+                QueueBox {
+                    width: 384px;
+                    height-cap: root.side ? root.art-w : root.height - 128px;
+                }
             }
         }
     }

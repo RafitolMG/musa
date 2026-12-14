@@ -1,5 +1,5 @@
-//! The admin pages: an overview, the users, every job, the files on disk
-//! (with the maintenance tasks) and the server's health.
+//! The admin pages: an overview, the users and their devices, every job, the
+//! files on disk (with the maintenance tasks) and the server's health.
 
 use crate::app::App;
 use crate::model::Job;
@@ -33,6 +33,33 @@ struct User {
     library_count: i64,
     play_count: i64,
     avatar_url: Option<String>,
+}
+
+/// A signed-in device and the app version it last reported.
+#[derive(Deserialize, Default, Clone)]
+#[serde(default)]
+struct Device {
+    username: String,
+    /// web, android, ios or desktop; none when it never said
+    platform: Option<String>,
+    variant: Option<String>,
+    version: Option<String>,
+    last_seen_at: String,
+}
+
+/// The newest release of each app, when the server knows it.
+#[derive(Deserialize, Default, Clone)]
+#[serde(default)]
+struct Latest {
+    desktop: Option<String>,
+    mobile: Option<String>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(default)]
+struct Devices {
+    devices: Vec<Device>,
+    latest: Latest,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -109,6 +136,7 @@ pub struct AdminState {
     error: String,
     overview: Option<Overview>,
     users: Vec<User>,
+    devices: Option<Devices>,
     jobs: Vec<Job>,
     tracks: Vec<DiskTrack>,
     system: Option<System>,
@@ -137,6 +165,36 @@ fn bytes(n: Option<i64>) -> String {
         i += 1;
     }
     if v >= 100.0 { format!("{v:.0} {}", units[i]) } else { format!("{v:.1} {}", units[i]) }
+}
+
+/// Behind the newest release of its own app. The web build has none.
+fn outdated(d: &Device, latest: &Latest) -> bool {
+    let newest = match d.platform.as_deref() {
+        Some("desktop") => latest.desktop.as_deref(),
+        Some("android" | "ios") => latest.mobile.as_deref(),
+        _ => None,
+    };
+    match (newest, d.version.as_deref()) {
+        (Some(n), Some(v)) => v != "dev" && crate::update::newer(n, v),
+        _ => false,
+    }
+}
+
+/// Where the server read its cookies from, by the setting's own name: the
+/// API sends a bare English word. None when it has none.
+fn cookie_source(source: &str) -> Option<&str> {
+    match source {
+        "none" | "" => None,
+        "data" => Some("YT_COOKIES_DATA"),
+        "file" => Some("YT_COOKIES_FILE"),
+        "repo" => Some("cookies.txt"),
+        other => Some(other),
+    }
+}
+
+/// Roughly how wide a text is: `em` is the font's average advance.
+fn text_px(s: &str, size: f32, em: f32) -> f32 {
+    s.chars().count() as f32 * size * em
 }
 
 fn info(label: String, value: String, tone: &str) -> Info {
@@ -281,6 +339,7 @@ impl App {
             s.gen += 1;
             let has = match s.tab.as_str() {
                 "overview" => s.overview.is_some(),
+                "devices" => s.devices.is_some(),
                 "system" => s.system.is_some(),
                 _ => false,
             };
@@ -297,6 +356,7 @@ impl App {
         let api = self.api();
         let path = match tab.as_str() {
             "users" => "/api/admin/users".to_string(),
+            "devices" => "/api/admin/devices".to_string(),
             "jobs" => "/api/admin/jobs?limit=200".to_string(),
             "storage" => format!("/api/admin/tracks?sort={sort}&limit=200"),
             "system" => "/api/admin/system".to_string(),
@@ -312,6 +372,7 @@ impl App {
                 match r {
                     Ok(v) => match tab.as_str() {
                         "users" => s.users = serde_json::from_value(v["users"].clone()).unwrap_or_default(),
+                        "devices" => s.devices = serde_json::from_value(v).ok(),
                         "jobs" => s.jobs = serde_json::from_value(v["jobs"].clone()).unwrap_or_default(),
                         "storage" => s.tracks = serde_json::from_value(v["tracks"].clone()).unwrap_or_default(),
                         "system" => s.system = serde_json::from_value(v).ok(),
@@ -402,6 +463,47 @@ impl App {
             .collect();
         g.set_users(ModelRc::new(VecModel::from(users)));
 
+        if let Some(x) = &s.devices {
+            let label = |d: &Device| match d.platform.as_deref() {
+                Some("android") => "Android".to_string(),
+                Some("ios") => "iPhone".to_string(),
+                Some("desktop") => match d.variant.as_deref() {
+                    Some("windows") => "Windows".to_string(),
+                    Some("macos") => "macOS".to_string(),
+                    Some("linux-appimage") => "Linux (AppImage)".to_string(),
+                    Some("linux") => "Linux".to_string(),
+                    _ => self.t("admin.device.desktop"),
+                },
+                Some("web") => self.t("admin.device.browser"),
+                _ => self.t("admin.device.unknown"),
+            };
+            let rows: Vec<AdmDevice> = x
+                .devices
+                .iter()
+                .map(|d| AdmDevice {
+                    user: d.username.clone().into(),
+                    device: label(d).into(),
+                    known: d.platform.is_some(),
+                    version: d.version.clone().unwrap_or_else(|| "—".into()).into(),
+                    reported: d.version.is_some(),
+                    outdated: outdated(d, &x.latest),
+                    seen: fmt::relative(&lang, &d.last_seen_at).into(),
+                })
+                .collect();
+            // the web's table gives each column its widest cell's share
+            let head = |k: &str| text_px(&self.t(k), 13.0, 0.53);
+            let tag = text_px(&self.t("admin.device.outdated"), 15.0, 0.48) + 12.8 + 2.0 + 8.0;
+            let mut cols = [head("admin.device.user"), head("admin.device.device"), head("admin.device.version"), head("admin.device.lastSeen")];
+            for r in &rows {
+                cols[0] = cols[0].max(text_px(&r.user, 14.0, 0.55));
+                cols[1] = cols[1].max(text_px(&r.device, 14.0, 0.53));
+                cols[2] = cols[2].max(text_px(&r.version, 18.0, 0.4) + if r.outdated { tag } else { 0.0 });
+                cols[3] = cols[3].max(text_px(&r.seen, 14.0, 0.53));
+            }
+            g.set_device_cols(ModelRc::new(VecModel::from(cols.to_vec())));
+            g.set_devices(ModelRc::new(VecModel::from(rows)));
+        }
+
         let jobs: Vec<JobItem> = s.jobs.iter().map(|j| self.job_row(j, &lang)).collect();
         g.set_jobs(ModelRc::new(VecModel::from(jobs)));
 
@@ -465,7 +567,10 @@ impl App {
                 bar: -1.0,
             };
             let (conf, conf_tone) = yes_no(Some(x.cookies.configured), &self.t("admin.yes"), &self.t("admin.no"), "—");
-            let mut cookie_rows = vec![info(self.t("admin.configured"), conf, conf_tone), info(self.t("admin.source"), x.cookies.source.clone(), "")];
+            let mut cookie_rows = vec![info(self.t("admin.configured"), conf, conf_tone), match cookie_source(&x.cookies.source) {
+                Some(v) => info(self.t("admin.source"), v.into(), ""),
+                None => info(self.t("admin.source"), "—".into(), "dim"),
+            }];
             if let Some(e) = &x.cookies.expiry {
                 let days = e.days_remaining;
                 let (v, tone) = if e.expired_count > 0 || days.is_some_and(|d| d < 0) {
@@ -508,5 +613,39 @@ impl App {
             };
             g.set_system(ModelRc::new(VecModel::from(vec![extraction, cookies, db, disk])));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(platform: Option<&str>, version: Option<&str>) -> Device {
+        Device { platform: platform.map(Into::into), version: version.map(Into::into), ..Default::default() }
+    }
+
+    #[test]
+    fn outdated_against_its_own_app() {
+        let latest = Latest { desktop: Some("1.2.0".into()), mobile: Some("2.0.1".into()) };
+        assert!(outdated(&device(Some("desktop"), Some("1.1.9")), &latest));
+        assert!(outdated(&device(Some("desktop"), Some("1.0.10")), &latest));
+        assert!(!outdated(&device(Some("desktop"), Some("1.2.0")), &latest));
+        assert!(outdated(&device(Some("android"), Some("2.0.0")), &latest));
+        assert!(!outdated(&device(Some("ios"), Some("2.0.1")), &latest));
+        // the web build, the dev builds and the unknown ones are never behind
+        assert!(!outdated(&device(Some("web"), Some("0.0.1")), &latest));
+        assert!(!outdated(&device(Some("desktop"), Some("dev")), &latest));
+        assert!(!outdated(&device(Some("desktop"), None), &latest));
+        assert!(!outdated(&device(None, Some("1.0.0")), &latest));
+        assert!(!outdated(&device(Some("desktop"), Some("1.0.0")), &Latest::default()));
+    }
+
+    #[test]
+    fn cookie_sources_by_their_setting() {
+        assert_eq!(cookie_source("data"), Some("YT_COOKIES_DATA"));
+        assert_eq!(cookie_source("file"), Some("YT_COOKIES_FILE"));
+        assert_eq!(cookie_source("repo"), Some("cookies.txt"));
+        assert_eq!(cookie_source("none"), None);
+        assert_eq!(cookie_source("other"), Some("other"));
     }
 }

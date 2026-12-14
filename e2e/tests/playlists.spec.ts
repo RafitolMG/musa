@@ -346,6 +346,13 @@ test.describe('a playlist page', () => {
     await expectNowPlaying(page, 'Fuego Lento')
   })
 
+  test('a song in a playlist leads to its album @mobile', async ({ page }) => {
+    await openPlaylist(page, 'Late Night Drive')
+    await openTrackMenu(trackRow(page, 'Tea at 3am'))
+    await trackMenu(page).getByRole('menuitem', { name: 'Go to album' }).click()
+    await expect(heading(page, 'Rainy Window Tapes')).toBeVisible()
+  })
+
   test('a long playlist can be filtered', async ({ page, request, apiURL }) => {
     const { id } = await (await request.post(`${apiURL}/api/playlists`, { data: { name: 'Everything' } })).json()
     const tracks = library.slice(0, 14)

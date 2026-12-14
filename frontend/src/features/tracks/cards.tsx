@@ -165,7 +165,6 @@ function eqHeights(id: string): number[] {
 }
 
 export function ArtistCard({ name, subtitle, inGrid }: { name: string; subtitle?: string; inGrid?: boolean }) {
-  const t = useT()
   const art = useArtistImage(name)
   return (
     <MediaCard
@@ -181,7 +180,7 @@ export function ArtistCard({ name, subtitle, inGrid }: { name: string; subtitle?
         )
       }
       title={name}
-      subtitle={subtitle ?? t('search.artistLabel')}
+      subtitle={subtitle}
       to={artistPath(name)}
     />
   )

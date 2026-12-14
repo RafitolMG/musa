@@ -1,12 +1,13 @@
 import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
-import { Player, TrackItem, CardItem, Nav } from "../state.slint";
+import { Player, TrackItem, CardItem, Nav, Session } from "../state.slint";
 import { Button, Variant, IconButton, PlayFab, Chip, Icon } from "../widgets/base.slint";
 import { Page } from "../widgets/page.slint";
+import { MenuAnchor } from "../widgets/menu.slint";
 import { Section, Notice, RowSkeletons, Shelf, CardSkeletons } from "../widgets/cards.slint";
 import { TrackRow } from "../widgets/tracks.slint";
-import { EntityHeader, FilterField, TrackRows, RowList } from "../widgets/collection.slint";
+import { EntityHeader, HeaderSkeleton, FilterField, TrackRows, RowList } from "../widgets/collection.slint";
 
 export struct ShelfData {
     title: string,
@@ -18,7 +19,14 @@ export struct ShelfData {
 export global Coll {
     in property <string> kind;
     in property <bool> loading;
+    // while loading, bars where the header goes (an album: 3, a YouTube
+    // Music playlist: 2); 0 shows only the rows' skeletons
+    in property <int> head-skeleton;
+    // a page that didn't load: the title, the server's message under it, and
+    // neutral (a mix that's gone) rather than an error
     in property <string> error;
+    in property <string> error-hint;
+    in property <bool> error-neutral;
     in property <CardItem> art;
     in property <string> accent: "violet";
     in property <string> kicker;
@@ -28,6 +36,9 @@ export global Coll {
     in property <[string]> artists;
     in property <string> meta-cool;
     in property <string> meta-lead;
+    // an imported playlist: the site's name, and its page
+    in property <string> source-name;
+    in property <string> source-url;
     in property <string> badge;
     // one more key in the header (a YouTube Music playlist: import it)
     in property <string> extra-text;
@@ -50,6 +61,9 @@ export global Coll {
     in property <int> count;
     in property <int> total;
     in property <bool> numbered: true;
+    // the player is in this collection (its song is one of these, played
+    // from here): the big key pauses and resumes instead of starting over
+    in property <bool> current;
     in property <bool> playing;
     in property <bool> preview; // nothing downloaded: play previews
     in property <bool> can-play;
@@ -73,6 +87,8 @@ export global Coll {
     in property <string> empty-hint;
     in property <bool> empty-liked;
     in property <bool> empty-artist;
+    // the "search" key in the empty notice (not on someone else's playlist)
+    in property <bool> empty-search: true;
     // a title over the rows, and a key to show them all (an artist)
     in property <string> rows-title;
     in property <string> rows-more;
@@ -117,7 +133,14 @@ export global Coll {
 }
 
 export component CollectionPage inherits Page {
-    EntityHeader {
+    // the rows take the mouse drag while reordering
+    mouse-pan: !Coll.reordering;
+    property <bool> empty: !Coll.loading && Coll.error == "" && Coll.total == 0 && Coll.remote-rows.length == 0 && Coll.cards.length == 0 && Coll.shelves.length == 0 && !Coll.remote-loading && !Coll.cards-loading && Coll.empty-title != "";
+    // Loading, as the web: liked songs keep their header (nothing in it
+    // waits), an album shows a skeleton of one, the rest only rows.
+    if Coll.loading && Coll.kind != "liked" && Coll.head-skeleton > 0: HeaderSkeleton { lines: Coll.head-skeleton; }
+    // an artist with nothing anywhere is only the notice
+    if Coll.kind == "liked" || (!Coll.loading && Coll.error == "" && !(Coll.empty-artist && root.empty)): EntityHeader {
         bleed: Theme.page-pad;
         art: Coll.art;
         accent: Coll.accent;
@@ -128,6 +151,9 @@ export component CollectionPage inherits Page {
         links: Coll.artists;
         meta-cool: Coll.meta-cool;
         meta-lead: Coll.meta-lead;
+        source-text: Coll.source-name != "" ? T.tr("playlist.importedFrom") : "";
+        source-name: Coll.source-name;
+        source => { Session.open-url(Coll.source-url); }
         badge: Coll.badge;
         link(name) => { Coll.artist(name); }
         if Coll.reordering: Button {
@@ -137,7 +163,8 @@ export component CollectionPage inherits Page {
         if Coll.can-play && !Coll.reordering: PlayFab {
             size: "xl";
             playing: Coll.playing;
-            clicked => { if Coll.playing { Player.toggle(); } else { Coll.play(); } }
+            tip: T.tr(Coll.preview ? "track.preview" : "common.play");
+            clicked => { if Coll.current { Player.toggle(); } else { Coll.play(); } }
         }
         if Coll.can-play && !Coll.reordering: IconButton {
             size: "lg"; icon: Icons.shuffle; icon-size: 24px; label: T.tr("common.shuffle");
@@ -166,12 +193,13 @@ export component CollectionPage inherits Page {
             clicked => { Coll.download-rest(); }
         }
         if Coll.owner && !Coll.reordering: IconButton {
-            icon: Icons.ellipsis; label: T.tr("common.more");
-            clicked => { Coll.more(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+            size: "lg"; icon: Icons.ellipsis; icon-size: 24px; label: T.tr("common.more");
+            clicked => { MenuAnchor.w = self.width; MenuAnchor.h = self.height; Coll.more(self.absolute-position.x, self.absolute-position.y); }
         }
     }
 
-    if Coll.note != "": Text { text: Coll.note; font-size: 14px; color: Theme.ink-lo; height: 32px; vertical-alignment: top; }
+    // "looking on YouTube Music…" under a header shown from the library
+    if Coll.note != "" && !Coll.loading: Text { text: Coll.note; font-size: 14px; color: Theme.ink-lo; height: 32px; vertical-alignment: top; }
     if Coll.warn != "": Rectangle {
         height: warn-row.preferred-height + 16px;
         border-radius: 6px;
@@ -187,8 +215,20 @@ export component CollectionPage inherits Page {
         }
     }
     if Coll.warn != "": Rectangle { height: 16px; }
-    if Coll.loading: RowSkeletons { count: 8; }
-    if !Coll.loading && Coll.error != "": Notice { error: true; icon: Icons.triangle-alert; title: Coll.error; }
+    if Coll.loading: RowSkeletons { count: Coll.kind == "liked" ? 12 : 10; }
+    // the entity's icon, and the way out the web offers
+    if !Coll.loading && Coll.error != "": Notice {
+        error: !Coll.error-neutral;
+        icon: Coll.kind == "album" ? Icons.disc-3
+            : Coll.kind == "playlist" || Coll.kind == "explore-playlist" ? Icons.list-music
+            : Coll.kind == "mix" ? Icons.sparkles
+            : Coll.kind == "explore" ? Icons.compass
+            : @image-url("");
+        title: Coll.error;
+        hint: Coll.error-hint;
+        if Coll.kind == "playlist": Button { text: T.tr("nav.library"); clicked => { Nav.go("library", ""); } }
+        if Coll.kind == "mix": Button { variant: Variant.primary; text: T.tr("common.backHome"); clicked => { Nav.go("home", ""); } }
+    }
 
     // the sort chips go beside the filter from sm up (and wrap if they must),
     // under it below, with the filter across (flex-col sm:flex-row)
@@ -235,6 +275,8 @@ export component CollectionPage inherits Page {
         reorder: Coll.reordering;
         move(a, b) => { Coll.move(a, b); }
         scroll-top: -root.scroll-y - self.y;
+        view-height: root.visible-height;
+        autoscroll(d) => { root.scroll-y = min(0px, root.scroll-y - d); }
     }
 
     if !Coll.loading && Coll.rows-more != "" && !Coll.rows-more-top: HorizontalLayout {
@@ -274,6 +316,7 @@ export component CollectionPage inherits Page {
         if !Coll.recs-loading: RowList {
             rows: Coll.recs; list: Coll.recs-list;
             adds: true;
+            added-tip: T.p("track.addedTo", "name", Coll.title);
             add(i) => { Coll.recs-add(i); }
         }
     }
@@ -303,8 +346,8 @@ export component CollectionPage inherits Page {
         }
     }
 
-    if !Coll.loading && Coll.error == "" && Coll.total == 0 && Coll.remote-rows.length == 0 && Coll.cards.length == 0 && Coll.shelves.length == 0 && !Coll.remote-loading && !Coll.cards-loading && Coll.empty-title != "": Notice {
-        icon: Coll.empty-plain ? @image-url("") : Coll.empty-liked ? Icons.heart : Coll.empty-artist ? Icons.mic-vocal : Icons.list-music; title: Coll.empty-title; hint: Coll.empty-hint;
-        if !Coll.empty-artist && !Coll.empty-plain: Button { variant: Variant.primary; icon: Icons.search; text: T.tr("nav.search"); clicked => { Nav.go("search", ""); } }
+    if root.empty: Notice {
+        icon: Coll.empty-plain ? @image-url("") : Coll.empty-liked ? Icons.heart : Coll.empty-artist ? Icons.mic-2 : Icons.list-music; title: Coll.empty-title; hint: Coll.empty-hint;
+        if !Coll.empty-artist && !Coll.empty-plain && Coll.empty-search: Button { variant: Variant.primary; icon: Icons.search; text: T.tr("nav.search"); clicked => { Nav.go("search", ""); } }
     }
 }

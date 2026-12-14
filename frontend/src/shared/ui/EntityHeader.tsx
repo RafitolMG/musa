@@ -23,7 +23,7 @@ export function EntityHeader({
   round = false,
 }: {
   art: ReactNode
-  kicker: ReactNode
+  kicker?: ReactNode
   title: ReactNode
   meta?: ReactNode[]
   description?: ReactNode
@@ -38,7 +38,7 @@ export function EntityHeader({
       <div className="relative flex flex-col items-center gap-5 text-center md:flex-row md:items-end md:text-left">
         <div className={`w-48 shrink-0 sm:w-52 md:w-56 ${round ? 'rounded-full' : 'rounded-md'} shadow-[0_18px_50px_rgba(0,0,0,0.55)]`}>{art}</div>
         <div className="min-w-0 flex-1">
-          <div className="page-kicker mb-1">{kicker}</div>
+          {kicker && <div className="page-kicker mb-1">{kicker}</div>}
           <h1 className="page-title text-[2rem] sm:text-5xl lg:text-6xl break-words line-clamp-3">{title}</h1>
           {description && <p className="mt-2 text-sm text-ink-mid line-clamp-2">{description}</p>}
           {parts.length > 0 && (

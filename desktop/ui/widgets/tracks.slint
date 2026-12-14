@@ -2,7 +2,8 @@ import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, Act, TrackItem } from "../state.slint";
-import { Icon, Spinner, Button, Variant } from "base.slint";
+import { Icon, Spinner, TipTouch } from "base.slint";
+import { MenuAnchor } from "menu.slint";
 import { Cover } from "cover.slint";
 import { NowPlayingTick } from "lyre.slint";
 
@@ -31,21 +32,64 @@ export component EqualizerTick inherits Rectangle {
     }
 }
 
-// Small square key used for ♥ ⋯ and the download button on rows.
+// Small square key used for ♥ ⋯ and the download button on rows
+// (`.like-btn`, `.more-btn`, `.dl-btn`).
 component RowKey inherits Rectangle {
     in property <image> icon;
+    in property <length> icon-size: 18px;
     in property <color> tint: touch.has-hover ? Theme.ink-hi : Theme.ink-lo;
     in property <bool> filled;
     in property <string> tip;
+    // a lit icon (liked, downloaded): the web gives it a drop-shadow glow in
+    // its colour; a soft radial halo behind it stands in for that
+    in property <bool> lit;
+    in property <color> glow: root.tint;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
     width: 40px;
     height: 40px;
     border-radius: 2px;
     background: touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-    Icon { source: root.icon; tint: root.tint; size: 18px; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    animate background { duration: 150ms; easing: ease; }
+    if root.lit: Rectangle {
+        background: @radial-gradient(circle, root.glow.with-alpha(0.5) 0%, root.glow.with-alpha(0.3) 24%, root.glow.with-alpha(0) 46%);
+    }
+    Icon {
+        source: root.icon; tint: root.tint; size: root.icon-size;
+        animate tint { duration: 150ms; easing: ease; }
+    }
+    touch := TipTouch { tip: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
+}
+
+// A download's progress: the web's 20px ring (r 8, 2.5px stroke), the
+// border colour under the cyan arc, which starts at the top and runs
+// clockwise.
+export component ProgressRing inherits Rectangle {
+    in property <int> pct;
+    property <float> f: clamp(root.pct / 100, 0.001, 0.999);
+    width: 20px;
+    height: 20px;
+    Rectangle {
+        width: 18.5px; height: 18.5px;
+        border-radius: self.width / 2;
+        border-width: 2.5px;
+        border-color: Theme.border;
+    }
+    Path {
+        width: 20px; height: 20px;
+        viewbox-width: 20; viewbox-height: 20;
+        stroke: Theme.cool;
+        stroke-width: 2.5px;
+        MoveTo { x: 10; y: 2; }
+        ArcTo {
+            radius-x: 8; radius-y: 8;
+            x: 10 + 8 * sin(root.f * 360deg);
+            y: 10 - 8 * cos(root.f * 360deg);
+            sweep: true;
+            large-arc: root.f > 0.5;
+        }
+    }
 }
 
 // One song, the same everywhere: click plays it within its list, ♥ saves it,
@@ -60,12 +104,18 @@ export component TrackRow inherits Rectangle {
     // an "add" key instead of the ♥ and the download one (a song recommended
     // for a playlist); `item.dl` drives it for any row: 1 busy, 2 done
     in property <bool> adds;
+    // the ✓'s tooltip once added ("Añadida a …")
+    in property <string> added-tip;
     callback add();
     property <bool> current: item.key != "" && item.key == Player.key;
     property <bool> hovered: touch.has-hover;
+    // the download key: a "+" that adds to a playlist with `adds`
+    property <bool> dl-key: root.item.remote || root.adds;
     height: 60px;
     border-radius: 6px;
-    background: hovered ? Theme.violet.with-alpha(0.1) : current ? Theme.hot.with-alpha(0.08) : transparent;
+    // `.track-row.is-current` beats `:hover` on the web
+    background: current ? Theme.hot.with-alpha(0.08) : hovered ? Theme.violet.with-alpha(0.1) : transparent;
+    animate background { duration: 120ms; easing: ease; }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
@@ -113,7 +163,7 @@ export component TrackRow inherits Rectangle {
                 HorizontalLayout {
                     spacing: 6px;
                     if root.item.remote && root.item.dl == 1: Text {
-                        text: T.tr("track.downloading") + " " + root.item.pct + "%";
+                        text: T.tr("track.downloading") + " " + root.item.pct + (T.lang == "es" ? " %" : "%");
                         font-family: Theme.pixel; font-size: 14px; color: Theme.cool;
                     }
                     if root.item.remote && root.item.dl == 3: Text { text: root.item.dl-error; font-size: 13px; color: Theme.crit; overflow: elide; }
@@ -142,31 +192,36 @@ export component TrackRow inherits Rectangle {
             text: root.item.trail; font-family: Theme.pixel; font-size: 18px; color: Theme.ink-mid;
             vertical-alignment: center;
         }
-        if !root.item.remote && !root.adds: like := RowKey {
+        if !root.item.remote: like := RowKey {
             icon: root.item.liked ? Icons.heart-filled : Icons.heart;
             tint: root.item.liked ? Theme.hot : self.hovered ? Theme.ink-hi : Theme.ink-lo;
+            lit: root.item.liked;
+            tip: T.tr(root.item.liked ? "track.unlike" : "track.like");
             opacity: root.item.liked || root.hovered ? 1 : 0;
+            animate opacity { duration: 150ms; easing: ease; }
             y: (parent.height - self.height) / 2;
             clicked => { Act.like(root.list, root.index); }
         }
-        if root.item.remote && !root.adds: dlk := RowKey {
+        // `DownloadButton`: cloud (or "+"), the ring while it runs, ✓ once in
+        if root.dl-key: dlk := RowKey {
             y: (parent.height - self.height) / 2;
-            icon: root.item.dl == 2 ? Icons.check : root.item.dl == 1 ? @image-url("") : Icons.cloud-download;
-            tint: Theme.cool;
-            clicked => { if root.item.dl == 0 || root.item.dl == 3 { Act.download(root.list, root.index); } }
-            if root.item.dl == 1 && root.item.pct == 0: Spinner { size: 18px; tint: Theme.cool; }
-            if root.item.dl == 1 && root.item.pct > 0: Text { text: root.item.pct; font-family: Theme.pixel; font-size: 15px; color: Theme.cool; }
-        }
-        if root.adds: Button {
-            y: (parent.height - self.height) / 2;
-            size: "sm";
-            variant: root.item.dl == 2 ? Variant.cool : Variant.secondary;
-            icon: root.item.dl == 2 ? Icons.check : Icons.plus;
-            text: Theme.sm ? T.tr("playlist.add") : "";
-            busy: root.item.dl == 1;
+            icon: root.item.dl == 2 ? Icons.check : root.item.dl == 1 ? @image-url("") : root.adds ? Icons.plus : Icons.cloud-download;
+            icon-size: root.item.dl != 2 && root.adds ? 20px : 18px;
+            // `.dl-btn:hover` whitens the key, not the ✓
+            tint: self.hovered && root.item.dl != 2 ? Theme.ink-hi : Theme.cool;
+            lit: root.item.dl == 2;
+            tip: root.item.dl == 1 ? ""
+                : root.item.dl == 2 ? (root.adds ? root.added-tip : T.tr("track.downloaded"))
+                : root.adds ? T.p("playlist.addRecommended", "title", root.item.title) : T.tr("track.download");
             accessible-role: button;
-            accessible-label: T.p("playlist.addRecommended", "title", root.item.title);
-            clicked => { if root.item.dl == 0 || root.item.dl == 3 { root.add(); } }
+            accessible-label: root.item.dl == 1 ? T.tr("track.downloading") : self.tip;
+            clicked => {
+                if root.item.dl == 0 || root.item.dl == 3 {
+                    if root.adds { root.add(); } else { Act.download(root.list, root.index); }
+                }
+            }
+            if root.item.dl == 1 && root.item.pct == 0: Spinner { size: 18px; tint: Theme.cool; }
+            if root.item.dl == 1 && root.item.pct > 0: ProgressRing { pct: root.item.pct; }
         }
         // like the web, only from md up: narrower, the title needs it more
         if root.show-duration && root.item.duration != "" && Theme.md: Text {
@@ -178,7 +233,13 @@ export component TrackRow inherits Rectangle {
         more := RowKey {
             y: (parent.height - self.height) / 2;
             icon: Icons.ellipsis;
-            clicked => { Act.menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y + self.height); }
+            icon-size: 20px;
+            tip: T.tr("common.more");
+            clicked => {
+                MenuAnchor.w = self.width;
+                MenuAnchor.h = self.height;
+                Act.menu(root.list, root.index, self.absolute-position.x, self.absolute-position.y);
+            }
         }
     }
     }

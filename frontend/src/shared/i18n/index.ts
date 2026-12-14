@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { es } from './es'
+import { percent } from '@/shared/lib/format'
 
 export type Lang = 'es' | 'en'
 export type LangPref = Lang | 'auto'
@@ -117,6 +118,11 @@ export function useT(): TFn {
 /** Locale-aware number/date helpers bound to the UI language. */
 export function fmtNumber(n: number): string {
   return new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US').format(n)
+}
+
+/** "45 %" in Spanish, "45%" in English. */
+export function fmtPercent(n: number): string {
+  return percent(n, lang)
 }
 
 export function fmtRelative(iso: string): string {

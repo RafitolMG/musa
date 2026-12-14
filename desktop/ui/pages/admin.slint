@@ -28,6 +28,18 @@ export struct AdmUser {
     meta: string,
 }
 
+// A row of the devices table
+export struct AdmDevice {
+    user: string,
+    device: string,
+    // the device said what it is
+    known: bool,
+    version: string,
+    reported: bool,
+    outdated: bool,
+    seen: string,
+}
+
 export struct AdmTrack {
     title: string,
     meta: string,
@@ -62,6 +74,9 @@ export global Adm {
     in property <[AdmStat]> stats;
     in property <[Info]> info;
     in property <[AdmUser]> users;
+    in property <[AdmDevice]> devices;
+    // each column's share of the table's width
+    in property <[float]> device-cols: [1, 1, 1, 1];
     in property <[JobItem]> jobs;
     in property <string> sort: "largest";
     in property <[Maint]> maint;
@@ -209,6 +224,69 @@ component StorageRow inherits Row {
     Timer { interval: 4s; running: root.armed; triggered => { root.armed = false; } }
 }
 
+// A table cell: its column's share of the row, pr-3 but the last
+component Cell inherits Rectangle {
+    in property <int> column;
+    in property <length> gap: 12px;
+    min-width: 0;
+    preferred-width: 0;
+    horizontal-stretch: Adm.device-cols[column];
+    Rectangle {
+        x: 0;
+        width: parent.width - root.gap;
+        @children
+    }
+}
+
+// .job-status.is-outdated
+component OutdatedTag inherits Rectangle {
+    width: tag.preferred-width + 2 * 6.4px + 2px;
+    height: 18px + 2px;
+    border-width: 1px;
+    border-radius: 2px;
+    border-color: #ffb13d80;
+    tag := Text {
+        text: T.tr("admin.device.outdated").to-uppercase();
+        font-family: Theme.pixel; font-size: 15px; letter-spacing: 1.2px;
+        color: Theme.sun;
+        vertical-alignment: center;
+    }
+}
+
+// settings-card with a table: user, device, version, last seen
+component DeviceTable inherits Panel {
+    HorizontalLayout {
+        height: 20px + 8px;
+        padding-bottom: 8px;
+        Cell { column: 0; Text { width: 100%; text: T.tr("admin.device.user"); font-size: 13px; color: Theme.ink-lo; vertical-alignment: center; overflow: elide; } }
+        Cell { column: 1; Text { width: 100%; text: T.tr("admin.device.device"); font-size: 13px; color: Theme.ink-lo; vertical-alignment: center; overflow: elide; } }
+        Cell { column: 2; Text { width: 100%; text: T.tr("admin.device.version"); font-size: 13px; color: Theme.ink-lo; vertical-alignment: center; overflow: elide; } }
+        Cell { column: 3; gap: 0; Text { width: 100%; text: T.tr("admin.device.lastSeen"); font-size: 13px; color: Theme.ink-lo; vertical-alignment: center; overflow: elide; } }
+    }
+    for d[i] in Adm.devices: VerticalLayout {
+        // divide-y divide-border/60
+        if i > 0: Rectangle { height: 1px; background: #b537f236; }
+        HorizontalLayout {
+            height: 40px;
+            Cell { column: 0; Text { width: 100%; text: d.user; font-size: 14px; font-weight: 600; color: Theme.ink-hi; vertical-alignment: center; overflow: elide; } }
+            Cell { column: 1; Text { width: 100%; text: d.device; font-size: 14px; color: d.known ? Theme.ink-mid : Theme.ink-lo; vertical-alignment: center; overflow: elide; } }
+            Cell {
+                column: 2;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: d.version; font-family: Theme.pixel; font-size: 18px; vertical-alignment: center; overflow: elide;
+                        color: !d.reported ? Theme.ink-lo : d.outdated ? Theme.sun : Theme.ink-hi;
+                    }
+                    if d.outdated: VerticalLayout { alignment: center; OutdatedTag { } }
+                }
+            }
+            Cell { column: 3; gap: 0; Text { width: 100%; text: d.seen; font-size: 14px; color: Theme.ink-lo; vertical-alignment: center; overflow: elide; } }
+        }
+    }
+}
+
 component Stat inherits VerticalLayout {
     in property <AdmStat> stat;
     horizontal-stretch: 1;
@@ -297,6 +375,7 @@ export component AdminPage inherits Page {
             ChipStrip {
                 Chip { text: T.tr("admin.tab.overview"); on: Adm.tab == "overview"; clicked => { Adm.pick-tab("overview"); } }
                 Chip { text: T.tr("admin.tab.users"); on: Adm.tab == "users"; clicked => { Adm.pick-tab("users"); } }
+                Chip { text: T.tr("admin.tab.devices"); on: Adm.tab == "devices"; clicked => { Adm.pick-tab("devices"); } }
                 Chip { text: T.tr("admin.tab.jobs"); on: Adm.tab == "jobs"; clicked => { Adm.pick-tab("jobs"); } }
                 Chip { text: T.tr("admin.tab.storage"); on: Adm.tab == "storage"; clicked => { Adm.pick-tab("storage"); } }
                 Chip { text: T.tr("admin.tab.system"); on: Adm.tab == "system"; clicked => { Adm.pick-tab("system"); } }
@@ -317,7 +396,7 @@ export component AdminPage inherits Page {
                 Rectangle { height: 16px; }
             }
 
-            if Adm.loading: RowSkeletons { count: Adm.tab == "storage" ? 8 : Adm.tab == "jobs" ? 6 : Adm.tab == "users" ? 5 : 4; }
+            if Adm.loading: RowSkeletons { count: Adm.tab == "storage" ? 8 : Adm.tab == "jobs" ? 6 : Adm.tab == "users" || Adm.tab == "devices" ? 5 : 4; }
             if !Adm.loading && Adm.error != "": Notice { error: true; title: T.tr("common.loadError"); hint: Adm.error; }
             if !Adm.loading && Adm.error == "": VerticalLayout {
                 if Adm.tab == "overview": Overview { }
@@ -340,6 +419,9 @@ export component AdminPage inherits Page {
                         }
                     }
                 }
+
+                if Adm.tab == "devices" && Adm.devices.length == 0: Notice { icon: Icons.monitor-smartphone; title: T.tr("admin.noDevices"); }
+                if Adm.tab == "devices" && Adm.devices.length > 0: DeviceTable { }
 
                 if Adm.tab == "jobs" && Adm.jobs.length == 0: Notice { icon: Icons.inbox; title: T.tr("admin.noJobs"); }
                 if Adm.tab == "jobs": VerticalLayout {

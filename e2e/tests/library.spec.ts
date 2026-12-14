@@ -60,7 +60,9 @@ test.describe('library tabs', () => {
 
     await tab(page, 'Catalog').click()
     await expect(page).toHaveURL(/\/library\?tab=catalog$/)
-    await expect(main(page).getByText('Everything downloaded on the server')).toBeVisible()
+    await expect(main(page).getByRole('tablist', { name: 'Sort' })).toBeVisible()
+    // No note under the tab: its name says what it holds.
+    await expect(main(page).getByText('Everything downloaded on the server')).toHaveCount(0)
     await expect(catalogRow(page, catalogNewest[0].title)).toBeVisible()
 
     // The tab survives a reload: it lives in the URL.
@@ -149,6 +151,12 @@ test.describe('library tabs', () => {
     await expect.poll(async () => (await rowTitles(page)).slice(0, 3)).toEqual(catalogByTitle.slice(0, 3).map((t) => t.title))
 
     await sort.getByRole('tab', { name: 'Artist A-Z' }).click()
+    await expect.poll(async () => (await rowTitles(page)).slice(0, 3)).toEqual(catalogByArtist.slice(0, 3).map((t) => t.title))
+
+    // The choice is still there on the next visit.
+    await page.goto('/')
+    await openFullCatalog(page)
+    await expect(sort.getByRole('tab', { name: 'Artist A-Z' })).toHaveAttribute('aria-selected', 'true')
     await expect.poll(async () => (await rowTitles(page)).slice(0, 3)).toEqual(catalogByArtist.slice(0, 3).map((t) => t.title))
 
     await filter(page).fill('solenne')

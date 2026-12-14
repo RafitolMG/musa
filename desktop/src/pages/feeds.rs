@@ -29,11 +29,14 @@ impl App {
             });
             match found {
                 Some(m) => app.mix_shown(m),
+                // mixes change every day: an old one is gone, not broken
                 None => {
                     let ui = app.ui();
                     let g = ui.global::<Coll>();
                     g.set_loading(false);
                     g.set_error(app.t("mix.notFound").into());
+                    g.set_error_hint(app.t("mix.notFoundHint").into());
+                    g.set_error_neutral(true);
                 }
             }
         });
@@ -46,7 +49,6 @@ impl App {
         let g = ui.global::<Coll>();
         g.set_accent(m.accent.clone().into());
         g.set_art(CardItem { kind: "playlist".into(), covers: crate::lists::strings(&covers), ..Default::default() });
-        g.set_kicker(self.t("entity.mix").into());
         g.set_title(title.clone().into());
         g.set_description(sub.into());
         let mut meta = vec![];
@@ -54,7 +56,7 @@ impl App {
             meta.push(self.tp("common.tracks", &[("n", &m.tracks.len().to_string())]));
         }
         meta.push(self.total_duration(&m.tracks).unwrap_or_default());
-        self.feed_shown(title, meta, m.tracks, m.external, |_| None);
+        self.feed_shown(title, meta, m.tracks, m.external, true, |_| None);
     }
 
     pub fn load_radio(self: &Rc<Self>, route: &Route, roll: u32) {
@@ -65,7 +67,7 @@ impl App {
             let ui = self.ui();
             let g = ui.global::<Coll>();
             g.set_accent("cool".into());
-            g.set_kicker(self.t("entity.radio").into());
+            // the badge on the cover says it; no kicker over the title
             g.set_badge(self.t("entity.radio").into());
             g.set_title(seed.as_ref().map(|s| s.title.clone()).unwrap_or_else(|| self.t("entity.radio")).into());
             if let Some(s) = &seed {
@@ -125,13 +127,14 @@ impl App {
         let meta = vec![self.tp("common.tracks", &[("n", &feed.db.len().to_string())])];
         let label = self.tp("radio.title", &[("title", &title)]);
         // Every song here is radio: only the other reasons are news.
-        self.feed_shown(label, meta, feed.db, feed.external, |t| {
+        self.feed_shown(label, meta, feed.db, feed.external, false, |t| {
             (!t.reason.is_empty() && t.reason != "radio").then(|| t.reason.clone())
         });
     }
 
     /// Songs here, songs to discover: the shared half of a mix and a radio.
-    fn feed_shown(self: &Rc<Self>, label: String, meta: Vec<String>, local: Vec<Track>, external: Vec<Track>, reason: impl Fn(&Track) -> Option<String>) {
+    /// A mix's rows say the album too; a radio's have the reason instead.
+    fn feed_shown(self: &Rc<Self>, label: String, meta: Vec<String>, local: Vec<Track>, external: Vec<Track>, show_album: bool, reason: impl Fn(&Track) -> Option<String>) {
         let ui = self.ui();
         let g = ui.global::<Coll>();
         let meta: Vec<String> = meta.into_iter().filter(|m| !m.is_empty()).collect();
@@ -149,7 +152,7 @@ impl App {
         let items: Vec<TrackItem> = local
             .iter()
             .map(|t| {
-                let mut it = self.track_item(t, false);
+                let mut it = self.track_item(t, show_album);
                 if let Some(r) = reason(t) {
                     it.tag = self.t(&format!("radio.reason.{r}")).into();
                     it.tag_kind = r.into();
@@ -180,6 +183,7 @@ impl App {
             g.set_accent("cool".into());
             g.set_kicker(self.t("entity.playlist").into());
             g.set_art(CardItem { kind: "album".into(), ..Default::default() });
+            g.set_head_skeleton(2);
         }
         let api = self.api();
         let path = format!("/api/explore/playlists/{}", api::enc(&route.arg));
@@ -192,8 +196,10 @@ impl App {
                 Err(e) => {
                     let ui = app.ui();
                     let g = ui.global::<Coll>();
+                    let missing = e.status == 404;
                     g.set_loading(false);
-                    g.set_error(app.t(if e.status == 404 { "common.notFound" } else { "common.loadError" }).into());
+                    g.set_error(app.t(if missing { "common.notFound" } else { "common.loadError" }).into());
+                    g.set_error_hint(if missing { String::new() } else { e.message }.into());
                     return;
                 }
             };

@@ -2,7 +2,7 @@ import { App } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
 import { Download, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useT } from '@/shared/i18n'
+import { fmtPercent, useT } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { checkForUpdate, useAppUpdate } from './appUpdate'
@@ -37,7 +37,7 @@ export function UpdateSection() {
 
   const ios = Capacitor.getPlatform() === 'ios'
   let status: string | null = null
-  if (update.kind === 'downloading') status = t('appUpdate.downloading', { version: update.release.version, pct: update.pct })
+  if (update.kind === 'downloading') status = t('appUpdate.downloading', { version: update.release.version, pct: fmtPercent(update.pct) })
   else if (update.kind === 'installing') status = t('appUpdate.installing', { version: update.release.version })
   else if (update.kind === 'ready') status = t('appUpdate.ready', { version: update.release.version })
   else if (update.kind === 'available') status = t('appUpdate.available', { version: update.release.version })

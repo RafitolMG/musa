@@ -75,7 +75,7 @@ export default function DownloadsPage() {
           title={t(filter === 'active' ? 'downloads.noneActive' : filter === 'done' ? 'downloads.noneDone' : 'downloads.noneFailed')}
         />
       ) : shown.length === 0 ? (
-        <Notice icon={<CloudDownload className="size-6" />} title={t('downloads.empty')} hint={t('downloads.emptyHint')}>
+        <Notice icon={<CloudDownload className="size-6" />} title={t('downloads.empty')}>
           <ButtonLink to="/search" variant="primary" icon={<Search className="size-4" />}>
             {t('nav.search')}
           </ButtonLink>

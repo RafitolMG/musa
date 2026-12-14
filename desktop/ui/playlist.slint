@@ -1,8 +1,8 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { CardItem } from "state.slint";
-import { Button, Variant, Icon } from "widgets/base.slint";
+import { Button, Variant, Icon, Field } from "widgets/base.slint";
 import { CardArt } from "widgets/cards.slint";
 import { ScrollBar } from "widgets/page.slint";
 import { Sheet } from "overlays.slint";
@@ -36,43 +36,21 @@ component FieldLabel inherits Text {
     font-size: 14px; font-weight: 600; color: Theme.ink-mid;
 }
 
-component Field inherits Rectangle {
-    in property <bool> multi;
-    in-out property <string> text;
-    in property <bool> autofocus;
-    height: multi ? 96px : 44px;
-    border-radius: 2px;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.cool : Theme.border;
-    background: #0d042099;
-    drop-shadow-blur: input.has-focus ? 12px : 0px;
-    drop-shadow-color: Theme.cool.with-alpha(0.25);
-    clip: true;
-    input := TextInput {
-        x: 14px; y: root.multi ? 8px : 0px;
-        width: parent.width - 28px;
-        height: root.multi ? parent.height - 16px : parent.height;
-        text <=> root.text;
-        font-size: 16px; color: Theme.ink-hi;
-        single-line: !root.multi;
-        wrap: root.multi ? word-wrap : no-wrap;
-        vertical-alignment: root.multi ? top : center;
-        init => { if root.autofocus { self.focus(); } }
-    }
-}
-
+// One of the visibility picker's two (`rounded-sm border p-3 transition`).
 component Choice inherits Rectangle {
     in property <bool> on;
     in property <string> title;
     in property <string> hint;
     callback clicked();
     height: col.preferred-height;
-    border-radius: 2px;
+    border-radius: Theme.r-sm;
     border-width: 1px;
     border-color: on ? Theme.hot : touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
     background: on ? Theme.hot.with-alpha(0.1) : transparent;
-    drop-shadow-blur: on ? 24px : 0px;
-    drop-shadow-color: on ? Theme.hot.with-alpha(0.45) : transparent;
+    // shadow-glow-hot; without blur a shadow still paints, a hard block under it
+    drop-shadow-blur: Theme.glow-hot-blur;
+    drop-shadow-color: on ? Theme.glow-hot : transparent;
+    animate background, border-color, drop-shadow-color { duration: Theme.fast; easing: Motion.ease; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     col := VerticalLayout {
         padding: 12px;
@@ -100,7 +78,7 @@ export component PlaylistEditSheet inherits Sheet {
                         width: 112px; height: 112px;
                         if !PlEdit.has-draft: CardArt { card: PlEdit.art; side: 112px; }
                         if PlEdit.has-draft: Rectangle {
-                            border-radius: 4px; clip: true;
+                            border-radius: Theme.r-sm; clip: true;
                             Image { source: PlEdit.draft; image-fit: cover; width: parent.width; height: parent.height; }
                         }
                     }

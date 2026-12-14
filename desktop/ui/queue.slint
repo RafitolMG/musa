@@ -7,59 +7,85 @@ import { Cover } from "widgets/cover.slint";
 import { NowPlayingTick } from "widgets/lyre.slint";
 import { ScrollBar } from "widgets/page.slint";
 import { ListView } from "std-widgets.slint";
+import { TransportButton } from "player.slint";
 
+// `.track-row` of the queue: 60px, the art, title and artist, and the lyre
+// on the current one or a ✕ (`.more-btn`) on the others.
 component QueueItem inherits Rectangle {
     in property <QueueRow> entry;
     in property <bool> current;
     height: 60px;
     border-radius: 6px;
-    background: root.current ? Theme.hot.with-alpha(touch.has-hover ? 0.16 : 0.12) : touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
+    background: root.current ? Theme.hot.with-alpha(0.08) : touch.has-hover ? Theme.violet.with-alpha(0.1) : Theme.violet.with-alpha(0);
+    animate background { duration: 120ms; }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { QueueState.jump(root.entry.pos); }
         HorizontalLayout {
-            padding-left: 8px; padding-right: 4px; spacing: 12px;
-            Rectangle {
-                width: 40px; height: 40px; y: (parent.height - self.height) / 2;
-                Cover { url: root.entry.cover; px: 40; }
-            }
-            VerticalLayout {
-                alignment: center;
+            padding-left: 8px; padding-right: 4px; spacing: 4px;
+            HorizontalLayout {
                 horizontal-stretch: 1;
-                min-width: 0;
-                Text { text: root.entry.title; font-size: 14px; font-weight: 500; color: root.current ? Theme.hot-ink : Theme.ink-hi; overflow: elide; }
-                Text { text: root.entry.artist; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
+                spacing: 12px;
+                Rectangle {
+                    width: 40px; height: 40px; y: (parent.height - self.height) / 2;
+                    Cover { url: root.entry.cover; px: 40; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    Text { text: root.entry.title; font-size: 15px; font-weight: 550; color: root.current ? Theme.hot-ink : Theme.ink-hi; overflow: elide; }
+                    Text { text: root.entry.artist; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
+                }
+                if root.current: NowPlayingTick { y: (parent.height - self.height) / 2; playing: Player.playing; }
             }
-            if root.current: NowPlayingTick { y: (parent.height - self.height) / 2; playing: Player.playing; }
             if !root.current: Rectangle {
-                width: 32px; height: 32px; y: (parent.height - self.height) / 2;
+                width: 40px; height: 40px; y: (parent.height - self.height) / 2;
                 border-radius: 2px;
-                background: rm.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-                Icon { source: Icons.x; size: 16px; tint: rm.has-hover ? Theme.ink-hi : Theme.ink-lo; }
+                background: rm.has-hover ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
+                animate background { duration: 150ms; }
+                property <color> ink: rm.has-hover ? Theme.ink-hi : Theme.ink-lo;
+                animate ink { duration: 150ms; }
+                Icon { source: Icons.x; size: 16px; tint: parent.ink; }
                 rm := TouchArea { mouse-cursor: pointer; clicked => { QueueState.remove(root.entry.pos); } }
             }
         }
     }
 }
 
+// `.queue-heading`
 component Heading inherits Text {
     font-size: 16px; font-weight: 700; color: Theme.ink-hi;
     vertical-alignment: center;
 }
 
+// `.track-list`: the rows reach 8px past the column on both sides
+component Bleed inherits Rectangle {
+    Rectangle {
+        x: -8px;
+        width: parent.width + 16px;
+        @children
+    }
+}
+
 // The playing song, then what comes after it in play order; the list part
 // only builds the rows in view, so a 2000-song queue costs the same.
 export component QueueList inherits VerticalLayout {
-    // Off where the song is already in sight right under it (a short panel).
-    in property <bool> show-current: true;
     property <bool> naming;
     property <string> draft;
+    // all of it laid out: where the now-playing view's card stops growing
+    out property <length> natural:
+        (QueueState.has-current ? 40px + 60px + 16px : 0px) + 40px
+        + (QueueState.upcoming.length == 0 ? empty-h : QueueState.upcoming.length * 60px);
+    property <length> empty-h: 12px + 20px + 12px;
     spacing: 0;
-    if QueueState.has-current && root.show-current: Heading { text: T.tr("player.nowPlaying"); height: 40px; }
-    if QueueState.has-current && root.show-current: QueueItem { entry: QueueState.current; current: true; }
+    if QueueState.has-current: HorizontalLayout { padding-left: 4px; padding-right: 4px; Heading { text: T.tr("player.nowPlaying"); height: 40px; } }
+    if QueueState.has-current: Bleed { height: 60px; QueueItem { entry: QueueState.current; current: true; } }
+    // mb-4 under the current one
+    if QueueState.has-current: Rectangle { height: 16px; }
     HorizontalLayout {
-        height: 48px;
-        padding-top: 8px;
+        height: 40px;
+        padding-left: 4px; padding-right: 4px;
         spacing: 8px;
         Heading { text: T.tr("player.upNext"); horizontal-stretch: 1; }
         if QueueState.can-save && !root.naming: Button {
@@ -67,20 +93,32 @@ export component QueueList inherits VerticalLayout {
             size: "sm"; variant: ghost; icon: Icons.list-plus; text: T.tr("player.saveQueue");
             clicked => { root.naming = true; }
         }
+        // `.input`, h-8 w-36 text-sm: the cyan border and its 3px ring when focused
         if root.naming: Rectangle {
             width: 144px; height: 32px; y: (parent.height - self.height) / 2;
-            border-radius: 2px; border-width: 1px; border-color: name.has-focus ? Theme.cool : Theme.border;
-            background: #0d042099;
-            clip: true;
-            name := TextInput {
-                x: 8px; width: parent.width - 16px;
-                font-size: 14px; color: Theme.ink-hi; vertical-alignment: center;
-                single-line: true;
-                text <=> root.draft;
-                init => { self.focus(); }
-                accepted => { QueueState.save(root.draft); root.naming = false; root.draft = ""; }
+            Rectangle {
+                x: -3px; y: -3px;
+                width: parent.width + 6px; height: parent.height + 6px;
+                border-radius: 4px + 3px;
+                background: name.has-focus ? Theme.cool.with-alpha(0.15) : Theme.cool.with-alpha(0);
+                animate background { duration: 150ms; }
             }
-            if root.draft == "": Text { x: 8px; text: T.tr("track.playlistName"); font-size: 14px; color: Theme.ink-lo; vertical-alignment: center; }
+            Rectangle {
+                border-radius: 4px; border-width: 1px;
+                border-color: name.has-focus ? Theme.cool : Theme.border;
+                animate border-color { duration: 150ms; }
+                background: #0d042099;
+                clip: true;
+                name := TextInput {
+                    x: 14px; width: parent.width - 28px;
+                    font-size: 14px; color: Theme.ink-hi; vertical-alignment: center;
+                    single-line: true;
+                    text <=> root.draft;
+                    init => { self.focus(); }
+                    accepted => { QueueState.save(root.draft); root.naming = false; root.draft = ""; }
+                }
+                if root.draft == "": Text { x: 14px; text: T.tr("track.playlistName"); font-size: 14px; color: Theme.ink-lo; vertical-alignment: center; }
+            }
         }
         if root.naming: Button {
             y: (parent.height - self.height) / 2;
@@ -88,23 +126,29 @@ export component QueueList inherits VerticalLayout {
             clicked => { QueueState.save(root.draft); root.naming = false; root.draft = ""; }
         }
     }
-    if QueueState.upcoming.length == 0: Text {
-        text: T.tr("player.queueEmpty");
-        font-size: 14px; color: Theme.ink-lo;
-        wrap: word-wrap;
-        vertical-alignment: center;
+    // px-1 py-3 text-sm
+    if QueueState.upcoming.length == 0: HorizontalLayout {
+        padding-left: 4px; padding-right: 4px; padding-top: 12px; padding-bottom: 12px;
+        Text {
+            text: T.tr("player.queueEmpty");
+            font-size: 14px; color: Theme.ink-lo;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
     }
     if QueueState.upcoming.length == 0: Rectangle { vertical-stretch: 1; }
     if QueueState.upcoming.length > 0: Rectangle {
         vertical-stretch: 1;
         min-height: 60px;
         list := ListView {
+            x: -8px;
+            width: parent.width + 16px;
             vertical-scrollbar-policy: always-off;
             horizontal-scrollbar-policy: always-off;
             for r in QueueState.upcoming: QueueItem { entry: r; }
         }
         ScrollBar {
-            x: parent.width - self.width;
+            x: parent.width + 8px - self.width;
             height: parent.height;
             content-y <=> list.content-y;
             content-height: list.content-height;
@@ -120,22 +164,27 @@ export component QueuePanel inherits Rectangle {
     border-width: 1px;
     border-color: Theme.violet.with-alpha(0.35);
     drop-shadow-blur: 48px; drop-shadow-offset-y: 12px; drop-shadow-color: #00000099;
+    // animate-fade-in
+    property <bool> shown;
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 160ms; easing: ease-out; }
+    init => { self.shown = true; }
     TouchArea { } // keep clicks off the page below
     VerticalLayout {
         HorizontalLayout {
             padding-left: 16px; padding-right: 16px; padding-top: 16px; padding-bottom: 8px;
-            Text { text: T.tr("player.queue"); font-size: 20px; font-weight: 700; color: Theme.ink-hi; vertical-alignment: center; horizontal-stretch: 1; }
-            Rectangle {
-                width: 40px; height: 40px; border-radius: 2px;
-                background: cl.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-                Icon { source: Icons.x; size: 18px; tint: cl.has-hover ? Theme.ink-hi : Theme.ink-mid; }
-                cl := TouchArea { mouse-cursor: pointer; clicked => { Player.open-queue(false); } }
+            // .section-title
+            Text {
+                text: T.tr("player.queue");
+                font-size: Theme.md ? 22.4px : 20px; font-weight: 750; letter-spacing: Theme.md ? -0.224px : -0.2px;
+                color: Theme.ink-hi; vertical-alignment: center; horizontal-stretch: 1;
             }
+            TransportButton { icon: Icons.x; icon-size: 18px; clicked => { Player.open-queue(false); } }
         }
         VerticalLayout {
             padding-left: 12px; padding-right: 12px; padding-bottom: 16px;
             vertical-stretch: 1;
-            QueueList { show-current: root.height >= 400px; }
+            QueueList { }
         }
     }
 }

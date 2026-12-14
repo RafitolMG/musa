@@ -27,6 +27,7 @@ impl App {
 
     pub fn load_explore(self: &Rc<Self>, route: &Route) {
         let gen = self.coll_begin(route);
+        self.ui().global::<Coll>().set_head_skeleton(2);
         let api = self.api();
         let path = format!("/api/explore/{}", api::enc(&route.arg));
         self.fetch(async move { api.get::<ExploreDetail>(&path).await }, move |app, r| {

@@ -2,15 +2,20 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// m:ss, or h:mm:ss past an hour.
+/// m:ss, or h:mm:ss from an hour up. Whole seconds, rounded down.
 pub fn duration(sec: f64) -> String {
-    let sec = sec.max(0.0).round() as i64;
+    let sec = if sec.is_finite() { sec.max(0.0).floor() as i64 } else { 0 };
     let (h, m, s) = (sec / 3600, (sec % 3600) / 60, sec % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
 pub fn opt_duration(sec: Option<f64>) -> String {
     sec.map(duration).unwrap_or_default()
+}
+
+/// "45 %" in Spanish (with a no-break space), "45%" in English.
+pub fn percent(lang: &str, n: impl std::fmt::Display) -> String {
+    if lang == "en" { format!("{n}%") } else { format!("{n}\u{a0}%") }
 }
 
 /// Thousands grouped the way Intl does it: es-ES leaves 4 digits alone.
@@ -184,6 +189,29 @@ pub fn relative(lang: &str, iso: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations() {
+        assert_eq!(duration(0.0), "0:00");
+        assert_eq!(duration(65.0), "1:05");
+        assert_eq!(duration(65.9), "1:05");
+        assert_eq!(duration(59.999), "0:59");
+        assert_eq!(duration(3599.9), "59:59");
+        assert_eq!(duration(3600.0), "1:00:00");
+        assert_eq!(duration(3725.0), "1:02:05");
+        assert_eq!(duration(36125.4), "10:02:05");
+        assert_eq!(duration(-3.0), "0:00");
+        assert_eq!(duration(f64::NAN), "0:00");
+        assert_eq!(opt_duration(None), "");
+        assert_eq!(opt_duration(Some(125.7)), "2:05");
+    }
+
+    #[test]
+    fn percents() {
+        assert_eq!(percent("es", 45), "45\u{a0}%");
+        assert_eq!(percent("en", 45), "45%");
+        assert_eq!(percent("es", "1234"), "1234\u{a0}%");
+    }
 
     #[test]
     fn formats() {

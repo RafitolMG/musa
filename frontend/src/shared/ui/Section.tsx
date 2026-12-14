@@ -172,11 +172,13 @@ export function RowSkeletons({ count = 6 }: { count?: number }) {
   )
 }
 
-export function CardSkeletons({ count = 6 }: { count?: number }) {
+/** `grid`: inside a CardGrid, where each card takes its column's width
+ *  instead of a shelf card's fixed one. */
+export function CardSkeletons({ count = 6, grid = false }: { count?: number; grid?: boolean }) {
   return (
     <>
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="media-card-w" aria-hidden>
+        <div key={i} className={grid ? 'min-w-0' : 'media-card-w'} aria-hidden>
           <Skeleton className="aspect-square w-full" />
           <Skeleton className="mt-2 h-3.5 w-3/4" />
           <Skeleton className="mt-1.5 h-3 w-1/2" />

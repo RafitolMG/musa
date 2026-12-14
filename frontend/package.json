@@ -1,12 +1,13 @@
 {
   "name": "musa-frontend",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "test": "node --test 'src/**/*.test.ts'",
     "build:mobile": "tsc -b && vite build --mode capacitor",
     "cap:sync": "npm run build:mobile && cap sync",
     "cap:open": "cap open android"

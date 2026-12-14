@@ -6,6 +6,7 @@ import {
   expectNowPlaying,
   openTrackMenu,
   test,
+  toast,
   track,
   trackMenu,
   trackRow,
@@ -47,7 +48,7 @@ test.describe('results', () => {
     await expect(remoteRow(page, 'Driftwood').getByRole('button', { name: 'Download to library' })).toBeVisible()
     await expect(catalogRow(page, 'Driftwood')).toHaveCount(0)
     await expect(section(page, 'Albums').getByRole('link', { name: /Low Tide Letters/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Search YouTube videos for “glass harbor”' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Search YouTube for “glass harbor”' })).toBeVisible()
     // The idle page (genres) is replaced while searching.
     await expect(page.getByRole('heading', { name: 'Your genres' })).toHaveCount(0)
 
@@ -86,7 +87,7 @@ test.describe('results', () => {
     await expect(section(page, 'Top result')).toBeVisible()
 
     // The chip under "Videos" is a shortcut to the same tab.
-    await page.getByRole('button', { name: 'Search YouTube videos for “glass harbor”' }).click()
+    await page.getByRole('button', { name: 'Search YouTube for “glass harbor”' }).click()
     await expect(tab(page, 'Videos')).toHaveAttribute('aria-selected', 'true')
 
     // A shared link opens on the same tab with the box filled in.
@@ -139,6 +140,28 @@ test.describe('results', () => {
     await expect(menu.getByRole('menuitem', { name: 'Add to playlist' })).toBeVisible()
     await menu.getByRole('menuitem', { name: 'Play next' }).click()
     await expectNowPlaying(page, 'Weathervane')
+  })
+
+  test('a song on top is labelled as one song', async ({ page }) => {
+    await search(page, 'weathervane')
+    await expect(section(page, 'Top result').getByText('Song', { exact: true })).toBeVisible()
+  })
+
+  test('queueing a YouTube Music result says so @mobile', async ({ page }) => {
+    await search(page, 'harbor lights')
+    await openTrackMenu(remoteRow(page, 'Harbor Lights'))
+    await trackMenu(page).getByRole('menuitem', { name: 'Add to queue' }).click()
+    await expect(toast(page, 'Added to queue')).toBeVisible()
+  })
+
+  test('without songs there is no empty Songs block', async ({ page }) => {
+    await page.route(/\/api\/catalog\/discover\?/, (route) => route.fulfill({ json: { db: [], external: [] } }))
+    await search(page, 'glass harbor')
+    await expect(section(page, 'Albums').getByRole('link', { name: /Low Tide Letters/ })).toBeVisible()
+    await expect(section(page, 'Songs')).toHaveCount(0)
+    await expect(section(page, 'Top result')).toHaveCount(0)
+    await tab(page, 'Songs').click()
+    await expect(page.getByText('Nothing matches "glass harbor"')).toBeVisible()
   })
 
   test('the Videos tab lists YouTube videos and previews one', async ({ page }) => {

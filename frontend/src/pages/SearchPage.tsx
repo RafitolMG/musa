@@ -340,8 +340,12 @@ function Results({
 
   const topArtist = artists[0] && norm(artists[0].name) === norm(q) ? artists[0] : null
 
+  const noResults = <Notice icon={<Search className="size-6" />} title={t('search.noResults', { q })} />
+
   if (tab === 'songs')
-    return (
+    return songs.length === 0 && remote.length === 0 && !local.isLoading && !external.isLoading && !external.isError ? (
+      noResults
+    ) : (
       <>
         {songs.length > 0 && (
           <Section title={t('search.inLibrary')}>
@@ -362,7 +366,7 @@ function Results({
         <CardSkeletons count={8} />
       </CardGrid>
     ) : (albums.data?.albums.length ?? 0) === 0 ? (
-      <Notice title={t('search.noResults', { q })} />
+      noResults
     ) : (
       <CardGrid>
         {albums.data!.albums.map((a) => (
@@ -371,7 +375,7 @@ function Results({
             inGrid
             art={<Cover src={a.thumbnail} size="md" />}
             title={a.title ?? '—'}
-            subtitle={[a.artist, t('entity.album')].filter(Boolean).join(' · ')}
+            subtitle={a.artist ?? t('entity.album')}
             to={`/albums/${encodeURIComponent(a.album_id)}`}
           />
         ))}
@@ -380,7 +384,7 @@ function Results({
 
   if (tab === 'artists')
     return artists.length === 0 ? (
-      <Notice title={t('search.noResults', { q })} />
+      noResults
     ) : (
       <CardGrid>
         {artists.slice(0, 24).map((a) => (
@@ -397,34 +401,36 @@ function Results({
 
   return (
     <>
-      <div className="mb-9 grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <section>
-          <h2 className="section-title mb-3">{t('search.topResult')}</h2>
-          <TopResult artist={topArtist} song={songs[0]} remote={remote[0]} onPlaySong={() => playSong(0)} />
-        </section>
-        <section className="min-w-0">
-          <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="section-title">{t('search.songs')}</h2>
-            <button type="button" onClick={() => goTab('songs')} className="focus-vis shrink-0 font-pixel text-sm uppercase tracking-widest text-ink-lo transition hover:text-cool">
-              {t('common.seeAll')}
-            </button>
-          </div>
-          <TrackList>
-            {topSongs.map((s) =>
-              s.kind === 'local' ? (
-                <TrackRow
-                  key={s.item.video_id}
-                  track={s.item}
-                  onPlay={() => playSong(s.i)}
-                  owned={!!hits[s.i]?.is_owned}
-                />
-              ) : (
-                <RemoteTrackRow key={s.item.video_id} item={s.item} />
-              ),
-            )}
-          </TrackList>
-        </section>
-      </div>
+      {topSongs.length > 0 && (
+        <div className="mb-9 grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+          <section>
+            <h2 className="section-title mb-3">{t('search.topResult')}</h2>
+            <TopResult artist={topArtist} song={songs[0]} remote={remote[0]} onPlaySong={() => playSong(0)} />
+          </section>
+          <section className="min-w-0">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h2 className="section-title">{t('search.songs')}</h2>
+              <button type="button" onClick={() => goTab('songs')} className="focus-vis shrink-0 font-pixel text-sm uppercase tracking-widest text-ink-lo transition hover:text-cool">
+                {t('common.seeAll')}
+              </button>
+            </div>
+            <TrackList>
+              {topSongs.map((s) =>
+                s.kind === 'local' ? (
+                  <TrackRow
+                    key={s.item.video_id}
+                    track={s.item}
+                    onPlay={() => playSong(s.i)}
+                    owned={!!hits[s.i]?.is_owned}
+                  />
+                ) : (
+                  <RemoteTrackRow key={s.item.video_id} item={s.item} />
+                ),
+              )}
+            </TrackList>
+          </section>
+        </div>
+      )}
 
       {artists.length > 0 && (
         <Section title={t('search.artists')} action={<SeeAll onClick={() => goTab('artists')} />}>
@@ -458,7 +464,7 @@ function Results({
 
       <RemoteSection items={remote.slice(topSongs.filter((s) => s.kind === 'remote').length)} loading={external.isLoading} failed={external.isError} limit={8} />
 
-      <Section title={t('search.videos')} note={t('search.videosNote')}>
+      <Section title={t('search.videos')}>
         <button type="button" onClick={() => goTab('videos')} className="chip chip-text">
           <Search className="size-4" /> {t('search.searchVideos', { q })}
         </button>
@@ -543,7 +549,7 @@ function TopResult({
       <Cover src={item.thumbnail_url} size="md" className="size-24" />
       <div className="mt-4 line-clamp-2 text-2xl font-extrabold leading-tight text-ink-hi">{item.title ?? item.video_id}</div>
       <div className="mt-1 flex items-center gap-2 text-sm text-ink-mid">
-        <span className="deck-tag">{song ? t('search.songs') : t('track.preview')}</span>
+        <span className="deck-tag">{song ? t('search.song') : t('track.preview')}</span>
         <span className="truncate">{item.artist ?? t('common.unknownArtist')}</span>
       </div>
       <PlayFab
@@ -563,7 +569,7 @@ function VideoResults({ q, query }: { q: string; query: { data?: { results: Sear
   if (query.isLoading) return <RowSkeletons count={8} />
   if (query.isError) return <Notice tone="error" title={t('common.loadError')} />
   const rows = query.data?.results ?? []
-  if (rows.length === 0) return <Notice title={t('search.noResults', { q })} />
+  if (rows.length === 0) return <Notice icon={<Search className="size-6" />} title={t('search.noResults', { q })} />
   return (
     <>
       {open && (

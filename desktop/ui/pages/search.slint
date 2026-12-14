@@ -5,10 +5,11 @@ import { Player, CardItem, TrackItem, Nav } from "../state.slint";
 import { Button, Variant, IconButton, PlayFab, Chip, Icon } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
 import { Section, Notice, RowSkeletons, CardSkeletons, Shelf, CardGrid, CardArt, TileGrid } from "../widgets/cards.slint";
-import { TrackRow } from "../widgets/tracks.slint";
+import { TrackRow, ProgressRing } from "../widgets/tracks.slint";
 import { Cover } from "../widgets/cover.slint";
 import { TrackRows, RowList } from "../widgets/collection.slint";
 import { LinkPanel, Cap } from "../capture.slint";
+import { CardGridSkeletons } from "library.slint";
 
 // A YouTube video from "videos": previews on click, downloads, or opens
 // the link panel for formats.
@@ -42,11 +43,14 @@ export global Srch {
     in property <bool> loading;
     in property <string> notice;
     in property <string> notice-hint;
+    // the notice is a failure (videos), not an empty result
+    in property <bool> notice-error;
     // the top result: an artist or a song
     in property <bool> has-top;
     in property <CardItem> top;
     in property <string> top-tag;
     in property <bool> top-playing;
+    // the card opens the artist; a song only plays from its button
     callback top-open();
     callback top-play();
     // the songs next to it (all), or every song here (songs)
@@ -76,10 +80,13 @@ export global Srch {
 component SeeAll inherits Rectangle {
     in property <string> to;
     width: see.preferred-width;
-    height: 24px;
+    // on the title's baseline (items-baseline): Inter's sits at .969em in
+    // its centred 1.21em box, VT323's at .8em
     see := Text {
+        y: (Theme.md ? (33.6px - 1.21 * 22.4px) / 2 + 0.969 * 22.4px : (30px - 1.21 * 20px) / 2 + 0.969 * 20px) - 0.8 * 14px;
         text: T.tr("common.seeAll").to-uppercase(); font-family: Theme.pixel; font-size: 14px; letter-spacing: 1.4px;
-        color: touch.has-hover ? Theme.cool : Theme.ink-lo; vertical-alignment: center;
+        color: touch.has-hover ? Theme.cool : Theme.ink-lo;
+        animate color { duration: 150ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { Srch.pick-tab(root.to); } }
 }
@@ -90,7 +97,17 @@ component SearchBar inherits Rectangle {
     background: #241240f5;
     border-width: 1px;
     border-color: input.has-focus ? Theme.cool : #b537f259;
+    animate border-color { duration: 150ms; easing: ease; }
     drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: #00000059;
+    // the focus ring (box-shadow 0 0 0 3px), around the border
+    Rectangle {
+        x: -3px; y: -3px;
+        width: parent.width + 6px; height: parent.height + 6px;
+        border-radius: 5px;
+        border-width: 3px;
+        border-color: input.has-focus ? #00f0ff24 : #00f0ff00;
+        animate border-color { duration: 150ms; easing: ease; }
+    }
     HorizontalLayout {
         padding-left: 16px; padding-right: 8px; spacing: 12px;
         Text { text: ">"; font-family: Theme.pixel; font-size: 24px; color: Theme.hot; vertical-alignment: center; }
@@ -114,8 +131,9 @@ component SearchBar inherits Rectangle {
         if Srch.text != "": Rectangle {
             width: 32px; height: 32px; y: (parent.height - self.height) / 2;
             border-radius: 2px;
-            background: clear.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-            Icon { source: Icons.x; size: 20px; tint: clear.has-hover ? Theme.ink-hi : Theme.ink-mid; }
+            background: clear.has-hover ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
+            animate background { duration: 150ms; easing: ease; }
+            Icon { source: Icons.x; size: 20px; tint: clear.has-hover ? Theme.ink-hi : Theme.ink-mid; animate tint { duration: 150ms; easing: ease; } }
             clear := TouchArea { mouse-cursor: pointer; clicked => { Srch.text = ""; Srch.edited(""); input.focus(); } }
         }
     }
@@ -131,13 +149,25 @@ component TextChip inherits Rectangle {
     border-radius: 2px;
     border-width: 1px;
     border-color: touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
+    animate border-color { duration: 150ms; easing: ease; }
     background: #2d1b4e59;
     row := HorizontalLayout {
         padding-left: 13px; padding-right: 13px; spacing: 8px;
-        Icon { y: (parent.height - 14px) / 2; source: Icons.search; size: 14px; tint: Theme.ink-mid; }
-        Text { text: root.text; font-size: 14px; font-weight: 600; color: touch.has-hover ? Theme.ink-hi : Theme.ink-mid; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Icon { y: (parent.height - 14px) / 2; source: Icons.search; size: 14px; tint: label.color; }
+        label := Text {
+            text: root.text; font-size: 14px; font-weight: 600; color: touch.has-hover ? Theme.ink-hi : Theme.ink-mid; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+            animate color { duration: 150ms; easing: ease; }
+        }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// `.section-title` over the top result and the songs, in its 1.5 line box
+component ColumnTitle inherits Text {
+    height: Theme.md ? 33.6px : 30px;
+    vertical-alignment: center;
+    font-size: Theme.md ? 22.4px : 20px; font-weight: 750; letter-spacing: -0.01 * self.font-size;
+    color: Theme.ink-hi; overflow: elide;
 }
 
 component DeckTag inherits Rectangle {
@@ -157,7 +187,10 @@ component TopResult inherits Rectangle {
         : @linear-gradient(150deg, #5b378e8c 0%, #241240a6 100%);
     border-width: 1px;
     border-color: #b537f22e;
-    touch := TouchArea { mouse-cursor: pointer; clicked => { Srch.top-open(); } }
+    touch := TouchArea {
+        mouse-cursor: Srch.top.kind == "artist" ? pointer : default;
+        clicked => { if Srch.top.kind == "artist" { Srch.top-open(); } }
+    }
     col := VerticalLayout {
         padding: 20px;
         spacing: 0px;
@@ -178,6 +211,7 @@ component TopResult inherits Rectangle {
         y: parent.height - self.height - 20px;
         size: "lg";
         playing: Srch.top-playing;
+        tip: Srch.top-tag == T.tr("track.preview") ? T.tr("track.preview") : T.tr("common.play");
         clicked => { Srch.top-play(); }
     }
 }
@@ -188,7 +222,9 @@ component VideoRow inherits Rectangle {
     property <bool> current: Srch.playing-video == v.id;
     height: row.preferred-height;
     border-radius: 6px;
-    background: touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
+    // .track-row: lit while it plays, violet under the mouse
+    background: root.current ? Theme.hot.with-alpha(0.08) : touch.has-hover ? Theme.violet.with-alpha(0.1) : Theme.violet.with-alpha(0);
+    animate background { duration: 120ms; easing: ease; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { Srch.play-video(root.index); } }
     row := HorizontalLayout {
         padding-left: 8px; padding-right: 4px; padding-top: 14px; padding-bottom: 14px;
@@ -222,7 +258,7 @@ component VideoRow inherits Rectangle {
             Rectangle {
                 x: 0; y: 0;
                 width: 40px; height: 40px;
-                if root.v.dl == 1: Text { text: root.v.pct + "%"; font-family: Theme.pixel; font-size: 15px; color: Theme.cool; horizontal-alignment: center; vertical-alignment: center; }
+                if root.v.dl == 1: ProgressRing { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; pct: root.v.pct; }
                 if root.v.dl != 1: IconButton {
                     icon: root.v.dl == 2 ? Icons.check : Icons.cloud-download;
                     tint: Theme.cool;
@@ -243,9 +279,17 @@ component VideoRow inherits Rectangle {
 export component SearchPage inherits Page {
     if Theme.md: PageTitle { text: T.tr("nav.search"); }
     if Theme.md: Rectangle { height: 16px; }
-    HorizontalLayout {
-        alignment: start;
-        SearchBar { width: min(640px, parent.width); }
+    // The web's sticky bar: it scrolls with the page until it's 16px from
+    // the top (right under the top bar below md), then stays there over
+    // the results.
+    bar-slot := Rectangle {
+        height: 52px;
+        z: 1;
+        SearchBar {
+            x: 0px;
+            y: max(0px, (Theme.md ? 16px : 0px) - bar-slot.y - root.scroll-y);
+            width: min(640px, parent.width);
+        }
     }
 
     // a pasted link
@@ -265,7 +309,8 @@ export component SearchPage inherits Page {
             x: -8px; width: parent.width + 16px;
             height: 48px;
             border-radius: 6px;
-            background: rt.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
+            background: rt.has-hover ? Theme.violet.with-alpha(0.1) : Theme.violet.with-alpha(0);
+            animate background { duration: 120ms; easing: ease; }
             rt := TouchArea { mouse-cursor: pointer; clicked => { Srch.pick(r); } }
             HorizontalLayout {
                 padding-left: 8px; padding-right: 4px; spacing: 12px;
@@ -305,7 +350,8 @@ export component SearchPage inherits Page {
     }
 
     if Srch.searching && Srch.loading: RowSkeletons { count: 8; }
-    if Srch.searching && !Srch.loading && Srch.notice != "": Notice { icon: Icons.search; title: Srch.notice; hint: Srch.notice-hint; }
+    if Srch.searching && !Srch.loading && Srch.notice != "" && !Srch.notice-error: Notice { icon: Icons.search; title: Srch.notice; hint: Srch.notice-hint; }
+    if Srch.searching && !Srch.loading && Srch.notice != "" && Srch.notice-error: Notice { error: true; title: Srch.notice; }
 
     // all: top result and songs side by side on wide windows
     if Srch.searching && !Srch.loading && Srch.tab == "all" && (Srch.has-top || Srch.songs.length > 0): Rectangle {
@@ -316,7 +362,7 @@ export component SearchPage inherits Page {
             alignment: start;
             width: Theme.lg ? min(352px, (parent.width - 24px) / 2) : parent.width;
             spacing: 12px;
-            if Srch.has-top: Text { text: T.tr("search.topResult"); font-size: 22px; font-weight: 750; color: Theme.ink-hi; }
+            if Srch.has-top: ColumnTitle { text: T.tr("search.topResult"); }
             if Srch.has-top: TopResult { }
         }
         songs-col := VerticalLayout {
@@ -327,7 +373,7 @@ export component SearchPage inherits Page {
             alignment: start;
             spacing: 12px;
             if Srch.songs.length > 0: HorizontalLayout {
-                Text { horizontal-stretch: 1; text: T.tr("search.songs"); font-size: 22px; font-weight: 750; color: Theme.ink-hi; }
+                ColumnTitle { horizontal-stretch: 1; text: T.tr("search.songs"); }
                 SeeAll { to: "songs"; }
             }
             RowList { rows: Srch.songs; list: Srch.songs-list; }
@@ -370,7 +416,7 @@ export component SearchPage inherits Page {
     }
 
     if Srch.searching && !Srch.loading && Srch.tab == "all" && Srch.notice == "": Section {
-        title: T.tr("search.videos"); note: T.tr("search.videosNote");
+        title: T.tr("search.videos");
         HorizontalLayout { alignment: start; TextChip { text: T.p("search.searchVideos", "q", Srch.text); clicked => { Srch.pick-tab("videos"); } } }
     }
     if Srch.searching && !Srch.loading && Srch.tab == "all" && Srch.suggestions.length > 0: Section {
@@ -383,7 +429,7 @@ export component SearchPage inherits Page {
     }
 
     // albums / artists: grids
-    if Srch.searching && !Srch.loading && Srch.tab == "albums" && Srch.albums-loading: CardSkeletons { count: 6; }
+    if Srch.searching && !Srch.loading && Srch.tab == "albums" && Srch.albums-loading: CardGridSkeletons { count: 8; }
     if Srch.searching && !Srch.loading && Srch.tab == "albums" && !Srch.albums-loading: CardGrid { cards: Srch.albums; list: Srch.albums-list; }
     if Srch.searching && !Srch.loading && Srch.tab == "artists": CardGrid { cards: Srch.artists; list: Srch.artists-list; }
 
