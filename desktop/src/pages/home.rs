@@ -4,7 +4,7 @@ use crate::app::{App, Route};
 use crate::lists::{strings, Target};
 use crate::model::DailyMix;
 use crate::*;
-use slint::{ComponentHandle, ModelRc, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
 fn greeting_key() -> &'static str {
@@ -16,6 +16,21 @@ fn greeting_key() -> &'static str {
     } else {
         "home.evening"
     }
+}
+
+/// The equalizer under a daily mix's art: 14 bars from 5 to 16 px, always
+/// the same for the same mix and the same as the web's (FNV-1a of its id,
+/// then xorshift).
+pub fn mix_bars(id: &str) -> Vec<i32> {
+    let mut h = id.encode_utf16().fold(0x811c_9dc5_u32, |h, c| (h ^ c as u32).wrapping_mul(0x0100_0193));
+    (0..14)
+        .map(|_| {
+            h ^= h << 13;
+            h ^= h >> 17;
+            h ^= h << 5;
+            5 + (h % 12) as i32
+        })
+        .collect()
 }
 
 impl App {
@@ -47,6 +62,7 @@ impl App {
             covers: strings(&covers),
             label: title.into(),
             accent: match m.accent.as_str() { "hot" => 1, "cool" => 2, _ => 3 },
+            bars: ModelRc::new(VecModel::from(mix_bars(&m.id))),
             key: SharedString::default(),
             playable: true,
             dl: 0,
@@ -66,6 +82,7 @@ impl App {
             covers: ModelRc::default(),
             label: name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
             accent: 0,
+            bars: ModelRc::default(),
             key: SharedString::default(),
             playable: false,
             dl: 0,
@@ -329,5 +346,19 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mix_bars;
+
+    #[test]
+    fn mix_bars_are_steady_and_in_range() {
+        let a = mix_bars("daily-3");
+        assert_eq!(a.len(), 14);
+        assert!(a.iter().all(|h| (5..=16).contains(h)));
+        assert_eq!(a, mix_bars("daily-3"));
+        assert_ne!(a, mix_bars("daily-4"));
     }
 }

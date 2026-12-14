@@ -5,7 +5,7 @@
 @custom-variant short (@media (min-width: 768px) and (max-height: 520px));
 
 /* ============================================================
-   ytDownloader · Design tokens (Tailwind v4 @theme)
+   MUSA · Design tokens (Tailwind v4 @theme)
    Vaporwave / Outrun 1989. Dark-native only.
    ============================================================ */
 @theme {
@@ -24,13 +24,20 @@
      previous #9a7fc0 measured 5.85:1 on --color-page but only 3.41:1 there. */
   --color-ink-lo: #ae99cd; /* 4.52:1 on a card over the sun band, 6.85:1 on the page */
 
-  /* Accents */
+  /* Accents. --color-hot is the muse's voice, the accent the user picks in
+     Settings: magenta by default, swapped by [data-voice] below. */
   --color-hot: #ff2975;
   /* Text-only sibling of --color-hot. The brand magenta is a fill/glow/border
      colour and stays as it is — pale pink would flatten the whole Outrun look —
      but at label sizes it only reaches 3.22:1, so small text uses this instead.
      Large glyphs and headings keep --color-hot: AA large-text is 3:1. */
   --color-hot-ink: #ff73a5; /* 4.53:1 on a card over the sun band */
+  /* The ends of the play button's gradient around --color-hot. */
+  --color-hot-light: #ff5a94;
+  --color-hot-deep: #c2189b;
+  /* Magenta whatever the voice: the logo's colour split and the colours mixes
+     and covers carry as their own. */
+  --color-magenta: #ff2975;
   --color-violet: #b537f2;
   --color-cool: #00f0ff;
   --color-sun: #ffb13d;
@@ -48,8 +55,26 @@
 
   /* Glows */
   --shadow-glow-hot: 0 0 24px rgba(255, 41, 117, 0.45);
+  --shadow-glow-magenta: 0 0 24px rgba(255, 41, 117, 0.45);
   --shadow-glow-cool: 0 0 18px rgba(0, 240, 255, 0.4);
   --shadow-glow-violet: 0 0 22px rgba(181, 55, 242, 0.4);
+}
+
+/* Voices (shared/lib/voice.ts sets data-voice on <html>). Anything that puts
+   text on a --color-hot fill uses a dark glyph, which cyan needs. */
+[data-voice='cian'] {
+  --color-hot: #00f0ff;
+  --color-hot-ink: #7ff8ff;
+  --color-hot-light: #7ff8ff;
+  --color-hot-deep: #00a8c8;
+  --shadow-glow-hot: 0 0 24px rgba(0, 240, 255, 0.45);
+}
+[data-voice='violeta'] {
+  --color-hot: #b537f2;
+  --color-hot-ink: #d47fff; /* 4.55:1 on a card over the sun band */
+  --color-hot-light: #d27bff;
+  --color-hot-deep: #7a1fb0;
+  --shadow-glow-hot: 0 0 24px rgba(181, 55, 242, 0.45);
 }
 
 /* ============================================================
@@ -205,13 +230,13 @@ body::after {
 /* Chromatic-split text shadow (RGB aberration) */
 .text-chromatic {
   text-shadow:
-    2px 0 var(--color-hot),
+    2px 0 var(--color-magenta),
     -2px 0 var(--color-cool);
 }
 
 .text-chromatic-strong {
   text-shadow:
-    3px 0 var(--color-hot),
+    3px 0 var(--color-magenta),
     -3px 0 var(--color-cool),
     0 0 16px rgba(255, 41, 117, 0.6);
 }
@@ -291,7 +316,7 @@ body::after {
   border-radius: 0;
   box-shadow:
     0 0 6px rgba(181, 55, 242, 0.5),
-    inset 0 0 0 1px rgba(255, 41, 117, 0.4);
+    inset 0 0 0 1px --alpha(var(--color-hot) / 40%);
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -348,17 +373,61 @@ body::after {
   contain-intrinsic-size: auto 64px;
 }
 
-/* Now-playing equalizer tick (NowPlayingTick) — marks the active row. */
+/* The lyre's strings (shared/ui/Lyre.tsx) play by shrinking from their
+   bottom end: on the login lyre always, on the pixel one only while playing. */
+.lyre-string {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.lyre-hero .lyre-string {
+  animation: lyre-string 1.3s ease-in-out infinite;
+}
+.lyre-string:nth-child(1) { animation-delay: -0.15s; }
+.lyre-string:nth-child(2) { animation-delay: -0.85s; }
+.lyre-string:nth-child(3) { animation-delay: -0.45s; }
+.lyre-string:nth-child(4) { animation-delay: -1.1s; }
+.lyre-string:nth-child(5) { animation-delay: -0.6s; }
+@keyframes lyre-string {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(0.55); }
+}
+
+/* Now-playing tick (NowPlayingTick): the pixel lyre marking the active row.
+   16px so each of its squares is one pixel; the strings move in pixel steps. */
 .nptick {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+.nptick.is-large {
+  width: 32px;
+  height: 32px;
+}
+.nptick > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.nptick[data-playing='true'] .lyre-string {
+  animation: lyre-string 1.3s steps(3) infinite;
+}
+
+/* Three cyan bars before "Playing from" in the now-playing header. They hang
+   into the left margin so the label stays centred. */
+.eq-tick {
   display: inline-flex;
   align-items: flex-end;
   justify-content: center;
   gap: 2px;
   width: 1em;
   height: 0.95em;
-  vertical-align: middle;
+  margin-left: calc(-1em - 6px);
+  margin-right: 6px;
+  vertical-align: -1px;
 }
-.nptick > span {
+.eq-tick > span {
   width: 3px;
   height: 100%;
   border-radius: 1px;
@@ -367,19 +436,21 @@ body::after {
   transform: scaleY(0.35);
   transform-origin: bottom;
 }
-.nptick[data-playing='true'] > span {
-  animation: nptick 0.9s ease-in-out infinite;
+.eq-tick[data-playing='true'] > span {
+  animation: eq-tick 0.9s ease-in-out infinite;
 }
-.nptick > span:nth-child(1) { animation-delay: -0.20s; }
-.nptick > span:nth-child(2) { animation-delay: -0.55s; }
-.nptick > span:nth-child(3) { animation-delay: -0.35s; }
+.eq-tick > span:nth-child(1) { animation-delay: -0.20s; }
+.eq-tick > span:nth-child(2) { animation-delay: -0.55s; }
+.eq-tick > span:nth-child(3) { animation-delay: -0.35s; }
 /* transform, not height: animating height re-ran layout every frame. */
-@keyframes nptick {
+@keyframes eq-tick {
   0%, 100% { transform: scaleY(0.3); }
   50% { transform: scaleY(1); }
 }
+
 @media (prefers-reduced-motion: reduce) {
-  .nptick > span { animation: none !important; transform: scaleY(0.7); }
+  .lyre-string { animation: none !important; }
+  .eq-tick > span { animation: none !important; transform: scaleY(0.7); }
 }
 
 /* Accessible focus ring — only on keyboard focus (focus-visible), cyan to fit
@@ -464,13 +535,13 @@ body::after {
 }
 .side-link.is-active {
   color: var(--color-ink-hi);
-  background: rgba(255, 41, 117, 0.12);
+  background: --alpha(var(--color-hot) / 12%);
   box-shadow: inset 3px 0 0 var(--color-hot);
 }
 .side-link.is-active > svg,
 .side-link.is-active > .side-icon > svg {
   color: var(--color-hot);
-  filter: drop-shadow(0 0 6px rgba(255, 41, 117, 0.6));
+  filter: drop-shadow(0 0 6px --alpha(var(--color-hot) / 60%));
 }
 .side-label {
   display: none;
@@ -487,7 +558,7 @@ body::after {
     font-size: 1rem;
   }
 }
-/* The signed-in name, in the logo tagline's cyan readout. */
+/* The signed-in name, as a cyan pixel readout. */
 .identity-name {
   font-family: var(--font-pixel);
   line-height: 1;
@@ -576,7 +647,7 @@ body::after {
 }
 .bottom-tab.is-active > svg {
   color: var(--color-hot);
-  filter: drop-shadow(0 0 8px rgba(255, 41, 117, 0.7));
+  filter: drop-shadow(0 0 8px --alpha(var(--color-hot) / 70%));
 }
 
 .avatar {
@@ -674,7 +745,7 @@ body::after {
 /* A chip can wrap a radio (settings); it lights up the same way. */
 .chip:has(input:checked) {
   color: var(--color-ink-hi);
-  background: rgba(255, 41, 117, 0.12);
+  background: --alpha(var(--color-hot) / 12%);
   border-color: var(--color-hot);
   box-shadow: var(--shadow-glow-hot);
 }
@@ -685,7 +756,7 @@ body::after {
 /* Selected = lit, like the deck buttons: never a filled pill. */
 .chip-on {
   color: var(--color-ink-hi);
-  background: rgba(255, 41, 117, 0.12);
+  background: --alpha(var(--color-hot) / 12%);
   border-color: var(--color-hot);
   box-shadow: var(--shadow-glow-hot);
 }
@@ -717,9 +788,9 @@ body::after {
 }
 
 .play-fab {
-  background: linear-gradient(135deg, #ff5a94 0%, var(--color-hot) 45%, #c2189b 100%);
+  background: linear-gradient(135deg, var(--color-hot-light) 0%, var(--color-hot) 45%, var(--color-hot-deep) 100%);
   box-shadow:
-    0 6px 18px rgba(255, 41, 117, 0.45),
+    0 6px 18px --alpha(var(--color-hot) / 45%),
     0 0 0 1px rgba(255, 255, 255, 0.12) inset;
 }
 .play-fab:hover {
@@ -878,7 +949,7 @@ body::after {
   background: rgba(181, 55, 242, 0.1);
 }
 .track-row.is-current {
-  background: rgba(255, 41, 117, 0.08);
+  background: --alpha(var(--color-hot) / 8%);
 }
 .track-main {
   display: flex;
@@ -935,7 +1006,7 @@ body::after {
 }
 .like-btn.is-liked {
   color: var(--color-hot);
-  filter: drop-shadow(0 0 5px rgba(255, 41, 117, 0.6));
+  filter: drop-shadow(0 0 5px --alpha(var(--color-hot) / 60%));
 }
 /* Phones: the heart only shows once liked (toggle it from the ⋯ menu or the
    player); desktop shows it on hover. */
@@ -1245,6 +1316,25 @@ svg.lucide {
   }
 }
 
+/* A daily mix's colour, drawn as a static equalizer along the bottom of its
+   cover. The bar heights come from the mix (MixCard). */
+.mix-eq {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  height: 16px;
+  padding: 0 6px;
+}
+.mix-eq > i {
+  width: 3px;
+  border-radius: 1px 1px 0 0;
+  background: currentColor;
+  box-shadow: 0 0 5px --alpha(currentColor / 65%);
+}
+
 /* ============================================================
    Home
    ============================================================ */
@@ -1343,7 +1433,7 @@ svg.lucide {
 }
 .target-option.is-on {
   border-color: var(--color-hot);
-  background: rgba(255, 41, 117, 0.1);
+  background: --alpha(var(--color-hot) / 10%);
   box-shadow: 0 0 0 1px var(--color-hot) inset;
 }
 .target-option-icon {
@@ -1360,7 +1450,7 @@ svg.lucide {
 .target-option.is-on .target-option-icon {
   border-color: var(--color-hot);
   color: var(--color-hot);
-  box-shadow: 0 0 12px rgba(255, 41, 117, 0.45);
+  box-shadow: 0 0 12px --alpha(var(--color-hot) / 45%);
 }
 .playlist-peek {
   border-top: 1px solid var(--color-border);
@@ -1504,7 +1594,7 @@ svg.lucide {
 }
 .reason-tag.is-favorite {
   color: var(--color-hot-ink);
-  border-color: rgba(255, 41, 117, 0.45);
+  border-color: --alpha(var(--color-hot) / 45%);
 }
 .radio-badge {
   position: absolute;

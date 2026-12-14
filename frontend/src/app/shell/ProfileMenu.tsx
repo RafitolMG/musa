@@ -53,8 +53,8 @@ export function displayName(u: { username: string; name?: string | null; surname
   return [u.name, u.surname].filter(Boolean).join(' ') || u.username
 }
 
-/** Who is signed in, printed like the logo's "· 1989": the name in the cyan
- *  readout, the username and role under it. */
+/** Who is signed in: the name as a cyan pixel readout, the username and role
+ *  under it. */
 export function Identity({ large = false }: { large?: boolean }) {
   const { user } = useAuth()
   const t = useT()

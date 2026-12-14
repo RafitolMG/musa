@@ -70,7 +70,7 @@ pub fn paths(kind: Kind, version: &str) -> Option<(PathBuf, PathBuf)> {
 
 /// Installers and images waiting for a restart, a folder per version. Not
 /// the cache dir: on Windows that's %LOCALAPPDATA%\ytdl, the very folder the
-/// app is installed in (paths ignore case there).
+/// app went in while it was called YTDL (paths ignore case there).
 fn staging() -> PathBuf {
     std::env::temp_dir().join("ytdl-update")
 }

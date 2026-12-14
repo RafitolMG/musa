@@ -1,5 +1,5 @@
 """
-Runtime configuration for ytDownloader backend.
+Runtime configuration for the MUSA backend.
 
 Reads from environment with sensible dev defaults. Production deployments
 must override HOMEAUTH_APP_API_KEY and SESSION_COOKIE_SECURE.
@@ -223,4 +223,4 @@ FFMPEG_TIMEOUT_SEC: float = float(_env("YTDL_FFMPEG_TIMEOUT_SEC", "1800"))
 
 # GitHub "owner/repo" whose releases are the apps' builds (desktop-v*, mobile-v*).
 # /api/app/releases and the SideStore source are read from it.
-APP_RELEASES_REPO: str = _env("YTDL_APP_RELEASES_REPO", "RafitolMG/ytDownloader")
+APP_RELEASES_REPO: str = _env("YTDL_APP_RELEASES_REPO", "RafitolMG/musa")

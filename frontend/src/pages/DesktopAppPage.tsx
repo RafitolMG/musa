@@ -11,7 +11,7 @@ type Phone = 'android' | 'ios'
 
 /** Stable names: the desktop release workflow uploads every build under them,
  *  so `latest/download` always serves the newest one. */
-const RELEASES = 'https://github.com/RafitolMG/ytDownloader/releases/latest/download'
+const RELEASES = 'https://github.com/RafitolMG/musa/releases/latest/download'
 
 const BUILDS: Record<Platform, { name: string; hint: MsgKey; files: { file: string; format: string }[] }> = {
   windows: { name: 'Windows', hint: 'desktopApp.windowsHint', files: [{ file: 'YTDL-windows-x64-setup.exe', format: '.exe' }] },

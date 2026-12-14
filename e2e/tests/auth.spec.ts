@@ -207,7 +207,7 @@ test('a new user starts with an empty library and no stats', async ({ page }) =>
 })
 
 // HomeAuth's identicon for these usernames (its Identicon.tsx): the colour it
-// picks and the 5x5 grid, row by row. YTDL must draw the same picture.
+// picks and the 5x5 grid, row by row. MUSA must draw the same picture.
 const HOMEAUTH_IDENTICONS = {
   rafa: { color: 'cool', rows: ['#####', '.....', '#...#', '.###.', '.#.#.'] },
   lola: { color: 'cool', rows: ['#.#.#', '##.##', '.###.', '..#..', '#.#.#'] },

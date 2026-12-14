@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# ytDownloader · stop the dev stack.
+# MUSA · stop the dev stack.
 #
 # Kills backend and frontend processes started by dev-up.sh.
 #

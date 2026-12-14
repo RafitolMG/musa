@@ -34,8 +34,8 @@ export component PlayPause inherits Rectangle {
     width: size == "lg" ? 72px : size == "sm" || Theme.short ? 40px : 44px;
     height: self.width;
     border-radius: self.width / 2;
-    background: bare ? transparent : @linear-gradient(135deg, #ff5a94 0%, Theme.hot 45%, #c2189b 100%);
-    drop-shadow-blur: bare ? 0px : 18px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.hot.with-alpha(0.45);
+    background: bare ? transparent : @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
+    drop-shadow-blur: bare ? 0px : 18px; drop-shadow-offset-y: 6px; drop-shadow-color: bare ? transparent : Theme.hot.with-alpha(0.45);
     property <length> glyph: size == "lg" ? 32px : 20px;
     property <color> ink: !bare ? Theme.page : touch.has-hover ? #ffffff : Theme.ink-hi;
     if Player.loading: Spinner { size: glyph; tint: root.ink; }

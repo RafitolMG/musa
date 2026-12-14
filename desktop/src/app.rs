@@ -17,6 +17,16 @@ use std::rc::Rc;
 /// Pages that sit at the root of the sidebar: no back button.
 const ROOTS: [&str; 3] = ["home", "search", "library"];
 
+/// A voice's hot, hot-ink and the play key's gradient from its light end to
+/// its deep one. Magenta is the original look and anything unknown.
+fn voice_colors(voice: &str) -> [u32; 4] {
+    match voice {
+        "cian" => [0x00f0ff, 0x7ff8ff, 0x7ff8ff, 0x00a8c8],
+        "violeta" => [0xb537f2, 0xd47fff, 0xd27bff, 0x7a1fb0],
+        _ => [0xff2975, 0xff73a5, 0xff5a94, 0xc2189b],
+    }
+}
+
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Route {
     pub page: String,
@@ -178,6 +188,7 @@ impl App {
             toast_actions: RefCell::default(),
         });
         ui.global::<T>().set_lang(lang.into());
+        app.show_voice();
         app.wire_i18n(ui);
         app.wire_session(ui);
         app.wire_nav(ui);
@@ -280,6 +291,28 @@ impl App {
             s.save();
         }
         self.ui().global::<Prefs>().set_lang_pref(pref.into());
+    }
+
+    /// The accent picked in Settings, saved here only.
+    pub fn set_voice(&self, voice: &str) {
+        {
+            let mut s = self.settings.borrow_mut();
+            s.voice = voice.to_string();
+            s.save();
+        }
+        self.show_voice();
+    }
+
+    fn show_voice(&self) {
+        let voice = self.settings.borrow().voice.clone();
+        let [hot, ink, hi, lo] = voice_colors(&voice).map(|c| slint::Color::from_argb_encoded(0xff00_0000 | c));
+        let ui = self.ui();
+        let theme = ui.global::<Theme>();
+        theme.set_hot(hot);
+        theme.set_hot_ink(ink);
+        theme.set_hot_hi(hi);
+        theme.set_hot_lo(lo);
+        ui.global::<Prefs>().set_voice(voice.into());
     }
 
     // ── session ──

@@ -3,7 +3,7 @@ name = "ytdl-desktop"
 version = "1.0.8"
 edition = "2021"
 rust-version = "1.85"
-description = "YTDL for Windows, macOS and Linux, native"
+description = "MUSA for Windows, macOS and Linux, native"
 license = "AGPL-3.0-only"
 publish = false
 
@@ -56,18 +56,20 @@ raw-window-handle = "0.6"
 # Windows, the .dmg on macOS. The build has to be there already (see the
 # desktop workflow).
 [package.metadata.packager]
-productName = "YTDL"
+productName = "MUSA"
 identifier = "dev.rafitolmg.ytdl"
 publisher = "RafitolMG"
 homepage = "https://ytdl.rafitolmg.dev"
 description = "Your music library, playlists and downloads"
-longDescription = "YTDL as a native program: your library, playlists, mixes and downloads from your own YTDL server, using very little memory."
+longDescription = "MUSA as a native program: your library, playlists, mixes and downloads from your own MUSA server, using very little memory."
 authors = ["RafitolMG"]
 category = "Music"
 icons = ["assets/icons/32x32.png", "assets/icons/128x128.png", "assets/icons/icon.png", "assets/icons/icon.icns", "assets/icons/icon.ico"]
 binaries = [{ path = "ytdl", main = true }]
 
 [package.metadata.packager.deb]
+# the product name would make it "musa": keep upgrading the installed package
+packageName = "ytdl"
 desktopTemplate = "packaging/ytdl.desktop"
 section = "sound"
 # loaded at run time, so the linker doesn't list them
@@ -80,6 +82,33 @@ minimumSystemVersion = "11.0"
 
 [package.metadata.packager.nsis]
 languages = ["English", "Spanish"]
+# Up to 1.0.8 the app was called YTDL. The installer keys the folder and the
+# uninstall entry by product name, so MUSA would go in next to it and the old
+# shortcuts would keep opening the old version, which keeps offering the
+# update. Take it out first, quietly: its uninstaller only deletes its own
+# files, so the settings and the cache stay, and a desktop shortcut it had
+# comes back as MUSA (the start menu one always does).
+preinstallSection = '''
+Section -RemoveYTDL
+  ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YTDL" "UninstallString"
+  ReadRegStr $R2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\YTDL" "Publisher"
+  ${If} $R0 != ""
+  ${AndIf} $R2 == "${MANUFACTURER}"
+    ReadRegStr $R1 HKCU "Software\${MANUFACTURER}\YTDL" ""
+    ${IfThen} $R1 == "" ${|} StrCpy $R1 "$LOCALAPPDATA\YTDL" ${|}
+    StrCpy $R3 0
+    ${IfThen} ${FileExists} "$DESKTOP\YTDL.lnk" ${|} StrCpy $R3 1 ${|}
+    DetailPrint "Removing YTDL from $R1"
+    ExecWait '$R0 /S _?=$R1'
+    ${IfNot} ${FileExists} "$R1\${MAINBINARYNAME}.exe"
+      Delete "$R1\uninstall.exe"
+      RMDir "$R1"
+      DeleteRegKey HKCU "Software\${MANUFACTURER}\YTDL"
+      ${IfThen} $R3 == 1 ${|} Call CreateDesktopShortcut ${|}
+    ${EndIf}
+  ${EndIf}
+SectionEnd
+'''
 
 # `cargo generate-rpm`, after the release build
 [package.metadata.generate-rpm]

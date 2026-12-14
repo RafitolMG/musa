@@ -148,6 +148,6 @@ jobs:
           v=${GITHUB_REF_NAME#desktop-v}
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "YTDL para escritorio $v" \
+            --title "MUSA para escritorio $v" \
             --latest \
-            --notes "YTDL en su propia ventana para Windows, macOS y Linux. Las descargas y las instrucciones de instalación están en https://ytdl.rafitolmg.dev/app"
+            --notes "MUSA en su propia ventana para Windows, macOS y Linux. Las descargas y las instrucciones de instalación están en https://ytdl.rafitolmg.dev/app"

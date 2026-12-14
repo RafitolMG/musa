@@ -13,7 +13,7 @@ the phone with the user's own Apple ID. A free Apple ID is enough.
 2. Open https://ytdl.rafitolmg.dev/app on the iPhone and tap «Add to SideStore»
    (`sidestore://source?url=…/api/app/sidestore.json`), or add that URL by hand
    under Sources.
-3. Install YTDL **from the source's page in SideStore**. SideStore only links
+3. Install MUSA **from the source's page in SideStore**. SideStore only links
    an installed app to a source when it was installed from that source; an
    app opened from a file or an install link counts as sideloaded and never
    shows updates. If that happened, installing it once from the source keeps
@@ -41,4 +41,4 @@ What has to hold for SideStore to take a release:
   local VPN on; if it lapses the app won't open until SideStore refreshes it,
   and nothing is lost.
 - 3 apps signed at once, SideStore included.
-- 10 App IDs a week. YTDL has no extensions, so it uses one.
+- 10 App IDs a week. MUSA has no extensions, so it uses one.

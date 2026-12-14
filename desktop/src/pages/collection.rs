@@ -370,7 +370,8 @@ impl App {
         let ui = self.ui();
         let g = ui.global::<Coll>();
         g.set_art(CardItem { kind: "liked".into(), ..Default::default() });
-        g.set_accent("hot".into());
+        // its tile and hearts are in the voice
+        g.set_accent("voice".into());
         g.set_kicker(self.t("entity.playlist").into());
         g.set_title(self.t("playlist.liked").into());
         g.set_description(self.t("playlist.likedSub").into());

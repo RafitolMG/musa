@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=YTDL
+Name=MUSA
 Comment=Your music library, playlists and downloads
 Comment[es]=Tu biblioteca de música, playlists y descargas
 Exec=ytdl

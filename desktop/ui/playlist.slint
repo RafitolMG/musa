@@ -72,7 +72,7 @@ component Choice inherits Rectangle {
     border-color: on ? Theme.hot : touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
     background: on ? Theme.hot.with-alpha(0.1) : transparent;
     drop-shadow-blur: on ? 24px : 0px;
-    drop-shadow-color: Theme.hot.with-alpha(0.45);
+    drop-shadow-color: on ? Theme.hot.with-alpha(0.45) : transparent;
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     col := VerticalLayout {
         padding: 12px;

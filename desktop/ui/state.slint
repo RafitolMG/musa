@@ -171,6 +171,8 @@ export struct CardItem {
     label: string,
     // Bar under the art: 0 none, 1 hot, 2 cool, 3 violet
     accent: int,
+    // Daily mixes draw an equalizer there instead: its bars' heights, in px.
+    bars: [int],
     // Track key, to light the play button while it plays.
     key: string,
     playable: bool,

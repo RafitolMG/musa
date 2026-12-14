@@ -1,10 +1,13 @@
 import type { ReactNode } from 'react'
 import type { CatalogAccent } from '@/shared/api/types'
 
-const TINT: Record<CatalogAccent, string> = {
-  hot: 'from-hot/35',
+// Tints of the page's own colour: 'hot' is magenta whatever the voice, 'voice'
+// follows it (liked songs, whose tile and hearts are in the voice).
+const TINT: Record<CatalogAccent | 'voice', string> = {
+  hot: 'from-magenta/35',
   cool: 'from-cool/25',
   violet: 'from-violet/40',
+  voice: 'from-hot/35',
 }
 
 /** Header shared by every collection page — album, playlist, artist, mix,
@@ -25,7 +28,7 @@ export function EntityHeader({
   meta?: ReactNode[]
   description?: ReactNode
   actions?: ReactNode
-  accent?: CatalogAccent
+  accent?: CatalogAccent | 'voice'
   round?: boolean
 }) {
   const parts = (meta ?? []).filter((m) => m != null && m !== false && m !== '')

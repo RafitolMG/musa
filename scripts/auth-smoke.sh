@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# ytDownloader · auth smoke test
+# MUSA · auth smoke test
 #
 # Drives the full auth flow end-to-end against a live dev stack:
 #   1. /api/jobs without auth   → 401

@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">ytDownloader</string>
-    <string name="title_activity_main">ytDownloader</string>
+    <string name="app_name">MUSA</string>
+    <string name="title_activity_main">MUSA</string>
     <string name="package_name">com.rafitol.ytdownloader</string>
     <string name="custom_url_scheme">com.rafitol.ytdownloader</string>
     <string name="playback_channel">Playback</string>
@@ -11,7 +11,7 @@
     <string name="media_next">Next</string>
     <string name="queue_title">Queue</string>
     <string name="open_app">Open</string>
-    <string name="open_app_to_play">Open ytDownloader on your phone to play. To skip this step: Settings → Android Auto in the app.</string>
+    <string name="open_app_to_play">Open MUSA on your phone to play. To skip this step: Settings → Android Auto in the app.</string>
     <string name="browse_home">Home</string>
     <string name="browse_library">Library</string>
 </resources>
