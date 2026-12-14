@@ -899,6 +899,9 @@ impl App {
             covers.set_scale(ui.window().scale_factor());
             let g = backdrop::grid(size.width, size.height);
             let b = ui.global::<Backdrop>();
+            let rows = ui.window().size().height.max(1);
+            let lines = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&backdrop::scanlines(rows, ui.window().scale_factor()), 1, rows);
+            b.set_scanlines(slint::Image::from_rgba8(lines));
             b.set_grid_h(g.horizontal.into());
             b.set_grid_v(g.vertical.into());
             b.set_grid_top(g.top);

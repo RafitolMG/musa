@@ -59,6 +59,9 @@ export component AppWindow inherits Window {
     default-font-size: 16px;
     changed width => { Theme.width = self.width; root.resized(); }
     changed height => { Theme.height = self.height; root.resized(); }
+    // a new scale (another monitor) redraws what's laid out in device pixels
+    property <length> device-px: 1phx;
+    changed device-px => { root.resized(); }
     callback resized();
 
     // Page body, swapped by the Rust side per route.
