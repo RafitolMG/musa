@@ -29,7 +29,7 @@ export const RELEASE_DOWNLOADS = [
 const KEY = 'ytdl.releases'
 const CHECK_EVERY_MS = 6 * 60 * 60_000
 
-type Cached = { etag: string | null; body: Releases; at: number }
+type Cached = { body: Releases; at: number }
 
 function readCache(): Cached | null {
   try {
@@ -42,20 +42,16 @@ function readCache(): Cached | null {
 
 /** What the server says is current. Asks it at most every 6 hours unless
  *  `force`; in between, and when the server can't be reached, the last answer
- *  stands. A 304 costs a few bytes. */
+ *  stands. Never a conditional request: in the phone apps fetch goes through
+ *  CapacitorHttp, which throws on a 304. */
 export async function fetchReleases(force = false): Promise<Releases | null> {
   const cached = readCache()
   if (cached && !force && Date.now() - cached.at < CHECK_EVERY_MS) return cached.body
   try {
-    const headers: Record<string, string> = {}
-    if (cached?.etag) headers['If-None-Match'] = cached.etag
-    const res = await fetch(apiUrl('/api/app/releases'), { headers, cache: 'no-store' })
-    let body: Releases
-    if (res.status === 304 && cached) body = cached.body
-    else if (res.ok) body = (await res.json()) as Releases
-    else throw new Error(`HTTP ${res.status}`)
-    const etag = res.headers.get('ETag') ?? cached?.etag ?? null
-    localStorage.setItem(KEY, JSON.stringify({ etag, body, at: Date.now() } satisfies Cached))
+    const res = await fetch(apiUrl('/api/app/releases'), { cache: 'no-store' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const body = (await res.json()) as Releases
+    localStorage.setItem(KEY, JSON.stringify({ body, at: Date.now() } satisfies Cached))
     return body
   } catch (e) {
     if (force) throw e
