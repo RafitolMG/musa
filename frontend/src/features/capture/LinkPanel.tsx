@@ -5,7 +5,7 @@ import type { FormatInfo } from '@/shared/api/types'
 import { usePlayFrom } from '@/features/tracks/play'
 import { libraryQuery } from '@/features/tracks/likes'
 import { fmtDuration } from '@/shared/lib/format'
-import { useT } from '@/shared/i18n'
+import { fmtPercent, useT } from '@/shared/i18n'
 import { Button, ButtonLink } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { Skeleton } from '@/shared/ui/Section'
@@ -217,7 +217,7 @@ export function LinkPanel({ link, onClose }: { link: string; onClose: () => void
               {t(`capture.status.${c.status === 'queued' ? 'queued' : c.progress >= 99 ? 'processing' : 'downloading'}`)}
               {c.trackInfo && <span className="ml-2 font-normal text-ink-mid">{t('capture.track', { i: c.trackInfo.index, n: c.trackInfo.total })}</span>}
             </span>
-            <span className="font-pixel text-lg tabular-nums text-cool">{Math.round(c.progress)}%</span>
+            <span className="font-pixel text-lg tabular-nums text-cool">{fmtPercent(c.progress)}</span>
           </div>
           <div className="scrubber-rail !h-1.5">
             <div className="scrubber-fill transition-transform duration-300" style={{ transform: `scaleX(${Math.min(1, c.progress / 100)})` }} />

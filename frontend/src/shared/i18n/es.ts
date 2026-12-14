@@ -390,7 +390,7 @@ export const es = {
   'settings.ytmNothingNew': 'Nada nuevo en tu historial',
   'appUpdate.available': 'Hay una versión nueva de la app: {version}',
   'appUpdate.ready': 'La versión {version} está lista para instalar',
-  'appUpdate.downloading': 'Descargando la versión {version}… {pct} %',
+  'appUpdate.downloading': 'Descargando la versión {version}… {pct}',
   'appUpdate.installing': 'Instalando la versión {version}…',
   'appUpdate.none': 'Sin actualizaciones pendientes',
   'appUpdate.update': 'Actualizar',

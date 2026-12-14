@@ -380,7 +380,7 @@ export const en: Dict = {
   'settings.ytmNothingNew': 'Nothing new in your history',
   'appUpdate.available': 'A new version of the app is out: {version}',
   'appUpdate.ready': 'Version {version} is ready to install',
-  'appUpdate.downloading': 'Downloading version {version}… {pct}%',
+  'appUpdate.downloading': 'Downloading version {version}… {pct}',
   'appUpdate.installing': 'Installing version {version}…',
   'appUpdate.none': 'No pending updates',
   'appUpdate.update': 'Update',

@@ -86,9 +86,9 @@ export function Scrubber({
   if (variant === 'thin') return <div className={className}>{track}</div>
   return (
     <div className={`flex items-center gap-3 ${className}`}>
-      <span className="w-10 text-right font-pixel text-base tabular-nums text-ink-lo">{fmtTime(drag !== null ? drag * dur : position)}</span>
+      <span className="min-w-10 text-right font-pixel text-base tabular-nums text-ink-lo">{fmtTime(drag !== null ? drag * dur : position)}</span>
       <div className="flex-1">{track}</div>
-      <span className="w-10 font-pixel text-base tabular-nums text-ink-lo">{fmtTime(dur)}</span>
+      <span className="min-w-10 font-pixel text-base tabular-nums text-ink-lo">{fmtTime(dur)}</span>
     </div>
   )
 }

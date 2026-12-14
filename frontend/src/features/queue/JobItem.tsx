@@ -4,7 +4,7 @@ import { api } from '@/shared/api/client'
 import { ACTIVE_STATUSES, type JobRow, type JobStatus } from '@/shared/api/types'
 import { useLibrary } from '@/features/tracks/likes'
 import { usePlayFrom } from '@/features/tracks/play'
-import { fmtRelative, useT } from '@/shared/i18n'
+import { fmtPercent, fmtRelative, useT } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { useToast } from '@/shared/ui/ToastProvider'
@@ -79,7 +79,7 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
             </div>
             <div className="mt-1 flex justify-between gap-3 text-[13px] text-ink-mid">
               <span className="truncate">{live.track ? `${live.track.index}/${live.track.total} · ${live.track.title}` : ''}</span>
-              <span className="font-pixel text-base tabular-nums text-cool">{pct.toFixed(0)}%</span>
+              <span className="font-pixel text-base tabular-nums text-cool">{fmtPercent(pct)}</span>
             </div>
           </div>
         )}

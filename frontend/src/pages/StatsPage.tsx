@@ -9,7 +9,7 @@ import { usePlayFrom } from '@/features/tracks/play'
 import { TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { Bars, type Bar } from '@/features/stats/Bars'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
-import { fmtNumber, useLang, useT, type TFn } from '@/shared/i18n'
+import { fmtNumber, fmtPercent, useLang, useT, type TFn } from '@/shared/i18n'
 import { ButtonLink, IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { MediaCard } from '@/shared/ui/MediaCard'
@@ -175,7 +175,7 @@ function Comparison({ s, prev }: { s: StatsResponse; prev: string }) {
     <p className="mt-2 text-sm text-ink-mid">
       <span className={`font-pixel text-lg ${pct >= 0 ? 'text-cool' : 'text-sun'}`}>
         {sign}
-        {fmtNumber(Math.abs(pct))} %
+        {fmtPercent(Math.abs(pct))}
       </span>{' '}
       {t(p.partial ? 'stats.vsPartial' : 'stats.vs', { prev })}
     </p>
@@ -253,7 +253,7 @@ function Body({ s }: { s: StatsResponse }) {
                     <span className="stats-bar absolute inset-y-0 left-0 !rounded-r-[4px] !rounded-l-none" style={{ width: `${Math.max(1, g.share * 100)}%` }} />
                   </span>
                   <span className="w-12 shrink-0 text-right font-pixel text-lg tabular-nums text-ink-mid">
-                    {Math.round(g.share * 100)} %
+                    {fmtPercent(g.share * 100)}
                   </span>
                 </Link>
               </li>
