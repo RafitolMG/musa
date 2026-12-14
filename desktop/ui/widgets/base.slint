@@ -13,6 +13,7 @@ export component Icon inherits Image {
 }
 
 // Text with the RGB split of `.text-chromatic`: magenta right, cyan left.
+// CSS paints the first shadow on top, so the magenta lies over the cyan.
 export component ChromaText inherits Rectangle {
     in property <string> text;
     in property <length> font-size: 16px;
@@ -30,14 +31,14 @@ export component ChromaText inherits Rectangle {
     min-width: wrap == TextWrap.no-wrap && overflow == TextOverflow.clip ? main.min-width : 0px;
     preferred-height: main.preferred-height;
     Text {
+        x: -split; width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
+        font-weight: root.font-weight; letter-spacing: root.letter-spacing; overflow: root.overflow; wrap: root.wrap;
+        horizontal-alignment: root.horizontal-alignment; color: Theme.cool.with-alpha(root.split-alpha);
+    }
+    Text {
         x: split; width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
         font-weight: root.font-weight; letter-spacing: root.letter-spacing; overflow: root.overflow; wrap: root.wrap;
         horizontal-alignment: root.horizontal-alignment; color: Theme.magenta.with-alpha(root.split-alpha);
-    }
-    Text {
-        x: -split; width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
-        font-weight: root.font-weight; letter-spacing: root.letter-spacing; overflow: root.overflow; wrap: root.wrap;
-        horizontal-alignment: root.horizontal-alignment; color: Theme.cool.with-alpha(root.split-alpha * 0.82);
     }
     main := Text {
         width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
@@ -47,7 +48,8 @@ export component ChromaText inherits Rectangle {
 }
 
 // The lyre and "MUSA". `compact` for the rail: the word alone. `hero` for
-// login: a bigger lyre over the word.
+// login: a bigger lyre over the word, the word glowing magenta
+// (`.text-chromatic-strong`) and the whole of it jolted by `.vhs-tracking`.
 export component Logo inherits Rectangle {
     in property <bool> compact;
     in property <bool> hero;
@@ -56,26 +58,52 @@ export component Logo inherits Rectangle {
     // Monoton's letter spacing comes after the last letter too; a box that
     // took it in would centre the word a little to the left.
     property <length> word-w: word.preferred-width - word.letter-spacing;
+    // Every 8 s, over its last 3 %: up 2px, down 1px, back. Only the hero
+    // reads the clock, so the sidebar's logo never repaints.
+    property <float> vhs: mod(animation-tick() / 1ms, 8000) / 80;
+    property <length> jolt: !hero || vhs < 97 ? 0px
+        : vhs < 98 ? -2px * (vhs - 97)
+        : vhs < 99 ? -2px + 3px * (vhs - 98)
+        : 1px - 1px * (vhs - 99);
     width: hero ? max(mark, word-w) : compact ? word-w : mark + gap + word-w;
     height: hero ? mark + gap + word.font-size : max(compact ? 0px : mark, word.font-size);
-    if !root.compact: LyreMark {
-        hero: root.hero;
-        size: root.mark;
-        x: root.hero ? (root.width - self.width) / 2 : 0;
-        y: root.hero ? 0 : (root.height - self.height) / 2;
+    Rectangle {
+        y: root.jolt;
+        if !root.compact: LyreMark {
+            hero: root.hero;
+            size: root.mark;
+            x: root.hero ? (root.width - self.width) / 2 : 0;
+            y: root.hero ? 0 : (root.height - self.height) / 2;
+        }
+        // text-shadow 0 0 16px magenta/60. Text can't blur here: faint copies
+        // of the word in rings around it make the haze, hugging the letters.
+        if root.hero: Rectangle {
+            x: word.x; y: word.y; width: word.width; height: word.height;
+            for o in [
+                { x: 3, y: 0, a: 0.07 }, { x: -3, y: 0, a: 0.07 }, { x: 0, y: 3, a: 0.07 }, { x: 0, y: -3, a: 0.07 },
+                { x: 2, y: 2, a: 0.07 }, { x: -2, y: 2, a: 0.07 }, { x: 2, y: -2, a: 0.07 }, { x: -2, y: -2, a: 0.07 },
+                { x: 7, y: 0, a: 0.035 }, { x: -7, y: 0, a: 0.035 }, { x: 0, y: 7, a: 0.035 }, { x: 0, y: -7, a: 0.035 },
+                { x: 5, y: 5, a: 0.035 }, { x: -5, y: 5, a: 0.035 }, { x: 5, y: -5, a: 0.035 }, { x: -5, y: -5, a: 0.035 },
+            ]: Text {
+                x: o.x * 1px; y: o.y * 1px; width: parent.width; height: parent.height;
+                text: word.text; font-family: word.font-family; font-size: word.font-size; letter-spacing: word.letter-spacing;
+                color: Theme.magenta.with-alpha(o.a);
+            }
+        }
+        // `leading-none`: the word's box is one font-size tall, glyphs centred in it.
+        word := ChromaText {
+            x: root.hero ? (root.width - root.word-w) / 2 : root.compact ? 0 : root.mark + root.gap;
+            y: (root.hero ? root.mark + root.gap : (root.height - self.font-size) / 2) + (self.font-size - self.preferred-height) / 2;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            text: "MUSA";
+            font-family: Theme.display;
+            font-size: hero ? (Theme.md ? 72px : 56px) : compact ? 16px : 24px;
+            letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size;
+            split: hero ? 3px : 2px;
+        }
     }
-    // `leading-none`: the word's box is one font-size tall, glyphs centred in it.
-    word := ChromaText {
-        x: root.hero ? (root.width - root.word-w) / 2 : root.compact ? 0 : root.mark + root.gap;
-        y: (root.hero ? root.mark + root.gap : (root.height - self.font-size) / 2) + (self.font-size - self.preferred-height) / 2;
-        width: self.preferred-width;
-        height: self.preferred-height;
-        text: "MUSA";
-        font-family: Theme.display;
-        font-size: hero ? (Theme.md ? 72px : 56px) : compact ? 16px : 24px;
-        letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size;
-        split: hero ? 3px : 2px;
-    }
+    @children
 }
 
 // Copy that points at a control ("the songs you save with ♥", "the ⋯ menu")
