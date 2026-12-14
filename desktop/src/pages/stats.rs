@@ -212,7 +212,7 @@ impl App {
                 let pct = ((s.totals.minutes - p.minutes) / p.minutes * 100.0).round() as i64;
                 let sign = if pct > 0 { "+" } else if pct < 0 { "−" } else { "±" };
                 up = pct >= 0;
-                delta = format!("{sign}{} %", fmt::number(&lang, pct.abs()));
+                delta = format!("{sign}{}", fmt::percent(&lang, fmt::number(&lang, pct.abs())));
                 delta_text = self.tp(if p.partial { "stats.vsPartial" } else { "stats.vs" }, &[("prev", &prev_name)]);
             }
         }
@@ -299,7 +299,7 @@ impl App {
             .map(|x| GenreItem {
                 title: if dates.en { x.title_en.clone() } else { x.title.clone() }.into(),
                 share: x.share as f32,
-                pct: format!("{} %", (x.share * 100.0).round() as i64).into(),
+                pct: fmt::percent(&lang, (x.share * 100.0).round() as i64).into(),
             })
             .collect();
         g.set_genres(ModelRc::new(VecModel::from(genres)));
