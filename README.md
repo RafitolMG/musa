@@ -1,14 +1,23 @@
-# ytDownloader
+# MUSA
 
-YouTube downloader with a vaporwave UI. FastAPI backend + React/Vite SPA, with
-authentication delegated to [HomeAuth](http://localhost:8080) via the Backend
-Gateway pattern (JWT never leaves the server).
+Your own music app: library, playlists, daily mixes and downloads from YouTube
+Music, served from your own server, with a vaporwave look. FastAPI backend +
+React/Vite SPA (also packaged for Android and iPhone with Capacitor) + a native
+desktop app, with authentication delegated to [HomeAuth](http://localhost:8080)
+via the Backend Gateway pattern (JWT never leaves the server).
+
+It was called ytDownloader (YTDL) until December 2026. Some internal names
+still say so on purpose: the `YTDL_*` env vars, the `ytdl_session` cookie, the
+`ytdl.*` localStorage keys, the Android/iOS id `com.rafitol.ytdownloader` and
+the release file names (`YTDL-android.apk`, `YTDL-windows-x64-setup.exe`…).
+Changing them would log everyone out or break the updates of the apps already
+installed.
 
 ## Layout
 
 ```
 backend/     FastAPI on :8000 — yt-dlp + ffmpeg + SQLite queue + HomeAuth gateway
-frontend/    Vite + React + TS + Tailwind v4 on :5273
+frontend/    Vite + React + TS + Tailwind v4 on :5273 (android/ and ios/ hold the Capacitor apps)
 desktop/     native app (Rust + Slint) for Windows, macOS and Linux
 scripts/     dev-up.sh / dev-down.sh
 ```
@@ -48,7 +57,7 @@ automatically — export them in your shell or use direnv).
 [browser]
    │  POST /api/auth/login {usernameOrEmail, password}
    ▼
-[ytdl backend]                                                 [HomeAuth]
+[MUSA backend]                                                 [HomeAuth]
    │  POST /auth/login (same body) ───────────────────────────►│
    │◄─── 200 {accessToken,...} + Set-Cookie: homeauth_refresh ─│
    │

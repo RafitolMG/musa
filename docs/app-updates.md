@@ -68,9 +68,11 @@ is in [ios-sidestore.md](ios-sidestore.md).
 ## Clients
 
 All of them check at start and then at most every 6 hours, keeping the last
-`ETag` and body. They only download from
-`https://github.com/RafitolMG/ytDownloader/releases/download/`, and check the
-file's sha256 when the server gives one.
+`ETag` and body. They only download from the repo's release
+downloads, and check the file's sha256 when the server gives one. The repo was
+renamed from RafitolMG/ytDownloader to RafitolMG/musa: current builds accept
+both prefixes, and the server keeps handing out the old one (GitHub redirects
+it) because the builds from before the rename only accept that one.
 
 - **Desktop**: compares `desktop.version` with its own. The AppImage downloads
   the new one next to itself and swaps it in, so the next start is already the
@@ -80,7 +82,7 @@ file's sha256 when the server gives one.
 - **Android**: compares `mobile.build` with its `versionCode`, downloads the
   APK in the background and installs it when the user taps Install. Android
   checks that the new APK is signed with the same key as the installed one.
-  Once the user has allowed YTDL to install apps, Android 12+ lets it update
+  Once the user has allowed MUSA to install apps, Android 12+ lets it update
   itself without the system dialog (the app just closes and is replaced);
   Play Protect may still ask to scan an APK it hasn't seen.
 - **iOS**: compares `mobile.build` with its `CFBundleVersion` and sends the user

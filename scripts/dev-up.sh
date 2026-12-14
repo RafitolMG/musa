@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# ytDownloader · bring up the full dev stack.
+# MUSA · bring up the full dev stack.
 #
 # Starts (in order) the FastAPI backend on :8000 and the Vite frontend on :5273.
 # Creates venv and installs deps lazily (only when requirements change).
@@ -123,7 +123,7 @@ fi
 cat <<'EOF'
 
 ──────────────────────────────────────────────────────────────
- ytDownloader · dev up
+ MUSA · dev up
 
   frontend  http://localhost:5273/
   backend   http://localhost:8000/
