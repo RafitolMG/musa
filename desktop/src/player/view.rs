@@ -191,11 +191,9 @@ impl App {
         };
         self.player.borrow_mut().sleep = next;
         self.sync_sleep();
-        if m == -1 {
-            self.toast(&self.t("player.sleepCleared"));
-        } else {
-            self.toast(&self.tp("player.sleepSet", &[("label", &label)]));
-        }
+        // as the web: information, gone in 1.8 s
+        let text = if m == -1 { self.t("player.sleepCleared") } else { self.tp("player.sleepSet", &[("label", &label)]) };
+        self.toast_for(&text, ToastKind::Info, 1800);
     }
 
     pub fn sleep_now(self: &Rc<Self>) {
