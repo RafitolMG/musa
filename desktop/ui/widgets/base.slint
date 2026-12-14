@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
+import { LyreMark } from "lyre.slint";
 
 // A lucide glyph tinted like the web's `currentColor`.
 export component Icon inherits Image {
@@ -31,7 +32,7 @@ export component ChromaText inherits Rectangle {
     Text {
         x: split; width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
         font-weight: root.font-weight; letter-spacing: root.letter-spacing; overflow: root.overflow; wrap: root.wrap;
-        horizontal-alignment: root.horizontal-alignment; color: Theme.hot.with-alpha(root.split-alpha);
+        horizontal-alignment: root.horizontal-alignment; color: Theme.magenta.with-alpha(root.split-alpha);
     }
     Text {
         x: -split; width: parent.width; text: root.text; font-size: root.font-size; font-family: root.font-family;
@@ -45,32 +46,35 @@ export component ChromaText inherits Rectangle {
     }
 }
 
-// "YTDL · 1989", on one baseline. `compact` for the rail, `hero` for login.
+// The lyre and "MUSA". `compact` for the rail: the word alone. `hero` for
+// login: a bigger lyre over the word.
 export component Logo inherits Rectangle {
     in property <bool> compact;
     in property <bool> hero;
-    property <length> gap: hero ? 12px : 8px;
-    // `leading-none`: the box is one font-size tall, glyphs centred in it.
-    width: mark.preferred-width + (compact ? 0px : gap + tag.preferred-width);
-    height: mark.font-size;
-    mark := ChromaText {
-        x: 0;
-        y: (root.height - self.preferred-height) / 2;
-        text: "YTDL";
+    property <length> mark: hero ? 96px : 28px;
+    property <length> gap: hero ? 20px : 8px;
+    // Monoton's letter spacing comes after the last letter too; a box that
+    // took it in would centre the word a little to the left.
+    property <length> word-w: word.preferred-width - word.letter-spacing;
+    width: hero ? max(mark, word-w) : compact ? word-w : mark + gap + word-w;
+    height: hero ? mark + gap + word.font-size : max(compact ? 0px : mark, word.font-size);
+    if !root.compact: LyreMark {
+        hero: root.hero;
+        size: root.mark;
+        x: root.hero ? (root.width - self.width) / 2 : 0;
+        y: root.hero ? 0 : (root.height - self.height) / 2;
+    }
+    // `leading-none`: the word's box is one font-size tall, glyphs centred in it.
+    word := ChromaText {
+        x: root.hero ? (root.width - root.word-w) / 2 : root.compact ? 0 : root.mark + root.gap;
+        y: (root.hero ? root.mark + root.gap : (root.height - self.font-size) / 2) + (self.font-size - self.preferred-height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        text: "MUSA";
         font-family: Theme.display;
         font-size: hero ? (Theme.md ? 72px : 56px) : compact ? 16px : 24px;
         letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size;
         split: hero ? 3px : 2px;
-    }
-    tag := Text {
-        visible: !root.compact;
-        x: mark.preferred-width + root.gap;
-        // Monoton draws its baseline a quarter em above where its metrics put it.
-        y: mark.y + mark.ascent - self.font-metrics.ascent - mark.font-size * 0.25;
-        text: "· 1989";
-        font-family: Theme.pixel;
-        font-size: hero ? 30px : 20px;
-        color: Theme.cool;
     }
 }
 
@@ -144,7 +148,7 @@ export component Button inherits Rectangle {
         : look == Variant.cool ? Theme.cool.with-alpha(0.7)
         : touch.has-hover && enabled ? Theme.cool.with-alpha(0.7) : Theme.border;
     background:
-        look == Variant.primary ? @linear-gradient(135deg, #ff5a94 0%, Theme.hot 50%, #c2189b 100%)
+        look == Variant.primary ? @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 50%, Theme.hot-lo 100%)
         : !touch.has-hover || !enabled ? transparent
         : look == Variant.danger ? Theme.crit.with-alpha(0.1)
         : look == Variant.cool ? Theme.cool.with-alpha(0.1)
@@ -204,7 +208,7 @@ export component IconButton inherits Rectangle {
     }
 }
 
-// The round magenta play button that leads headers and cards.
+// The round play button that leads headers and cards.
 export component PlayFab inherits Rectangle {
     in property <bool> playing;
     in property <bool> busy;
@@ -213,7 +217,7 @@ export component PlayFab inherits Rectangle {
     width: size == "xl" ? 64px : size == "lg" ? 56px : 44px;
     height: self.width;
     border-radius: self.width / 2;
-    background: @linear-gradient(135deg, #ff5a94 0%, Theme.hot 45%, #c2189b 100%);
+    background: @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
     drop-shadow-blur: 18px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.hot.with-alpha(0.45);
@@ -229,7 +233,7 @@ export component PlayFab inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// A deck chip: pixel caps, lit magenta when on.
+// A deck chip: pixel caps, lit hot when on.
 export component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> on;
@@ -243,7 +247,8 @@ export component Chip inherits Rectangle {
     border-color: on ? Theme.hot : touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
     background: on ? Theme.hot.with-alpha(0.12) : #2d1b4e59;
     drop-shadow-blur: on ? 24px : 0px;
-    drop-shadow-color: Theme.hot.with-alpha(0.45);
+    // without blur a shadow still paints, a hard block under the chip
+    drop-shadow-color: on ? Theme.hot.with-alpha(0.45) : transparent;
     preferred-width: row.preferred-width;
     min-width: row.min-width;
     horizontal-stretch: 0;

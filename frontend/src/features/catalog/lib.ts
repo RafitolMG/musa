@@ -20,27 +20,28 @@ export function toPreviewItem(e: ExternalCatalogItem): LibraryItem {
   }
 }
 
-// Accent → literal Tailwind classes (kept whole so the JIT sees them).
+// Accent → literal Tailwind classes (kept whole so the JIT sees them). These
+// are the item's own colours, so 'hot' is the fixed magenta, not the voice.
 export const ACCENT: Record<
   CatalogAccent,
   { border: string; text: string; grad: string; glow: string }
 > = {
   hot: {
-    border: 'border-hot/50',
-    text: 'text-hot',
-    grad: 'from-hot/40 via-violet/20 to-cool/20',
-    glow: 'hover:shadow-[var(--shadow-glow-hot)]',
+    border: 'border-magenta/50',
+    text: 'text-magenta',
+    grad: 'from-magenta/40 via-violet/20 to-cool/20',
+    glow: 'hover:shadow-[var(--shadow-glow-magenta)]',
   },
   cool: {
     border: 'border-cool/50',
     text: 'text-cool',
-    grad: 'from-cool/40 via-violet/20 to-hot/20',
+    grad: 'from-cool/40 via-violet/20 to-magenta/20',
     glow: 'hover:shadow-[var(--shadow-glow-cool)]',
   },
   violet: {
     border: 'border-violet/50',
     text: 'text-violet',
-    grad: 'from-violet/40 via-hot/20 to-cool/20',
+    grad: 'from-violet/40 via-magenta/20 to-cool/20',
     glow: 'hover:shadow-[var(--shadow-glow-cool)]',
   },
 }

@@ -180,3 +180,14 @@ def test_sidestore_source_lists_the_ipas_newest_first(github):
 
 def test_sidestore_source_without_ipas_has_no_apps():
     assert app_releases.sidestore_source([])["apps"] == []
+
+
+def test_downloads_keep_the_old_repo_name(monkeypatch):
+    # Apps installed before the rename only trust the old prefix; GitHub
+    # redirects it to the renamed repo.
+    monkeypatch.setattr(app_releases.config, "APP_RELEASES_REPO", "RafitolMG/musa")
+    new = "https://github.com/RafitolMG/musa/releases/download/mobile-v1.1.0/YTDL-android.apk"
+    rel = _release("mobile-v1.1.0", "YTDL-android.apk")
+    rel["assets"][0]["browser_download_url"] = new
+    apk = app_releases.parse([rel])["mobile"]["files"]["YTDL-android.apk"]
+    assert apk["url"] == app_releases.LEGACY_DOWNLOADS + "mobile-v1.1.0/YTDL-android.apk"

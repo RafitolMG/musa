@@ -25,7 +25,7 @@ impl App {
         let hwnd = hwnd(&self.ui());
         #[cfg(not(windows))]
         let hwnd = None;
-        let config = PlatformConfig { display_name: "YTDL", dbus_name: "ytdl", hwnd };
+        let config = PlatformConfig { display_name: "MUSA", dbus_name: "ytdl", hwnd };
         let mut controls = match MediaControls::new(config) {
             Ok(c) => c,
             Err(e) => {

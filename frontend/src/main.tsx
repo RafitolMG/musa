@@ -6,6 +6,7 @@ import { AppRouter } from './app/router'
 import { ErrorBoundary } from './app/ErrorBoundary'
 import { BackButtonHandler } from './app/BackButtonHandler'
 import { i18nReady } from './shared/i18n'
+import './shared/lib/voice'
 
 void i18nReady.then(() =>
   createRoot(document.getElementById('root')!).render(

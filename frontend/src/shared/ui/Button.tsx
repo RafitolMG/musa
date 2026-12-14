@@ -7,7 +7,7 @@ type Size = 'sm' | 'md' | 'lg'
 
 const VARIANT: Record<Variant, string> = {
   primary:
-    'border-transparent bg-gradient-to-br from-[#ff5a94] via-hot to-[#c2189b] text-page shadow-[0_6px_18px_rgba(255,41,117,0.35)] hover:brightness-110 active:brightness-95',
+    'border-transparent bg-gradient-to-br from-hot-light via-hot to-hot-deep text-page shadow-[0_6px_18px_--alpha(var(--color-hot)/35%)] hover:brightness-110 active:brightness-95',
   secondary: 'border-border text-ink-mid hover:text-ink-hi hover:border-cool/70 hover:bg-cool/5',
   ghost: 'border-transparent text-ink-mid hover:text-ink-hi hover:bg-violet/10',
   danger: 'border-crit/50 text-crit hover:bg-crit/10 hover:border-crit',
@@ -103,7 +103,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   )
 })
 
-/** The round magenta play button that leads every entity header and card. */
+/** The round play button, in the user's voice, that leads every entity
+ *  header and card. */
 export function PlayFab({
   playing = false,
   onClick,

@@ -8,6 +8,7 @@ import { ScrollBar } from "widgets/page.slint";
 import { MenuFrame, MenuItem } from "widgets/menu.slint";
 import { Transport, Scrubber, VolumeControl, TransportButton } from "player.slint";
 import { QueueList } from "queue.slint";
+import { EqualizerTick } from "widgets/tracks.slint";
 
 component LinkText inherits TouchArea {
     in property <string> text;
@@ -139,7 +140,17 @@ export component NowPlaying inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            if Player.context != "": Text { text: T.tr("player.playingFrom"); font-size: 12px; font-weight: 500; color: Theme.ink-lo; horizontal-alignment: center; }
+            if Player.context != "": Rectangle {
+                height: from.preferred-height;
+                from := Text { width: parent.width; text: T.tr("player.playingFrom"); font-size: 12px; font-weight: 500; color: Theme.ink-lo; horizontal-alignment: center; }
+                // hangs off to the left: the label stays centred
+                EqualizerTick {
+                    x: (parent.width - from.preferred-width) / 2 - self.width - 6px;
+                    y: from.font-metrics.ascent - self.height;
+                    height: 10px;
+                    playing: Player.playing;
+                }
+            }
             if Player.context != "": HorizontalLayout {
                 alignment: center;
                 LinkText {

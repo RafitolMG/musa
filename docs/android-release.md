@@ -94,7 +94,7 @@ e.g. to test an update.
 
 The app downloads the new APK into its cache and installs it with
 PackageInstaller (`AppUpdaterPlugin.java`). The first time, the user has to allow
-YTDL to install apps; the plugin opens that settings screen. From then on,
+MUSA to install apps; the plugin opens that settings screen. From then on,
 Android 12+ updates it without asking as long as the new APK targets a recent
 enough SDK (34+ on Android 16) and it isn't the second update in 30 seconds;
 otherwise the system shows its usual "Do you want to update this app?". On phones

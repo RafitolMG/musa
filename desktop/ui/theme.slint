@@ -19,9 +19,16 @@ export global Theme {
     out property <color> ink-mid: #c9a4f0;
     out property <color> ink-lo: #ae99cd;
 
-    // Accents
-    out property <color> hot: #ff2975;
-    out property <color> hot-ink: #ff73a5;
+    // Accents. hot is the voice the user picks in Settings (magenta, cyan or
+    // violet): Rust sets it with hot-ink and the play key's gradient, from
+    // its light end to its deep one.
+    in-out property <color> hot: #ff2975;
+    in-out property <color> hot-ink: #ff73a5;
+    in-out property <color> hot-hi: #ff5a94;
+    in-out property <color> hot-lo: #c2189b;
+    // The magenta that stays whatever the voice: the colour split of the
+    // logo and titles, and mixes and pages that carry it as their own.
+    out property <color> magenta: #ff2975;
     out property <color> violet: #b537f2;
     out property <color> cool: #00f0ff;
     out property <color> sun: #ffb13d;

@@ -461,7 +461,7 @@ async function playFromId(mediaId: string, deps: Deps): Promise<void> {
   deps.player.play(items, at)
 }
 
-/** "Play X on ytDownloader": a playlist by name, else liked songs that match,
+/** "Play X on MUSA": a playlist by name, else liked songs that match,
  *  else a search; with no query, resume or start the liked songs. */
 async function playFromSearch(query: string, deps: Deps): Promise<void> {
   const q = query.trim()

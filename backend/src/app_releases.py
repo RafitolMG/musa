@@ -40,13 +40,26 @@ def build_number(major: int, minor: int, patch: int) -> int:
     return major * 10000 + minor * 100 + patch
 
 
+# The repo was called RafitolMG/ytDownloader and the apps installed before the
+# rename only download from there. GitHub redirects the old URLs, so keep
+# handing them out until those installs have updated.
+LEGACY_DOWNLOADS = "https://github.com/RafitolMG/ytDownloader/releases/download/"
+
+
+def _download_url(url: str) -> str:
+    current = f"https://github.com/{config.APP_RELEASES_REPO}/releases/download/"
+    if url.startswith(current):
+        return LEGACY_DOWNLOADS + url[len(current):]
+    return url
+
+
 def _files(release: dict) -> dict:
     out = {}
     for a in release.get("assets") or []:
         if a.get("state") not in (None, "uploaded"):
             continue
         m = _DIGEST.match(a.get("digest") or "")
-        out[a["name"]] = {"url": a["browser_download_url"], "size": a.get("size"), "sha256": m.group(1) if m else None}
+        out[a["name"]] = {"url": _download_url(a["browser_download_url"]), "size": a.get("size"), "sha256": m.group(1) if m else None}
     return out
 
 
@@ -105,17 +118,17 @@ def sidestore_source(history: list[dict]) -> dict:
         if ipa["sha256"]:
             v["sha256"] = ipa["sha256"]
         versions.append(v)
-    description = "Tu biblioteca, playlists, mixes y descargas de tu servidor YTDL."
+    description = "Tu biblioteca, playlists, mixes y descargas de tu servidor MUSA."
     return {
-        "name": "YTDL",
+        "name": "MUSA",
         "identifier": "dev.rafitolmg.ytdl",
-        "subtitle": "La app de YTDL para iPhone",
+        "subtitle": "La app de MUSA para iPhone",
         "description": description,
         "iconURL": icon,
         "website": f"https://github.com/{repo}",
         "tintColor": "#ff2975",
         "apps": [{
-            "name": "ytDownloader",
+            "name": "MUSA",
             "bundleIdentifier": BUNDLE_ID,
             "developerName": "RafitolMG",
             "subtitle": "Tu música, de tu servidor",
@@ -140,7 +153,7 @@ def _fetch(gh_etag: str | None) -> tuple[int, list | None, str | None]:
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "ytdl-server",
+        "User-Agent": "musa-server",
     }
     if gh_etag:
         headers["If-None-Match"] = gh_etag
@@ -149,6 +162,7 @@ def _fetch(gh_etag: str | None) -> tuple[int, list | None, str | None]:
         params={"per_page": 50},
         headers=headers,
         timeout=httpx.Timeout(10.0),
+        follow_redirects=True,
     )
     if r.status_code == 304:
         return 304, None, gh_etag

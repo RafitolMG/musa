@@ -10,7 +10,8 @@ import { useOffline } from '@/features/offline/OfflineProvider'
 import { NativeMedia } from '@/features/player/mediaSession'
 import { API_BASE, api } from '@/shared/api/client'
 import type { YtmSync } from '@/shared/api/types'
-import { fmtNumber, fmtRelative, setLangPref, useLang, useLangPref, useT, type LangPref } from '@/shared/i18n'
+import { fmtNumber, fmtRelative, setLangPref, useLang, useLangPref, useT, type LangPref, type MsgKey } from '@/shared/i18n'
+import { setVoice, useVoice, VOICES, type Voice } from '@/shared/lib/voice'
 import { openShortcuts } from '@/app/shell/Shortcuts'
 import { Identity } from '@/app/shell/ProfileMenu'
 import { Button, buttonClass } from '@/shared/ui/Button'
@@ -63,6 +64,8 @@ export default function SettingsPage() {
         </div>
       </section>
 
+      <VoiceSection />
+
       <section className="settings-card">
         <h2 className="settings-heading">{t('settings.playback')}</h2>
         <p className="text-sm leading-relaxed text-ink-mid">{t('settings.playbackHint')}</p>
@@ -91,6 +94,43 @@ export default function SettingsPage() {
         {updatesSupported && <UpdateSection />}
       </section>
     </div>
+  )
+}
+
+const VOICE_LABEL: Record<Voice, MsgKey> = {
+  magenta: 'settings.voiceMagenta',
+  cian: 'settings.voiceCian',
+  violeta: 'settings.voiceViolet',
+}
+// The dot shows each voice's own colour, not the one in use.
+const VOICE_DOT: Record<Voice, string> = {
+  magenta: 'bg-magenta',
+  cian: 'bg-cool',
+  violeta: 'bg-violet',
+}
+
+function VoiceSection() {
+  const t = useT()
+  const voice = useVoice()
+  return (
+    <section className="settings-card">
+      <h2 className="settings-heading">{t('settings.voice')}</h2>
+      <div role="radiogroup" aria-label={t('settings.voice')} className="flex flex-wrap gap-2">
+        {VOICES.map((v) => (
+          <label key={v} className="chip relative cursor-pointer">
+            <input
+              type="radio"
+              name="voice"
+              checked={voice === v}
+              onChange={() => setVoice(v)}
+              className="absolute inset-0 cursor-pointer appearance-none"
+            />
+            <span aria-hidden className={`size-2.5 rounded-full ${VOICE_DOT[v]}`} />
+            <span>{t(VOICE_LABEL[v])}</span>
+          </label>
+        ))}
+      </div>
+    </section>
   )
 }
 

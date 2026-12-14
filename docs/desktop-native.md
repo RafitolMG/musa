@@ -1,6 +1,6 @@
 # Native desktop app
 
-`desktop/` is YTDL as a native program for Windows, macOS and Linux, written in
+`desktop/` is MUSA as a native program for Windows, macOS and Linux, written in
 Rust with no webview. The goal is to use almost no resources: a webview shell
 (Tauri) was built first and measured ~330 MB of RAM at rest; the same window
 drawn natively measured ~45 MB.

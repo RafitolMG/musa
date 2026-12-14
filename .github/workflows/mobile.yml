@@ -258,6 +258,6 @@ jobs:
           ls -la dist
           gh release create "$GITHUB_REF_NAME" dist/YTDL-android.apk dist/YTDL-ios.ipa \
             --repo "$GITHUB_REPOSITORY" \
-            --title "YTDL para móvil $VERSION" \
+            --title "MUSA para móvil $VERSION" \
             --latest=false \
-            --notes "YTDL para Android e iPhone. Las apps instaladas avisan solas de esta versión; para instalarla desde cero, https://ytdl.rafitolmg.dev/app"
+            --notes "MUSA para Android e iPhone. Las apps instaladas avisan solas de esta versión; para instalarla desde cero, https://ytdl.rafitolmg.dev/app"

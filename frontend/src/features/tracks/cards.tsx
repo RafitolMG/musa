@@ -90,9 +90,14 @@ export const MixCard = memo(function MixCard({ mix, onPlay, inGrid }: { mix: Dai
       art={
         <div className="relative">
           <CoverCollage urls={mix.cover_urls.length ? mix.cover_urls : mix.tracks.map((x) => x.thumbnail_url)} size="md" />
-          <div className={`absolute inset-x-0 bottom-0 h-1 ${ACCENT_BAR[mix.accent]}`} />
-          {/* Clear of the play button, which sits over the bottom-right corner. */}
-          <span className="absolute left-2 right-16 bottom-2.5 line-clamp-2 font-pixel text-lg uppercase leading-none tracking-widest text-ink-hi [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+          <div className={`mix-eq ${EQ_COLOR[mix.accent]}`} aria-hidden>
+            {eqHeights(mix.id).map((h, i) => (
+              <i key={i} style={{ height: h }} />
+            ))}
+          </div>
+          {/* Above the equalizer and clear of the play button, which sits over
+              the bottom-right corner. */}
+          <span className="absolute left-2 right-16 bottom-6 line-clamp-2 font-pixel text-lg uppercase leading-none tracking-widest text-ink-hi [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
             {title}
           </span>
         </div>
@@ -109,8 +114,8 @@ export const MixCard = memo(function MixCard({ mix, onPlay, inGrid }: { mix: Dai
 
 const ACCENTS: CatalogAccent[] = ['hot', 'cool', 'violet']
 
-/** One of the user's genres: their own covers, the mix card's accent bar and
- *  readout, and who they listen to in it. */
+/** One of the user's genres: their own covers, an accent bar and the mix
+ *  card's readout, and who they listen to in it. */
 export function GenreCard({ card, index, inGrid }: { card: ExploreCard; index: number; inGrid?: boolean }) {
   const t = useT()
   const title = exploreTitle(card)
@@ -133,10 +138,30 @@ export function GenreCard({ card, index, inGrid }: { card: ExploreCard; index: n
   )
 }
 
+// A card's accent is its own colour: 'hot' stays magenta whatever the voice.
 const ACCENT_BAR: Record<CatalogAccent, string> = {
-  hot: 'bg-hot shadow-[var(--shadow-glow-hot)]',
+  hot: 'bg-magenta shadow-[var(--shadow-glow-magenta)]',
   cool: 'bg-cool shadow-[var(--shadow-glow-cool)]',
   violet: 'bg-violet shadow-[var(--shadow-glow-violet)]',
+}
+
+const EQ_COLOR: Record<CatalogAccent, string> = {
+  hot: 'text-magenta',
+  cool: 'text-cool',
+  violet: 'text-violet',
+}
+
+/** Fourteen bar heights, 5 to 16px, picked from the mix id: the same mix
+ *  always shows the same shape. */
+function eqHeights(id: string): number[] {
+  let s = 2166136261
+  for (let i = 0; i < id.length; i++) s = Math.imul(s ^ id.charCodeAt(i), 16777619)
+  return Array.from({ length: 14 }, () => {
+    s ^= s << 13
+    s ^= s >>> 17
+    s ^= s << 5
+    return 5 + ((s >>> 0) % 12)
+  })
 }
 
 export function ArtistCard({ name, subtitle, inGrid }: { name: string; subtitle?: string; inGrid?: boolean }) {

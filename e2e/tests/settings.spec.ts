@@ -82,6 +82,35 @@ test('picking the language the UI already shows still selects it', async ({ page
   await expect(english).not.toBeChecked()
 })
 
+test('the voice swaps the accent and sticks across reloads', async ({ page }) => {
+  await page.goto('/settings')
+  const html = page.locator('html')
+  const voice = page.getByRole('radiogroup', { name: "The muse's voice" })
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-hot').trim())
+  // The logo's magenta/cyan split is the brand's, not the voice's.
+  const logoShadow = () =>
+    page.getByRole('complementary', { name: 'Primary navigation' }).getByRole('link', { name: 'MUSA', exact: true })
+      .getByText('MUSA', { exact: true }).evaluate((el) => getComputedStyle(el).textShadow)
+  await expect(voice.getByRole('radio', { name: 'Magenta' })).toBeChecked()
+  await expect(html).toHaveAttribute('data-voice', 'magenta')
+  expect(await accent()).toBe('#ff2975')
+
+  await voice.getByRole('radio', { name: 'Cyan' }).check()
+  await expect(html).toHaveAttribute('data-voice', 'cian')
+  expect(await accent()).toBe('#00f0ff')
+  expect(await logoShadow()).toContain('rgb(255, 41, 117)')
+
+  await page.reload()
+  await expect(voice.getByRole('radio', { name: 'Cyan' })).toBeChecked()
+  await expect(html).toHaveAttribute('data-voice', 'cian')
+
+  await voice.getByRole('radio', { name: 'Violet' }).check()
+  expect(await accent()).toBe('#b537f2')
+  await voice.getByRole('radio', { name: 'Magenta' }).check()
+  await expect(html).toHaveAttribute('data-voice', 'magenta')
+  expect(await page.evaluate(() => localStorage.getItem('ytdl.voice'))).toBeNull()
+})
+
 test('the YouTube Music sync downloads what you played, once @mobile', async ({ page, request, apiURL }) => {
   const played = [track('Calle Ocho'), track('Última Llamada')]
   await page.goto('/settings')

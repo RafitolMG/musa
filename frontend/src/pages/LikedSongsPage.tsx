@@ -51,7 +51,7 @@ export default function LikedSongsPage() {
   return (
     <div>
       <EntityHeader
-        accent="hot"
+        accent="voice"
         art={
           <div className="liked-tile aspect-square rounded-md flex items-center justify-center">
             <Heart className="size-20 fill-current drop-shadow-[0_0_18px_rgba(255,255,255,0.35)]" />

@@ -41,12 +41,31 @@ export component CardArt inherits Rectangle {
         border-radius: 4px;
         if card.kind == "playlist": Icon { source: Icons.list-music; tint: Theme.ink-hi.with-alpha(0.8); size: 40px; }
     }
-    if card.accent > 0: Rectangle {
+    // the mix's own colour, whatever the voice
+    property <color> accent: card.accent == 1 ? Theme.magenta : card.accent == 2 ? Theme.cool : Theme.violet;
+    if card.accent > 0 && card.bars.length == 0: Rectangle {
         y: parent.height - 4px;
         height: 4px;
-        background: card.accent == 1 ? Theme.hot : card.accent == 2 ? Theme.cool : Theme.violet;
+        background: root.accent;
         drop-shadow-blur: 18px;
-        drop-shadow-color: (card.accent == 1 ? Theme.hot : card.accent == 2 ? Theme.cool : Theme.violet).with-alpha(0.45);
+        drop-shadow-color: root.accent.with-alpha(0.45);
+    }
+    if card.accent > 0 && card.bars.length > 0: HorizontalLayout {
+        x: 6px;
+        y: parent.height - 16px;
+        width: parent.width - 12px;
+        height: 16px;
+        alignment: space-between;
+        for h in card.bars: Rectangle {
+            width: 3px;
+            Rectangle {
+                y: parent.height - self.height;
+                height: h * 1px;
+                background: root.accent;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: root.accent.with-alpha(0.6);
+            }
+        }
     }
     if card.private: Icon {
         x: 10px; y: 10px;
@@ -59,7 +78,8 @@ export component CardArt inherits Rectangle {
     if card.label != "" && card.kind != "artist" && card.kind != "liked": Text {
         x: 8px;
         width: parent.width - (card.kind == "mix" ? 72px : 16px);
-        y: parent.height - self.height - 10px;
+        // above the mix's equalizer
+        y: parent.height - self.height - (card.bars.length > 0 ? 24px : 10px);
         text: card.label.to-uppercase();
         font-family: Theme.pixel;
         font-size: 18px;
@@ -132,7 +152,7 @@ export component MediaCard inherits Rectangle {
             opacity: touch.has-hover || root.playing ? 1 : 0;
             animate opacity, y { duration: 180ms; }
             border-radius: 22px;
-            background: @linear-gradient(135deg, #ff5a94 0%, Theme.hot 45%, #c2189b 100%);
+            background: @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
             drop-shadow-blur: 18px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.hot.with-alpha(0.45);
             Icon { source: root.playing ? Icons.pause-filled : Icons.play-filled; tint: Theme.page; size: 20px; x: (parent.width - self.width) / 2 + (root.playing ? 0px : 1px); }
             TouchArea {
@@ -358,7 +378,7 @@ export component QuickTile inherits Rectangle {
                 border-radius: 18px;
                 opacity: touch.has-hover ? 1 : 0;
                 animate opacity { duration: 150ms; }
-                background: @linear-gradient(135deg, #ff5a94 0%, Theme.hot 45%, #c2189b 100%);
+                background: @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
                 Icon { source: Icons.play-filled; tint: Theme.page; size: 16px; x: (parent.width - self.width) / 2 + 1px; }
                 TouchArea { mouse-cursor: pointer; clicked => { Cards.play(root.list, root.index); } }
             }

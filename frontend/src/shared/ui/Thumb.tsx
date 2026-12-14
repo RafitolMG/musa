@@ -31,7 +31,7 @@ export function Thumb({
           referrerPolicy="no-referrer"
         />
       ) : (
-        <div className="absolute inset-0 bg-gradient-to-br from-violet/40 via-hot/20 to-cool/30" />
+        <div className="absolute inset-0 bg-gradient-to-br from-violet/40 via-magenta/20 to-cool/30" />
       )}
     </div>
   )
