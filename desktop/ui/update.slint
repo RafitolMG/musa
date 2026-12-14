@@ -8,13 +8,11 @@ import { Icon } from "widgets/base.slint";
 export global Upd {
     // "" (not asked yet), latest, check-failed, out (newer, this install
     // can't get it by itself), downloading, ready (installer or .dmg on
-    // disk), swapped (the AppImage, already replaced), failed
+    // disk), swapped (the AppImage, already replaced), failed (the download)
     in property <string> stage;
     in property <string> version;
     // appimage, windows, mac or manual
     in property <string> kind;
-    // i18n key of what went wrong
-    in property <string> error;
     in property <bool> checking;
     in property <int> pct;
     // the notice is up (not closed for this version)
@@ -23,20 +21,23 @@ export global Upd {
     callback act();
     callback dismiss();
 
+    // a newer version is there to be had: no "check for updates" then
+    public pure function offer() -> bool {
+        stage == "out" || stage == "failed" || stage == "ready" || stage == "swapped"
+    }
+
+    // Settings' line, the web's appUpdate.* where it has one
     public pure function said() -> string {
-        stage == "latest" ? T.tr("update.latest")
-        : stage == "check-failed" ? T.p("update.checkFailed", "error", T.tr(error))
-        : stage == "out" ? T.p("update.out", "version", version)
-        : stage == "downloading" ? T.p("update.downloading", "version", version)
-        : stage == "ready" ? T.p(kind == "mac" ? "update.readyMac" : "update.ready", "version", version)
+        stage == "out" || stage == "failed" ? T.p("appUpdate.available", "version", version)
+        : stage == "downloading" ? T.p2("appUpdate.downloading", "version", version, "pct", pct + (T.lang == "en" ? "%" : " %"))
+        : stage == "ready" ? T.p(kind == "mac" ? "update.readyMac" : "appUpdate.ready", "version", version)
         : stage == "swapped" ? T.p("update.swapped", "version", version)
-        : stage == "failed" ? T.p2("update.downloadFailed", "version", version, "error", T.tr(error))
-        : ""
+        : T.tr("appUpdate.none")
     }
 
     public pure function action() -> string {
-        stage == "out" ? T.tr("update.download")
-        : stage == "ready" ? T.tr(kind == "mac" ? "update.open" : "update.restart")
+        stage == "out" || stage == "failed" ? T.tr("appUpdate.update")
+        : stage == "ready" ? T.tr(kind == "mac" ? "update.open" : "appUpdate.install")
         : stage == "swapped" ? T.tr("update.restartNow")
         : ""
     }
@@ -54,11 +55,12 @@ export component UpdateNotice inherits Rectangle {
     HorizontalLayout {
         padding: 10px; padding-left: 14px; padding-right: 6px; spacing: 12px;
         VerticalLayout { alignment: center; Icon { source: Icons.sparkles; size: 16px; tint: Theme.cool; } }
-        Text { text: Upd.said(); color: Theme.ink-hi; font-size: 14px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-        if Upd.action() != "": TouchArea {
+        // the web's toast for it: the version, and "Update"
+        Text { text: T.p("appUpdate.available", "version", Upd.version); color: Theme.ink-hi; font-size: 14px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        TouchArea {
             mouse-cursor: pointer;
             clicked => { Upd.act(); }
-            Text { text: Upd.action().to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; color: Theme.cool; vertical-alignment: center; }
+            Text { text: T.tr("appUpdate.update").to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; color: Theme.cool; vertical-alignment: center; }
         }
         VerticalLayout {
             alignment: center;

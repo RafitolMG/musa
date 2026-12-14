@@ -55,7 +55,7 @@ struct Asset {
     sha256: Option<String>,
 }
 
-/// What went wrong, in the words Settings uses; the details go to the log.
+/// What went wrong; the details go to the log.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Fail {
     Offline,
@@ -63,18 +63,6 @@ enum Fail {
     Invalid,
     Mismatch,
     Disk,
-}
-
-impl Fail {
-    fn key(self) -> &'static str {
-        match self {
-            Fail::Offline => "update.errOffline",
-            Fail::Server => "update.errServer",
-            Fail::Invalid => "update.errInvalid",
-            Fail::Mismatch => "update.errMismatch",
-            Fail::Disk => "update.errDisk",
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -119,7 +107,7 @@ fn version(s: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(v)
 }
 
-fn newer(remote: &str, current: &str) -> bool {
+pub(crate) fn newer(remote: &str, current: &str) -> bool {
     matches!((version(remote), version(current)), (Some(r), Some(c)) if r > c)
 }
 
@@ -370,7 +358,7 @@ impl App {
                         }
                     }
                     if asked {
-                        app.toast_error(&app.tp("update.checkFailed", &[("error", &app.t(e.key()))]));
+                        app.toast_error(&app.t("appUpdate.checkFailed"));
                     }
                 }
             }
@@ -383,7 +371,7 @@ impl App {
             self.update.borrow_mut().stage = Stage::Latest;
             rt().spawn_blocking(|| install::tidy(None));
             if asked {
-                self.toast(&self.t("update.latest"));
+                self.toast(&self.t("appUpdate.upToDate"));
             }
             return;
         };
@@ -416,7 +404,7 @@ impl App {
                 Err(Fail::Disk) if kind == Kind::AppImage => Stage::Out(version),
                 Err(e) => {
                     if asked {
-                        app.toast_error(&app.tp("update.downloadFailed", &[("version", &version), ("error", &app.t(e.key()))]));
+                        app.toast_error(&app.t("appUpdate.failed"));
                     }
                     Stage::Failed(version, e)
                 }
@@ -431,6 +419,11 @@ impl App {
         let file = match stage {
             Stage::Out(_) => {
                 let _ = open::that_detached(PAGE);
+                return;
+            }
+            // the web's "available" after a failed download: try it again
+            Stage::Failed(..) => {
+                self.update_check(true);
                 return;
             }
             Stage::Ready(_, file) => file,
@@ -468,22 +461,21 @@ impl App {
         let ui = self.ui();
         let g = ui.global::<Upd>();
         let u = self.update.borrow();
-        let (stage, error) = match &u.stage {
-            Stage::Unknown => ("", None),
-            Stage::Latest => ("latest", None),
-            Stage::CheckFailed(e) => ("check-failed", Some(*e)),
-            Stage::Out(_) => ("out", None),
-            Stage::Downloading(_) => ("downloading", None),
-            Stage::Ready(..) => ("ready", None),
-            Stage::Swapped(_) => ("swapped", None),
-            Stage::Failed(_, e) => ("failed", Some(*e)),
+        let stage = match &u.stage {
+            Stage::Unknown => "",
+            Stage::Latest => "latest",
+            Stage::CheckFailed(_) => "check-failed",
+            Stage::Out(_) => "out",
+            Stage::Downloading(_) => "downloading",
+            Stage::Ready(..) => "ready",
+            Stage::Swapped(_) => "swapped",
+            Stage::Failed(..) => "failed",
         };
         let version = u.stage.version().unwrap_or_default();
         g.set_stage(stage.into());
         g.set_version(version.into());
-        g.set_error(error.map(Fail::key).unwrap_or_default().into());
         g.set_checking(u.checking);
-        let noticed = matches!(u.stage, Stage::Out(_) | Stage::Ready(..) | Stage::Swapped(_));
+        let noticed = matches!(u.stage, Stage::Out(_) | Stage::Ready(..) | Stage::Swapped(_) | Stage::Failed(..));
         g.set_notice(noticed && self.settings.borrow().update_dismissed != version);
     }
 }
