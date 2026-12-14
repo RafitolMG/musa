@@ -2,7 +2,8 @@
 
 The apps ask this server instead of GitHub: the list is fetched here with a
 conditional request every few minutes and handed out as one small JSON with
-its own ETag, so an app that's up to date costs a 304.
+its own ETag (the SideStore source answers that with a 304; the releases
+themselves always go out whole, see api/app_routes.py).
 """
 from __future__ import annotations
 

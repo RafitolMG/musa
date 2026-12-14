@@ -24,19 +24,22 @@ def _matches(if_none_match: str | None, etag: str) -> bool:
     return "*" in tags or etag in tags
 
 
-def _answer(request: Request, got: tuple[bytes, str] | None) -> Response:
+def _answer(request: Request, got: tuple[bytes, str] | None, conditional: bool = True) -> Response:
     if got is None:
         return JSONResponse({"detail": "releases unavailable"}, status_code=503, headers={"Retry-After": "60"})
     body, etag = got
     headers = {"ETag": etag, "Cache-Control": _CACHE}
-    if _matches(request.headers.get("if-none-match"), etag):
+    if conditional and _matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=headers)
     return Response(body, media_type="application/json", headers=headers)
 
 
 @router.get("/releases")
 def releases(request: Request) -> Response:
-    return _answer(request, app_releases.response_body())
+    # Always the whole body: the phone apps' fetch goes through CapacitorHttp,
+    # whose Response for a 304 throws (only a 204 gets an empty body there), so
+    # a check with nothing new said it couldn't check. A few KB is no saving.
+    return _answer(request, app_releases.response_body(), conditional=False)
 
 
 @router.get("/sidestore.json")

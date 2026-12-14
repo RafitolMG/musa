@@ -103,7 +103,7 @@ def test_build_number():
     assert app_releases.build_number(2, 0, 0) == 20000
 
 
-def test_endpoint_answers_with_an_etag_and_a_304_for_it(github):
+def test_endpoint_answers_in_full_even_to_its_own_etag(github):
     first = client.get("/api/app/releases")
     assert first.status_code == 200
     body = first.json()
@@ -112,13 +112,11 @@ def test_endpoint_answers_with_an_etag_and_a_304_for_it(github):
     etag = first.headers["etag"]
     assert first.headers["cache-control"] == "public, max-age=300"
 
+    # the phone apps can't take a 304 (CapacitorHttp throws on it)
     again = client.get("/api/app/releases", headers={"If-None-Match": etag})
-    assert again.status_code == 304
-    assert again.content == b""
+    assert again.status_code == 200
+    assert again.json() == body
     assert again.headers["etag"] == etag
-
-    weak = client.get("/api/app/releases", headers={"If-None-Match": f'"other", W/{etag}'})
-    assert weak.status_code == 304
 
 
 def test_github_is_asked_once_per_refresh_and_conditionally(github, monkeypatch):
