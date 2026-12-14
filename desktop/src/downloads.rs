@@ -14,6 +14,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The `type` of the event `job_socket` sends when the connection fails.
+pub const SOCKET_LOST: &str = "socket-lost";
+
 /// TLS for the progress socket, with the provider and verifier reqwest uses.
 fn tls() -> Option<Arc<rustls::ClientConfig>> {
     use rustls_platform_verifier::BuilderVerifierExt;
@@ -65,8 +68,18 @@ impl App {
                 req.headers_mut().insert("Cookie", c);
             }
             let connector = tls().map(tokio_tungstenite::Connector::Rustls);
-            let Ok((mut stream, _)) = tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector).await else { return };
-            while let Some(Ok(msg)) = stream.next().await {
+            // a socket that couldn't open or dropped says so before it ends,
+            // like the browser's onerror before onclose
+            let lost = || json!({ "type": SOCKET_LOST });
+            let Ok((mut stream, _)) = tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector).await else {
+                let _ = tx.send(lost());
+                return;
+            };
+            while let Some(msg) = stream.next().await {
+                let Ok(msg) = msg else {
+                    let _ = tx.send(lost());
+                    break;
+                };
                 if let tokio_tungstenite::tungstenite::Message::Text(t) = msg {
                     if let Ok(v) = serde_json::from_str::<Value>(&t) {
                         if tx.send(v).is_err() {
