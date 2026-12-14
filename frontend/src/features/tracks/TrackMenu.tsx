@@ -228,6 +228,7 @@ function RemoteItems({ track, req, onClose }: { track: ExternalCatalogItem; req:
   const t = useT()
   const player = usePlayerActions()
   const navigate = useNavigate()
+  const toast = useToast()
   const dl = useExternalDownload(track)
   const go = (to: string, state?: unknown) => {
     onClose()
@@ -238,7 +239,7 @@ function RemoteItems({ track, req, onClose }: { track: ExternalCatalogItem; req:
       <MenuItem icon={<Play />} onClick={() => { onClose(); player.play([toPreviewItem(track)]) }}>
         {t('track.preview')}
       </MenuItem>
-      <MenuItem icon={<ListEnd />} onClick={() => { onClose(); player.enqueue(toPreviewItem(track)) }}>
+      <MenuItem icon={<ListEnd />} onClick={() => { onClose(); player.enqueue(toPreviewItem(track)); toast({ message: t('track.queued'), variant: 'success', durationMs: 1600 }) }}>
         {t('track.addToQueue')}
       </MenuItem>
       <MenuItem icon={<CloudDownload />} disabled={dl.isPending || dl.isDone} onClick={() => { dl.start(); onClose() }}>

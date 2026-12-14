@@ -59,7 +59,6 @@ export default function LikedSongsPage() {
         }
         kicker={t('entity.playlist')}
         title={t('playlist.liked')}
-        description={withGlyphs(t('playlist.likedSub'))}
         meta={[t('common.tracks', { n: items.length }), duration(items.map((x) => x.duration_sec))]}
         actions={
           items.length > 0 ? (

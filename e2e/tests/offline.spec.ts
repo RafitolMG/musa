@@ -4,7 +4,8 @@
 import type { Page } from '@playwright/test'
 import { catalogRow, expect, expectAudible, openFullCatalog, playerBar, test, trackRow } from './fixtures'
 
-const HINT = "You're offline: downloaded music still plays"
+// Only the native app keeps songs offline, so only it says they still play.
+const HINT = 'Songs saved offline still play'
 const main = (page: Page) => page.getByRole('main')
 
 /** The "Offline" badge: at the foot of the sidebar on desktop, in the top bar
@@ -20,7 +21,7 @@ test('an offline badge shows while the connection is down @mobile', async ({ pag
   await expect(offlineBadge(page)).toHaveCount(0)
   await context.setOffline(true)
   await expect(offlineBadge(page)).toBeVisible()
-  await expect(page.getByTitle(HINT).filter({ visible: true })).toBeVisible()
+  await expect(page.getByTitle(HINT)).toHaveCount(0)
   await context.setOffline(false)
   await expect(offlineBadge(page)).toHaveCount(0)
 })

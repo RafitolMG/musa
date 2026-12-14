@@ -4,6 +4,7 @@ import { ArrowLeft, Download, House, Library, Search, WifiOff } from 'lucide-rea
 import { countActive, useJobs } from '@/shared/api/useJobs'
 import { useT } from '@/shared/i18n'
 import { useOnlineStatus } from '@/shared/lib/useOnlineStatus'
+import { isOfflineSupported } from '@/features/offline/storage'
 import { Logo } from './Sidebar'
 import { ProfileButton } from './ProfileMenu'
 
@@ -50,7 +51,7 @@ export function MobileTopBar() {
       )}
       <div className="ml-auto flex items-center gap-1">
         {!online && (
-          <span className="inline-flex items-center gap-1 px-2 text-sun text-xs" role="status" title={t('shell.offlineHint')}>
+          <span className="inline-flex items-center gap-1 px-2 text-sun text-xs" role="status" title={isOfflineSupported() ? t('shell.offlineHint') : undefined}>
             <WifiOff className="size-4" />
             {t('shell.offline')}
           </span>

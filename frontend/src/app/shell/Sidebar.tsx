@@ -6,6 +6,7 @@ import { api } from '@/shared/api/client'
 import { countActive, useJobs } from '@/shared/api/useJobs'
 import { useT } from '@/shared/i18n'
 import { useOnlineStatus } from '@/shared/lib/useOnlineStatus'
+import { isOfflineSupported } from '@/features/offline/storage'
 import { LyreHero, LyreMark } from '@/shared/ui/Lyre'
 import { PlaylistArt } from '@/features/playlists/PlaylistArt'
 import { playlistPath } from '@/features/tracks/links'
@@ -146,7 +147,7 @@ export function Sidebar() {
 
       <div className="border-t border-border/60 p-2 lg:p-3 flex flex-col gap-2">
         {!online && (
-          <div role="status" className="flex items-center justify-center lg:justify-start gap-2 px-2 text-sun text-sm" title={t('shell.offlineHint')}>
+          <div role="status" className="flex items-center justify-center lg:justify-start gap-2 px-2 text-sun text-sm" title={isOfflineSupported() ? t('shell.offlineHint') : undefined}>
             <WifiOff className="size-4 shrink-0" />
             <span className="side-label">{t('shell.offline')}</span>
           </div>

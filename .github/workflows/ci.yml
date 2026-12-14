@@ -39,6 +39,9 @@ jobs:
       - name: npm ci
         run: npm ci
 
+      - name: unit tests
+        run: npm test
+
       # `npm run build` runs `tsc -b && vite build`, so this is the type-check too.
       - name: vite build
         run: npm run build

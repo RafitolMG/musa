@@ -430,7 +430,7 @@ test('the sleep timer menu sets, shows and clears a timer', async ({ page }) => 
 
   await sleep.click()
   await menu.getByRole('menuitem', { name: 'Turn off timer' }).click()
-  await expect(toast(page, 'Turn off timer')).toBeVisible()
+  await expect(toast(page, 'Sleep timer off')).toBeVisible()
   await expect(sleep).not.toContainText('Pauses in')
 
   // "End of song" pauses on the current track instead of moving on.

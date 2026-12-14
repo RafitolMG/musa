@@ -40,7 +40,8 @@ export default function MixPage() {
       <EntityHeader
         accent={mix.accent}
         art={<CoverCollage urls={mix.cover_urls.length ? mix.cover_urls : local.map((x) => x.thumbnail_url)} size="lg" />}
-        kicker={t('entity.mix')}
+        // "Mix diario N" already says it
+        kicker={mix.kind === 'cluster' ? undefined : t('entity.mix')}
         title={title}
         description={subtitle}
         meta={[

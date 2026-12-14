@@ -75,9 +75,9 @@ test('users tab lists everyone with their role and library', async ({ page }) =>
     await expect(listRow(page, u.username)).toContainText('4 plays')
   }
   // Only admins carry a badge.
-  await expect(listRow(page, 'sofia').getByText('Admin', { exact: true })).toBeVisible()
-  await expect(listRow(page, 'marta').getByText('Admin', { exact: true })).toHaveCount(0)
-  await expect(listRow(page, 'javi').getByText('Admin', { exact: true })).toHaveCount(0)
+  await expect(listRow(page, 'sofia').getByText('Administrator', { exact: true })).toBeVisible()
+  await expect(listRow(page, 'marta').getByText('Administrator', { exact: true })).toHaveCount(0)
+  await expect(listRow(page, 'javi').getByText('Administrator', { exact: true })).toHaveCount(0)
 })
 
 test('jobs tab retries and deletes any job', async ({ page }) => {
