@@ -2,8 +2,7 @@
 
 Every app finds out about new versions from its own server, never from GitHub
 directly: the backend reads the repo's releases once in a while and hands the
-apps a small JSON with what's current. One request every few hours per app,
-answered with a 304 almost every time.
+apps a small JSON with what's current. One request every few hours per app.
 
 ## Releases
 
@@ -25,8 +24,11 @@ compare, so `Y` and `Z` stay under 100.
 
 ## `GET /api/app/releases`
 
-Public, no session. `ETag` + `Cache-Control: public, max-age=300`; a request
-with a matching `If-None-Match` gets an empty 304.
+Public, no session. `ETag` + `Cache-Control: public, max-age=300`, and always
+the whole body, never a 304: in the phone apps `fetch` goes through
+CapacitorHttp, which throws on a 304 (it only gives a 204 an empty body), so a
+check with nothing new failed. `/api/app/sidestore.json` keeps its 304: SideStore
+reads it natively.
 
 ```json
 {
@@ -90,7 +92,7 @@ the installed one.
 ## Clients
 
 All of them check at start and then at most every 6 hours, keeping the last
-`ETag` and body. They only download from the repo's release
+answer. They only download from the repo's release
 downloads, and check the file's sha256 when the server gives one. The repo was
 renamed from RafitolMG/ytDownloader to RafitolMG/musa: current builds accept
 both prefixes, and the server keeps handing out the old one (GitHub redirects
