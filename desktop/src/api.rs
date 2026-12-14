@@ -131,6 +131,13 @@ impl Api {
         self.get("/api/auth/config").await
     }
 
+    // ── app ──
+    /// Which version this device runs, for the admin panel.
+    pub async fn report_client(&self, version: &str, variant: &str) -> Result<Value> {
+        let body = json!({ "platform": "desktop", "version": version, "variant": variant });
+        self.call(Method::POST, "/api/app/client", Some(body)).await
+    }
+
     // ── playlists ──
     pub async fn my_playlists(&self) -> Result<PlaylistsResponse> {
         self.get("/api/playlists?owner_id=me").await

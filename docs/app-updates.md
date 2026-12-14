@@ -65,6 +65,28 @@ An AltStore/SideStore source built from the mobile releases that have an
 checks it on its own and offers the update. How that works and what it needs
 is in [ios-sidestore.md](ios-sidestore.md).
 
+## `POST /api/app/client`
+
+How each app says which version it runs, so the admin panel (Admin →
+Devices) can list every signed-in device and flag the ones behind the newest
+release. Needs the session cookie; answers 204 with no body, 401 without a
+session and 422 on a bad body.
+
+```json
+{ "platform": "desktop", "version": "1.0.4", "variant": "linux-appimage" }
+```
+
+- `platform`: `web`, `android`, `ios` or `desktop`.
+- `version`: `X.Y.Z`, or `dev` for a local build.
+- `variant`: optional, `[a-z0-9-]{1,32}`. The desktop app sends
+  `linux-appimage`, `linux` (.deb, .rpm or its own build), `windows` or
+  `macos`; the web and the phones send none.
+
+It's stored on the session (one session is one device) and a new report
+overwrites the last. The SPA sends it once per start and again after every
+sign-in: the web build with `frontend/package.json`'s version, the phones with
+the installed one.
+
 ## Clients
 
 All of them check at start and then at most every 6 hours, keeping the last

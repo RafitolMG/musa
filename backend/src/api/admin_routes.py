@@ -18,13 +18,16 @@ import yt_dlp
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from src import auth, config, db, ytDownloaderFunctions, ytmusic
+from src import app_releases, auth, config, db, ytDownloaderFunctions, ytmusic
 from src.auth import CurrentUser, require_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 # Mirrors routes.py:1759 — a YouTube video id is 11 url-safe base64 chars.
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+# A device that hasn't been seen in this long drops off the devices list.
+DEVICES_SEEN_DAYS = 30
 
 
 @router.get("/overview")
@@ -42,6 +45,18 @@ def users(user: CurrentUser = Depends(require_admin)) -> dict:
     for r in rows:
         r["avatar_url"] = auth.avatar_url(r.pop("avatar_path", None))
     return {"users": rows}
+
+
+@router.get("/devices")
+def devices(user: CurrentUser = Depends(require_admin)) -> dict:
+    """Every signed-in device seen lately and the app version it reported
+    (platform null when it never did), plus the newest release of each app so
+    the panel can tell which are behind. The releases come from the same
+    cache /api/app/releases serves."""
+    rows = db.admin_list_devices(seen_within_days=DEVICES_SEEN_DAYS, max_age_days=config.SESSION_TTL_DAYS)
+    releases = app_releases.current() or {}
+    latest = {kind: (releases.get(kind) or {}).get("version") for kind in ("desktop", "mobile")}
+    return {"devices": rows, "latest": latest}
 
 
 @router.get("/jobs")

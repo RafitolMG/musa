@@ -449,6 +449,16 @@ def _migrate_user_profiles(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_session_client(conn: sqlite3.Connection) -> None:
+    # Which app and version each signed-in device runs, as the app itself says
+    # after starting or signing in. NULL until it does: builds from before this
+    # never will.
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)")}
+    for name in ("client_platform", "client_variant", "client_version", "client_reported_at"):
+        if name not in cols:
+            conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} TEXT")
+
+
 # (version, migration_fn) in apply order. Bump past `current` runs only the new ones.
 _MIGRATIONS: list[tuple[int, Any]] = [
     (1, _migrate_jobs_owner_id),
@@ -462,6 +472,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (9, _migrate_artists),
     (10, _migrate_playlist_source_url),
     (11, _migrate_user_profiles),
+    (12, _migrate_session_client),
 ]
 
 
@@ -789,6 +800,51 @@ def delete_expired_sessions(max_age_days: int) -> int:
     with _write() as conn:
         cur = conn.execute("DELETE FROM sessions WHERE created_at < ?", (cutoff,))
         return cur.rowcount
+
+
+def set_session_client(
+    session_id: str, *, platform: str, version: str, variant: str | None
+) -> None:
+    """What the app behind this session runs. Reporting again overwrites."""
+    with _write() as conn:
+        conn.execute(
+            """
+            UPDATE sessions
+               SET client_platform = ?, client_variant = ?, client_version = ?,
+                   client_reported_at = ?
+             WHERE id = ?
+            """,
+            (platform, variant, version, _now(), session_id),
+        )
+
+
+def admin_list_devices(*, seen_within_days: int, max_age_days: int) -> list[dict[str, Any]]:
+    """One row per live session seen in the last `seen_within_days`, most
+    recently seen first. Logout and a rejected refresh delete the row, so what's
+    left to rule out is a session past its lifetime (`max_age_days`, the
+    cookie's) and one whose access token ran out with no refresh cookie to
+    renew it. Never exposes the session id: it's the cookie."""
+    now = datetime.now(timezone.utc)
+    seen_cutoff = (now - timedelta(days=seen_within_days)).isoformat(timespec="seconds")
+    created_cutoff = (now - timedelta(days=max_age_days)).isoformat(timespec="seconds")
+    rows = _get_conn().execute(
+        """
+        SELECT username,
+               client_platform    AS platform,
+               client_variant     AS variant,
+               client_version     AS version,
+               last_seen_at,
+               client_reported_at AS reported_at,
+               created_at
+          FROM sessions
+         WHERE last_seen_at >= ?
+           AND created_at >= ?
+           AND (refresh_cookie IS NOT NULL OR access_expires_at > ?)
+         ORDER BY last_seen_at DESC
+        """,
+        (seen_cutoff, created_cutoff, now.isoformat(timespec="seconds")),
+    ).fetchall()
+    return [dict(r) for r in rows]
 
 
 # ── Music library ────────────────────────────────────────────────────────────

@@ -399,6 +399,7 @@ impl App {
                 s.save();
             }
         }
+        self.report_version();
         self.refresh_lists();
         self.refresh_library();
         self.history.borrow_mut().clear();
