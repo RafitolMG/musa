@@ -204,7 +204,7 @@ function SleepMenu({ anchor, onClose, pause }: { anchor: Anchor; onClose: () => 
   const pick = (v: { minutes: number } | { end: true } | null, label: string) => () => {
     setSleepTimer(v, pause)
     onClose()
-    toast({ message: v ? t('player.sleepSet', { label }) : t('player.sleepOff'), variant: 'info', durationMs: 1800 })
+    toast({ message: v ? t('player.sleepSet', { label }) : t('player.sleepCleared'), variant: 'info', durationMs: 1800 })
   }
   const items = (
     <>

@@ -141,6 +141,11 @@ test.describe('results', () => {
     await expectNowPlaying(page, 'Weathervane')
   })
 
+  test('a song on top is labelled as one song', async ({ page }) => {
+    await search(page, 'weathervane')
+    await expect(section(page, 'Top result').getByText('Song', { exact: true })).toBeVisible()
+  })
+
   test('the Videos tab lists YouTube videos and previews one', async ({ page }) => {
     const bike = video(/Bike Chain/)
     await search(page, 'bike chain')

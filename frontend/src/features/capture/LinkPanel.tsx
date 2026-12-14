@@ -191,7 +191,7 @@ export function LinkPanel({ link, onClose }: { link: string; onClose: () => void
               </ol>
               {c.playlistTracks.length > 5 && (
                 <button type="button" onClick={() => setShowAll((v) => !v)} className="mt-1 text-sm font-semibold text-cool hover:underline">
-                  {showAll ? t('common.showLess') : `${t('common.seeAll')} (${c.playlistTracks.length})`}
+                  {showAll ? t('common.showLess') : t('explore.seeAll', { n: c.playlistTracks.length })}
                 </button>
               )}
             </div>

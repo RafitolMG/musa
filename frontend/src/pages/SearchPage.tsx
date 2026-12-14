@@ -543,7 +543,7 @@ function TopResult({
       <Cover src={item.thumbnail_url} size="md" className="size-24" />
       <div className="mt-4 line-clamp-2 text-2xl font-extrabold leading-tight text-ink-hi">{item.title ?? item.video_id}</div>
       <div className="mt-1 flex items-center gap-2 text-sm text-ink-mid">
-        <span className="deck-tag">{song ? t('search.songs') : t('track.preview')}</span>
+        <span className="deck-tag">{song ? t('search.song') : t('track.preview')}</span>
         <span className="truncate">{item.artist ?? t('common.unknownArtist')}</span>
       </div>
       <PlayFab
