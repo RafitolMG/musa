@@ -31,9 +31,10 @@ export component Cover inherits Rectangle {
     clip: true;
     background: Theme.page-mid;
     // Only the url: reading `img` here would fetch the art of every cover in
-    // the tree, on screen or not.
+    // the tree, on screen or not. Same for the image's own size, which a
+    // layout sizing a row by its content (the downloads list) would ask for.
     if url == "": CoverPlaceholder { }
-    Image { source: root.img; image-fit: cover; width: parent.width; height: parent.height; }
+    Image { source: root.img; image-fit: cover; width: parent.width; height: parent.height; preferred-width: 0px; preferred-height: 0px; }
 }
 
 // 2×2 collage for mixes and playlists without their own art.
