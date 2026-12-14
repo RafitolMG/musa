@@ -16,8 +16,13 @@ export type Releases = {
   mobile: MobileRelease | null
 }
 
-/** Only files from the repo's own releases get downloaded or offered. */
-export const RELEASE_DOWNLOADS = 'https://github.com/RafitolMG/ytDownloader/releases/download/'
+/** Only files from the repo's own releases get downloaded or offered. The repo
+ *  used to be RafitolMG/ytDownloader; the server still hands out those URLs
+ *  (GitHub redirects them) for the installs that only trust the old name. */
+export const RELEASE_DOWNLOADS = [
+  'https://github.com/RafitolMG/musa/releases/download/',
+  'https://github.com/RafitolMG/ytDownloader/releases/download/',
+]
 
 const KEY = 'ytdl.releases'
 const CHECK_EVERY_MS = 6 * 60 * 60_000
@@ -57,5 +62,5 @@ export async function fetchReleases(force = false): Promise<Releases | null> {
 }
 
 export function trustedFile(f: ReleaseFile | undefined): ReleaseFile | null {
-  return f && f.url.startsWith(RELEASE_DOWNLOADS) ? f : null
+  return f && RELEASE_DOWNLOADS.some((p) => f.url.startsWith(p)) ? f : null
 }

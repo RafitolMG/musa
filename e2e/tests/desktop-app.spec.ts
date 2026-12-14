@@ -4,7 +4,7 @@ import { expect, test } from './fixtures'
 // The browser offers the apps at /app: pages/DesktopAppPage.tsx. The desktop
 // builds have fixed links; the phone ones come from /api/app/releases.
 
-const RELEASES = 'https://github.com/RafitolMG/ytDownloader/releases/latest/download/'
+const RELEASES = 'https://github.com/RafitolMG/musa/releases/latest/download/'
 const BUILDS = {
   Windows: { 'Download .exe': 'YTDL-windows-x64-setup.exe' },
   macOS: { 'Download .dmg': 'YTDL-macos-universal.dmg' },
