@@ -22,6 +22,7 @@ import { StatsPage, St, BarItem, GenreItem, Reading } from "pages/stats.slint";
 import { AdminPage, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard } from "pages/admin.slint";
 import { ShortcutsSheet } from "shortcuts.slint";
 import { Menu, MenuEntry, MenuHost, AddTo, AddToSheet } from "overlays.slint";
+import { MenuAnchor } from "widgets/menu.slint";
 import { PlEdit, PlaylistEditSheet, PlaylistDeleteSheet } from "playlist.slint";
 import { Upd, UpdateNotice } from "update.slint";
 
@@ -74,8 +75,15 @@ export component AppWindow inherits Window {
     keys := FocusScope {
     init => { self.focus(); }
     key-pressed(e) => {
+        // Escape closes what's on top first: a menu, then a sheet, then the
+        // full player or the queue (the web's back stack). Closing a sheet
+        // brings the keys back here, from the field that had them.
         if e.text == Key.Escape {
-            if Nav.shortcuts-open { Nav.shortcuts-open = false; return accept; }
+            if Menu.open { MenuAnchor.w = 0; MenuAnchor.h = 0; Menu.close(); return accept; }
+            if PlEdit.deleting { PlEdit.close-delete(); self.focus(); return accept; }
+            if PlEdit.open { PlEdit.close(); self.focus(); return accept; }
+            if AddTo.open { AddTo.close(); self.focus(); return accept; }
+            if Nav.shortcuts-open { Nav.shortcuts-open = false; self.focus(); return accept; }
             if Player.now-open { Player.open-now(false); return accept; }
             if Player.queue-open { Player.open-queue(false); return accept; }
             return reject;

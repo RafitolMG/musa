@@ -5,7 +5,7 @@ import { Player } from "state.slint";
 import { Icon } from "widgets/base.slint";
 import { Cover, Covers } from "widgets/cover.slint";
 import { ScrollBar } from "widgets/page.slint";
-import { MenuFrame, MenuItem } from "widgets/menu.slint";
+import { MenuFrame, MenuItem, MenuAnchor } from "widgets/menu.slint";
 import { Transport, Scrubber, VolumeControl, TransportButton } from "player.slint";
 import { QueueList } from "queue.slint";
 import { EqualizerTick } from "widgets/tracks.slint";
@@ -164,7 +164,7 @@ export component NowPlaying inherits Rectangle {
             y: (parent.height - self.height) / 2 + 4px;
             icon: Icons.ellipsis; icon-size: 24px; tip: T.tr("common.more");
             enabled: !Player.remote;
-            clicked => { Player.menu(self.absolute-position.x + self.width - 264px, self.absolute-position.y + self.height + 6px); }
+            clicked => { MenuAnchor.w = self.width; MenuAnchor.h = self.height; Player.menu(self.absolute-position.x, self.absolute-position.y); }
         }
     }
 

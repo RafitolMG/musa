@@ -4,6 +4,7 @@ import { Icons } from "../icons.slint";
 import { Player, TrackItem, CardItem, Nav } from "../state.slint";
 import { Button, Variant, IconButton, PlayFab, Chip, Icon } from "../widgets/base.slint";
 import { Page } from "../widgets/page.slint";
+import { MenuAnchor } from "../widgets/menu.slint";
 import { Section, Notice, RowSkeletons, Shelf, CardSkeletons } from "../widgets/cards.slint";
 import { TrackRow } from "../widgets/tracks.slint";
 import { EntityHeader, FilterField, TrackRows, RowList } from "../widgets/collection.slint";
@@ -167,7 +168,7 @@ export component CollectionPage inherits Page {
         }
         if Coll.owner && !Coll.reordering: IconButton {
             icon: Icons.ellipsis; label: T.tr("common.more");
-            clicked => { Coll.more(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+            clicked => { MenuAnchor.w = self.width; MenuAnchor.h = self.height; Coll.more(self.absolute-position.x, self.absolute-position.y); }
         }
     }
 

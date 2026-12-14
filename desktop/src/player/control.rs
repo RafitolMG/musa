@@ -349,6 +349,7 @@ impl App {
                 let keys: Vec<SharedString> = match (cmd, arg) {
                     ("key", "tab") => vec![Key::Tab.into()],
                     ("key", "enter") => vec![Key::Return.into()],
+                    ("key", "esc") => vec![Key::Escape.into()],
                     ("key", _) => vec![],
                     _ => arg.chars().map(|c| SharedString::from(c.to_string())).collect(),
                 };
