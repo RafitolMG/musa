@@ -100,7 +100,7 @@ impl App {
         let ui = self.ui();
         let g = ui.global::<HomeState>();
         g.set_greeting(self.t(greeting_key()).into());
-        g.set_name(ui.global::<Session>().get_username());
+        g.set_name(ui.global::<Session>().get_first_name());
         let home = Some(Route { page: "home".into(), arg: String::new() });
 
         if !roll_mixes && !roll_suggestions {

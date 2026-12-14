@@ -30,6 +30,7 @@ pub struct SearchState {
     ext_failed: bool,
     albums: Option<Vec<AlbumCard>>,
     videos: Option<Vec<SearchResult>>,
+    videos_failed: bool,
     suggest: Option<Vec<String>>,
     debounce: Option<slint::Timer>,
     /// The songs the rows play, and the videos as tracks.
@@ -119,8 +120,8 @@ impl App {
             app.search_fetch();
             app.search_render();
         });
-        on!(on_top_open, |app| app.search_top(false));
-        on!(on_top_play, |app| app.search_top(true));
+        on!(on_top_open, |app| app.search_top_open());
+        on!(on_top_play, |app| app.search_top_play());
         on!(on_play_video, |app, i| {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
             if let Some(t) = t {
@@ -249,6 +250,7 @@ impl App {
                 s.ext_failed = false;
                 s.albums = None;
                 s.videos = None;
+                s.videos_failed = false;
                 s.suggest = None;
                 true
             }
@@ -314,8 +316,14 @@ impl App {
             });
         }
         if need_videos {
+            // asked again each time the tab is picked after a failure
+            self.search.borrow_mut().videos_failed = false;
             get!(Videos, format!("/api/search?q={qe}&limit=20"), |app, r| {
-                app.search.borrow_mut().videos = Some(r.map(|v| v.results).unwrap_or_default());
+                let mut s = app.search.borrow_mut();
+                match r {
+                    Ok(v) => s.videos = Some(v.results),
+                    Err(_) => s.videos_failed = true,
+                }
             });
         }
         if need_suggest {
@@ -389,9 +397,13 @@ impl App {
         let empty = local.is_some() && (external.is_some() || ext_failed) && songs.is_empty() && remote.is_empty() && albums_list.is_empty();
         g.set_notice(SharedString::default());
         g.set_notice_hint(SharedString::default());
+        g.set_notice_error(false);
         if empty && tab == "all" {
             g.set_notice(self.tp("search.noResults", &[("q", &q)]).into());
             g.set_notice_hint(self.t("search.noResultsHint").into());
+        }
+        if tab == "songs" && local.is_some() && external.is_some() && songs.is_empty() && remote.is_empty() {
+            g.set_notice(self.tp("search.noResults", &[("q", &q)]).into());
         }
         self.search.borrow_mut().songs = songs.clone();
 
@@ -406,20 +418,14 @@ impl App {
             let mut c = self.track_card(t, None);
             c.kind = "album".into();
             g.set_top(c);
-            g.set_top_tag(self.t(if t.playable() { "search.songs" } else { "track.preview" }).into());
+            g.set_top_tag(self.t(if t.playable() { "search.song" } else { "track.preview" }).into());
         }
         self.search_sync_playing();
 
         let card_albums: Vec<(CardItem, Target)> = albums_list
             .iter()
             .map(|a| {
-                let sub = if tab == "albums" {
-                    [a.artist.clone(), self.t("entity.album")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
-                } else if a.artist.is_empty() {
-                    self.t("entity.album")
-                } else {
-                    a.artist.clone()
-                };
+                let sub = if a.artist.is_empty() { self.t("entity.album") } else { a.artist.clone() };
                 (
                     CardItem { kind: "album".into(), id: a.album_id.clone().into(), title: if a.title.is_empty() { "—".into() } else { a.title.clone().into() }, sub: sub.into(), cover: a.thumbnail.clone().into(), ..Default::default() },
                     Target::Album(a.album_id.clone()),
@@ -432,8 +438,7 @@ impl App {
             g.set_notice(self.tp("search.noResults", &[("q", &q)]).into());
         }
         let limit = if tab == "artists" { 24 } else { 12 };
-        let label_artist = self.t("search.artistLabel");
-        let card_artists: Vec<(CardItem, Target)> = artists.iter().take(limit).map(|(n, _)| (self.artist_card(n, label_artist.clone()), Target::Artist(n.clone()))).collect();
+        let card_artists: Vec<(CardItem, Target)> = artists.iter().take(limit).map(|(n, _)| (self.artist_card(n, String::new()), Target::Artist(n.clone()))).collect();
         if tab == "artists" && artists.is_empty() && !loading {
             g.set_notice(self.tp("search.noResults", &[("q", &q)]).into());
         }
@@ -467,13 +472,24 @@ impl App {
     fn search_render_videos(self: &Rc<Self>) {
         let ui = self.ui();
         let g = ui.global::<Srch>();
-        let (q, videos) = {
+        let (q, videos, failed) = {
             let s = self.search.borrow();
-            (s.q.clone(), s.videos.clone())
+            (s.q.clone(), s.videos.clone(), s.videos_failed)
         };
-        g.set_loading(videos.is_none());
+        g.set_loading(videos.is_none() && !failed);
+        g.set_notice_hint(SharedString::default());
+        g.set_notice_error(failed);
         let videos = videos.unwrap_or_default();
-        g.set_notice(if videos.is_empty() { self.tp("search.noResults", &[("q", &q)]) } else { String::new() }.into());
+        g.set_notice(
+            if failed {
+                self.t("common.loadError")
+            } else if videos.is_empty() {
+                self.tp("search.noResults", &[("q", &q)])
+            } else {
+                String::new()
+            }
+            .into(),
+        );
         let lang = self.lang();
         let tracks: Vec<Track> = videos
             .iter()
@@ -523,12 +539,20 @@ impl App {
         g.set_playing_video(if playing { key.unwrap_or_default() } else { String::new() }.into());
     }
 
-    fn search_top(self: &Rc<Self>, play: bool) {
+    /// The top result's card: an artist opens; a song doesn't (its button plays it).
+    fn search_top_open(self: &Rc<Self>) {
+        let top = self.ui().global::<Srch>().get_top();
+        if top.kind == "artist" {
+            self.go("artist", &top.id);
+        }
+    }
+
+    fn search_top_play(self: &Rc<Self>) {
         let ui = self.ui();
         let g = ui.global::<Srch>();
         let top = g.get_top();
         if top.kind == "artist" {
-            return self.go("artist", &top.id);
+            return;
         }
         if g.get_top_playing() {
             return self.toggle_play();
@@ -547,7 +571,6 @@ impl App {
                 self.play_tracks(vec![t], 0, String::new(), None);
             }
         }
-        let _ = play;
     }
 
 }

@@ -42,6 +42,11 @@ impl WhoAmI {
         let full = [self.name.as_deref(), self.surname.as_deref()].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
         if full.is_empty() { self.username.clone() } else { full }
     }
+
+    /// Who Home greets: the first name, else the username.
+    pub fn first_name(&self) -> String {
+        self.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&self.username).to_string()
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -441,4 +446,17 @@ pub struct Stats {
 pub struct ArtistImages {
     pub images: std::collections::HashMap<String, Option<String>>,
     pub pending: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WhoAmI;
+
+    #[test]
+    fn home_greets_the_first_name_else_the_username() {
+        let me = |name: Option<&str>| WhoAmI { username: "admin".into(), name: name.map(str::to_string), surname: Some("Molina".into()), ..Default::default() };
+        assert_eq!(me(Some("Rafael")).first_name(), "Rafael");
+        assert_eq!(me(Some("  ")).first_name(), "admin");
+        assert_eq!(me(None).first_name(), "admin");
+    }
 }
