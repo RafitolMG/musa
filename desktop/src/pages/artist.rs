@@ -100,23 +100,7 @@ impl App {
             app.artist_render();
         });
         if photo.is_empty() {
-            let api = self.api();
-            let ask = vec![name.clone()];
-            self.fetch(async move { api.artist_images(&ask).await }, move |app, r| {
-                let Ok(r) = r else { return };
-                for (n, url) in r.images {
-                    app.artist_photos.borrow_mut().insert(n.clone(), url.clone());
-                    if n == name && app.coll_current(gen) {
-                        if let Some(url) = url {
-                            let ui = app.ui();
-                            let g = ui.global::<Coll>();
-                            let mut art = g.get_art();
-                            art.cover = url.into();
-                            g.set_art(art);
-                        }
-                    }
-                }
-            });
+            self.want_artist_photos(vec![name]);
         }
     }
 

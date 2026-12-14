@@ -30,7 +30,9 @@ export component Cover inherits Rectangle {
     border-radius: round ? self.width / 2 : radius;
     clip: true;
     background: Theme.page-mid;
-    if img.width == 0 && url == "": CoverPlaceholder { }
+    // Only the url: reading `img` here would fetch the art of every cover in
+    // the tree, on screen or not.
+    if url == "": CoverPlaceholder { }
     Image { source: root.img; image-fit: cover; width: parent.width; height: parent.height; }
 }
 

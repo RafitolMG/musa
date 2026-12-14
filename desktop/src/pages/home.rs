@@ -7,6 +7,11 @@ use crate::*;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
+/// Names per request, the server's cap.
+const PHOTO_BATCH: usize = 60;
+/// Asks per name while the server still looks it up.
+const PHOTO_TRIES: u32 = 6;
+
 fn greeting_key() -> &'static str {
     let h = crate::fmt::local_hour();
     if (6..13).contains(&h) {
@@ -300,50 +305,90 @@ impl App {
         }
     }
 
-    /// Artist photos by name, batched, retried while the server looks them up.
+    /// Artist photos by name, in batches the server takes, each name asked
+    /// again a few times while the server looks it up (as the web does).
     pub fn want_artist_photos(self: &Rc<Self>, names: Vec<String>) {
-        let missing: Vec<String> = names.into_iter().filter(|n| !self.artist_photos.borrow().contains_key(n)).collect();
-        if missing.is_empty() {
-            return;
-        }
-        let api = self.api();
-        let ask = missing.clone();
-        self.fetch(async move { api.artist_images(&ask).await }, move |app, r| {
-            let Ok(r) = r else { return };
-            {
-                let mut photos = app.artist_photos.borrow_mut();
-                for (name, url) in r.images {
-                    photos.insert(name, url);
-                }
-            }
-            app.refresh_artist_cards();
-            if !r.pending.is_empty() && app.photo_tries.get() < 6 {
-                app.photo_tries.set(app.photo_tries.get() + 1);
-                let weak = Rc::downgrade(&app);
-                let pending = r.pending.clone();
-                slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
-                    if let Some(app) = weak.upgrade() {
-                        app.want_artist_photos(pending);
+        let missing: Vec<String> = {
+            let photos = self.artist_photos.borrow();
+            let mut asking = self.photos_asking.borrow_mut();
+            names.into_iter().filter(|n| !photos.contains_key(n) && asking.insert(n.clone())).collect()
+        };
+        for batch in missing.chunks(PHOTO_BATCH) {
+            let api = self.api();
+            let names = batch.to_vec();
+            let ask = names.clone();
+            self.fetch(async move { api.artist_images(&ask).await }, move |app, r| {
+                {
+                    let mut asking = app.photos_asking.borrow_mut();
+                    for n in &names {
+                        asking.remove(n);
                     }
-                });
-            }
-        });
+                }
+                let Ok(r) = r else { return };
+                let mut again = vec![];
+                {
+                    let mut photos = app.artist_photos.borrow_mut();
+                    for (name, url) in r.images {
+                        photos.insert(name, url);
+                    }
+                    let mut tries = app.photo_tries.borrow_mut();
+                    for name in r.pending {
+                        let n = tries.entry(name.clone()).or_insert(0);
+                        *n += 1;
+                        if *n < PHOTO_TRIES {
+                            again.push(name);
+                        } else {
+                            photos.insert(name, None);
+                        }
+                    }
+                }
+                app.refresh_artist_photos();
+                if !again.is_empty() {
+                    let weak = Rc::downgrade(app);
+                    slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.want_artist_photos(again);
+                        }
+                    });
+                }
+            });
+        }
     }
 
-    /// Put arrived photos on every artist card on screen.
-    fn refresh_artist_cards(&self) {
+    /// Put arrived photos on every artist card on screen, the search's top
+    /// result and the artist page.
+    fn refresh_artist_photos(&self) {
         use slint::Model;
         let photos = self.artist_photos.borrow();
+        let photo = |name: &str| photos.get(name).cloned().flatten();
         for list in self.lists.borrow().values() {
             let Some(cards) = &list.cards else { continue };
             for i in 0..cards.row_count() {
                 let mut c = cards.row_data(i).unwrap();
                 if c.kind == "artist" && c.cover.is_empty() {
-                    if let Some(Some(url)) = photos.get(c.id.as_str()) {
-                        c.cover = url.clone().into();
+                    if let Some(url) = photo(c.id.as_str()) {
+                        c.cover = url.into();
                         cards.set_row_data(i, c);
                     }
                 }
+            }
+        }
+        let ui = self.ui();
+        let srch = ui.global::<Srch>();
+        let mut top = srch.get_top();
+        if top.kind == "artist" && top.cover.is_empty() {
+            if let Some(url) = photo(top.id.as_str()) {
+                top.cover = url.into();
+                srch.set_top(top);
+            }
+        }
+        let shown = self.coll.borrow().artist.as_ref().map(|a| a.name.clone());
+        if let Some(url) = shown.and_then(|name| photo(&name)) {
+            let coll = ui.global::<Coll>();
+            let mut art = coll.get_art();
+            if art.kind == "artist" && art.cover.is_empty() {
+                art.cover = url.into();
+                coll.set_art(art);
             }
         }
     }
