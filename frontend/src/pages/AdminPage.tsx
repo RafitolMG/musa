@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, Cookie, Database, HardDrive, Inbox, Sparkles, Tags, UserRound, Wand2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Cookie, Database, HardDrive, Inbox, MonitorSmartphone, Sparkles, Tags, UserRound, Wand2 } from 'lucide-react'
 import { api } from '@/shared/api/client'
-import type { AdminSystem, AdminTrack, AdminTrackSort, AdminUser } from '@/shared/api/types'
+import type { AdminDevice, AdminDevicesResponse, AdminSystem, AdminTrack, AdminTrackSort, AdminUser } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { JobItem } from '@/features/queue/JobItem'
 import { Avatar } from '@/app/shell/ProfileMenu'
 import { fmtDuration } from '@/shared/lib/format'
-import { fmtNumber, fmtRelative, useT, type MsgKey } from '@/shared/i18n'
+import { fmtNumber, fmtRelative, useT, type MsgKey, type TFn } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
 import { ConfirmButton } from '@/shared/ui/ConfirmButton'
 import { Chips, Notice, RowSkeletons } from '@/shared/ui/Section'
@@ -26,7 +26,7 @@ function fmtBytes(bytes: number | null | undefined): string {
   return `${n.toFixed(n >= 100 ? 0 : 1)} ${units[i]}`
 }
 
-type Tab = 'overview' | 'users' | 'jobs' | 'storage' | 'system'
+type Tab = 'overview' | 'users' | 'devices' | 'jobs' | 'storage' | 'system'
 
 export default function AdminPage() {
   const t = useT()
@@ -43,6 +43,7 @@ export default function AdminPage() {
         options={[
           { value: 'overview', label: t('admin.tab.overview') },
           { value: 'users', label: t('admin.tab.users') },
+          { value: 'devices', label: t('admin.tab.devices') },
           { value: 'jobs', label: t('admin.tab.jobs') },
           { value: 'storage', label: t('admin.tab.storage') },
           { value: 'system', label: t('admin.tab.system') },
@@ -50,6 +51,7 @@ export default function AdminPage() {
       />
       {tab === 'overview' && <OverviewView />}
       {tab === 'users' && <UsersView />}
+      {tab === 'devices' && <DevicesView />}
       {tab === 'jobs' && <JobsView />}
       {tab === 'storage' && <StorageView />}
       {tab === 'system' && <SystemView />}
@@ -133,6 +135,88 @@ function UsersView() {
         </li>
       ))}
     </ul>
+  )
+}
+
+// ── Devices ──────────────────────────────────────────────────────────────────
+
+const DESKTOP_VARIANTS: Record<string, string> = {
+  windows: 'Windows',
+  macos: 'macOS',
+  'linux-appimage': 'Linux (AppImage)',
+  linux: 'Linux',
+}
+
+function deviceLabel(d: AdminDevice, t: TFn): string {
+  switch (d.platform) {
+    case 'android':
+      return 'Android'
+    case 'ios':
+      return 'iPhone'
+    case 'desktop':
+      return (d.variant && DESKTOP_VARIANTS[d.variant]) || t('admin.device.desktop')
+    case 'web':
+      return t('admin.device.browser')
+    default:
+      return t('admin.device.unknown')
+  }
+}
+
+function olderThan(version: string, latest: string): boolean {
+  const a = version.split('.').map(Number)
+  const b = latest.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]
+  return false
+}
+
+/** Behind the newest release of its own app. The web build has none. */
+function isOutdated(d: AdminDevice, latest: AdminDevicesResponse['latest']): boolean {
+  const newest = d.platform === 'desktop' ? latest.desktop : d.platform === 'android' || d.platform === 'ios' ? latest.mobile : null
+  return !!newest && !!d.version && d.version !== 'dev' && olderThan(d.version, newest)
+}
+
+function DevicesView() {
+  const t = useT()
+  const q = useQuery({ queryKey: ['admin', 'devices'], queryFn: () => api.adminDevices(), staleTime: 10_000 })
+  if (q.isLoading) return <RowSkeletons count={5} />
+  if (q.isError || !q.data) return <LoadError error={q.error} />
+  const { devices, latest } = q.data
+  if (devices.length === 0) return <Notice icon={<MonitorSmartphone className="size-6" />} title={t('admin.noDevices')} />
+
+  const th = 'pb-2 pr-3 text-left text-[13px] font-normal text-ink-lo last:pr-0'
+  return (
+    <div className="settings-card overflow-x-auto max-sm:!px-3">
+      <table className="w-full text-sm">
+        <thead>
+          <tr>
+            <th scope="col" className={th}>{t('admin.device.user')}</th>
+            <th scope="col" className={th}>{t('admin.device.device')}</th>
+            <th scope="col" className={th}>{t('admin.device.version')}</th>
+            <th scope="col" className={th}>{t('admin.device.lastSeen')}</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border/60">
+          {devices.map((d, i) => {
+            const outdated = isOutdated(d, latest)
+            return (
+              <tr key={`${d.username}/${d.created_at}/${i}`}>
+                <td className="py-2.5 pr-3 font-semibold text-ink-hi">{d.username}</td>
+                <td className={`py-2.5 pr-3 ${d.platform ? 'text-ink-mid' : 'text-ink-lo'}`}>{deviceLabel(d, t)}</td>
+                <td className="py-2.5 pr-3">
+                  <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className={`font-pixel text-lg leading-none tabular-nums ${d.version ? (outdated ? 'text-sun' : 'text-ink-hi') : 'text-ink-lo'}`}>
+                      {d.version ?? '—'}
+                    </span>
+                    {outdated && <span className="job-status is-outdated">{t('admin.device.outdated')}</span>}
+                  </span>
+                </td>
+                <td className="py-2.5 text-ink-lo">{fmtRelative(d.last_seen_at)}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

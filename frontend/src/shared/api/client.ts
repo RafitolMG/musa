@@ -1,6 +1,7 @@
 import type {
   AdminOverview,
   AdminUsersResponse,
+  AdminDevicesResponse,
   AdminJobsResponse,
   AdminTrackSort,
   AdminTracksResponse,
@@ -295,6 +296,16 @@ export const api = {
     fetch(apiUrl('/api/auth/logout'), { method: 'POST', credentials: 'include' }),
 
   whoami: () => json('/api/auth/whoami', undefined, whoamiSchema),
+
+  /** Which app and version this device runs. A bare fetch like logout: the
+   *  answer is an empty 204, and a 401 here mustn't sign anyone out. */
+  reportClient: (body: { platform: 'web' | 'android' | 'ios'; version: string }) =>
+    fetch(apiUrl('/api/app/client'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
 
   authConfig: () =>
     json<{ homeauth_base_url: string; register_url: string; account_url?: string }>('/api/auth/config'),
@@ -634,6 +645,8 @@ export const api = {
   adminOverview: () => json<AdminOverview>('/api/admin/overview'),
 
   adminUsers: () => json<AdminUsersResponse>('/api/admin/users'),
+
+  adminDevices: () => json<AdminDevicesResponse>('/api/admin/devices'),
 
   adminJobs: (params: { status?: JobStatus; limit?: number } = {}) => {
     const qs = new URLSearchParams()

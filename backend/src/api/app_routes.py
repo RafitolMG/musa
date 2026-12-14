@@ -1,11 +1,16 @@
-"""What the installed apps ask to find out about new versions. Public: an app
-checks before anyone has signed in, and nothing here is private."""
+"""What the installed apps ask to find out about new versions, and where they
+say which one they run. The releases are public: an app checks before anyone
+has signed in, and nothing there is private."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from typing import Literal
 
-from src import app_releases
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
+
+from src import app_releases, db
+from src.auth import CurrentUser, current_user
 
 router = APIRouter(prefix="/api/app", tags=["app"])
 
@@ -38,3 +43,19 @@ def releases(request: Request) -> Response:
 def sidestore_source(request: Request) -> Response:
     """Added once to SideStore, which then offers the iPhone app and its updates."""
     return _answer(request, app_releases.source_body())
+
+
+class ClientReport(BaseModel):
+    platform: Literal["web", "android", "ios", "desktop"]
+    # [0-9], not \d: that one takes any Unicode digit.
+    version: str = Field(max_length=32, pattern=r"^([0-9]+\.[0-9]+\.[0-9]+|dev)$")
+    # How the desktop app was installed: linux-appimage, linux, windows, macos.
+    variant: str | None = Field(default=None, pattern=r"^[a-z0-9-]{1,32}$")
+
+
+@router.post("/client", status_code=204)
+def report_client(body: ClientReport, user: CurrentUser = Depends(current_user)) -> Response:
+    """An app says what it is and which version it runs, once per start and
+    after signing in. Kept on the session, which is one device."""
+    db.set_session_client(user.session_id, platform=body.platform, version=body.version, variant=body.variant)
+    return Response(status_code=204)

@@ -58,9 +58,9 @@ e2e/
 
 | project | backend | viewport | runs |
 | --- | --- | --- | --- |
-| `desktop` | `DEV_AUTH_BYPASS=1` (user `dev`, ADMIN) | 1440×900 Chrome | every spec except `auth` / `mobile` |
+| `desktop` | `DEV_AUTH_BYPASS=1` (user `dev`, ADMIN) | 1440×900 Chrome | every spec except `auth` / `devices` / `mobile` |
 | `mobile` | `DEV_AUTH_BYPASS=1` | Pixel 7 | `mobile.spec.ts` + tests tagged `@mobile` |
-| `auth` | real sessions against a fake HomeAuth | Desktop Chrome | `auth.spec.ts` |
+| `auth` | real sessions against a fake HomeAuth | Desktop Chrome | `auth.spec.ts`, `devices.spec.ts` |
 
 Each project has its own backend and Vite, so the three projects run in
 parallel. Inside a project the tests run one at a time, because they share

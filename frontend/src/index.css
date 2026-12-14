@@ -1587,6 +1587,11 @@ svg.lucide {
   color: var(--color-crit);
   border-color: rgba(255, 120, 133, 0.5);
 }
+/* An app behind its newest release (admin devices). */
+.job-status.is-outdated {
+  color: var(--color-sun);
+  border-color: rgba(255, 177, 61, 0.5);
+}
 .reason-tag {
   margin-left: 0.5rem;
   font-size: 0.875rem;
