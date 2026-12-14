@@ -6,6 +6,7 @@ import {
   expectNowPlaying,
   openTrackMenu,
   test,
+  toast,
   track,
   trackMenu,
   trackRow,
@@ -144,6 +145,13 @@ test.describe('results', () => {
   test('a song on top is labelled as one song', async ({ page }) => {
     await search(page, 'weathervane')
     await expect(section(page, 'Top result').getByText('Song', { exact: true })).toBeVisible()
+  })
+
+  test('queueing a YouTube Music result says so @mobile', async ({ page }) => {
+    await search(page, 'harbor lights')
+    await openTrackMenu(remoteRow(page, 'Harbor Lights'))
+    await trackMenu(page).getByRole('menuitem', { name: 'Add to queue' }).click()
+    await expect(toast(page, 'Added to queue')).toBeVisible()
   })
 
   test('without songs there is no empty Songs block', async ({ page }) => {
