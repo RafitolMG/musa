@@ -18,7 +18,7 @@ export const es = {
   'nav.back': 'Atrás',
   'nav.activeDownloads': { one: '{n} descarga en curso', other: '{n} descargas en curso' },
   'shell.offline': 'Sin conexión',
-  'shell.offlineHint': 'Sin conexión: lo descargado sigue sonando',
+  'shell.offlineHint': 'Lo guardado sin conexión sigue sonando',
   'shell.skip': 'Saltar al contenido',
 
   // ── common ──

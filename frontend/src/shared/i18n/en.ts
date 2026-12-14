@@ -18,7 +18,7 @@ export const en: Dict = {
   'nav.back': 'Back',
   'nav.activeDownloads': { one: '{n} download running', other: '{n} downloads running' },
   'shell.offline': 'Offline',
-  'shell.offlineHint': "You're offline: downloaded music still plays",
+  'shell.offlineHint': 'Songs saved offline still play',
   'shell.skip': 'Skip to content',
 
   'common.play': 'Play',
