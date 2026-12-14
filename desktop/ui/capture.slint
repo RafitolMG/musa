@@ -308,7 +308,7 @@ export component LinkPanel inherits Rectangle {
                 Text { text: Cap.status; font-size: 14px; font-weight: 600; color: Theme.ink-hi; vertical-alignment: bottom; overflow: elide; }
                 if Cap.track != "": Text { text: Cap.track; font-size: 14px; color: Theme.ink-mid; vertical-alignment: bottom; overflow: elide; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: round(Cap.progress) + (T.lang == "en" ? "%" : " %"); font-family: Theme.pixel; font-size: 18px; color: Theme.cool; vertical-alignment: bottom; }
+                Text { text: round(Cap.progress) + (T.lang == "en" ? "%" : "\u{a0}%"); font-family: Theme.pixel; font-size: 18px; color: Theme.cool; vertical-alignment: bottom; }
             }
             Rectangle {
                 height: 6px;

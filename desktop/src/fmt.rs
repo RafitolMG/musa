@@ -13,9 +13,9 @@ pub fn opt_duration(sec: Option<f64>) -> String {
     sec.map(duration).unwrap_or_default()
 }
 
-/// "45 %" in Spanish, "45%" in English.
+/// "45 %" in Spanish (with a no-break space), "45%" in English.
 pub fn percent(lang: &str, n: impl std::fmt::Display) -> String {
-    if lang == "en" { format!("{n}%") } else { format!("{n} %") }
+    if lang == "en" { format!("{n}%") } else { format!("{n}\u{a0}%") }
 }
 
 /// Thousands grouped the way Intl does it: es-ES leaves 4 digits alone.
@@ -208,9 +208,9 @@ mod tests {
 
     #[test]
     fn percents() {
-        assert_eq!(percent("es", 45), "45 %");
+        assert_eq!(percent("es", 45), "45\u{a0}%");
         assert_eq!(percent("en", 45), "45%");
-        assert_eq!(percent("es", "1.234"), "1.234 %");
+        assert_eq!(percent("es", "1234"), "1234\u{a0}%");
     }
 
     #[test]

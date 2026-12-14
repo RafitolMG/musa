@@ -192,7 +192,7 @@ impl App {
         self.player.borrow_mut().sleep = next;
         self.sync_sleep();
         if m == -1 {
-            self.toast(&self.t("player.sleepOff"));
+            self.toast(&self.t("player.sleepCleared"));
         } else {
             self.toast(&self.tp("player.sleepSet", &[("label", &label)]));
         }

@@ -341,6 +341,7 @@ impl App {
         g.set_failed_count(failed_n as i32);
         g.set_can_clear(done > 0);
         g.set_clearing(s.clearing);
+        // no hint under "No hay descargas": the Buscar button says it
         let (notice, hint, search) = if !s.loaded || !shown.is_empty() {
             (String::new(), String::new(), false)
         } else if !list.is_empty() && s.filter != "all" {
@@ -351,7 +352,7 @@ impl App {
             };
             (self.t(k), String::new(), false)
         } else {
-            (self.t("downloads.empty"), self.t("downloads.emptyHint"), true)
+            (self.t("downloads.empty"), String::new(), true)
         };
         g.set_notice(notice.into());
         g.set_notice_hint(hint.into());

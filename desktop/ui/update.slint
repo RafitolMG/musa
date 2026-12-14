@@ -29,7 +29,7 @@ export global Upd {
     // Settings' line, the web's appUpdate.* where it has one
     public pure function said() -> string {
         stage == "out" || stage == "failed" ? T.p("appUpdate.available", "version", version)
-        : stage == "downloading" ? T.p2("appUpdate.downloading", "version", version, "pct", pct + (T.lang == "en" ? "%" : " %"))
+        : stage == "downloading" ? T.p2("appUpdate.downloading", "version", version, "pct", pct + (T.lang == "en" ? "%" : "\u{a0}%"))
         : stage == "ready" ? T.p(kind == "mac" ? "update.readyMac" : "appUpdate.ready", "version", version)
         : stage == "swapped" ? T.p("update.swapped", "version", version)
         : T.tr("appUpdate.none")
