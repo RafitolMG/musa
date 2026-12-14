@@ -1,5 +1,5 @@
-//! The Settings page: account, language, playback, the YouTube Music sync
-//! (admins) and what the app talks to.
+//! The Settings page: account, language, voice, playback, the YouTube Music
+//! sync (admins) and what the app talks to.
 
 use crate::app::App;
 use crate::*;
@@ -31,6 +31,12 @@ pub struct PrefsState {
 impl App {
     pub fn wire_prefs(self: &Rc<Self>, ui: &AppWindow) {
         let g = ui.global::<Prefs>();
+        let weak = Rc::downgrade(self);
+        g.on_set_voice(move |v| {
+            if let Some(app) = weak.upgrade() {
+                app.set_voice(&v);
+            }
+        });
         let weak = Rc::downgrade(self);
         g.on_set_ytm(move |on| {
             let Some(app) = weak.upgrade() else { return };

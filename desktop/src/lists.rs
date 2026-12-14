@@ -102,6 +102,7 @@ impl App {
             covers: ModelRc::default(),
             label: SharedString::default(),
             accent: 0,
+            bars: ModelRc::default(),
             key: key(t).into(),
             playable: true,
             dl: 0,

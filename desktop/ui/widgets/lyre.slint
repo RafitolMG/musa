@@ -1,0 +1,89 @@
+import { Theme } from "../theme.slint";
+import { Player } from "../state.slint";
+
+// One string of the lyre, in the mark's 120-unit grid: a round-capped line
+// from `top` down to `bottom`, `thick` wide. Like the SVG's gradient it is
+// hot at `low` and hot-ink at 40; `scale` shortens it from the bottom.
+component MarkString inherits Rectangle {
+    in property <length> unit;
+    in property <float> cx;
+    in property <float> top;
+    in property <float> bottom;
+    in property <float> thick;
+    in property <float> low;
+    in property <float> scale: 1;
+    in property <bool> glow;
+    x: (cx - thick / 2) * unit;
+    width: thick * unit;
+    height: (bottom - top + thick) * scale * unit;
+    y: (bottom + thick / 2) * unit - self.height;
+    border-radius: self.width / 2;
+    background: @linear-gradient(180deg, Theme.hot-ink.mix(Theme.hot, (low - top + thick / 2) / (low - 40)) 0%, Theme.hot 100%);
+    drop-shadow-blur: glow ? 4px : 0px;
+    drop-shadow-color: glow ? Theme.hot.with-alpha(0.6) : transparent;
+}
+
+// The lyre: a white frame split magenta and cyan, which never changes, and
+// strings in the voice's colour. `hero` is the login's: four lines to the
+// frame and five strings that rise and fall, one after another.
+export component LyreMark inherits Rectangle {
+    in property <bool> hero;
+    in property <length> size: hero ? 96px : 28px;
+    property <length> unit: size / 120;
+    // 1.3 s a round; only the hero reads it, so only the hero animates
+    property <float> t: mod(animation-tick() / 1ms, 1300) / 1300;
+    width: size;
+    height: size;
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.hero ? @image-url("../img/lyre-frame.svg") : @image-url("../img/lyre-frame-small.svg");
+    }
+    if !root.hero: Rectangle {
+        for s in [{ cx: 45, top: 62 }, { cx: 60, top: 46 }, { cx: 75, top: 62 }]: MarkString {
+            unit: root.unit; cx: s.cx; top: s.top; bottom: 84; thick: 9; low: 84;
+        }
+    }
+    if root.hero: Rectangle {
+        // `ahead`: how far into its round each string starts, in seconds
+        for s in [{ cx: 40, top: 64, ahead: 0.15 }, { cx: 50, top: 52, ahead: 0.85 }, { cx: 60, top: 43, ahead: 0.45 }, { cx: 70, top: 52, ahead: 1.1 }, { cx: 80, top: 64, ahead: 0.6 }]: MarkString {
+            unit: root.unit; cx: s.cx; top: s.top; bottom: 90; thick: 5.5; low: 90; glow: true;
+            // 1 → 0.55 → 1, eased at both ends
+            scale: 1 - 0.225 * (1 - cos(360deg * (root.t + s.ahead / 1.3)));
+        }
+    }
+}
+
+// The playing song's mark (NowPlayingTick): the lyre on a 16×16 grid. Its
+// strings step through three heights with Player.beat while it plays,
+// instead of animating: a tween would repaint the whole window at 60 fps
+// for as long as music plays.
+export component NowPlayingTick inherits Rectangle {
+    in property <bool> playing;
+    in property <length> cell: 1px;
+    width: 16 * cell;
+    height: 16 * cell;
+    // the frame, run by run
+    for r in [
+        { x: 1, y: 2, w: 2, h: 1 }, { x: 13, y: 2, w: 2, h: 1 },
+        { x: 3, y: 3, w: 1, h: 3 }, { x: 12, y: 3, w: 1, h: 3 },
+        { x: 4, y: 4, w: 8, h: 1 },
+        { x: 2, y: 6, w: 1, h: 5 }, { x: 13, y: 6, w: 1, h: 5 },
+        { x: 3, y: 11, w: 1, h: 1 }, { x: 12, y: 11, w: 1, h: 1 },
+        { x: 4, y: 12, w: 8, h: 1 },
+    ]: Rectangle {
+        x: r.x * root.cell; y: r.y * root.cell;
+        width: r.w * root.cell; height: r.h * root.cell;
+        background: Theme.ink-hi;
+    }
+    // cells off the top of each string, beat by beat
+    property <[int]> steps: [0, 1, 2, 1];
+    for s[i] in [{ x: 5, w: 1, h: 3 }, { x: 7, w: 2, h: 5 }, { x: 10, w: 1, h: 3 }]: Rectangle {
+        property <int> off: root.playing ? root.steps[mod(Player.beat + i * 3, 4)] : 0;
+        x: s.x * root.cell;
+        width: s.w * root.cell;
+        height: (s.h - self.off) * root.cell;
+        y: 11 * root.cell - self.height;
+        background: @linear-gradient(0deg, Theme.hot 0%, Theme.hot-ink 100%);
+    }
+}

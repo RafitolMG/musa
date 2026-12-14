@@ -4,18 +4,18 @@ import { Icons } from "../icons.slint";
 import { Player, Act, TrackItem } from "../state.slint";
 import { Icon, Spinner, Button, Variant } from "base.slint";
 import { Cover } from "cover.slint";
+import { NowPlayingTick } from "lyre.slint";
 
-// The equalizer that marks the playing row (NowPlayingTick). It steps with
-// Player.beat instead of animating: a tween would repaint the whole window
-// at 60 fps for as long as music plays.
-export component NowPlayingTick inherits Rectangle {
+// Three cyan bars that bounce while music plays (the web's .eq-tick). They
+// step with Player.beat instead of animating: a tween would repaint the
+// whole window at 60 fps for as long as music plays.
+export component EqualizerTick inherits Rectangle {
     in property <bool> playing;
-    width: 16px;
+    width: 13px;
     height: 15px;
     property <[float]> a: [0.35, 0.8, 0.55, 1.0, 0.45, 0.7, 0.3, 0.9];
     HorizontalLayout {
         spacing: 2px;
-        alignment: center;
         for i in 3: Rectangle {
             width: 3px;
             Rectangle {
@@ -24,6 +24,8 @@ export component NowPlayingTick inherits Rectangle {
                 height: parent.height * h;
                 border-radius: 1px;
                 background: Theme.cool;
+                drop-shadow-blur: 4px;
+                drop-shadow-color: Theme.cool.with-alpha(0.6);
             }
         }
     }

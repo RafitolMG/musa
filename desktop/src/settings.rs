@@ -1,5 +1,5 @@
 //! What the app keeps between runs, in the OS config dir: the server, the
-//! language, the session and the player's volume.
+//! language, the accent, the session and the player's volume.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -27,11 +27,14 @@ pub struct Settings {
     /// The new version whose notice was closed: it isn't shown again.
     #[serde(default)]
     pub update_dismissed: String,
+    /// The accent colour: "magenta", "cian" or "violeta" (the web's
+    /// `ytdl.voice`). Only on this computer.
+    pub voice: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new() }
+        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new(), voice: "magenta".into() }
     }
 }
 

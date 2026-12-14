@@ -89,7 +89,7 @@ component TargetOption inherits Rectangle {
                 border-width: 1px;
                 border-color: root.on ? Theme.hot : Theme.border;
                 drop-shadow-blur: root.on ? 12px : 0px;
-                drop-shadow-color: root.on ? #ff297573 : transparent;
+                drop-shadow-color: root.on ? Theme.hot.with-alpha(0.45) : transparent;
                 Icon { source: root.icon; size: 20px; tint: root.on ? Theme.hot : Theme.ink-mid; }
             }
         }

@@ -3,7 +3,7 @@ name = "ytdl-desktop"
 version = "1.0.8"
 edition = "2021"
 rust-version = "1.85"
-description = "YTDL for Windows, macOS and Linux, native"
+description = "MUSA for Windows, macOS and Linux, native"
 license = "AGPL-3.0-only"
 publish = false
 
@@ -56,18 +56,20 @@ raw-window-handle = "0.6"
 # Windows, the .dmg on macOS. The build has to be there already (see the
 # desktop workflow).
 [package.metadata.packager]
-productName = "YTDL"
+productName = "MUSA"
 identifier = "dev.rafitolmg.ytdl"
 publisher = "RafitolMG"
 homepage = "https://ytdl.rafitolmg.dev"
 description = "Your music library, playlists and downloads"
-longDescription = "YTDL as a native program: your library, playlists, mixes and downloads from your own YTDL server, using very little memory."
+longDescription = "MUSA as a native program: your library, playlists, mixes and downloads from your own MUSA server, using very little memory."
 authors = ["RafitolMG"]
 category = "Music"
 icons = ["assets/icons/32x32.png", "assets/icons/128x128.png", "assets/icons/icon.png", "assets/icons/icon.icns", "assets/icons/icon.ico"]
 binaries = [{ path = "ytdl", main = true }]
 
 [package.metadata.packager.deb]
+# the product name would make it "musa": keep upgrading the installed package
+packageName = "ytdl"
 desktopTemplate = "packaging/ytdl.desktop"
 section = "sound"
 # loaded at run time, so the linker doesn't list them

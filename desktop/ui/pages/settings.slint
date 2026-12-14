@@ -9,6 +9,9 @@ import { Upd } from "../update.slint";
 
 export global Prefs {
     in property <string> lang-pref: "auto";
+    // the accent: magenta, cian or violeta
+    in property <string> voice: "magenta";
+    callback set-voice(string);
     in property <string> server;
     in property <string> version;
     // YouTube Music sync (admins)
@@ -130,6 +133,15 @@ export component SettingsPage inherits Page {
                     Chip { text: T.tr("settings.languageAuto"); on: Prefs.lang-pref == "auto"; clicked => { Session.set-lang("auto"); } }
                     Chip { text: "Español"; on: Prefs.lang-pref == "es"; clicked => { Session.set-lang("es"); } }
                     Chip { text: "English"; on: Prefs.lang-pref == "en"; clicked => { Session.set-lang("en"); } }
+                }
+            }
+            Card {
+                title: T.tr("settings.voice");
+                FlexboxLayout {
+                    spacing: 8px;
+                    Chip { text: T.tr("settings.voiceMagenta"); on: Prefs.voice == "magenta"; clicked => { Prefs.set-voice("magenta"); } }
+                    Chip { text: T.tr("settings.voiceCian"); on: Prefs.voice == "cian"; clicked => { Prefs.set-voice("cian"); } }
+                    Chip { text: T.tr("settings.voiceViolet"); on: Prefs.voice == "violeta"; clicked => { Prefs.set-voice("violeta"); } }
                 }
             }
             Card {

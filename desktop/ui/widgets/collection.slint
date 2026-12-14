@@ -103,6 +103,7 @@ export component EntityHeader inherits Rectangle {
     // a first meta item in bold (a playlist's author)
     in property <string> meta-lead;
     in property <string> badge;
+    // the page's own colour (hot is magenta whatever the voice), or "voice"
     in property <string> accent: "violet";
     // spills over the page padding, like the web's negative margins
     in property <length> bleed;
@@ -116,7 +117,7 @@ export component EntityHeader inherits Rectangle {
         width: root.width + 2 * root.bleed;
         height: root.height - self.y;
         background: @linear-gradient(180deg,
-            (root.accent == "hot" ? Theme.hot.with-alpha(0.35) : root.accent == "cool" ? Theme.cool.with-alpha(0.25) : Theme.violet.with-alpha(0.4)) 0%,
+            (root.accent == "voice" ? Theme.hot.with-alpha(0.35) : root.accent == "hot" ? Theme.magenta.with-alpha(0.35) : root.accent == "cool" ? Theme.cool.with-alpha(0.25) : Theme.violet.with-alpha(0.4)) 0%,
             transparent 50%, transparent 100%);
     }
     col := VerticalLayout {
