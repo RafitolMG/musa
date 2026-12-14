@@ -57,7 +57,6 @@ export component HomePage inherits Page {
     }
     if HomeState.mixes-loading || HomeState.mixes.length > 0: Section {
         title: HomeState.personalized ? T.tr("home.mixes") : T.tr("home.mixesGeneric");
-        note: T.tr("home.mixesNote");
         action: true;
         action-busy: HomeState.mixes-busy;
         action-label: T.tr("home.reroll");

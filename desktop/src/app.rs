@@ -370,6 +370,7 @@ impl App {
         let lang = self.lang();
         g.set_face(crate::identicon::face(&me.username, me.avatar_url.as_deref()));
         g.set_display_name(me.display_name().into());
+        g.set_first_name(me.first_name().into());
         g.set_email(me.email.clone().unwrap_or_default().into());
         g.set_two_step(match me.mfa_enabled {
             Some(true) => self.t("settings.twoStepOn").into(),
