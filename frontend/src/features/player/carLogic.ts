@@ -62,3 +62,105 @@ export function latest(): () => () => boolean {
     return () => mine === n
   }
 }
+
+export type CarTarget =
+  | { kind: 'list'; list: string }
+  | { kind: 'track'; list: string; index: number; videoId: string }
+
+/** `list|<list>` or `track|<list>|<index>|<video_id>`. */
+export function parseMediaId(id: string): CarTarget | null {
+  const [kind, list, index, videoId] = id.split('|')
+  if (!list) return null
+  if (kind === 'list') return { kind, list }
+  if (kind === 'track' && videoId) return { kind, list, index: Number(index) || 0, videoId }
+  return null
+}
+
+/** Where the tapped song is in the list as it is now: at its old place, else
+ *  the copy nearest to it, else -1. */
+export function pickIndex(items: readonly { video_id: string }[], index: number, videoId: string): number {
+  if (items[index]?.video_id === videoId) return index
+  let best = -1
+  items.forEach((it, i) => {
+    if (it.video_id === videoId && (best < 0 || Math.abs(i - index) < Math.abs(best - index))) best = i
+  })
+  return best
+}
+
+/** The slot of a mix in a day's first lineup (`mix-<YYYYMMDD>-<slot>`), so
+ *  yesterday's "Daily Mix 2" still opens. Rerolled lineups aren't dated. */
+export function mixSlot(id: string): number | null {
+  const m = /^mix-\d{8}-(\d+)$/.exec(id)
+  return m ? Number(m[1]) : null
+}
+
+/** Enough of a song to play it. */
+export type Song = {
+  video_id: string
+  codec: string
+  bitrate: string
+  title: string | null
+  artist: string | null
+  album?: string | null
+  album_artist?: string | null
+  release_year?: number | null
+  duration_sec: number | null
+  thumbnail_url: string | null
+  source_url: string
+  file_size: number | null
+  added_at: string
+  source_playlist_title: string | null
+}
+
+/** A song with this video id anywhere in `roots` (cached responses). A copy
+ *  on the server (codec and bitrate) beats a preview. */
+export function findTrack(roots: readonly unknown[], videoId: string): Song | null {
+  const seen = new Set<object>()
+  let preview: Record<string, unknown> | null = null
+  const walk = (v: unknown, depth: number): Record<string, unknown> | null => {
+    if (!v || typeof v !== 'object' || depth > 6 || seen.has(v)) return null
+    seen.add(v)
+    const o = v as Record<string, unknown>
+    if (!Array.isArray(v) && o.video_id === videoId && typeof o.source_url === 'string') {
+      if (typeof o.codec === 'string' && o.codec !== 'preview' && typeof o.bitrate === 'string') return o
+      preview ??= o
+    }
+    for (const x of Array.isArray(v) ? v : Object.values(o)) {
+      const hit = walk(x, depth + 1)
+      if (hit) return hit
+    }
+    return null
+  }
+  for (const r of roots) {
+    const hit = walk(r, 0)
+    if (hit) return toSong(hit, true)
+  }
+  return preview ? toSong(preview, false) : null
+}
+
+function toSong(o: Record<string, unknown>, real: boolean): Song {
+  const str = (k: string) => (typeof o[k] === 'string' ? (o[k] as string) : null)
+  const num = (k: string) => (typeof o[k] === 'number' ? (o[k] as number) : null)
+  const id = o.video_id as string
+  return {
+    video_id: id,
+    codec: real ? (o.codec as string) : 'preview',
+    bitrate: real ? (o.bitrate as string) : '0',
+    title: str('title'),
+    artist: str('artist'),
+    album: str('album'),
+    album_artist: str('album_artist'),
+    release_year: num('release_year'),
+    duration_sec: num('duration_sec'),
+    thumbnail_url: str('thumbnail_url'),
+    source_url: str('source_url') ?? `https://www.youtube.com/watch?v=${id}`,
+    file_size: real ? num('file_size') : null,
+    added_at: str('added_at') ?? str('downloaded_at') ?? '',
+    source_playlist_title: null,
+  }
+}
+
+/** Nothing known about it but the id: played as a preview from YouTube. */
+export function previewOf(videoId: string): Song {
+  return toSong({ video_id: videoId }, false)
+}

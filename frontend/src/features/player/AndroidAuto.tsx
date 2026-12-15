@@ -1,7 +1,15 @@
 import { useEffect, useRef } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { api } from '@/shared/api/client'
-import type { DailyMix, ExploreCard, ExploreTrack, LibraryItem, PlaylistSummary, PlaylistTrackRow } from '@/shared/api/types'
+import type {
+  DailyMix,
+  DailyMixesResponse,
+  ExploreCard,
+  ExploreTrack,
+  LibraryItem,
+  PlaylistSummary,
+  PlaylistTrackRow,
+} from '@/shared/api/types'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT, type MsgKey, type TFn, type TParams } from '@/shared/i18n'
 import { offlineIndex } from '@/features/offline/offlineIndex'
@@ -15,7 +23,18 @@ import { libraryQuery } from '@/features/tracks/likes'
 import { albumPath, artistPath, splitArtists } from '@/features/tracks/links'
 import { usePlayerActions, type PlayerActions } from './AudioPlayerProvider'
 import { NativeMedia, type CarFailure, type CarIcon, type CarItem } from './mediaSession'
-import { CarError, failureOf, latest, withTimeout, type Failure } from './carLogic'
+import {
+  CarError,
+  failureOf,
+  findTrack,
+  latest,
+  mixSlot,
+  parseMediaId,
+  pickIndex,
+  previewOf,
+  withTimeout,
+  type Failure,
+} from './carLogic'
 import { getNowPlaying } from './nowPlayingStore'
 import { setPlayContext, type PlayContext } from './playContext'
 
@@ -184,9 +203,20 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
       return { items: r.external.map(toPreviewItem), context: { label: t('home.suggestions'), to: '/' } }
     }
     case 'mix': {
+      let lineup: DailyMixesResponse | null = null
+      let failure: unknown = carError('notFound')
+      try {
+        lineup = await carFetch(qc, dailyMixesQuery(0))
+      } catch (e) {
+        failure = e
+      }
+      const slot = mixSlot(arg)
       const mix =
-        (await carFetch(qc, dailyMixesQuery(0))).mixes.find((m) => m.id === arg) ?? findCachedMix(qc, arg)
-      if (!mix) throw carError('notFound')
+        lineup?.mixes.find((m) => m.id === arg) ??
+        findCachedMix(qc, arg) ??
+        // Ids change every day, and the car may still show yesterday's.
+        (slot === null ? undefined : lineup?.mixes.find((m) => mixSlot(m.id) === slot))
+      if (!mix) throw failure
       return {
         items: mixItems(mix),
         context: { label: mixText(mix, t).title, to: `/mixes/${enc(mix.id)}`, kind: 'mix' },
@@ -486,19 +516,54 @@ async function search(query: string, deps: Deps): Promise<CarItem[]> {
 /** `current` turns false once the car asks for something else. */
 type Current = () => boolean
 
+const isDownloaded = (it: LibraryItem) => offlineIndex.has(it.video_id, it.codec, it.bitrate)
+
+/** A song from whatever has it cached, the liked songs last. */
+async function findSong(videoId: string, { qc, offline }: Deps): Promise<LibraryItem | null> {
+  const scan = () =>
+    findTrack(
+      [offline.downloadedTracks(), ...qc.getQueryCache().getAll().map((q) => q.state.data), [...searches.values()]],
+      videoId,
+    )
+  const hit = scan()
+  if (hit) return hit
+  await carFetch(qc, libraryQuery).catch(() => null)
+  return scan()
+}
+
 async function playFromId(mediaId: string, deps: Deps, current: Current): Promise<void> {
-  const [kind, list, index, videoId] = mediaId.split('|')
-  if (kind !== 'track' && kind !== 'list') throw carError('notFound')
+  const target = parseMediaId(mediaId)
+  if (!target) throw carError('notFound')
   await offlineReady(deps)
-  const { items, context } = await collection(list, deps)
-  if (!items.length) throw carError('notFound')
-  let at = Number(index) || 0
-  if (kind === 'track' && items[at]?.video_id !== videoId) {
-    at = Math.max(0, items.findIndex((it) => it.video_id === videoId))
+  if (target.kind === 'list') {
+    const { items, context } = await collection(target.list, deps)
+    if (!items.length) throw carError('notFound')
+    if (!current()) return
+    setPlayContext(context)
+    deps.player.play(items, 0)
+    return
+  }
+  let col: Collection = { items: [], context: null }
+  let failure: unknown = null
+  try {
+    col = await collection(target.list, deps)
+  } catch (e) {
+    failure = e
+  }
+  let queue = col.items
+  let at = pickIndex(queue, target.index, target.videoId)
+  if (at < 0) {
+    // The list changed since the car got it: play that song, not another.
+    const reason = failure === null ? null : failureOf(failure)
+    if (reason === 'auth') throw failure
+    const song = await findSong(target.videoId, deps)
+    if (reason === 'network' && !(song && isDownloaded(song))) throw failure
+    queue = [song ?? previewOf(target.videoId), ...queue.filter((it) => it.video_id !== target.videoId)]
+    at = 0
   }
   if (!current()) return
-  setPlayContext(context)
-  deps.player.play(items, at)
+  setPlayContext(col.context)
+  deps.player.play(queue, at)
 }
 
 /** "Play X on MUSA": a playlist by name, else liked songs that match,
