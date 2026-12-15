@@ -128,6 +128,9 @@ final class BrowseCache {
             writer.execute(() -> {
                 for (Map.Entry<String, Pending> e : mine.entrySet()) flush(app, e.getKey(), e.getValue());
                 prune(app, mine);
+                // The first screen in the car.
+                Pending home = mine.get("home");
+                if (home != null) ArtworkProvider.prefetch(app, (JSONArray) home.json);
             });
         }
     }

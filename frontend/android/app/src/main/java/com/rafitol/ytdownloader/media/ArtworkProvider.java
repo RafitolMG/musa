@@ -25,6 +25,9 @@ import androidx.core.content.ContextCompat;
 
 import com.rafitol.ytdownloader.R;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -91,6 +94,8 @@ public class ArtworkProvider extends ContentProvider {
     private static final long RETRY_MS = 60_000;
     /** Serving a cover dates it, for pruning by use, this often at most. */
     private static final long TOUCH_MS = 60 * 60_000;
+    /** Covers drawn ahead per snapshot, at most. */
+    private static final int PREFETCH = 60;
     /** Binder threads that may wait for downloads; the rest stay free for the session's calls. */
     private static final int MAX_WAITING = 8;
     private static final String DIR = "android-auto-covers";
@@ -112,6 +117,7 @@ public class ArtworkProvider extends ContentProvider {
     private static final int RENDERS = 4;
     private static final ThreadPoolExecutor renders = pool("ArtworkRender", RENDERS);
     private static final ThreadPoolExecutor downloads = pool("ArtworkDownload", RENDERS * 4);
+    private static final ThreadPoolExecutor prefetcher = pool("ArtworkPrefetch", 1);
     private static final Object macLock = new Object();
     private static Mac mac; // guarded by macLock
 
@@ -123,6 +129,41 @@ public class ArtworkProvider extends ContentProvider {
                 .appendPath(key(context, joined) + ".jpg")
                 .appendQueryParameter("u", Base64.encodeToString(joined.getBytes(StandardCharsets.UTF_8), B64))
                 .build();
+    }
+
+    /**
+     * Draws a list's covers ahead of the car asking for them, one at a time,
+     * so they show at once, signal or not. Only once Android Auto has opened
+     * something here: other phones needn't download them.
+     */
+    static void prefetch(Context context, @Nullable JSONArray items) {
+        if (items == null) return;
+        Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        List<String[]> covers = new ArrayList<>();
+        for (int i = 0; i < items.length() && covers.size() < PREFETCH; i++) {
+            JSONObject item = items.optJSONObject(i);
+            JSONArray art = item == null ? null : item.optJSONArray("art");
+            if (art == null || iconRes(item.optString("icon")) != 0) continue;
+            List<String> urls = new ArrayList<>();
+            for (int j = 0; j < art.length(); j++) if (!art.optString(j).isEmpty()) urls.add(art.optString(j));
+            if (!urls.isEmpty()) covers.add(urls.toArray(new String[0]));
+        }
+        if (covers.isEmpty()) return;
+        prefetcher.execute(() -> {
+            File dir = new File(app.getCacheDir(), DIR);
+            if (!dir.isDirectory()) return;
+            try {
+                for (String[] urls : covers) {
+                    String key = key(app, String.join("\n", urls));
+                    if (new File(dir, key + ".jpg").exists()) continue;
+                    Long failed = failedAt.get(key);
+                    if (failed != null && SystemClock.elapsedRealtime() - failed < RETRY_MS) continue;
+                    await(join(app, key, urls, true), null);
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "could not draw covers ahead", e);
+            }
+        });
     }
 
     /** One of the built-in icons; null for a name it doesn't have. */
