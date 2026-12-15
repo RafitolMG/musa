@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.support.v4.media.MediaDescriptionCompat;
 import android.support.v4.media.session.MediaSessionCompat;
@@ -77,15 +78,24 @@ public class MediaSessionPlugin extends Plugin {
 
     @PluginMethod
     public void setMetadata(PluginCall call) {
-        String title = call.getString("title", "");
-        String artist = call.getString("artist", "");
-        String album = call.getString("album", "");
-        Bitmap artwork = decodeArtwork(call.getArray("artwork"));
+        String title = orEmpty(call.getString("title", ""));
+        String artist = orEmpty(call.getString("artist", ""));
+        String album = orEmpty(call.getString("album", ""));
+        JSArray art = call.getArray("artwork");
+        boolean clear = title.isEmpty() && artist.isEmpty() && album.isEmpty()
+                && (art == null || art.length() == 0);
+        Bitmap artwork = decodeArtwork(art);
+        long at = SystemClock.elapsedRealtime();
         main.post(() -> {
-            NowPlaying.title = title == null ? "" : title;
-            NowPlaying.artist = artist == null ? "" : artist;
-            NowPlaying.album = album == null ? "" : album;
+            NowPlaying.title = title;
+            NowPlaying.artist = artist;
+            NowPlaying.album = album;
             NowPlaying.artwork = artwork;
+            if (clear) {
+                NowPlaying.durationMs = 0;
+                NowPlaying.positionMs = 0;
+                NowPlaying.positionAt = at;
+            }
             PlaybackService.metadataChanged();
         });
         call.resolve();
@@ -95,9 +105,11 @@ public class MediaSessionPlugin extends Plugin {
     public void setPlaybackState(PluginCall call) {
         String value = call.getString("playbackState", "none");
         int state = "playing".equals(value) ? PlaybackStateCompat.STATE_PLAYING
+                : "buffering".equals(value) ? PlaybackStateCompat.STATE_BUFFERING
                 : "paused".equals(value) ? PlaybackStateCompat.STATE_PAUSED
                 : PlaybackStateCompat.STATE_NONE;
         main.post(() -> {
+            NowPlaying.rebase(SystemClock.elapsedRealtime());
             NowPlaying.state = state;
             PlaybackService.stateChanged(getContext());
         });
@@ -109,13 +121,16 @@ public class MediaSessionPlugin extends Plugin {
         long duration = Math.round(call.getDouble("duration", 0.0) * 1000);
         long position = Math.round(call.getDouble("position", 0.0) * 1000);
         float rate = call.getFloat("playbackRate", 1f);
+        // When JS read it, not when the main thread gets to it.
+        long at = SystemClock.elapsedRealtime();
         main.post(() -> {
             boolean durationChanged = duration != NowPlaying.durationMs;
             NowPlaying.durationMs = duration;
             NowPlaying.positionMs = position;
+            NowPlaying.positionAt = at;
             NowPlaying.speed = rate == 0f ? 1f : rate;
             if (durationChanged) PlaybackService.metadataChanged();
-            else PlaybackService.stateChanged(getContext());
+            else PlaybackService.positionChanged();
         });
         call.resolve();
     }
@@ -209,6 +224,10 @@ public class MediaSessionPlugin extends Plugin {
             }
         }
         call.resolve();
+    }
+
+    private static String orEmpty(String s) {
+        return s == null ? "" : s;
     }
 
     static boolean canLaunchFromBackground(Context context) {

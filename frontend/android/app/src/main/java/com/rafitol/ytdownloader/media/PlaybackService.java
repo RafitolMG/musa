@@ -162,6 +162,10 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         if (instance != null) instance.refresh(true);
     }
 
+    static void positionChanged() {
+        if (instance != null) instance.refresh(false);
+    }
+
     static void queueChanged() {
         if (instance == null) return;
         instance.session.setQueue(NowPlaying.queue.isEmpty() ? null : NowPlaying.queue);
@@ -296,7 +300,9 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         } else if (launching) {
             state.setState(PlaybackStateCompat.STATE_CONNECTING, 0, 0f);
         } else {
-            state.setState(NowPlaying.state, NowPlaying.positionMs, NowPlaying.speed);
+            // Only PLAYING advances: some controllers extrapolate any non-zero speed.
+            float speed = NowPlaying.state == PlaybackStateCompat.STATE_PLAYING ? NowPlaying.speed : 0f;
+            state.setState(NowPlaying.state, NowPlaying.positionMs, speed, NowPlaying.positionAt);
         }
         session.setPlaybackState(state.build());
         session.setActive(NowPlaying.isActive() || needsApp || launching);
@@ -308,7 +314,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     }
 
     private Notification buildNotification() {
-        boolean playing = NowPlaying.state == PlaybackStateCompat.STATE_PLAYING;
+        boolean playing = NowPlaying.wantsAudio();
         String title = NowPlaying.title.isEmpty() ? getString(R.string.app_name) : NowPlaying.title;
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_music)
