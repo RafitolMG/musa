@@ -907,6 +907,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         pendingData = data;
         pendingAt = SystemClock.elapsedRealtime();
         pendingRequest = request;
+        // Commands sent after the one it replaces were meant for that one.
+        pendingActions.clear();
         main.removeCallbacks(dropPending);
         main.postDelayed(dropPending, PENDING_TTL_MS);
         if (MediaSessionPlugin.canLaunchFromBackground(this)) {
