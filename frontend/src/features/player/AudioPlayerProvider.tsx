@@ -184,6 +184,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // The track whose src the <audio> holds. Its load can wait for the media
   // token, and until then the element still has the previous one.
   const loadedKeyRef = useRef<string | null>(null)
+  // Stopped from the session (car, assistant, swiping the notification): the
+  // queue stays, but the session shows nothing until something plays again.
+  const releasedRef = useRef(false)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
 
   const index = pos >= 0 && pos < order.length ? order[pos] : -1
@@ -420,6 +423,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }, [current])
 
   const pause = useCallback(() => audioRef.current?.pause(), [])
+
+  // Only the app's own stop button empties the queue.
+  const release = useCallback(() => {
+    releasedRef.current = true
+    audioRef.current?.pause()
+    msSetPlaybackState('none')
+  }, [])
 
   /** End-of-queue advancement shared by `next()` and the audio `ended` event.
    * Behaviour at the tail of the queue:
@@ -896,7 +906,15 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     pushPosition()
     // A playing session ('playing' or 'buffering') is what keeps the native
     // foreground service up.
-    msSetPlaybackState(!current ? 'none' : !isPlaying ? 'paused' : isBuffering ? 'buffering' : 'playing')
+    msSetPlaybackState(
+      !current || releasedRef.current
+        ? 'none'
+        : !isPlaying
+          ? 'paused'
+          : isBuffering
+            ? 'buffering'
+            : 'playing',
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current && trackKey(current), isPlaying, isBuffering])
 
@@ -922,7 +940,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       })
       msSetActionHandler('seekbackward', (d) => actions.seek(at() - (d.seekOffset ?? 10)))
       msSetActionHandler('seekforward', (d) => actions.seek(at() + (d.seekOffset ?? 10)))
-      msSetActionHandler('stop', () => actions.stop())
+      msSetActionHandler('stop', () => release())
     })
     return () => {
       live = false
@@ -933,7 +951,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         msSetActionHandler(a, null)
       }
     }
-  }, [actions])
+  }, [actions, release])
 
   // What's coming up, for Android Auto's queue view. Ids are queue positions,
   // so picking one there is a jumpTo.
@@ -1030,7 +1048,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       {children}
       <audio
         ref={audioRef}
-        onPlay={() => setIsPlaying(true)}
+        onPlay={() => {
+          releasedRef.current = false
+          setIsPlaying(true)
+        }}
         onPause={() => setIsPlaying(false)}
         // `play` fires before the first frame is buffered, so these are the only
         // events that can tell "loading" from "playing". loadstart covers the
