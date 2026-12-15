@@ -99,6 +99,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     /** By then the activity is created and the plugin loaded, even on a cold start. */
     private static final long RELAUNCH_MS = 5_000;
     private static final int RELAUNCHES = 2;
+    /** Same as JS with its own resume point. */
+    private static final long SAVE_POSITION_MS = 15_000;
     /** How long JS gets to start playing what the car asked for. */
     private static final long REQUEST_TIMEOUT_MS = 15_000;
     /** A command kept for the closed app; any older isn't what the user wants now. */
@@ -239,6 +241,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     /** JS reported a new playback state. */
     static void playbackStateSet(Context context) {
         saveLast(context);
+        if (instance != null) instance.keepSavingPosition();
         if (instance != null && NowPlaying.wantsAudio()) {
             // What the car asked for is under way, and whatever failed before is over.
             instance.endRequest();
@@ -359,6 +362,19 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         });
     }
 
+    /** While it plays, so the car shows about where it was if the app gets killed. */
+    private void keepSavingPosition() {
+        main.removeCallbacks(savePosition);
+        if (NowPlaying.state == PlaybackStateCompat.STATE_PLAYING) {
+            main.postDelayed(savePosition, SAVE_POSITION_MS);
+        }
+    }
+
+    private final Runnable savePosition = () -> {
+        saveLast(this);
+        keepSavingPosition();
+    };
+
     private static void forgetLast(Context context) {
         Context app = context.getApplicationContext();
         app.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit().clear().apply();
@@ -447,6 +463,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     public void onDestroy() {
         main.removeCallbacks(launchTimeout);
         main.removeCallbacks(relaunch);
+        main.removeCallbacks(savePosition);
         main.removeCallbacks(requestTimeout);
         main.removeCallbacks(idleCheck);
         main.removeCallbacks(notifyNow);
