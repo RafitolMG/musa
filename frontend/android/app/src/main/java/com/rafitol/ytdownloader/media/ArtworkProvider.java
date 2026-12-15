@@ -39,7 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +54,8 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -81,6 +83,8 @@ public class ArtworkProvider extends ContentProvider {
     private static final long WAIT_MS = 8_000;
     /** A cover that failed, or only came in part, isn't tried again for this long. */
     private static final long RETRY_MS = 60_000;
+    /** Serving a cover dates it, for pruning by use, this often at most. */
+    private static final long TOUCH_MS = 60 * 60_000;
     /** Binder threads that may wait for downloads; the rest stay free for the session's calls. */
     private static final int MAX_WAITING = 8;
     private static final String LOCAL_PREFIX = "https://localhost/_capacitor_file_";
@@ -94,6 +98,8 @@ public class ArtworkProvider extends ContentProvider {
     private static final Map<String, Job> jobs = new HashMap<>();
     private static final Map<String, Long> failedAt = new ConcurrentHashMap<>();
     private static final Semaphore waiting = new Semaphore(MAX_WAITING);
+    private static final AtomicInteger saves = new AtomicInteger();
+    private static final AtomicBoolean pruning = new AtomicBoolean();
     private static final int RENDERS = 4;
     private static final ThreadPoolExecutor renders = pool("ArtworkRender", RENDERS);
     private static final ThreadPoolExecutor downloads = pool("ArtworkDownload", RENDERS * 4);
@@ -160,14 +166,31 @@ public class ArtworkProvider extends ContentProvider {
         if (icon.matches()) return openIcon(icon.group(1), uri);
         if (!NAME.matcher(name).matches()) throw new FileNotFoundException(uri.toString());
         File file = new File(dir(getContext()), name);
-        if (!file.exists()) {
-            String key = name.substring(0, 40);
-            String[] urls = sources.get(key);
-            if (urls == null) throw new FileNotFoundException(uri.toString());
-            file = fetch(getContext(), key, urls, signal);
-            if (file == null) throw new FileNotFoundException(uri.toString());
+        // Opened before anything else: once open, pruning can't take it away.
+        ParcelFileDescriptor fd = open(file);
+        if (fd != null) {
+            long now = System.currentTimeMillis();
+            if (now - file.lastModified() > TOUCH_MS && !file.setLastModified(now)) Log.w(TAG, "could not date " + name);
+            return fd;
         }
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        String key = name.substring(0, 40);
+        String[] urls = sources.get(key);
+        if (urls == null) throw new FileNotFoundException(uri.toString());
+        File out = fetch(getContext(), key, urls, signal);
+        // The partial one may have just made way for the whole collage.
+        fd = out != null ? open(out) : null;
+        if (fd == null) fd = open(file);
+        if (fd == null) throw new FileNotFoundException(uri.toString());
+        return fd;
+    }
+
+    @Nullable
+    private static ParcelFileDescriptor open(File file) {
+        try {
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+        } catch (FileNotFoundException e) {
+            return null;
+        }
     }
 
     /** The cover, or what there is of it: a collage that came in part shows its first cover until the next try. */
@@ -474,13 +497,43 @@ public class ArtworkProvider extends ContentProvider {
         return out.toByteArray();
     }
 
+    /** Least recently served first. Every few saves: listing the folder isn't free. */
     private static void prune(File dir) {
-        File[] files = dir.listFiles();
-        if (files == null || files.length <= MAX_CACHED) return;
-        Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-        for (int i = 0; i < files.length - MAX_CACHED * 3 / 4; i++) {
-            //noinspection ResultOfMethodCallIgnored
-            files[i].delete();
+        if (saves.getAndIncrement() % 20 != 0 || !pruning.compareAndSet(false, true)) return;
+        try {
+            File[] files = dir.listFiles();
+            if (files == null || files.length <= MAX_CACHED) return;
+            long now = System.currentTimeMillis();
+            List<Dated> covers = new ArrayList<>(files.length);
+            for (File f : files) {
+                String name = f.getName();
+                long date = f.lastModified();
+                // Another thread's, still being written, unless it's old.
+                if (name.endsWith(".tmp")) {
+                    //noinspection ResultOfMethodCallIgnored
+                    if (now - date > 60_000) f.delete();
+                    continue;
+                }
+                if (!name.startsWith("icon-")) covers.add(new Dated(f, date));
+            }
+            if (covers.size() <= MAX_CACHED) return;
+            Collections.sort(covers, (a, b) -> Long.compare(a.date, b.date));
+            for (int i = 0; i < covers.size() - MAX_CACHED * 3 / 4; i++) {
+                //noinspection ResultOfMethodCallIgnored
+                covers.get(i).file.delete();
+            }
+        } finally {
+            pruning.set(false);
+        }
+    }
+
+    private static final class Dated {
+        final File file;
+        final long date;
+
+        Dated(File file, long date) {
+            this.file = file;
+            this.date = date;
         }
     }
 
