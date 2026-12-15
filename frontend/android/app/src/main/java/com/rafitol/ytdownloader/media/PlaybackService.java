@@ -123,6 +123,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     @Nullable private JSObject pendingData;
     private long pendingAt;
     private boolean pendingRequest;
+    private final List<PendingAction> pendingActions = new ArrayList<>();
     /** Something was asked for with no WebView to play it. */
     private boolean needsApp;
     /** The app is being started in the background. */
@@ -142,6 +143,18 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         BrowseRequest(@Nullable String parentId, Result<List<MediaItem>> result) {
             this.parentId = parentId;
             this.result = result;
+        }
+    }
+
+    private static final class PendingAction {
+        final String name;
+        final JSObject data;
+        final long at;
+
+        PendingAction(String name, JSObject data, long at) {
+            this.name = name;
+            this.data = data;
+            this.at = at;
         }
     }
 
@@ -519,6 +532,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         }
         pendingEvent = null;
         pendingData = null;
+        for (PendingAction a : pendingActions) p.fireAction(a.name, a.data, a.at);
+        pendingActions.clear();
         changed();
         for (String parentId : staleParents) notifyChildrenChanged(parentId);
         staleParents.clear();
@@ -548,6 +563,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     /** The app never came up. */
     private final Runnable launchTimeout = () -> {
         launching = false;
+        pendingActions.clear();
         if (requesting) {
             endRequest();
             // Still there for when the user opens it.
@@ -586,6 +602,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         if (pendingEvent == null) return;
         pendingEvent = null;
         pendingData = null;
+        pendingActions.clear();
         main.removeCallbacks(dropPending);
         needsApp = false;
         endRequest();
@@ -683,11 +700,18 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         return data;
     }
 
-    /** Runs a JS action handler. */
+    /** Runs a JS action handler, or keeps it for the WebView that is starting. */
     private void action(String name, @Nullable JSObject data) {
+        JSObject d = data == null ? new JSObject() : data;
+        long at = SystemClock.elapsedRealtime();
         MediaSessionPlugin p = plugin;
-        if (p != null) p.fireAction(name, data == null ? new JSObject() : data);
-        else dropPendingEvent();
+        if (p != null) {
+            p.fireAction(name, d, at);
+        } else if (pendingEvent != null && launching && !name.equals("pause") && !name.equals("stop")) {
+            pendingActions.add(new PendingAction(name, d, at));
+        } else {
+            dropPendingEvent();
+        }
     }
 
     /** A request to start playing something; kept for the app if it isn't running. */

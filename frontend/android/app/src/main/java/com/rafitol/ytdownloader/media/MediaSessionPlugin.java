@@ -26,6 +26,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -41,8 +42,25 @@ public class MediaSessionPlugin extends Plugin {
     /** Launch extra: started by PlaybackService, keep the app in the background. */
     public static final String EXTRA_BACKGROUND = "com.rafitol.ytdownloader.media.BACKGROUND";
 
+    /** How long a command waits for JS to register its handler (WebView starting, page reloaded). */
+    private static final long ACTION_WAIT_MS = 10_000;
+
     private final Map<String, PluginCall> handlers = new ConcurrentHashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** Commands not delivered yet, in order. Only touched on the bridge thread. */
+    private final ArrayDeque<Action> waiting = new ArrayDeque<>();
+
+    private static final class Action {
+        final String name;
+        final JSObject data;
+        final long at;
+
+        Action(String name, JSObject data, long at) {
+            this.name = name;
+            this.data = data;
+            this.at = at;
+        }
+    }
 
     @Override
     public void load() {
@@ -61,17 +79,38 @@ public class MediaSessionPlugin extends Plugin {
 
     // ── From the PlaybackService (main thread) ──────────────────────────────
 
-    boolean fireAction(String action, JSObject data) {
-        PluginCall call = handlers.get(action);
-        if (call == null) return false;
+    /**
+     * Runs a JS action handler, or keeps the command until JS registers one.
+     * On the bridge thread, like addListener and setActionHandler, so actions
+     * and events reach JS in the order they came.
+     */
+    void fireAction(String action, JSObject data, long at) {
         data.put("action", action);
-        call.resolve(data);
-        return true;
+        getBridge().execute(() -> {
+            waiting.add(new Action(action, data, at));
+            deliverActions();
+        });
     }
 
     /** Kept until JS listens, so a command that started the app isn't lost. */
     void fireEvent(String event, JSObject data) {
-        notifyListeners(event, data, true);
+        // Plugin's listener maps aren't synchronized: addListener runs on the bridge thread.
+        getBridge().execute(() -> notifyListeners(event, data, true));
+    }
+
+    private void deliverActions() {
+        long now = SystemClock.elapsedRealtime();
+        while (!waiting.isEmpty()) {
+            Action a = waiting.peek();
+            if (now - a.at > ACTION_WAIT_MS) {
+                waiting.poll();
+                continue;
+            }
+            PluginCall handler = handlers.get(a.name);
+            if (handler == null) return;
+            waiting.poll();
+            handler.resolve(a.data);
+        }
     }
 
     // ── From JS ─────────────────────────────────────────────────────────────
@@ -144,6 +183,17 @@ public class MediaSessionPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * A new page: the handlers of the previous one point at callbacks that no
+     * longer exist. Commands still waiting for a handler are kept.
+     */
+    @PluginMethod
+    public void reset(PluginCall call) {
+        for (PluginCall handler : handlers.values()) getBridge().releaseCall(handler);
+        handlers.clear();
+        call.resolve();
+    }
+
     @PluginMethod(returnType = PluginMethod.RETURN_CALLBACK)
     public void setActionHandler(PluginCall call) {
         String action = call.getString("action");
@@ -154,6 +204,7 @@ public class MediaSessionPlugin extends Plugin {
         call.setKeepAlive(true);
         PluginCall previous = handlers.put(action, call);
         if (previous != null) getBridge().releaseCall(previous);
+        deliverActions();
     }
 
     @PluginMethod
