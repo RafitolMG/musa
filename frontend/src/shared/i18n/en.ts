@@ -357,6 +357,7 @@ export const en: Dict = {
   'car.allDownloads': 'All downloads',
   'car.signIn': 'Sign in to MUSA',
   'car.offline': "Can't reach the server",
+  'car.notDownloaded': "No connection, and this song isn't downloaded",
   'car.notFound': 'No longer available',
   'car.nothingToPlay': 'Nothing to play',
   'car.failed': "Couldn't play that",

@@ -367,6 +367,7 @@ export const es = {
   'car.allDownloads': 'Todas las descargas',
   'car.signIn': 'Inicia sesión en MUSA',
   'car.offline': 'No se puede conectar con el servidor',
+  'car.notDownloaded': 'Sin conexión, y esta canción no está descargada',
   'car.notFound': 'Ya no está disponible',
   'car.nothingToPlay': 'No hay nada que reproducir',
   'car.failed': 'No se ha podido reproducir',

@@ -58,8 +58,17 @@ import { setPlayContext, type PlayContext } from './playContext'
  */
 type Collection = { items: LibraryItem[]; context: PlayContext | null }
 type Offline = ReturnType<typeof useOffline>
-/** `signedIn` is also true while the session is still being checked. */
-type Deps = { qc: QueryClient; t: TFn; offline: Offline; player: PlayerActions; signedIn: boolean }
+/** `signedIn` is also true while the session is still being checked.
+ *  `flags.degraded` is set when a list is built from the downloads for lack
+ *  of a connection. */
+type Deps = {
+  qc: QueryClient
+  t: TFn
+  offline: Offline
+  player: PlayerActions
+  signedIn: boolean
+  flags?: { degraded: boolean }
+}
 
 /** Plenty for a car screen, and keeps the answer well under Binder's limit. */
 const MAX_ITEMS = 300
@@ -132,6 +141,13 @@ const offlineReady = ({ offline }: Deps) => withTimeout(offline.whenReady(), OFF
 
 type CarQuery<T> = { queryKey: readonly unknown[]; queryFn: () => Promise<T>; staleTime?: number }
 
+/** When a request last failed for lack of a connection (0 after one that worked). */
+let netDownAt = 0
+const offlineNow = () => navigator.onLine === false || Date.now() - netDownAt < 30_000
+const degrade = ({ flags }: Deps) => {
+  if (flags) flags.degraded = true
+}
+
 /** fetchQuery for the car, which never comes to the front: no retry, a time
  *  limit, and what's cached when the server is slow or down. `late` runs if
  *  the fetch finishes after the limit. */
@@ -143,7 +159,15 @@ async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS, late?
   }
   const cached = qc.getQueryData<T>(q.queryKey)
   // 'always': with no connection, fail now rather than wait for one.
-  const p = qc.fetchQuery({ ...q, retry: false, networkMode: 'always' })
+  const queryFn = () =>
+    q.queryFn().then(
+      (r) => ((netDownAt = 0), r),
+      (e: unknown) => {
+        if (failureOf(e) === 'network') netDownAt = Date.now()
+        throw e
+      },
+    )
+  const p = qc.fetchQuery({ ...q, queryFn, retry: false, networkMode: 'always' })
   try {
     return await withTimeout(p, cached === undefined ? ms : Math.min(ms, CACHED_FETCH_MS))
   } catch (e) {
@@ -155,14 +179,22 @@ async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS, late?
 }
 
 /** The liked songs, or what's downloaded when there's no server. */
-async function libraryItems({ qc, offline }: Deps): Promise<LibraryItem[]> {
+async function libraryItems(deps: Deps): Promise<LibraryItem[]> {
+  const { qc, offline } = deps
+  const downloaded = () => (degrade(deps), offline.downloadedTracks().map(rowToItem))
+  let items: LibraryItem[]
   try {
-    return (await carFetch(qc, libraryQuery)).items
+    items = (await carFetch(qc, libraryQuery)).items
   } catch (e) {
-    const items = offline.downloadedTracks().map(rowToItem)
-    if (!items.length) throw e
-    return items
+    const local = downloaded()
+    if (!local.length) throw e
+    return local
   }
+  if (!offlineNow()) return items
+  // Kept in memory, so no request fails: with no connection only what's
+  // downloaded can play.
+  const playable = items.filter(isDownloaded)
+  return playable.length ? (degrade(deps), playable) : downloaded()
 }
 
 // What the car searched for lately, so picking a result doesn't search again.
@@ -263,6 +295,7 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
       } catch (e) {
         const rows = offline.offlineTracksFor(arg)
         if (!rows.length) throw e
+        degrade(deps)
         return { items: rows.map(rowToItem), context: { label: offline.playlistName(arg) ?? '', to, kind: 'playlist' } }
       }
     }
@@ -403,7 +436,10 @@ async function home(deps: Deps): Promise<CarItem[]> {
   if (sugg?.external.length) {
     out.push(...songRows('sugg', sugg.external.map(toPreviewItem), ROW).map(inGroup(t('home.suggestions'), 'grid')))
   }
-  if (!out.length) out.push(...downloads(deps).map(inGroup(t('car.allDownloads'), 'grid')))
+  if (!out.length) {
+    degrade(deps)
+    out.push(...downloads(deps).map(inGroup(t('car.allDownloads'), 'grid')))
+  }
   // Nothing at all: the service shows what it had last time.
   if (!out.length) throw new Error('nothing to show')
   return out
@@ -476,6 +512,7 @@ async function playlists(deps: Deps): Promise<CarItem[]> {
   } catch (e) {
     const offline = downloads(deps).slice(1)
     if (!offline.length) throw e
+    degrade(deps)
     return offline
   }
 }
@@ -584,22 +621,23 @@ async function playFromId(mediaId: string, deps: Deps, current: Current): Promis
   }
   let col: Collection = { items: [], context: null }
   let failure: unknown = null
+  const flags = { degraded: false }
   try {
-    col = await collection(target.list, deps)
+    col = await collection(target.list, { ...deps, flags })
   } catch (e) {
     failure = e
   }
+  if (failure !== null && failureOf(failure) === 'auth') throw failure
   let queue = col.items
   let at = pickIndex(queue, target.index, target.videoId)
   if (at < 0) {
     // The list changed since the car got it: play that song, not another.
-    const reason = failure === null ? null : failureOf(failure)
-    if (reason === 'auth') throw failure
     const song = await findSong(target.videoId, deps)
-    if (reason === 'network' && !(song && isDownloaded(song))) throw failure
     queue = [song ?? previewOf(target.videoId), ...queue.filter((it) => it.video_id !== target.videoId)]
     at = 0
   }
+  const noNetwork = navigator.onLine === false || flags.degraded || (failure !== null && failureOf(failure) === 'network')
+  if (noNetwork && !isDownloaded(queue[at])) throw carError('network', 'car.notDownloaded')
   if (!current()) return
   setPlayContext(col.context)
   deps.player.play(queue, at)
@@ -648,14 +686,21 @@ const skipInSnapshot = (id: string) => /^(exp\||list\|(ex|ytpl):)/.test(id)
 async function snapshot(deps: Deps): Promise<Record<string, CarItem[]>> {
   const lists: Record<string, CarItem[]> = {}
   const until = Date.now() + SNAPSHOT_MS
+  const visited = new Set<string>()
   const walk = async (parentId: string) => {
-    if (parentId in lists || Date.now() >= until) return
+    if (visited.has(parentId) || Date.now() >= until) return
+    visited.add(parentId)
+    const flags = { degraded: false }
+    let items: CarItem[]
     try {
-      lists[parentId] = await withTimeout(children(parentId, deps), until - Date.now())
+      items = await withTimeout(children(parentId, { ...deps, flags }), until - Date.now())
     } catch {
       return
     }
-    for (const it of lists[parentId]) if (!it.playable && !skipInSnapshot(it.id)) await walk(it.id)
+    // The downloads-only stand-in would replace the real list for the car.
+    if (flags.degraded) return
+    lists[parentId] = items
+    for (const it of items) if (!it.playable && !skipInSnapshot(it.id)) await walk(it.id)
   }
   await walk('root')
   return lists
