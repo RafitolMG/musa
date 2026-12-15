@@ -8,6 +8,8 @@
     <string name="queue_title">Cola</string>
     <string name="open_app">Abrir</string>
     <string name="open_app_to_play">Abre MUSA en el móvil para reproducir. Para no tener que hacerlo: Ajustes → Android Auto en la app.</string>
+    <string name="open_app_to_browse">Abre MUSA en el móvil para ver esto</string>
+    <string name="open_app_to_search">Abre MUSA en el móvil para buscar</string>
     <string name="open_musa">Abrir MUSA</string>
     <string name="could_not_play">No se ha podido reproducir</string>
     <string name="browse_home">Inicio</string>

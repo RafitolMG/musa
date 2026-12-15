@@ -45,11 +45,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * The app's media session, exposed as a MediaBrowserService so Android Auto
@@ -58,9 +61,9 @@ import java.util.UUID;
  * Playback itself stays in the WebView: commands go to JS through
  * MediaSessionPlugin, and so do browse and search requests, which JS answers
  * with the same data the app shows. When the WebView isn't running (Android
- * Auto woke the process), browsing answers with the last results, and playing
- * starts the app in the background if the user allowed it, or asks them to
- * open it on the phone.
+ * Auto woke the process), browsing and searching answer with the last results,
+ * and playing starts the app in the background if the user allowed it, or asks
+ * them to open it on the phone.
  *
  * While something plays the service runs in the foreground: that is what
  * keeps the WebView's audio alive with the screen off.
@@ -70,6 +73,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     static final String ACTION_FOREGROUND = "com.rafitol.ytdownloader.media.FOREGROUND";
     static final String ROOT_ID = "root";
+    /** The row shown where a list needs the app open; picking it says so. */
+    private static final String OPEN_APP_ID = "open_app";
     private static final String CHANNEL_ID = "playback";
     private static final int NOTIFICATION_ID = 1;
     private static final long BROWSE_TIMEOUT_MS = 12_000;
@@ -86,6 +91,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     /** A track change is several updates in a row; the system drops notifications past ~5 a second. */
     private static final long NOTIFY_DELAY_MS = 150;
     private static final int MAX_ITEMS = 300;
+    private static final int MAX_SEARCH = 50;
     private static final int MAX_LATE = 32;
 
     /** Android Auto, Assistant and the system; anything else gets no browse tree. */
@@ -106,6 +112,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
             | PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH;
 
     private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final ExecutorService io = Executors.newSingleThreadExecutor();
 
     @Nullable private static PlaybackService instance;
     @Nullable private static MediaSessionPlugin plugin;
@@ -147,12 +154,16 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private static final class BrowseRequest {
         /** Null for a search. */
         @Nullable final String parentId;
+        @Nullable final String query;
         final Result<List<MediaItem>> result;
         /** False once the cache was cleared: the answer may be from the old account. */
         boolean cacheable = true;
+        /** Waiting for the app, which is being started. */
+        boolean waiting;
 
-        BrowseRequest(@Nullable String parentId, Result<List<MediaItem>> result) {
+        BrowseRequest(@Nullable String parentId, @Nullable String query, Result<List<MediaItem>> result) {
             this.parentId = parentId;
+            this.query = query;
             this.result = result;
         }
     }
@@ -569,12 +580,17 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         pendingData = null;
         for (PendingAction a : pendingActions) p.fireAction(a.name, a.data, a.at);
         pendingActions.clear();
+        for (Map.Entry<String, BrowseRequest> e : browseRequests.entrySet()) {
+            if (!e.getValue().waiting) continue;
+            e.getValue().waiting = false;
+            askJs(p, e.getKey(), e.getValue());
+        }
         changed();
         for (String parentId : staleParents) notifyChildrenChanged(parentId);
         staleParents.clear();
     }
 
-    /** Starts the app without bringing it to the front, so its WebView can play. */
+    /** Starts the app without bringing it to the front, so its WebView can play or answer. */
     private void launchApp() {
         // Again would bring the app to the front.
         if (!launching) startAppInBackground();
@@ -599,6 +615,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private final Runnable launchTimeout = () -> {
         launching = false;
         pendingActions.clear();
+        for (Iterator<BrowseRequest> it = browseRequests.values().iterator(); it.hasNext(); ) {
+            BrowseRequest r = it.next();
+            if (!r.waiting) continue;
+            it.remove();
+            r.result.sendResult(openAppRow(r.parentId == null
+                    ? R.string.open_app_to_search : R.string.open_app_to_browse));
+        }
         if (requesting) {
             endRequest();
             // Still there for when the user opens it.
@@ -704,6 +727,14 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         @Override
         public void onPlayFromMediaId(String mediaId, Bundle extras) {
             commandArrived();
+            if (OPEN_APP_ID.equals(mediaId)) {
+                // A row left from when the app was closed: open now, nothing to say.
+                if (plugin == null) {
+                    needsApp = true;
+                    changed();
+                }
+                return;
+            }
             JSObject data = new JSObject();
             data.put("mediaId", mediaId);
             event("playFromId", data, true);
@@ -807,38 +838,51 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     public void onLoadChildren(@NonNull String parentId, @NonNull Result<List<MediaItem>> result) {
         result.detach();
         String requestId = UUID.randomUUID().toString();
-        browseRequests.put(requestId, new BrowseRequest(parentId, result));
+        BrowseRequest r = new BrowseRequest(parentId, null, result);
+        browseRequests.put(requestId, r);
         MediaSessionPlugin p = plugin;
-        if (p == null) {
+        if (p != null) {
+            askJs(p, requestId, r);
+        } else if (ROOT_ID.equals(parentId) || BrowseCache.get(this, parentId) != null) {
             answerFromCache(requestId);
-            return;
+        } else if (MediaSessionPlugin.canLaunchFromBackground(this)) {
+            r.waiting = true;
+            launchApp();
+        } else {
+            browseRequests.remove(requestId);
+            result.sendResult(openAppRow(R.string.open_app_to_browse));
         }
-        p.fireEvent("browse", browseEvent(requestId, parentId));
-        main.postDelayed(() -> timedOut(requestId), BROWSE_TIMEOUT_MS);
-    }
-
-    private static JSObject browseEvent(String requestId, String parentId) {
-        JSObject data = new JSObject();
-        data.put("requestId", requestId);
-        data.put("parentId", parentId);
-        return data;
     }
 
     /** The search box in Android Auto; JS answers it like a browse request. */
     @Override
     public void onSearch(@NonNull String q, @Nullable Bundle extras, @NonNull Result<List<MediaItem>> result) {
-        MediaSessionPlugin p = plugin;
-        if (p == null || q.trim().isEmpty()) {
+        String query = q.trim();
+        if (query.isEmpty()) {
             result.sendResult(new ArrayList<>());
             return;
         }
         result.detach();
         String requestId = UUID.randomUUID().toString();
-        browseRequests.put(requestId, new BrowseRequest(null, result));
-        JSObject data = query(q.trim());
+        BrowseRequest r = new BrowseRequest(null, query, result);
+        browseRequests.put(requestId, r);
+        MediaSessionPlugin p = plugin;
+        if (p != null) askJs(p, requestId, r);
+        else searchCache(requestId);
+    }
+
+    private void askJs(MediaSessionPlugin p, String requestId, BrowseRequest r) {
+        JSObject data = new JSObject();
         data.put("requestId", requestId);
-        p.fireEvent("search", data);
-        main.postDelayed(() -> timedOut(requestId), SEARCH_TIMEOUT_MS);
+        if (r.parentId != null) {
+            data.put("parentId", r.parentId);
+            p.fireEvent("browse", data);
+            main.postDelayed(() -> timedOut(requestId), BROWSE_TIMEOUT_MS);
+        } else {
+            data.put("query", r.query);
+            p.fireEvent("search", data);
+            main.postDelayed(() -> timedOut(requestId), SEARCH_TIMEOUT_MS);
+        }
     }
 
     private void timedOut(String requestId) {
@@ -877,13 +921,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     }
 
     private void answerFromCache(String requestId) {
-        BrowseRequest r = browseRequests.remove(requestId);
+        BrowseRequest r = browseRequests.get(requestId);
         if (r == null) return;
         if (r.parentId == null) {
-            // Search results aren't cached: nothing found.
-            r.result.sendResult(new ArrayList<>());
+            searchCache(requestId);
             return;
         }
+        browseRequests.remove(requestId);
         staleParents.add(r.parentId);
         String json = BrowseCache.get(this, r.parentId);
         List<MediaItem> items = new ArrayList<>();
@@ -899,11 +943,58 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         r.result.sendResult(items);
     }
 
+    /** Songs of the cached lists, for when JS can't answer. */
+    private void searchCache(String requestId) {
+        BrowseRequest r = browseRequests.get(requestId);
+        if (r == null || r.query == null) return;
+        Context app = getApplicationContext();
+        String query = r.query;
+        io.execute(() -> {
+            JSONArray hits;
+            try {
+                hits = BrowseCache.search(app, query, MAX_SEARCH);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "cache search", e);
+                hits = new JSONArray();
+            }
+            JSONArray found = hits;
+            main.post(() -> searchDone(requestId, found));
+        });
+    }
+
+    private void searchDone(String requestId, JSONArray hits) {
+        BrowseRequest r = browseRequests.get(requestId);
+        if (r == null || r.waiting) return;
+        MediaSessionPlugin p = plugin;
+        if (hits.length() > 0) {
+            browseRequests.remove(requestId);
+            r.result.sendResult(toMediaItems(hits));
+        } else if (p != null) {
+            browseRequests.remove(requestId);
+            r.result.sendResult(new ArrayList<>());
+        } else if (MediaSessionPlugin.canLaunchFromBackground(this)) {
+            r.waiting = true;
+            launchApp();
+        } else {
+            browseRequests.remove(requestId);
+            r.result.sendResult(openAppRow(R.string.open_app_to_search));
+        }
+    }
+
     /** The app has never sent a tree: at least Home and Library, as it builds them. */
     private List<MediaItem> defaultRoot() {
         List<MediaItem> out = new ArrayList<>();
         out.add(tab("home", R.string.browse_home, "home"));
         out.add(tab("library", R.string.browse_library, "library"));
+        return out;
+    }
+
+    private List<MediaItem> openAppRow(int text) {
+        List<MediaItem> out = new ArrayList<>();
+        out.add(new MediaItem(new MediaDescriptionCompat.Builder()
+                .setMediaId(OPEN_APP_ID)
+                .setTitle(getString(text))
+                .build(), MediaItem.FLAG_PLAYABLE));
         return out;
     }
 
