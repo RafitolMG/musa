@@ -130,18 +130,24 @@ export function msSetMetadata(m: Meta | null): void {
         })
       : null
   }
-  if (isAndroid && m) {
-    void NativeMedia.setMetadata({
-      title: m.title,
-      artist: m.artist,
-      album: m.album,
-      artwork: artworkOf(nativeSafeArtwork(m.artworkUrl)),
-    })
+  if (isAndroid) {
+    void NativeMedia.setMetadata(
+      m
+        ? {
+            title: m.title,
+            artist: m.artist,
+            album: m.album,
+            artwork: artworkOf(nativeSafeArtwork(m.artworkUrl)),
+          }
+        : { title: '', artist: '', album: '', artwork: [] },
+    )
   }
 }
 
-export function msSetPlaybackState(state: 'playing' | 'paused' | 'none'): void {
-  if (hasWebMS) navigator.mediaSession.playbackState = state
+/** 'buffering': meant to be playing, but no sound yet (loading, network, seek). */
+export function msSetPlaybackState(state: 'playing' | 'paused' | 'buffering' | 'none'): void {
+  // The web session has no such state: there it stays "playing".
+  if (hasWebMS) navigator.mediaSession.playbackState = state === 'buffering' ? 'playing' : state
   if (isAndroid) void NativeMedia.setPlaybackState({ playbackState: state })
 }
 
@@ -163,7 +169,7 @@ export function msSetActionHandler(
   }
 }
 
-export function msSetPosition(durationSec: number, positionSec: number, playing: boolean): void {
+export function msSetPosition(durationSec: number, positionSec: number): void {
   if (!Number.isFinite(durationSec) || durationSec <= 0) return
   const position = Math.max(0, Math.min(positionSec, durationSec))
   // playbackRate MUST be non-zero: the Web MediaSession spec rejects 0 and
@@ -171,7 +177,6 @@ export function msSetPosition(durationSec: number, positionSec: number, playing:
   // the ErrorBoundary — a single throw on pause / track-end unmounts the whole
   // app to a blank page. Paused state is conveyed via setPlaybackState('paused'),
   // not via a zero rate, so we always report the real (positive) rate.
-  void playing
   const state = { duration: durationSec, position, playbackRate: 1 }
   if (hasWebMS && navigator.mediaSession.setPositionState) {
     navigator.mediaSession.setPositionState(state)

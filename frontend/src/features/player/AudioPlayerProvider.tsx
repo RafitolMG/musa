@@ -521,7 +521,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (!el || Number.isNaN(el.duration)) return
     el.currentTime = Math.max(0, Math.min(seconds, el.duration))
     setPlaybackTime({ position: el.currentTime })
-    msSetPosition(el.duration, el.currentTime, !el.paused)
+    msSetPosition(el.duration, el.currentTime)
   }, [])
 
   // Computed outside any state updater: StrictMode runs updaters twice, and a
@@ -873,19 +873,18 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toWarmKey])
 
-  useEffect(() => {
-    // 'playing' is what starts the native foreground service.
-    msSetPlaybackState(!current ? 'none' : isPlaying ? 'playing' : 'paused')
-  }, [isPlaying, current])
-
   // Keep the notification scrubber roughly in sync (the OS extrapolates while
-  // playing, so a refresh on track change / play-pause is enough; seek() and
-  // onLoadedMetadata push their own update). Read time straight off the element.
+  // playing, so a refresh on track change, play-pause and the end of a stall is
+  // enough; seek() and onLoadedMetadata push their own update). The position
+  // goes first: native republishes it with each state change.
   useEffect(() => {
     const el = audioRef.current
-    if (el) msSetPosition(el.duration, el.currentTime, isPlaying)
+    if (el && current) msSetPosition(el.duration, el.currentTime)
+    // A playing session ('playing' or 'buffering') is what keeps the native
+    // foreground service up.
+    msSetPlaybackState(!current ? 'none' : !isPlaying ? 'paused' : isBuffering ? 'buffering' : 'playing')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current && trackKey(current), isPlaying])
+  }, [current && trackKey(current), isPlaying, isBuffering])
 
   // Registered once: each re-registration is a bridge round-trip on native.
   useEffect(() => {
@@ -1015,7 +1014,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         // first load, where `waiting` may never fire at all.
         onLoadStart={() => setIsBuffering(true)}
         onWaiting={() => setIsBuffering(true)}
-        onStalled={() => setIsBuffering(true)}
+        // Stalled is the network, not the sound: it also fires while the
+        // buffer still has plenty to play.
+        onStalled={(e) => {
+          if (e.currentTarget.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) setIsBuffering(true)
+        }}
         onPlaying={() => setIsBuffering(false)}
         onCanPlay={() => setIsBuffering(false)}
         onTimeUpdate={(e) => setPlaybackTime({ position: e.currentTarget.currentTime })}
@@ -1035,7 +1038,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             }
           }
           // Push the now-known duration to the media notification scrubber.
-          msSetPosition(el.duration, el.currentTime, !el.paused)
+          msSetPosition(el.duration, el.currentTime)
         }}
         onEnded={() => {
           if (repeat === 'one') {
