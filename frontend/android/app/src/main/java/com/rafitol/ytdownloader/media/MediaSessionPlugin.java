@@ -183,6 +183,20 @@ public class MediaSessionPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Lists whose data changed: the car reloads the ones it's showing. */
+    @PluginMethod
+    public void browseChanged(PluginCall call) {
+        List<String> parentIds = PlaybackService.strings(call.getArray("parentIds", new JSArray()));
+        main.post(() -> PlaybackService.browseChanged(parentIds));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void clearBrowse(PluginCall call) {
+        main.post(() -> PlaybackService.clearBrowse(getContext()));
+        call.resolve();
+    }
+
     /**
      * A new page: the handlers of the previous one point at callbacks that no
      * longer exist. Commands still waiting for a handler are kept.

@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -85,6 +86,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     /** A track change is several updates in a row; the system drops notifications past ~5 a second. */
     private static final long NOTIFY_DELAY_MS = 150;
     private static final int MAX_ITEMS = 300;
+    private static final int MAX_LATE = 32;
 
     /** Android Auto, Assistant and the system; anything else gets no browse tree. */
     private static final Set<String> TRUSTED_CALLERS = new HashSet<>(Arrays.asList(
@@ -115,6 +117,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     /** Set by media commands, which may start the service ahead of the player. */
     private long keepForegroundUntil;
     private final Map<String, BrowseRequest> browseRequests = new HashMap<>();
+    /** Requests answered from the cache on time-out; JS's answer may still come. */
+    private final Map<String, BrowseRequest> late = new LinkedHashMap<String, BrowseRequest>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, BrowseRequest> eldest) {
+            return size() > MAX_LATE;
+        }
+    };
     /** Lists answered from the cache, to refresh once the app answers again. */
     private final Set<String> staleParents = new HashSet<>();
 
@@ -139,6 +148,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         /** Null for a search. */
         @Nullable final String parentId;
         final Result<List<MediaItem>> result;
+        /** False once the cache was cleared: the answer may be from the old account. */
+        boolean cacheable = true;
 
         BrowseRequest(@Nullable String parentId, Result<List<MediaItem>> result) {
             this.parentId = parentId;
@@ -226,6 +237,26 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         if (instance != null) instance.fail(errorCode(reason), message);
     }
 
+    static void browseChanged(List<String> parentIds) {
+        if (instance == null) return;
+        for (String parentId : parentIds) {
+            instance.staleParents.remove(parentId);
+            instance.notifyChildrenChanged(parentId);
+        }
+    }
+
+    /** Logged out or another account: nothing of the old tree may show. */
+    static void clearBrowse(Context context) {
+        BrowseCache.clear(context);
+        if (instance == null) return;
+        instance.staleParents.clear();
+        instance.late.clear();
+        for (BrowseRequest r : instance.browseRequests.values()) r.cacheable = false;
+        for (String parentId : new String[] {ROOT_ID, "home", "explore", "library"}) {
+            instance.notifyChildrenChanged(parentId);
+        }
+    }
+
     /** The whole browse tree, sent while the app runs; with the app closed it's all there is to show. */
     static void cacheBrowse(Context context, JSONObject lists) {
         BrowseCache.putAll(context, lists);
@@ -233,8 +264,12 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     static void deliverBrowse(String requestId, @Nullable JSONArray items) {
         if (instance == null) return;
-        if (items == null) instance.answerFromCache(requestId);
-        else instance.answer(requestId, items);
+        if (items != null) {
+            instance.answer(requestId, items);
+        } else {
+            instance.late.remove(requestId);
+            instance.answerFromCache(requestId);
+        }
     }
 
     private static void startForegroundService(Context context) {
@@ -779,7 +814,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
             return;
         }
         p.fireEvent("browse", browseEvent(requestId, parentId));
-        main.postDelayed(() -> answerFromCache(requestId), BROWSE_TIMEOUT_MS);
+        main.postDelayed(() -> timedOut(requestId), BROWSE_TIMEOUT_MS);
     }
 
     private static JSObject browseEvent(String requestId, String parentId) {
@@ -803,14 +838,42 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         JSObject data = query(q.trim());
         data.put("requestId", requestId);
         p.fireEvent("search", data);
-        main.postDelayed(() -> answerFromCache(requestId), SEARCH_TIMEOUT_MS);
+        main.postDelayed(() -> timedOut(requestId), SEARCH_TIMEOUT_MS);
+    }
+
+    private void timedOut(String requestId) {
+        BrowseRequest r = browseRequests.get(requestId);
+        if (r == null) return;
+        if (r.parentId != null) late.put(requestId, r);
+        answerFromCache(requestId);
     }
 
     private void answer(String requestId, JSONArray items) {
         BrowseRequest r = browseRequests.remove(requestId);
-        if (r == null) return; // timed out and answered already
-        if (r.parentId != null) BrowseCache.put(this, r.parentId, items.toString());
-        r.result.sendResult(toMediaItems(items));
+        if (r != null) {
+            if (r.parentId != null) {
+                if (r.cacheable) BrowseCache.put(this, r.parentId, items.toString());
+                staleParents.remove(r.parentId);
+            }
+            r.result.sendResult(toMediaItems(items));
+        } else {
+            r = late.remove(requestId);
+            if (r == null || r.parentId == null || !r.cacheable) return;
+            // Too late for the car, which got the cached copy: keep this one and have it reload.
+            BrowseCache.put(this, r.parentId, items.toString());
+            staleParents.remove(r.parentId);
+            notifyChildrenChanged(r.parentId);
+        }
+        refreshStale();
+    }
+
+    /** The app answers again: the lists served from the cache meanwhile get reloaded. */
+    private void refreshStale() {
+        if (staleParents.isEmpty()) return;
+        Set<String> asked = new HashSet<>();
+        for (BrowseRequest r : browseRequests.values()) if (r.parentId != null) asked.add(r.parentId);
+        for (String parentId : staleParents) if (!asked.contains(parentId)) notifyChildrenChanged(parentId);
+        staleParents.clear();
     }
 
     private void answerFromCache(String requestId) {
