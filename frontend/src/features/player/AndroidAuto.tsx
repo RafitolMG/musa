@@ -94,6 +94,10 @@ const FETCH_MS = 6_000
 const CACHED_FETCH_MS = 2_500
 /** Lists the snapshot gets through before it stops. */
 const SNAPSHOT_MS = 60_000
+/** A cold start from the car gets here before the downloads are read. */
+const OFFLINE_WAIT_MS = 3_000
+
+const offlineReady = ({ offline }: Deps) => withTimeout(offline.whenReady(), OFFLINE_WAIT_MS).catch(() => undefined)
 
 type CarQuery<T> = { queryKey: readonly unknown[]; queryFn: () => Promise<T>; staleTime?: number }
 
@@ -476,6 +480,7 @@ async function search(query: string, deps: Deps): Promise<CarItem[]> {
 async function playFromId(mediaId: string, deps: Deps): Promise<void> {
   const [kind, list, index, videoId] = mediaId.split('|')
   if (kind !== 'track' && kind !== 'list') return
+  await offlineReady(deps)
   const { items, context } = await collection(list, deps)
   if (!items.length) return
   let at = Number(index) || 0
@@ -489,6 +494,7 @@ async function playFromId(mediaId: string, deps: Deps): Promise<void> {
 /** "Play X on MUSA": a playlist by name, else liked songs that match,
  *  else a search; with no query, resume or start the liked songs. */
 async function playFromSearch(query: string, deps: Deps): Promise<void> {
+  await offlineReady(deps)
   const q = query.trim()
   if (!q) {
     const np = getNowPlaying()
@@ -552,6 +558,7 @@ export function AndroidAuto() {
     const answer = async (requestId: string, load: () => Promise<CarItem[]>) => {
       let items: CarItem[] | undefined
       try {
+        await offlineReady(deps.current)
         items = await load()
       } catch {
         // The service answers with what it showed last time (nothing, for a search).
@@ -587,6 +594,7 @@ export function AndroidAuto() {
       if (running || Date.now() - last < SYNC_GAP_MS) return
       running = true
       try {
+        await offlineReady(deps.current)
         const lists = await snapshot(deps.current)
         if (Object.keys(lists).length) {
           await NativeMedia.cacheBrowse({ lists })
