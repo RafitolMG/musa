@@ -96,6 +96,9 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private static final long PAUSED_FOREGROUND_MS = 10 * 60_000;
     /** How long a WebView started from the background gets to come up. */
     private static final long LAUNCH_TIMEOUT_MS = 20_000;
+    /** By then the activity is created and the plugin loaded, even on a cold start. */
+    private static final long RELAUNCH_MS = 5_000;
+    private static final int RELAUNCHES = 2;
     /** How long JS gets to start playing what the car asked for. */
     private static final long REQUEST_TIMEOUT_MS = 15_000;
     /** A command kept for the closed app; any older isn't what the user wants now. */
@@ -170,6 +173,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private boolean needsApp;
     /** The app is being started in the background. */
     private boolean launching;
+    private int relaunches;
     /** The car asked to play something and it hasn't started yet. */
     private boolean requesting;
     @Nullable private CarError error;
@@ -442,6 +446,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     @Override
     public void onDestroy() {
         main.removeCallbacks(launchTimeout);
+        main.removeCallbacks(relaunch);
         main.removeCallbacks(requestTimeout);
         main.removeCallbacks(idleCheck);
         main.removeCallbacks(notifyNow);
@@ -687,6 +692,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         launching = false;
         needsApp = false;
         main.removeCallbacks(launchTimeout);
+        main.removeCallbacks(relaunch);
         main.removeCallbacks(dropPending);
         long now = SystemClock.elapsedRealtime();
         if (pendingEvent != null && now - pendingAt < PENDING_TTL_MS) {
@@ -718,7 +724,12 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     /** Starts the app without bringing it to the front, so its WebView can play or answer. */
     private void launchApp() {
         // Again would bring the app to the front.
-        if (!launching) startAppInBackground();
+        if (!launching) {
+            startAppInBackground();
+            relaunches = 0;
+            main.removeCallbacks(relaunch);
+            main.postDelayed(relaunch, RELAUNCH_MS);
+        }
         launching = true;
         main.removeCallbacks(launchTimeout);
         main.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
@@ -736,9 +747,24 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         }
     }
 
+    /**
+     * If another app comes to the front in that same instant, Android leaves ours
+     * behind it without creating the activity, and nothing else would start it.
+     */
+    private final Runnable relaunch = new Runnable() {
+        @Override
+        public void run() {
+            if (!launching || plugin != null) return;
+            Log.i(TAG, "the app did not start, trying again");
+            startAppInBackground();
+            if (++relaunches < RELAUNCHES) main.postDelayed(this, RELAUNCH_MS);
+        }
+    };
+
     /** The app never came up. */
     private final Runnable launchTimeout = () -> {
         launching = false;
+        main.removeCallbacks(relaunch);
         pendingActions.clear();
         for (Iterator<BrowseRequest> it = browseRequests.values().iterator(); it.hasNext(); ) {
             BrowseRequest r = it.next();
