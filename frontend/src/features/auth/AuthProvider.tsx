@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Capacitor } from '@capacitor/core'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   ApiError,
@@ -18,6 +19,7 @@ import {
 } from '@/shared/api/client'
 import type { Whoami } from '@/shared/api/schemas'
 import { reportClient } from '@/features/appUpdate/clientReport'
+import { NativeMedia } from '@/features/player/mediaSession'
 
 export type AuthedUser = Whoami
 
@@ -41,6 +43,11 @@ function readCachedUser(): AuthedUser | null {
   } catch {
     return null
   }
+}
+
+/** What Android Auto keeps of the tree belongs to the account that built it. */
+function forgetCarLists(): void {
+  if (Capacitor.getPlatform() === 'android') void NativeMedia.clearBrowse().catch(() => undefined)
 }
 
 function writeCachedUser(u: AuthedUser | null): void {
@@ -110,6 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // React Query keys aren't user-scoped, so without this a second user on a
       // shared device would briefly see the first user's library/playlists/etc.
       queryClient.clear()
+      forgetCarLists()
       setUser(u as AuthedUser)
       reportClient(true)
       await ensureMediaToken(true)
@@ -126,6 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearMediaToken()
     setUser(null)
     queryClient.clear()
+    forgetCarLists()
     navigate('/login', { replace: true })
   }, [navigate, setUser, queryClient])
 
@@ -134,6 +143,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // too, and would otherwise drop a deep link that RequireAuth preserved).
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      // Only when it signs us out: every list the car reloads then 401s again.
+      if (readCachedUser()) forgetCarLists()
       setUser(null)
       queryClient.clear()
       const here = window.location.pathname + window.location.search

@@ -57,9 +57,21 @@ export type CarIcon =
   | 'songs' | 'artists' | 'downloads' | 'liked' | 'mix' | 'search'
 export type CarQueueItem = { id: number; title: string; subtitle?: string; art?: string[] }
 
+/** Why something asked for from the car couldn't play. */
+export type CarFailure = 'auth' | 'network' | 'notFound' | 'endOfQueue' | 'other'
+
 type NativeMediaSession = {
+  /** All fields empty clears what the session shows. */
   setMetadata(o: { title: string; artist: string; album?: string; artwork: { src: string }[] }): Promise<void>
-  setPlaybackState(o: { playbackState: 'playing' | 'paused' | 'none' }): Promise<void>
+  setPlaybackState(o: { playbackState: 'playing' | 'paused' | 'buffering' | 'none' }): Promise<void>
+  /** Something asked for (from the car, voice or the queue) couldn't play: the car shows `message`. */
+  playFailed(o: { message: string; reason?: CarFailure }): Promise<void>
+  /** These lists changed: the car reloads them if it's showing them. */
+  browseChanged(o: { parentIds: string[] }): Promise<void>
+  /** Forget every cached list (logout, another account). */
+  clearBrowse(): Promise<void>
+  /** A new page: drop action handlers left by the previous one. */
+  reset(): Promise<void>
   setPositionState(o: { duration: number; position: number; playbackRate: number }): Promise<void>
   setActionHandler(o: { action: Action }, cb: (d: MediaActionDetails) => void): Promise<string>
   removeActionHandler(o: { action: Action }): Promise<void>
@@ -118,19 +130,31 @@ export function msSetMetadata(m: Meta | null): void {
         })
       : null
   }
-  if (isAndroid && m) {
-    void NativeMedia.setMetadata({
-      title: m.title,
-      artist: m.artist,
-      album: m.album,
-      artwork: artworkOf(nativeSafeArtwork(m.artworkUrl)),
-    })
+  if (isAndroid) {
+    void NativeMedia.setMetadata(
+      m
+        ? {
+            title: m.title,
+            artist: m.artist,
+            album: m.album,
+            artwork: artworkOf(nativeSafeArtwork(m.artworkUrl)),
+          }
+        : { title: '', artist: '', album: '', artwork: [] },
+    )
   }
 }
 
-export function msSetPlaybackState(state: 'playing' | 'paused' | 'none'): void {
-  if (hasWebMS) navigator.mediaSession.playbackState = state
+/** 'buffering': meant to be playing, but no sound yet (loading, network, seek). */
+export function msSetPlaybackState(state: 'playing' | 'paused' | 'buffering' | 'none'): void {
+  // The web session has no such state: there it stays "playing".
+  if (hasWebMS) navigator.mediaSession.playbackState = state === 'buffering' ? 'playing' : state
   if (isAndroid) void NativeMedia.setPlaybackState({ playbackState: state })
+}
+
+/** Native forgets the action handlers a previous page left: a reload keeps the
+ *  plugin but not their callbacks, and those would swallow the car's commands. */
+export function msReset(): Promise<void> {
+  return isAndroid ? NativeMedia.reset().catch(() => undefined) : Promise.resolve()
 }
 
 export function msSetActionHandler(
@@ -151,20 +175,28 @@ export function msSetActionHandler(
   }
 }
 
-export function msSetPosition(durationSec: number, positionSec: number, playing: boolean): void {
-  if (!Number.isFinite(durationSec) || durationSec <= 0) return
-  const position = Math.max(0, Math.min(positionSec, durationSec))
+/** A duration of 0 (or NaN) is not known yet: the native session then shows
+ *  no bar rather than keep the previous song's. */
+export function msSetPosition(durationSec: number, positionSec: number): void {
+  const known = Number.isFinite(durationSec) && durationSec > 0
+  const duration = known ? durationSec : 0
+  const position =
+    known && Number.isFinite(positionSec) ? Math.max(0, Math.min(positionSec, durationSec)) : 0
   // playbackRate MUST be non-zero: the Web MediaSession spec rejects 0 and
   // throws synchronously, and this runs inside a React effect that sits above
   // the ErrorBoundary — a single throw on pause / track-end unmounts the whole
   // app to a blank page. Paused state is conveyed via setPlaybackState('paused'),
   // not via a zero rate, so we always report the real (positive) rate.
-  void playing
-  const state = { duration: durationSec, position, playbackRate: 1 }
-  if (hasWebMS && navigator.mediaSession.setPositionState) {
+  const state = { duration, position, playbackRate: 1 }
+  if (known && hasWebMS && navigator.mediaSession.setPositionState) {
     navigator.mediaSession.setPositionState(state)
   }
   if (isAndroid) void NativeMedia.setPositionState(state)
+}
+
+/** Something asked for couldn't play: the car shows `message`. Native only. */
+export function msPlayFailed(message: string, reason: CarFailure): void {
+  if (isAndroid) void NativeMedia.playFailed({ message, reason })
 }
 
 /** What's coming up, for Android Auto's queue view. Native only. */

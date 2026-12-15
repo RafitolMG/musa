@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.support.v4.media.MediaDescriptionCompat;
 import android.support.v4.media.session.MediaSessionCompat;
@@ -25,6 +26,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -40,8 +42,25 @@ public class MediaSessionPlugin extends Plugin {
     /** Launch extra: started by PlaybackService, keep the app in the background. */
     public static final String EXTRA_BACKGROUND = "com.rafitol.ytdownloader.media.BACKGROUND";
 
+    /** How long a command waits for JS to register its handler (WebView starting, page reloaded). */
+    private static final long ACTION_WAIT_MS = 10_000;
+
     private final Map<String, PluginCall> handlers = new ConcurrentHashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** Commands not delivered yet, in order. Only touched on the bridge thread. */
+    private final ArrayDeque<Action> waiting = new ArrayDeque<>();
+
+    private static final class Action {
+        final String name;
+        final JSObject data;
+        final long at;
+
+        Action(String name, JSObject data, long at) {
+            this.name = name;
+            this.data = data;
+            this.at = at;
+        }
+    }
 
     @Override
     public void load() {
@@ -60,33 +79,63 @@ public class MediaSessionPlugin extends Plugin {
 
     // ── From the PlaybackService (main thread) ──────────────────────────────
 
-    boolean fireAction(String action, JSObject data) {
-        PluginCall call = handlers.get(action);
-        if (call == null) return false;
+    /**
+     * Runs a JS action handler, or keeps the command until JS registers one.
+     * On the bridge thread, like addListener and setActionHandler, so actions
+     * and events reach JS in the order they came.
+     */
+    void fireAction(String action, JSObject data, long at) {
         data.put("action", action);
-        call.resolve(data);
-        return true;
+        getBridge().execute(() -> {
+            waiting.add(new Action(action, data, at));
+            deliverActions();
+        });
     }
 
     /** Kept until JS listens, so a command that started the app isn't lost. */
     void fireEvent(String event, JSObject data) {
-        notifyListeners(event, data, true);
+        // Plugin's listener maps aren't synchronized: addListener runs on the bridge thread.
+        getBridge().execute(() -> notifyListeners(event, data, true));
+    }
+
+    private void deliverActions() {
+        long now = SystemClock.elapsedRealtime();
+        while (!waiting.isEmpty()) {
+            Action a = waiting.peek();
+            if (now - a.at > ACTION_WAIT_MS) {
+                waiting.poll();
+                continue;
+            }
+            PluginCall handler = handlers.get(a.name);
+            if (handler == null) return;
+            waiting.poll();
+            handler.resolve(a.data);
+        }
     }
 
     // ── From JS ─────────────────────────────────────────────────────────────
 
     @PluginMethod
     public void setMetadata(PluginCall call) {
-        String title = call.getString("title", "");
-        String artist = call.getString("artist", "");
-        String album = call.getString("album", "");
-        Bitmap artwork = decodeArtwork(call.getArray("artwork"));
+        String title = orEmpty(call.getString("title", ""));
+        String artist = orEmpty(call.getString("artist", ""));
+        String album = orEmpty(call.getString("album", ""));
+        JSArray art = call.getArray("artwork");
+        boolean clear = title.isEmpty() && artist.isEmpty() && album.isEmpty()
+                && (art == null || art.length() == 0);
+        Bitmap artwork = decodeArtwork(art);
+        long at = SystemClock.elapsedRealtime();
         main.post(() -> {
-            NowPlaying.title = title == null ? "" : title;
-            NowPlaying.artist = artist == null ? "" : artist;
-            NowPlaying.album = album == null ? "" : album;
+            NowPlaying.title = title;
+            NowPlaying.artist = artist;
+            NowPlaying.album = album;
             NowPlaying.artwork = artwork;
-            PlaybackService.metadataChanged();
+            if (clear) {
+                NowPlaying.durationMs = 0;
+                NowPlaying.positionMs = 0;
+                NowPlaying.positionAt = at;
+            }
+            PlaybackService.metadataChanged(getContext());
         });
         call.resolve();
     }
@@ -95,11 +144,13 @@ public class MediaSessionPlugin extends Plugin {
     public void setPlaybackState(PluginCall call) {
         String value = call.getString("playbackState", "none");
         int state = "playing".equals(value) ? PlaybackStateCompat.STATE_PLAYING
+                : "buffering".equals(value) ? PlaybackStateCompat.STATE_BUFFERING
                 : "paused".equals(value) ? PlaybackStateCompat.STATE_PAUSED
                 : PlaybackStateCompat.STATE_NONE;
         main.post(() -> {
+            NowPlaying.rebase(SystemClock.elapsedRealtime());
             NowPlaying.state = state;
-            PlaybackService.stateChanged(getContext());
+            PlaybackService.playbackStateSet(getContext());
         });
         call.resolve();
     }
@@ -109,15 +160,62 @@ public class MediaSessionPlugin extends Plugin {
         long duration = Math.round(call.getDouble("duration", 0.0) * 1000);
         long position = Math.round(call.getDouble("position", 0.0) * 1000);
         float rate = call.getFloat("playbackRate", 1f);
+        // When JS read it, not when the main thread gets to it.
+        long at = SystemClock.elapsedRealtime();
         main.post(() -> {
             boolean durationChanged = duration != NowPlaying.durationMs;
             NowPlaying.durationMs = duration;
             NowPlaying.positionMs = position;
+            NowPlaying.positionAt = at;
             NowPlaying.speed = rate == 0f ? 1f : rate;
-            if (durationChanged) PlaybackService.metadataChanged();
-            else PlaybackService.stateChanged(getContext());
+            if (durationChanged) PlaybackService.metadataChanged(getContext());
+            else PlaybackService.positionChanged(getContext());
         });
         call.resolve();
+    }
+
+    /** Something asked for couldn't play: the car shows the message. */
+    @PluginMethod
+    public void playFailed(PluginCall call) {
+        String message = orEmpty(call.getString("message", ""));
+        String reason = orEmpty(call.getString("reason", "other"));
+        main.post(() -> PlaybackService.playFailed(reason, message));
+        call.resolve();
+    }
+
+    /** Lists whose data changed: the car reloads the ones it's showing. */
+    @PluginMethod
+    public void browseChanged(PluginCall call) {
+        List<String> parentIds = PlaybackService.strings(call.getArray("parentIds", new JSArray()));
+        main.post(() -> PlaybackService.browseChanged(parentIds));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void clearBrowse(PluginCall call) {
+        main.post(() -> PlaybackService.clearBrowse(getContext()));
+        call.resolve();
+    }
+
+    /**
+     * A new page: the handlers of the previous one point at callbacks that no
+     * longer exist. Commands still waiting for a handler are kept.
+     */
+    @PluginMethod
+    public void reset(PluginCall call) {
+        for (PluginCall handler : handlers.values()) getBridge().releaseCall(handler);
+        handlers.clear();
+        call.resolve();
+    }
+
+    /**
+     * Bridge.reset calls it as each page starts: from then on commands wait for
+     * the new page's handlers instead of going to the old ones.
+     */
+    @Override
+    public void removeAllListeners() {
+        super.removeAllListeners();
+        handlers.clear();
     }
 
     @PluginMethod(returnType = PluginMethod.RETURN_CALLBACK)
@@ -130,6 +228,7 @@ public class MediaSessionPlugin extends Plugin {
         call.setKeepAlive(true);
         PluginCall previous = handlers.put(action, call);
         if (previous != null) getBridge().releaseCall(previous);
+        deliverActions();
     }
 
     @PluginMethod
@@ -209,6 +308,10 @@ public class MediaSessionPlugin extends Plugin {
             }
         }
         call.resolve();
+    }
+
+    private static String orEmpty(String s) {
+        return s == null ? "" : s;
     }
 
     static boolean canLaunchFromBackground(Context context) {
