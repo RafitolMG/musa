@@ -208,6 +208,16 @@ public class MediaSessionPlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * Bridge.reset calls it as each page starts: from then on commands wait for
+     * the new page's handlers instead of going to the old ones.
+     */
+    @Override
+    public void removeAllListeners() {
+        super.removeAllListeners();
+        handlers.clear();
+    }
+
     @PluginMethod(returnType = PluginMethod.RETURN_CALLBACK)
     public void setActionHandler(PluginCall call) {
         String action = call.getString("action");
