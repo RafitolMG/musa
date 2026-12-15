@@ -28,6 +28,9 @@ type Progress = { done: number; total: number }
 type OfflineCtx = {
   supported: boolean
   ready: boolean
+  /** Resolves once the manifest is loaded (at once off-native), for code that
+   *  can't wait for a re-render: before it, nothing reads as downloaded. */
+  whenReady: () => Promise<void>
   totalBytes: number
   /** Truthy when a copy of this exact track is on disk. */
   isDownloaded: (videoId: string, codec: string, bitrate: string) => boolean
@@ -62,10 +65,22 @@ export type DownloadedCollection = {
 
 const Ctx = createContext<OfflineCtx | null>(null)
 
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
 export function OfflineProvider({ children }: { children: ReactNode }) {
   const supported = storage.isOfflineSupported()
   const manifestRef = useRef<Manifest>({ tracks: [], playlists: {} })
   const [ready, setReady] = useState(!supported)
+  const [hydrated] = useState(() => {
+    const d = deferred()
+    if (!supported) d.resolve()
+    return d
+  })
+  const whenReady = useCallback(() => hydrated.promise, [hydrated])
   const [totalBytes, setTotalBytes] = useState(0)
   const [active, setActive] = useState<Record<string, Progress>>({})
   // Bumped on every index mutation so consumers calling isDownloaded re-render.
@@ -116,6 +131,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       if (cancelled) return
       recomputeBytes()
       setReady(true)
+      hydrated.resolve()
       // Reclaim files left behind by a download the app was killed mid-way
       // through (written to disk but never recorded in the manifest). Through
       // the mutex so it can't race a download started the instant we're ready.
@@ -124,7 +140,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [supported, recomputeBytes, runExclusive])
+  }, [supported, recomputeBytes, runExclusive, hydrated])
 
   const isDownloaded = useCallback(
     (videoId: string, codec: string, bitrate: string) =>
@@ -305,6 +321,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     () => ({
       supported,
       ready,
+      whenReady,
       totalBytes,
       isDownloaded,
       progressFor,
@@ -318,6 +335,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [
       supported,
       ready,
+      whenReady,
       totalBytes,
       isDownloaded,
       progressFor,
