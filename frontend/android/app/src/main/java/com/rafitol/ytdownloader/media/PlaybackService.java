@@ -1,5 +1,6 @@
 package com.rafitol.ytdownloader.media;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -8,6 +9,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -27,9 +29,11 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 import androidx.media.MediaBrowserServiceCompat;
+import androidx.media.MediaSessionManager;
 import androidx.media.app.NotificationCompat.MediaStyle;
 import androidx.media.session.MediaButtonReceiver;
 import androidx.media.utils.MediaConstants;
@@ -73,6 +77,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     static final String ACTION_FOREGROUND = "com.rafitol.ytdownloader.media.FOREGROUND";
     static final String ROOT_ID = "root";
+    /** For clients that may control the session but not list the library. */
+    private static final String EMPTY_ROOT_ID = "empty";
     /** The row shown where a list needs the app open; picking it says so. */
     private static final String OPEN_APP_ID = "open_app";
     private static final String CHANNEL_ID = "playback";
@@ -94,11 +100,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private static final int MAX_SEARCH = 50;
     private static final int MAX_LATE = 32;
 
-    /** Android Auto, Assistant and the system; anything else gets no browse tree. */
+    /** Android Auto, Assistant, Wear OS and the car simulator, besides the system. */
     private static final Set<String> TRUSTED_CALLERS = new HashSet<>(Arrays.asList(
             "com.google.android.projection.gearhead",
             "com.google.android.carassistant",
-            "com.google.android.googlequicksearchbox"));
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.wearable.app",
+            "com.google.android.autosimulator"));
 
     private static final long ACTIONS = PlaybackStateCompat.ACTION_PLAY
             | PlaybackStateCompat.ACTION_PAUSE
@@ -133,6 +141,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     };
     /** Lists answered from the cache, to refresh once the app answers again. */
     private final Set<String> staleParents = new HashSet<>();
+    private final Map<String, Boolean> clients = new HashMap<>();
 
     /** A command that arrived while the WebView was down; replayed when it attaches. */
     @Nullable private String pendingEvent;
@@ -822,10 +831,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         // No playback resumption from the system media controls: it would need
         // the WebView without the user opening the app.
         if (rootHints != null && rootHints.getBoolean(BrowserRoot.EXTRA_RECENT)) return null;
-        boolean trusted = clientUid == Process.myUid()
-                || clientUid == Process.SYSTEM_UID
-                || TRUSTED_CALLERS.contains(clientPackageName);
-        if (!trusted) return null;
+        // Any root hands over the session; the library is only for those we know.
+        if (!trusted(clientPackageName, clientUid)) return new BrowserRoot(EMPTY_ROOT_ID, null);
         Bundle extras = new Bundle();
         extras.putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true);
         extras.putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 2); // grid
@@ -834,8 +841,41 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         return new BrowserRoot(ROOT_ID, extras);
     }
 
+    /**
+     * The list UAMP checks: us, the system, platform-signed apps (Bluetooth,
+     * System UI), apps that may control any media session and the known ones.
+     */
+    private boolean trusted(String pkg, int uid) {
+        String key = pkg + '|' + uid;
+        Boolean known = clients.get(key);
+        if (known != null) return known;
+        PackageManager pm = getPackageManager();
+        boolean ok = uid == Process.myUid()
+                || uid == Process.SYSTEM_UID
+                || TRUSTED_CALLERS.contains(pkg)
+                || pm.checkSignatures(Process.SYSTEM_UID, uid) == PackageManager.SIGNATURE_MATCH
+                || pm.checkPermission(Manifest.permission.MEDIA_CONTENT_CONTROL, pkg) == PackageManager.PERMISSION_GRANTED
+                || NotificationManagerCompat.getEnabledListenerPackages(this).contains(pkg);
+        clients.put(key, ok);
+        return ok;
+    }
+
+    /** onGetRoot doesn't stop a client from asking for any list by id. */
+    private boolean trustedCaller() {
+        try {
+            MediaSessionManager.RemoteUserInfo info = getCurrentBrowserInfo();
+            return trusted(info.getPackageName(), info.getUid());
+        } catch (IllegalStateException e) {
+            return true;
+        }
+    }
+
     @Override
     public void onLoadChildren(@NonNull String parentId, @NonNull Result<List<MediaItem>> result) {
+        if (EMPTY_ROOT_ID.equals(parentId) || !trustedCaller()) {
+            result.sendResult(new ArrayList<>());
+            return;
+        }
         result.detach();
         String requestId = UUID.randomUUID().toString();
         BrowseRequest r = new BrowseRequest(parentId, null, result);
@@ -858,7 +898,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     @Override
     public void onSearch(@NonNull String q, @Nullable Bundle extras, @NonNull Result<List<MediaItem>> result) {
         String query = q.trim();
-        if (query.isEmpty()) {
+        if (query.isEmpty() || !trustedCaller()) {
             result.sendResult(new ArrayList<>());
             return;
         }
