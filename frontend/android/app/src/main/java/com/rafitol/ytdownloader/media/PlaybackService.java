@@ -422,7 +422,10 @@ public class PlaybackService extends MediaBrowserServiceCompat {
                 Log.w(TAG, "could not go foreground", e);
             }
         }
-        if (intent != null && !ACTION_FOREGROUND.equals(intent.getAction())) {
+        if (intent != null && Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) {
+            // The key comes back to the session through the system, and play/pause
+            // waits out a double tap: stopping now would release the session first.
+            keepForegroundUntil = Math.max(keepForegroundUntil, SystemClock.elapsedRealtime() + IDLE_FOREGROUND_MS);
             MediaButtonReceiver.handleIntent(session, intent);
         }
         if (foreground) stopIfIdle();
