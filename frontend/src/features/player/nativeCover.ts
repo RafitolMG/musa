@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { readCoverDataUrl } from '@/features/offline/storage'
+import { squareSide } from './coverCrop'
 
 /**
  * The media-session plugin's native artwork loader can't fetch a remote or
@@ -12,8 +13,9 @@ import { readCoverDataUrl } from '@/features/offline/storage'
  *
  * Android keeps up to 320dp of a session's artwork (~900 px on a 1080p phone)
  * and the media card draws it at about that size, so a 512 px copy came out
- * blurry. Only covers bigger than 1080 on the short side get re-encoded; the
- * rest go through as they came, which is most of them and saves the time.
+ * blurry. Square covers up to 1080 go through as they came; the rest are
+ * cropped to their centre (Android Auto shows a YouTube frame whole, bars and
+ * all) and scaled down to that.
  */
 const MAX_SHORT_SIDE = 1080
 
@@ -61,21 +63,25 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   })
 }
 
-/** `src` as is when it's small enough, else downscaled to a JPEG data URL.
- *  null when it doesn't decode. A data: URL never taints the canvas. */
+/** `src` as a square of at most MAX_SHORT_SIDE: as is when it already is one,
+ *  else its centre re-encoded as JPEG. null when it doesn't decode. A data: URL
+ *  never taints the canvas. */
 function fit(src: string): Promise<string | null> {
   return new Promise((resolve) => {
     const img = new Image()
     img.onload = () => {
-      const short = Math.min(img.naturalWidth, img.naturalHeight)
-      if (short <= MAX_SHORT_SIDE) return resolve(short > 0 ? src : null)
-      const scale = MAX_SHORT_SIDE / short
+      const w = img.naturalWidth
+      const h = img.naturalHeight
+      if (!w || !h) return resolve(null)
+      const side = squareSide(w, h)
+      if (w === h && side <= MAX_SHORT_SIDE) return resolve(src)
+      const out = Math.min(side, MAX_SHORT_SIDE)
       const canvas = document.createElement('canvas')
-      canvas.width = Math.round(img.naturalWidth * scale)
-      canvas.height = Math.round(img.naturalHeight * scale)
+      canvas.width = out
+      canvas.height = out
       const ctx = canvas.getContext('2d')
       if (!ctx) return resolve(null)
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      ctx.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, out, out)
       try {
         resolve(canvas.toDataURL('image/jpeg', 0.9))
       } catch {

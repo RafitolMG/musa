@@ -18,8 +18,12 @@ function open(): Promise<IDBDatabase | null> {
   if (!opening) {
     opening = new Promise((resolve) => {
       try {
-        const r = indexedDB.open(DB, 1)
-        r.onupgradeneeded = () => r.result.createObjectStore(STORE).createIndex('t', 't')
+        const r = indexedDB.open(DB, 2)
+        r.onupgradeneeded = (e) => {
+          if (e.oldVersion < 1) r.result.createObjectStore(STORE).createIndex('t', 't')
+          // v2: covers come square; the ones saved before kept YouTube's frame.
+          else r.transaction?.objectStore(STORE).clear()
+        }
         r.onsuccess = () => resolve(r.result)
         r.onerror = () => resolve(null)
       } catch {
