@@ -14,6 +14,7 @@ import { API_BASE, IS_REMOTE, api, ensureMediaToken } from '@/shared/api/client'
 import type { LibraryItem } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
 import {
+  msReset,
   msSetActionHandler,
   msSetMetadata,
   msSetPlaybackState,
@@ -899,23 +900,32 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current && trackKey(current), isPlaying, isBuffering])
 
+  // Unmounted (a crash above the ErrorBoundary), the <audio> goes silent: the
+  // session mustn't stay playing with dead buttons.
+  useEffect(() => () => msSetPlaybackState('none'), [])
+
   // Registered once: each re-registration is a bridge round-trip on native.
   useEffect(() => {
+    let live = true
     const at = () => audioRef.current?.currentTime ?? 0
-    msSetActionHandler('play', () => {
-      if (audioRef.current?.paused) actions.togglePlay()
+    void msReset().then(() => {
+      if (!live) return
+      msSetActionHandler('play', () => {
+        if (audioRef.current?.paused) actions.togglePlay()
+      })
+      msSetActionHandler('pause', () => actions.pause())
+      msSetActionHandler('previoustrack', () => actions.prev())
+      msSetActionHandler('nexttrack', () => actions.next())
+      // Scrubbing + skip from the notification / lock screen / OS now-playing.
+      msSetActionHandler('seekto', (d) => {
+        if (typeof d.seekTime === 'number') actions.seek(d.seekTime)
+      })
+      msSetActionHandler('seekbackward', (d) => actions.seek(at() - (d.seekOffset ?? 10)))
+      msSetActionHandler('seekforward', (d) => actions.seek(at() + (d.seekOffset ?? 10)))
+      msSetActionHandler('stop', () => actions.stop())
     })
-    msSetActionHandler('pause', () => actions.pause())
-    msSetActionHandler('previoustrack', () => actions.prev())
-    msSetActionHandler('nexttrack', () => actions.next())
-    // Scrubbing + skip from the notification / lock screen / OS now-playing.
-    msSetActionHandler('seekto', (d) => {
-      if (typeof d.seekTime === 'number') actions.seek(d.seekTime)
-    })
-    msSetActionHandler('seekbackward', (d) => actions.seek(at() - (d.seekOffset ?? 10)))
-    msSetActionHandler('seekforward', (d) => actions.seek(at() + (d.seekOffset ?? 10)))
-    msSetActionHandler('stop', () => actions.stop())
     return () => {
+      live = false
       for (const a of [
         'play', 'pause', 'previoustrack', 'nexttrack',
         'seekto', 'seekbackward', 'seekforward', 'stop',

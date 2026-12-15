@@ -151,6 +151,12 @@ export function msSetPlaybackState(state: 'playing' | 'paused' | 'buffering' | '
   if (isAndroid) void NativeMedia.setPlaybackState({ playbackState: state })
 }
 
+/** Native forgets the action handlers a previous page left: a reload keeps the
+ *  plugin but not their callbacks, and those would swallow the car's commands. */
+export function msReset(): Promise<void> {
+  return isAndroid ? NativeMedia.reset().catch(() => undefined) : Promise.resolve()
+}
+
 export function msSetActionHandler(
   action: Action,
   handler: ((details: MediaActionDetails) => void) | null,
