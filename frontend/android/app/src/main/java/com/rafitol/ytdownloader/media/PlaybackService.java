@@ -4,9 +4,12 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -115,6 +118,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private final Map<String, BrowseRequest> browseRequests = new HashMap<>();
     /** Lists answered from the cache, to refresh once the app answers again. */
     private final Set<String> staleParents = new HashSet<>();
+    private boolean noisyRegistered;
     private boolean notifyPosted;
     @Nullable private String shownKey;
 
@@ -160,7 +164,10 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         } else if (NowPlaying.state == PlaybackStateCompat.STATE_NONE) {
             played = false;
         }
-        if (instance != null) instance.changed();
+        if (instance != null) {
+            instance.setNoisyReceiver(NowPlaying.wantsAudio());
+            instance.changed();
+        }
     }
 
     static void metadataChanged() {
@@ -218,6 +225,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
                     CHANNEL_ID, getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW));
         }
         if (!NowPlaying.queue.isEmpty()) session.setQueue(NowPlaying.queue);
+        setNoisyReceiver(NowPlaying.wantsAudio());
         refresh(true);
     }
 
@@ -247,6 +255,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         main.removeCallbacks(launchTimeout);
         main.removeCallbacks(idleCheck);
         main.removeCallbacks(notifyNow);
+        setNoisyReceiver(false);
         for (BrowseRequest r : browseRequests.values()) r.result.sendResult(new ArrayList<>());
         browseRequests.clear();
         session.setActive(false);
@@ -402,6 +411,25 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(this, 0, intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** Headphones, Bluetooth or the car gone: Android would carry on through the speaker. */
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) action("pause", null);
+        }
+    };
+
+    private void setNoisyReceiver(boolean on) {
+        if (on == noisyRegistered) return;
+        if (on) {
+            ContextCompat.registerReceiver(this, noisy,
+                    new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED);
+        } else {
+            unregisterReceiver(noisy);
+        }
+        noisyRegistered = on;
     }
 
     /** Starts the app without bringing it to the front, so its WebView can play. */
