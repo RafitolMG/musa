@@ -58,7 +58,7 @@ import java.util.UUID;
  * asks the user to open the app on the phone: Android doesn't let a service
  * start it.
  *
- * While something is loaded the service runs in the foreground: that is what
+ * While something plays the service runs in the foreground: that is what
  * keeps the WebView's audio alive with the screen off.
  */
 public class PlaybackService extends MediaBrowserServiceCompat {
@@ -103,11 +103,12 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private static boolean needsApp;
     /** The app is being started in the background to play it. */
     private static boolean launching;
+    /** It has played since the foreground service started: a pause keeps the service. */
+    private static boolean played;
 
     private MediaSessionCompat session;
     private boolean foreground;
-    /** Set when a media command starts the service ahead of the player; until
-     *  then a 'none' from a WebView that is still booting doesn't stop it. */
+    /** Set by media commands, which may start the service ahead of the player. */
     private long keepForegroundUntil;
     private final Map<String, BrowseRequest> browseRequests = new HashMap<>();
     /** Lists answered from the cache, to refresh once the app answers again. */
@@ -149,13 +150,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     static void stateChanged(Context context) {
         // Started for Android Auto: loading until the player has something.
         if (NowPlaying.isActive()) launching = false;
-        if (NowPlaying.isActive()) {
+        if (NowPlaying.wantsAudio()) {
+            played = true;
             if (instance == null || !instance.foreground) startForegroundService(context);
-        } else if (instance != null && instance.foreground
-                && SystemClock.elapsedRealtime() >= instance.keepForegroundUntil) {
-            instance.stopForegroundService();
+        } else if (NowPlaying.state == PlaybackStateCompat.STATE_NONE) {
+            played = false;
         }
-        if (instance != null) instance.refresh(false);
+        if (instance != null) instance.changed();
     }
 
     static void metadataChanged() {
@@ -232,18 +233,15 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         if (intent != null && !ACTION_FOREGROUND.equals(intent.getAction())) {
             MediaButtonReceiver.handleIntent(session, intent);
         }
-        if (!foreground) {
-            stopSelf(startId);
-        } else if (!NowPlaying.isActive()) {
-            long wait = Math.max(0, keepForegroundUntil - SystemClock.elapsedRealtime());
-            main.postDelayed(this::stopIfIdle, wait + 500);
-        }
+        if (foreground) stopIfIdle();
+        else stopSelf(startId);
         return START_NOT_STICKY;
     }
 
     @Override
     public void onDestroy() {
         main.removeCallbacks(launchTimeout);
+        main.removeCallbacks(idleCheck);
         for (BrowseRequest r : browseRequests.values()) r.result.sendResult(new ArrayList<>());
         browseRequests.clear();
         session.setActive(false);
@@ -259,17 +257,45 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         foreground = true;
     }
 
+    /**
+     * Started only to play, the service stays through pauses (Android 17 mutes
+     * background audio without one).
+     */
+    private boolean keepsForeground() {
+        return NowPlaying.wantsAudio()
+                || (NowPlaying.state == PlaybackStateCompat.STATE_PAUSED && played);
+    }
+
+    private final Runnable idleCheck = this::stopIfIdle;
+
     private void stopIfIdle() {
-        if (!NowPlaying.isActive() && foreground
-                && SystemClock.elapsedRealtime() >= keepForegroundUntil) {
-            stopForegroundService();
-        }
+        main.removeCallbacks(idleCheck);
+        if (!foreground || keepsForeground()) return;
+        long wait = keepForegroundUntil - SystemClock.elapsedRealtime();
+        if (wait > 0) main.postDelayed(idleCheck, wait + 100);
+        else stopForegroundService();
     }
 
     private void stopForegroundService() {
+        main.removeCallbacks(idleCheck);
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         foreground = false;
+        played = false;
         stopSelf(); // stays alive while Android Auto is bound
+    }
+
+    /**
+     * Media commands come with a short grace period for starting a foreground
+     * service from the background; use it before JS plays.
+     */
+    private void holdForeground(long ms) {
+        keepForegroundUntil = Math.max(keepForegroundUntil, SystemClock.elapsedRealtime() + ms);
+        if (!foreground) startForegroundService(this);
+    }
+
+    private void changed() {
+        refresh(false);
+        stopIfIdle();
     }
 
     private void refresh(boolean metadata) {
@@ -370,6 +396,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private final MediaSessionCompat.Callback callback = new MediaSessionCompat.Callback() {
         @Override
         public void onPlay() {
+            mayPlay();
             if (!action("play", null)) event("playFromSearch", query(""));
         }
 
@@ -380,11 +407,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
         @Override
         public void onSkipToNext() {
+            mayPlay();
             action("nexttrack", null);
         }
 
         @Override
         public void onSkipToPrevious() {
+            mayPlay();
             action("previoustrack", null);
         }
 
@@ -425,8 +454,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         if (!launching) return;
         launching = false;
         if (plugin == null) needsApp = true;
-        refresh(false);
+        changed();
     };
+
+    /** Commands after which the player may start: the foreground service has to be started now. */
+    private void mayPlay() {
+        if (plugin != null) holdForeground(IDLE_FOREGROUND_MS);
+    }
 
     private static JSObject query(@Nullable String q) {
         JSObject data = new JSObject();
@@ -444,10 +478,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private void event(String name, JSObject data) {
         MediaSessionPlugin p = plugin;
         if (p != null) {
-            // Media commands come with a short grace period for starting a
-            // foreground service from the background; use it before JS plays.
-            keepForegroundUntil = SystemClock.elapsedRealtime() + IDLE_FOREGROUND_MS;
-            if (!foreground) startForegroundService(this);
+            holdForeground(IDLE_FOREGROUND_MS);
             p.fireEvent(name, data);
             return;
         }
@@ -457,8 +488,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
             // The permission doesn't cover starting the foreground service from
             // Android 15, and the WebView takes a while: start it now, inside the
             // command's grace period.
-            keepForegroundUntil = SystemClock.elapsedRealtime() + LAUNCH_TIMEOUT_MS;
-            if (!foreground) startForegroundService(this);
+            holdForeground(LAUNCH_TIMEOUT_MS);
             // Again would bring the app to the front.
             if (!launching) startAppInBackground();
             launching = true;
