@@ -3,7 +3,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { api } from '@/shared/api/client'
 import type { DailyMix, ExploreCard, ExploreTrack, LibraryItem, PlaylistSummary, PlaylistTrackRow } from '@/shared/api/types'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
-import { useT, type TFn } from '@/shared/i18n'
+import { useT, type MsgKey, type TFn, type TParams } from '@/shared/i18n'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { collageCovers } from '@/features/playlists/PlaylistArt'
@@ -14,8 +14,8 @@ import { exploreTitle, ytmPlaylistPath } from '@/features/explore/lib'
 import { libraryQuery } from '@/features/tracks/likes'
 import { albumPath, artistPath, splitArtists } from '@/features/tracks/links'
 import { usePlayerActions, type PlayerActions } from './AudioPlayerProvider'
-import { NativeMedia, type CarIcon, type CarItem } from './mediaSession'
-import { withTimeout } from './carLogic'
+import { NativeMedia, type CarFailure, type CarIcon, type CarItem } from './mediaSession'
+import { CarError, failureOf, latest, withTimeout, type Failure } from './carLogic'
 import { getNowPlaying } from './nowPlayingStore'
 import { setPlayContext, type PlayContext } from './playContext'
 
@@ -97,6 +97,9 @@ const SNAPSHOT_MS = 60_000
 /** A cold start from the car gets here before the downloads are read. */
 const OFFLINE_WAIT_MS = 3_000
 
+/** CarError with a checked i18n key: carLogic can't import the dictionary. */
+const carError = (reason: Failure, key?: MsgKey, params?: TParams) => new CarError(reason, key, params)
+
 const offlineReady = ({ offline }: Deps) => withTimeout(offline.whenReady(), OFFLINE_WAIT_MS).catch(() => undefined)
 
 type CarQuery<T> = { queryKey: readonly unknown[]; queryFn: () => Promise<T>; staleTime?: number }
@@ -115,7 +118,8 @@ async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS): Prom
   try {
     return await withTimeout(p, cached === undefined ? ms : Math.min(ms, CACHED_FETCH_MS))
   } catch (e) {
-    if (cached !== undefined) return cached
+    // Not for a 401 or a 404: that list is gone for good.
+    if (cached !== undefined && failureOf(e) === 'network') return cached
     throw e
   }
 }
@@ -136,12 +140,14 @@ const searches = new Map<string, LibraryItem[]>()
 
 /** Catalog matches first, then YouTube Music's (played without downloading). */
 async function searchSongs(q: string, { qc }: Deps): Promise<LibraryItem[]> {
+  let failure: unknown
+  const soft = <T,>(p: Promise<T>) => p.catch((e: unknown) => ((failure = e), null))
   const [local, external] = await Promise.all([
-    carFetch(qc, discoverQuery(q, 'local')).catch(() => null),
+    soft(carFetch(qc, discoverQuery(q, 'local'))),
     // The car gives up after ten seconds.
-    carFetch(qc, discoverQuery(q, 'external'), 7_000).catch(() => null),
+    soft(carFetch(qc, discoverQuery(q, 'external'), 7_000)),
   ])
-  if (!local && !external) throw new Error('search failed')
+  if (!local && !external) throw failure
   const seen = new Set<string>()
   const out: LibraryItem[] = []
   const add = (it: LibraryItem) => {
@@ -180,7 +186,7 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
     case 'mix': {
       const mix =
         (await carFetch(qc, dailyMixesQuery(0))).mixes.find((m) => m.id === arg) ?? findCachedMix(qc, arg)
-      if (!mix) throw new Error(`no mix ${arg}`)
+      if (!mix) throw carError('notFound')
       return {
         items: mixItems(mix),
         context: { label: mixText(mix, t).title, to: `/mixes/${enc(mix.id)}`, kind: 'mix' },
@@ -207,7 +213,7 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
       }
     case 'alb': {
       const album = groupLibraryAlbums(await libraryItems(deps)).find((a) => a.key === arg)
-      if (!album) throw new Error(`no album ${arg}`)
+      if (!album) throw carError('notFound')
       return {
         items: album.tracks,
         context: { label: album.title, to: albumPath(album.title, album.artist), kind: 'album' },
@@ -231,7 +237,7 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
     case 'q':
       return { items: searches.get(arg) ?? (await searchSongs(arg, deps)), context: null }
   }
-  throw new Error(`unknown list ${list}`)
+  throw carError('notFound')
 }
 
 function songRows(list: string, items: LibraryItem[], max = MAX_ITEMS): CarItem[] {
@@ -477,43 +483,50 @@ async function search(query: string, deps: Deps): Promise<CarItem[]> {
   return [...named, ...rows]
 }
 
-async function playFromId(mediaId: string, deps: Deps): Promise<void> {
+/** `current` turns false once the car asks for something else. */
+type Current = () => boolean
+
+async function playFromId(mediaId: string, deps: Deps, current: Current): Promise<void> {
   const [kind, list, index, videoId] = mediaId.split('|')
-  if (kind !== 'track' && kind !== 'list') return
+  if (kind !== 'track' && kind !== 'list') throw carError('notFound')
   await offlineReady(deps)
   const { items, context } = await collection(list, deps)
-  if (!items.length) return
+  if (!items.length) throw carError('notFound')
   let at = Number(index) || 0
   if (kind === 'track' && items[at]?.video_id !== videoId) {
     at = Math.max(0, items.findIndex((it) => it.video_id === videoId))
   }
+  if (!current()) return
   setPlayContext(context)
   deps.player.play(items, at)
 }
 
 /** "Play X on MUSA": a playlist by name, else liked songs that match,
  *  else a search; with no query, resume or start the liked songs. */
-async function playFromSearch(query: string, deps: Deps): Promise<void> {
+async function playFromSearch(query: string, deps: Deps, current: Current): Promise<void> {
   await offlineReady(deps)
   const q = query.trim()
   if (!q) {
     const np = getNowPlaying()
     if (np.key) {
-      if (!np.playing) deps.player.togglePlay()
+      if (!np.playing && current()) deps.player.togglePlay()
       return
     }
-    return playFromId('list|liked', deps)
+    return playFromId('list|liked', deps, current).catch((e) => {
+      throw failureOf(e) === 'notFound' ? carError('notFound', 'car.nothingToPlay') : e
+    })
   }
   const needle = q.toLocaleLowerCase()
   const lists = await carFetch(deps.qc, playlistsQuery).catch(() => null)
   const playlist = lists?.items.find((p) => p.name.toLocaleLowerCase().includes(needle))
-  if (playlist) return playFromId(`list|pl:${enc(playlist.id)}`, deps)
+  if (playlist) return playFromId(`list|pl:${enc(playlist.id)}`, deps, current)
   const liked = await libraryItems(deps).catch(() => [])
   let hits = liked.filter((it) =>
     [it.title, it.artist, it.album].some((s) => s?.toLocaleLowerCase().includes(needle)),
   )
   if (!hits.length) hits = await searchSongs(q, deps)
-  if (!hits.length) return
+  if (!hits.length) throw carError('notFound', 'search.noResults', { q })
+  if (!current()) return
   setPlayContext(null)
   deps.player.play(hits, 0)
 }
@@ -541,6 +554,14 @@ async function snapshot(deps: Deps): Promise<Record<string, CarItem[]>> {
   return lists
 }
 
+const FAILURE_TEXT: Record<CarFailure, MsgKey> = {
+  auth: 'car.signIn',
+  network: 'car.offline',
+  notFound: 'car.notFound',
+  endOfQueue: 'car.failed',
+  other: 'car.failed',
+}
+
 /** Wait after start-up; going to the background syncs again, but not twice
  *  within a minute (switching apps back and forth). */
 const SYNC_DELAY_MS = 8_000
@@ -565,6 +586,19 @@ export function AndroidAuto() {
       }
       void NativeMedia.browseResult({ requestId, items })
     }
+    const begin = latest()
+    // Without this the car keeps "connecting" and then shows nothing.
+    const play = (run: (current: Current) => Promise<void>) => {
+      const current = begin()
+      run(current).catch((e: unknown) => {
+        if (!current()) return
+        const { t } = deps.current
+        const reason = failureOf(e)
+        const own = e instanceof CarError ? e : null
+        const message = own?.key ? t(own.key as MsgKey, own.params) : t(FAILURE_TEXT[reason])
+        void NativeMedia.playFailed({ message, reason }).catch(() => undefined)
+      })
+    }
     const subs = [
       NativeMedia.addListener('browse', ({ requestId, parentId }) =>
         void answer(requestId, () => children(parentId, deps.current)),
@@ -572,13 +606,16 @@ export function AndroidAuto() {
       NativeMedia.addListener('search', ({ requestId, query }) =>
         void answer(requestId, () => search(query, deps.current)),
       ),
-      NativeMedia.addListener('playFromId', ({ mediaId }) => {
-        void playFromId(mediaId, deps.current).catch(() => undefined)
+      NativeMedia.addListener('playFromId', ({ mediaId }) =>
+        play((current) => playFromId(mediaId, deps.current, current)),
+      ),
+      NativeMedia.addListener('playFromSearch', ({ query }) =>
+        play((current) => playFromSearch(query, deps.current, current)),
+      ),
+      NativeMedia.addListener('skipToQueueItem', ({ id }) => {
+        begin()
+        deps.current.player.jumpTo(id)
       }),
-      NativeMedia.addListener('playFromSearch', ({ query }) => {
-        void playFromSearch(query, deps.current).catch(() => undefined)
-      }),
-      NativeMedia.addListener('skipToQueueItem', ({ id }) => deps.current.player.jumpTo(id)),
     ]
     return () => {
       for (const s of subs) void s.then((h) => h.remove())
