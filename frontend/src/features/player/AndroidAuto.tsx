@@ -768,7 +768,6 @@ export function AndroidAuto() {
     const answer = async (requestId: string, load: () => Promise<CarItem[]>) => {
       let items: CarItem[] | undefined
       try {
-        await offlineReady(deps.current)
         items = await load()
       } catch {
         // The service answers with what it showed last time (nothing, for a search).
@@ -790,7 +789,10 @@ export function AndroidAuto() {
     }
     const subs = [
       NativeMedia.addListener('browse', ({ requestId, parentId }) =>
-        void answer(requestId, () => children(parentId, deps.current)),
+        void answer(requestId, async () => {
+          await offlineReady(deps.current)
+          return children(parentId, deps.current)
+        }),
       ),
       NativeMedia.addListener('search', ({ requestId, query }) =>
         void answer(requestId, () => search(query, deps.current)),
