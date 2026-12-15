@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { UpdateNotice } from '@/features/appUpdate/UpdateNotice'
@@ -14,7 +14,10 @@ import { ToastProvider } from '@/shared/ui/ToastProvider'
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      // TanStack holds a retry until the app is in front again, and every fetch
+      // of that key waits on it. Hidden (the car, a locked screen) that can be
+      // the whole drive: fail at once instead.
+      retry: (failures) => failures < 1 && focusManager.isFocused(),
       refetchOnWindowFocus: false,
       staleTime: 30_000,
       // Drop cached data 5 min after the last observer unmounts so navigating
@@ -22,6 +25,20 @@ const queryClient = new QueryClient({
       gcTime: 5 * 60_000,
     },
   },
+})
+
+// What failed while hidden is fetched again once the app is back, as the held
+// retry would have been.
+let hiddenAt = 0
+focusManager.subscribe((focused) => {
+  if (!focused) {
+    hiddenAt = Date.now()
+    return
+  }
+  void queryClient.refetchQueries({
+    type: 'active',
+    predicate: (q) => q.state.status === 'error' && q.state.errorUpdatedAt >= hiddenAt,
+  })
 })
 
 setJobsChangedHandler(() => void queryClient.invalidateQueries({ queryKey: ['jobs'] }))

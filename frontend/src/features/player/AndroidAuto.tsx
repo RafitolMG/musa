@@ -15,6 +15,7 @@ import { libraryQuery } from '@/features/tracks/likes'
 import { albumPath, artistPath, splitArtists } from '@/features/tracks/links'
 import { usePlayerActions, type PlayerActions } from './AudioPlayerProvider'
 import { NativeMedia, type CarIcon, type CarItem } from './mediaSession'
+import { withTimeout } from './carLogic'
 import { getNowPlaying } from './nowPlayingStore'
 import { setPlayContext, type PlayContext } from './playContext'
 
@@ -87,14 +88,38 @@ function art(urls: readonly string[]): string[] {
   return urls.length >= 4 ? urls.slice(0, 4) : urls.slice(0, 1)
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))])
+/** How long the car waits on the server for a list: with something cached,
+ *  that's shown instead after a short while. */
+const FETCH_MS = 6_000
+const CACHED_FETCH_MS = 2_500
+/** Lists the snapshot gets through before it stops. */
+const SNAPSHOT_MS = 60_000
+
+type CarQuery<T> = { queryKey: readonly unknown[]; queryFn: () => Promise<T>; staleTime?: number }
+
+/** fetchQuery for the car, which never comes to the front: no retry, a time
+ *  limit, and what's cached when the server is slow or down. */
+async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS): Promise<T> {
+  // A retry held until the app is in front would hand this fetch the same
+  // promise, and it'd never settle.
+  if (qc.getQueryState(q.queryKey)?.fetchStatus === 'paused') {
+    await qc.cancelQueries({ queryKey: q.queryKey, exact: true })
+  }
+  const cached = qc.getQueryData<T>(q.queryKey)
+  // 'always': with no connection, fail now rather than wait for one.
+  const p = qc.fetchQuery({ ...q, retry: false, networkMode: 'always' })
+  try {
+    return await withTimeout(p, cached === undefined ? ms : Math.min(ms, CACHED_FETCH_MS))
+  } catch (e) {
+    if (cached !== undefined) return cached
+    throw e
+  }
 }
 
 /** The liked songs, or what's downloaded when there's no server. */
 async function libraryItems({ qc, offline }: Deps): Promise<LibraryItem[]> {
   try {
-    return (await qc.fetchQuery(libraryQuery)).items
+    return (await carFetch(qc, libraryQuery)).items
   } catch (e) {
     const items = offline.downloadedTracks().map(rowToItem)
     if (!items.length) throw e
@@ -108,9 +133,9 @@ const searches = new Map<string, LibraryItem[]>()
 /** Catalog matches first, then YouTube Music's (played without downloading). */
 async function searchSongs(q: string, { qc }: Deps): Promise<LibraryItem[]> {
   const [local, external] = await Promise.all([
-    qc.fetchQuery(discoverQuery(q, 'local')).catch(() => null),
+    carFetch(qc, discoverQuery(q, 'local')).catch(() => null),
     // The car gives up after ten seconds.
-    withTimeout(qc.fetchQuery(discoverQuery(q, 'external')), 7_000).catch(() => null),
+    carFetch(qc, discoverQuery(q, 'external'), 7_000).catch(() => null),
   ])
   if (!local && !external) throw new Error('search failed')
   const seen = new Set<string>()
@@ -137,20 +162,20 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
     case 'songs':
       return { items: [...(await libraryItems(deps))].sort(byTitle), context: { label: t('search.songs'), to: '/library' } }
     case 'recent': {
-      const r = await qc.fetchQuery(recentQuery)
+      const r = await carFetch(qc, recentQuery)
       return { items: r.items.map(catalogToLibrary), context: { label: t('home.recent'), to: '/' } }
     }
     case 'top': {
-      const s = await qc.fetchQuery(statsQuery)
+      const s = await carFetch(qc, statsQuery)
       return { items: s.top_tracks.map(catalogToLibrary), context: { label: t('home.top'), to: '/stats' } }
     }
     case 'sugg': {
-      const r = await qc.fetchQuery(suggestionsQuery)
+      const r = await carFetch(qc, suggestionsQuery)
       return { items: r.external.map(toPreviewItem), context: { label: t('home.suggestions'), to: '/' } }
     }
     case 'mix': {
       const mix =
-        (await qc.fetchQuery(dailyMixesQuery(0))).mixes.find((m) => m.id === arg) ?? findCachedMix(qc, arg)
+        (await carFetch(qc, dailyMixesQuery(0))).mixes.find((m) => m.id === arg) ?? findCachedMix(qc, arg)
       if (!mix) throw new Error(`no mix ${arg}`)
       return {
         items: mixItems(mix),
@@ -160,7 +185,7 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
     case 'pl': {
       const to = `/playlists/${enc(arg)}`
       try {
-        const p = await qc.fetchQuery({ queryKey: ['playlist', arg], queryFn: () => api.playlist(arg), staleTime: 60_000 })
+        const p = await carFetch(qc, { queryKey: ['playlist', arg], queryFn: () => api.playlist(arg), staleTime: 60_000 })
         return { items: p.tracks.map(rowToItem), context: { label: p.name, to, kind: 'playlist' } }
       } catch (e) {
         const rows = offline.offlineTracksFor(arg)
@@ -192,11 +217,11 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
       return { items, context: { label: arg, to: artistPath(arg) } }
     }
     case 'ex': {
-      const d = await qc.fetchQuery(exploreCategoryQuery(arg))
+      const d = await carFetch(qc, exploreCategoryQuery(arg))
       return { items: d.songs.map(exploreItem), context: { label: exploreTitle(d.category), to: `/explore/${enc(arg)}` } }
     }
     case 'ytpl': {
-      const p = await qc.fetchQuery(explorePlaylistQuery(arg))
+      const p = await carFetch(qc, explorePlaylistQuery(arg))
       return { items: p.tracks.map(exploreItem), context: { label: p.playlist.title, to: ytmPlaylistPath(arg) } }
     }
     case 'q':
@@ -268,12 +293,12 @@ async function home(deps: Deps): Promise<CarItem[]> {
   const { qc, t } = deps
   const soft = <T,>(p: Promise<T>) => p.catch(() => null)
   const [lists, liked, recent, mixes, stats, sugg] = await Promise.all([
-    soft(qc.fetchQuery(playlistsQuery)),
-    soft(qc.fetchQuery(libraryQuery)),
-    soft(qc.fetchQuery(recentQuery)),
-    soft(qc.fetchQuery(dailyMixesQuery(0))),
-    soft(qc.fetchQuery(statsQuery)),
-    soft(qc.fetchQuery(suggestionsQuery)),
+    soft(carFetch(qc, playlistsQuery)),
+    soft(carFetch(qc, libraryQuery)),
+    soft(carFetch(qc, recentQuery)),
+    soft(carFetch(qc, dailyMixesQuery(0))),
+    soft(carFetch(qc, statsQuery)),
+    soft(carFetch(qc, suggestionsQuery)),
   ])
   const out: CarItem[] = []
   if (lists || liked) {
@@ -308,7 +333,7 @@ async function home(deps: Deps): Promise<CarItem[]> {
 }
 
 async function explore({ qc, t }: Deps): Promise<CarItem[]> {
-  const o = await qc.fetchQuery(exploreQuery)
+  const o = await carFetch(qc, exploreQuery)
   const card = (group: string) => (c: ExploreCard): CarItem => ({
     id: `exp|${enc(c.slug)}`,
     title: exploreTitle(c),
@@ -322,7 +347,7 @@ async function explore({ qc, t }: Deps): Promise<CarItem[]> {
 }
 
 async function exploreCategory(slug: string, { qc, t }: Deps): Promise<CarItem[]> {
-  const d = await qc.fetchQuery(exploreCategoryQuery(slug))
+  const d = await carFetch(qc, exploreCategoryQuery(slug))
   const now = songRows(`ex:${enc(slug)}`, d.songs.map(exploreItem), 40).map(inGroup(t('explore.now'), 'list'))
   const seen = new Set<string>()
   const playlists = d.shelves.flatMap((s) =>
@@ -364,8 +389,8 @@ async function playlists(deps: Deps): Promise<CarItem[]> {
   const { qc, t } = deps
   try {
     const [lists, liked] = await Promise.all([
-      qc.fetchQuery(playlistsQuery),
-      qc.fetchQuery(libraryQuery).catch(() => null),
+      carFetch(qc, playlistsQuery),
+      carFetch(qc, libraryQuery).catch(() => null),
     ])
     return [
       likedItem(t, liked?.items ?? null, lists.liked_count ?? 0),
@@ -432,7 +457,7 @@ async function search(query: string, deps: Deps): Promise<CarItem[]> {
   const q = query.trim()
   if (!q) return []
   const needle = q.toLocaleLowerCase()
-  const lists = await qc.fetchQuery(playlistsQuery).catch(() => null)
+  const lists = await carFetch(qc, playlistsQuery).catch(() => null)
   const named = (lists?.items ?? [])
     .filter((p) => p.is_owner && p.name.toLocaleLowerCase().includes(needle))
     .map((p) => inGroup(t('library.playlists'), 'grid')(playlistItem(t, p)))
@@ -474,7 +499,7 @@ async function playFromSearch(query: string, deps: Deps): Promise<void> {
     return playFromId('list|liked', deps)
   }
   const needle = q.toLocaleLowerCase()
-  const lists = await deps.qc.fetchQuery(playlistsQuery).catch(() => null)
+  const lists = await carFetch(deps.qc, playlistsQuery).catch(() => null)
   const playlist = lists?.items.find((p) => p.name.toLocaleLowerCase().includes(needle))
   if (playlist) return playFromId(`list|pl:${enc(playlist.id)}`, deps)
   const liked = await libraryItems(deps).catch(() => [])
@@ -492,14 +517,15 @@ async function playFromSearch(query: string, deps: Deps): Promise<void> {
 const skipInSnapshot = (id: string) => /^(exp\||list\|(ex|ytpl):)/.test(id)
 
 /** Every list the car can open, for the service to answer with while the app is
- *  closed: it has no WebView to ask then. Lists that fail to load are left out,
- *  and the service keeps its previous copy of them. */
+ *  closed: it has no WebView to ask then. Lists that fail to load, or aren't
+ *  reached in time, are left out, and the service keeps its previous copy. */
 async function snapshot(deps: Deps): Promise<Record<string, CarItem[]>> {
   const lists: Record<string, CarItem[]> = {}
+  const until = Date.now() + SNAPSHOT_MS
   const walk = async (parentId: string) => {
-    if (parentId in lists) return
+    if (parentId in lists || Date.now() >= until) return
     try {
-      lists[parentId] = await children(parentId, deps)
+      lists[parentId] = await withTimeout(children(parentId, deps), until - Date.now())
     } catch {
       return
     }
