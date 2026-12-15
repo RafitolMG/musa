@@ -135,7 +135,7 @@ public class MediaSessionPlugin extends Plugin {
                 NowPlaying.positionMs = 0;
                 NowPlaying.positionAt = at;
             }
-            PlaybackService.metadataChanged();
+            PlaybackService.metadataChanged(getContext());
         });
         call.resolve();
     }
@@ -168,8 +168,8 @@ public class MediaSessionPlugin extends Plugin {
             NowPlaying.positionMs = position;
             NowPlaying.positionAt = at;
             NowPlaying.speed = rate == 0f ? 1f : rate;
-            if (durationChanged) PlaybackService.metadataChanged();
-            else PlaybackService.positionChanged();
+            if (durationChanged) PlaybackService.metadataChanged(getContext());
+            else PlaybackService.positionChanged(getContext());
         });
         call.resolve();
     }

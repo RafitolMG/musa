@@ -9,8 +9,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -45,6 +48,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -99,6 +105,9 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private static final int MAX_ITEMS = 300;
     private static final int MAX_SEARCH = 50;
     private static final int MAX_LATE = 32;
+    /** The last song, for the car to show with the app closed, even in a new process. */
+    private static final String LAST_PREFS = "now_playing";
+    private static final String LAST_ART = "now_playing.jpg";
 
     /** Android Auto, Assistant, Wear OS and the car simulator, besides the system. */
     private static final Set<String> TRUSTED_CALLERS = new HashSet<>(Arrays.asList(
@@ -126,6 +135,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     @Nullable private static MediaSessionPlugin plugin;
     /** It has played since the foreground service started: a pause keeps the service. */
     private static boolean played;
+    /** The cover last written to LAST_ART. */
+    @Nullable private static Bitmap savedArt;
 
     private MediaSessionCompat session;
     private boolean foreground;
@@ -217,6 +228,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     /** JS reported a new playback state. */
     static void playbackStateSet(Context context) {
+        saveLast(context);
         if (instance != null && NowPlaying.wantsAudio()) {
             // What the car asked for is under way, and whatever failed before is over.
             instance.endRequest();
@@ -239,11 +251,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         }
     }
 
-    static void metadataChanged() {
+    static void metadataChanged(Context context) {
+        saveLast(context);
         if (instance != null) instance.refresh(true);
     }
 
-    static void positionChanged() {
+    static void positionChanged(Context context) {
+        if (!NowPlaying.wantsAudio()) saveLast(context);
         if (instance != null) instance.refresh(false);
     }
 
@@ -268,6 +282,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     /** Logged out or another account: nothing of the old tree may show. */
     static void clearBrowse(Context context) {
         BrowseCache.clear(context);
+        forgetLast(context);
         if (instance == null) return;
         instance.staleParents.clear();
         instance.late.clear();
@@ -302,6 +317,64 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         }
     }
 
+    /** What JS reported last, kept for when the app is closed. */
+    private static void saveLast(Context context) {
+        if (plugin == null) return;
+        if (NowPlaying.title.isEmpty()) {
+            forgetLast(context);
+            return;
+        }
+        Context app = context.getApplicationContext();
+        app.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit()
+                .putString("title", NowPlaying.title)
+                .putString("artist", NowPlaying.artist)
+                .putString("album", NowPlaying.album)
+                .putLong("duration", NowPlaying.durationMs)
+                .putLong("position", NowPlaying.positionNow(SystemClock.elapsedRealtime()))
+                .apply();
+        Bitmap art = NowPlaying.artwork;
+        if (art == savedArt) return;
+        savedArt = art;
+        File file = new File(app.getFilesDir(), LAST_ART);
+        io.execute(() -> {
+            if (art == null) {
+                if (file.exists() && !file.delete()) Log.w(TAG, "could not delete the last cover");
+                return;
+            }
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                art.compress(Bitmap.CompressFormat.JPEG, 90, out);
+            } catch (IOException e) {
+                Log.w(TAG, "could not save the last cover", e);
+            }
+        });
+    }
+
+    private static void forgetLast(Context context) {
+        Context app = context.getApplicationContext();
+        app.getSharedPreferences(LAST_PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+        savedArt = null;
+        File file = new File(app.getFilesDir(), LAST_ART);
+        io.execute(() -> {
+            if (file.exists() && !file.delete()) Log.w(TAG, "could not delete the last cover");
+        });
+    }
+
+    /** A new process: the song the car showed last time, so play can resume it. */
+    private void restoreLast() {
+        SharedPreferences prefs = getSharedPreferences(LAST_PREFS, MODE_PRIVATE);
+        String title = prefs.getString("title", "");
+        if (title == null || title.isEmpty()) return;
+        NowPlaying.title = title;
+        NowPlaying.artist = prefs.getString("artist", "");
+        NowPlaying.album = prefs.getString("album", "");
+        NowPlaying.durationMs = prefs.getLong("duration", 0);
+        NowPlaying.positionMs = prefs.getLong("position", 0);
+        NowPlaying.positionAt = SystemClock.elapsedRealtime();
+        File art = new File(getFilesDir(), LAST_ART);
+        if (art.exists()) NowPlaying.artwork = BitmapFactory.decodeFile(art.getPath());
+        savedArt = NowPlaying.artwork;
+    }
+
     private static int errorCode(String reason) {
         switch (reason) {
             case "auth": return PlaybackStateCompat.ERROR_CODE_AUTHENTICATION_EXPIRED;
@@ -331,6 +404,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
                     CHANNEL_ID, getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW));
         }
         if (!NowPlaying.queue.isEmpty()) session.setQueue(NowPlaying.queue);
+        if (plugin == null && NowPlaying.title.isEmpty()) restoreLast();
         setNoisyReceiver(NowPlaying.wantsAudio());
         refresh(true);
     }
@@ -451,9 +525,14 @@ public class PlaybackService extends MediaBrowserServiceCompat {
             state.setState(PlaybackStateCompat.STATE_ERROR, 0, 0f, now);
             setError(state, error);
         } else {
+            int shown = NowPlaying.state;
+            // The app is closed: its last song, paused, so play in the car resumes it.
+            if (shown == PlaybackStateCompat.STATE_NONE && plugin == null && !NowPlaying.title.isEmpty()) {
+                shown = PlaybackStateCompat.STATE_PAUSED;
+            }
             // Only PLAYING advances: some controllers extrapolate any non-zero speed.
-            float speed = NowPlaying.state == PlaybackStateCompat.STATE_PLAYING ? NowPlaying.speed : 0f;
-            state.setState(NowPlaying.state, NowPlaying.positionMs, speed, NowPlaying.positionAt);
+            float speed = shown == PlaybackStateCompat.STATE_PLAYING ? NowPlaying.speed : 0f;
+            state.setState(shown, NowPlaying.positionMs, speed, NowPlaying.positionAt);
             if (error != null) setError(state, error);
         }
         session.setPlaybackState(state.build());
