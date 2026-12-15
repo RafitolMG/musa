@@ -14,6 +14,7 @@ import { API_BASE, IS_REMOTE, api, ensureMediaToken } from '@/shared/api/client'
 import type { LibraryItem } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
 import {
+  msPlayFailed,
   msReset,
   msSetActionHandler,
   msSetMetadata,
@@ -154,6 +155,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const [pos, setPos] = useState(-1)
   const [isPlaying, setIsPlaying] = useState(false)
   const [isBuffering, setIsBuffering] = useState(false)
+  // Waiting for the radio at the tail. Loading to the UI, but not to the
+  // session: the current song may still be playing.
+  const [radioLoading, setRadioLoading] = useState(false)
   // Bumped to load the current track again from the start.
   const [reloads, setReloads] = useState(0)
   // position/duration live in the external playbackStore, not React state — see
@@ -795,15 +799,16 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   async function continueAtTail() {
     const tail = orderRef.current.length
-    setIsBuffering(true)
+    setRadioLoading(true)
     const added = await triggerAutoRadio()
-    setIsBuffering(false)
+    setRadioLoading(false)
     if (added > 0 || orderRef.current.length > tail) {
       setPos(tail)
     } else {
       // Settings promises radio is always on, so an unexplained stop reads as
       // a bug. Say the queue is finished instead of just falling silent.
       showToast({ message: tr('player.queueEnd'), variant: 'info' })
+      msPlayFailed(tr('player.queueEnd'), 'endOfQueue')
     }
   }
 
@@ -1022,7 +1027,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       canGoNext,
       canGoPrev,
       isPlaying,
-      isBuffering,
+      isBuffering: isBuffering || radioLoading,
       shuffle,
       repeat,
       volume,
@@ -1045,7 +1050,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }),
     [
       current, coverUrl, queue, index, pos, canGoNext, canGoPrev, isPlaying, isBuffering,
-      shuffle, repeat, volume, setVolume,
+      radioLoading, shuffle, repeat, volume, setVolume,
       play, togglePlay, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
       playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, orderedQueue,
     ],
@@ -1063,10 +1068,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       // files) — stop instead of skipping through every remaining track.
       consecutiveFailuresRef.current = 0
       setIsPlaying(false)
-      showToast({
-        message: tr('player.stoppedLoad', { title }),
-        variant: 'err',
-      })
+      const offline = !navigator.onLine
+      const message = offline ? tr('player.offlineStopped') : tr('player.stoppedLoad', { title })
+      showToast({ message, variant: 'err' })
+      // Even with a connection, a run of failed loads is mostly the network
+      // (a tunnel, wifi without internet, the server down).
+      msPlayFailed(message, 'network')
       return
     }
     showToast({ message: tr('player.skipFailed', { title }), variant: 'err' })

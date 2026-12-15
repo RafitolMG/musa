@@ -194,6 +194,11 @@ export function msSetPosition(durationSec: number, positionSec: number): void {
   if (isAndroid) void NativeMedia.setPositionState(state)
 }
 
+/** Something asked for couldn't play: the car shows `message`. Native only. */
+export function msPlayFailed(message: string, reason: CarFailure): void {
+  if (isAndroid) void NativeMedia.playFailed({ message, reason })
+}
+
 /** What's coming up, for Android Auto's queue view. Native only. */
 export function msSetQueue(items: CarQueueItem[], activeId: number | null): void {
   if (isAndroid) void NativeMedia.setQueue({ items, activeId })

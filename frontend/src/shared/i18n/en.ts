@@ -124,6 +124,7 @@ export const en: Dict = {
   'player.sleepCleared': 'Sleep timer off',
   'player.sleepSet': 'Sleep timer: {label}',
   'player.trackFailed': 'Couldn\'t play "{title}"',
+  'player.offlineStopped': 'No connection: playback stopped',
 
   'home.morning': 'Good morning',
   'home.afternoon': 'Good afternoon',
