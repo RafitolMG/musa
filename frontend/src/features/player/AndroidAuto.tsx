@@ -67,6 +67,7 @@ type Deps = {
   offline: Offline
   player: PlayerActions
   signedIn: boolean
+  userId: string | undefined
   flags?: { degraded: boolean }
 }
 
@@ -725,12 +726,12 @@ export function AndroidAuto() {
   const player = usePlayerActions()
   const { user, loading } = useAuth()
   const signedIn = !!user || loading
-  const deps = useRef<Deps>({ qc, t, offline, player, signedIn })
-  deps.current = { qc, t, offline, player, signedIn }
+  const userId = user?.user_id
+  const deps = useRef<Deps>({ qc, t, offline, player, signedIn, userId })
+  deps.current = { qc, t, offline, player, signedIn, userId }
 
   // Signed in, out or as someone else: the tabs again, once this render is in
   // (clearBrowse can reach the car first), and a fresh search memory.
-  const userId = user?.user_id
   const lastUser = useRef(userId)
   useEffect(() => {
     if (lastUser.current === userId) return
@@ -816,16 +817,22 @@ export function AndroidAuto() {
   // app goes to the background, which is usually right before the drive.
   useEffect(() => {
     let last = 0
+    let lastUser: string | undefined
     let running = false
     const sync = async () => {
-      if (running || !deps.current.signedIn || Date.now() - last < SYNC_GAP_MS) return
+      const who = deps.current.userId
+      if (running || !deps.current.signedIn || (who === lastUser && Date.now() - last < SYNC_GAP_MS)) return
       running = true
       try {
         await offlineReady(deps.current)
         const lists = await snapshot(deps.current)
+        // Signed out or another account meanwhile: the car's copy was cleared
+        // for it, and these lists are the old account's.
+        if (!deps.current.signedIn || deps.current.userId !== who) return
         if (Object.keys(lists).length) {
           await NativeMedia.cacheBrowse({ lists })
           last = Date.now()
+          lastUser = who
         }
       } catch {
         // Next time.
