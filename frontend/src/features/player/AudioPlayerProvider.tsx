@@ -187,6 +187,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // Stopped from the session (car, assistant, swiping the notification): the
   // queue stays, but the session shows nothing until something plays again.
   const releasedRef = useRef(false)
+  // Asked to play before the <audio> holds the current track (right after
+  // launch it waits for the media token): load() starts it.
+  const playOnLoadRef = useRef(false)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
 
   const index = pos >= 0 && pos < order.length ? order[pos] : -1
@@ -278,7 +281,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       // Ignore the AbortError from a play() that a rapid track switch interrupts:
       // only flip isPlaying off if this load is still the active one. Otherwise a
       // stale rejection desyncs the UI after the next track has already started.
-      if (autoplay) {
+      if (autoplay || playOnLoadRef.current) {
+        playOnLoadRef.current = false
         void el.play().catch(() => {
           if (!cancelled) setIsPlaying(false)
         })
@@ -405,31 +409,61 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     [queue, order, pos],
   )
 
-  const jumpTo = useCallback(
-    (orderPos: number) => {
-      if (orderPos >= 0 && orderPos < order.length) setPos(orderPos)
-    },
-    [order.length],
-  )
+  const pause = useCallback(() => {
+    if (playOnLoadRef.current) {
+      playOnLoadRef.current = false
+      setIsPlaying(false)
+    }
+    audioRef.current?.pause()
+  }, [])
+
+  /** Play the current track whatever the element is doing; a no-op if it
+   * already plays, unlike togglePlay. */
+  const resume = useCallback(() => {
+    const el = audioRef.current
+    const cur = currentRef.current
+    if (!el || !cur) return
+    if (el.error) {
+      // A failed load rejects play() at once, without a play event: load it
+      // again, from where it was.
+      consecutiveFailuresRef.current = 0
+      if (el.currentTime > 1) pendingSeekRef.current = el.currentTime
+      autoplayRef.current = false
+      setReloads((n) => n + 1)
+    } else if (loadedKeyRef.current === trackKey(cur)) {
+      if (el.paused) void el.play().catch(() => setIsPlaying(false))
+      return
+    }
+    playOnLoadRef.current = true
+    releasedRef.current = false
+    setIsPlaying(true)
+    setIsBuffering(true)
+  }, [])
 
   const togglePlay = useCallback(() => {
     const el = audioRef.current
-    if (!el || !current) return
-    if (el.paused) {
-      void el.play().catch(() => setIsPlaying(false))
-    } else {
-      el.pause()
-    }
-  }, [current])
+    if (!el || !currentRef.current) return
+    // After a failed load the element may still read as not paused.
+    if (playOnLoadRef.current || (!el.paused && !el.error)) pause()
+    else resume()
+  }, [pause, resume])
 
-  const pause = useCallback(() => audioRef.current?.pause(), [])
+  const jumpTo = useCallback(
+    (orderPos: number) => {
+      if (orderPos < 0 || orderPos >= order.length) return
+      // The song that's already there (paused, maybe still loading) plays.
+      if (orderPos === posRef.current) resume()
+      else setPos(orderPos)
+    },
+    [order.length, resume],
+  )
 
   // Only the app's own stop button empties the queue.
   const release = useCallback(() => {
     releasedRef.current = true
-    audioRef.current?.pause()
+    pause()
     msSetPlaybackState('none')
-  }, [])
+  }, [pause])
 
   /** End-of-queue advancement shared by `next()` and the audio `ended` event.
    * Behaviour at the tail of the queue:
@@ -503,6 +537,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       el.load()
     }
     loadedKeyRef.current = null
+    playOnLoadRef.current = false
     prevTrackRef.current = null
     setQueue([])
     setOrder([])
@@ -927,9 +962,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const at = () => audioRef.current?.currentTime ?? 0
     void msReset().then(() => {
       if (!live) return
-      msSetActionHandler('play', () => {
-        if (audioRef.current?.paused) actions.togglePlay()
-      })
+      msSetActionHandler('play', () => resume())
       msSetActionHandler('pause', () => actions.pause())
       msSetActionHandler('previoustrack', () => actions.prev())
       msSetActionHandler('nexttrack', () => actions.next())
@@ -950,7 +983,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         msSetActionHandler(a, null)
       }
     }
-  }, [actions, release])
+  }, [actions, release, resume])
 
   // What's coming up, for Android Auto's queue view. Ids are queue positions,
   // so picking one there is a jumpTo.
