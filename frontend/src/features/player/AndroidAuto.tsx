@@ -27,10 +27,10 @@ import { NativeMedia, type CarFailure, type CarIcon, type CarItem } from './medi
 import {
   CarError,
   TimeoutError,
+  beginCarRequest,
   carListsFor,
   failureOf,
   findTrack,
-  latest,
   mixSlot,
   parseMediaId,
   pickIndex,
@@ -774,10 +774,9 @@ export function AndroidAuto() {
       }
       void NativeMedia.browseResult({ requestId, items })
     }
-    const begin = latest()
     // Without this the car keeps "connecting" and then shows nothing.
     const play = (run: (current: Current) => Promise<void>) => {
-      const current = begin()
+      const current = beginCarRequest()
       run(current).catch((e: unknown) => {
         if (!current()) return
         const { t } = deps.current
@@ -804,7 +803,7 @@ export function AndroidAuto() {
         play((current) => playFromSearch(query, deps.current, current)),
       ),
       NativeMedia.addListener('skipToQueueItem', ({ id }) => {
-        begin()
+        beginCarRequest()
         deps.current.player.jumpTo(id)
       }),
     ]

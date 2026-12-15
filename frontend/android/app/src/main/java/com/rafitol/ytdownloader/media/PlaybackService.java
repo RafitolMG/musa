@@ -632,7 +632,9 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) action("pause", null);
+            if (!AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) return;
+            cancelRequest();
+            action("pause", null);
         }
     };
 
@@ -776,6 +778,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         @Override
         public void onPause() {
             commandArrived();
+            cancelRequest();
             action("pause", null);
         }
 
@@ -796,6 +799,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         @Override
         public void onStop() {
             commandArrived();
+            cancelRequest();
             action("stop", null);
         }
 
@@ -844,6 +848,13 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         error = null;
         needsApp = false;
         refresh(false);
+    }
+
+    /** Paused or stopped while the car waits for what it asked: it isn't wanted any more. */
+    private void cancelRequest() {
+        if (!requesting) return;
+        endRequest();
+        changed();
     }
 
     /** Commands after which the player may start: the foreground service has to be started now. */

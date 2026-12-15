@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   CarError,
   TimeoutError,
+  beginCarRequest,
+  cancelCarRequest,
   carListsFor,
   failureOf,
   findTrack,
@@ -39,6 +41,13 @@ test('only the last request from the car stays current', () => {
   const second = begin()
   assert.equal(first(), false)
   assert.equal(second(), true)
+})
+
+test('a pause or stop from the session leaves no request from the car current', () => {
+  const current = beginCarRequest()
+  cancelCarRequest()
+  assert.equal(current(), false)
+  assert.equal(beginCarRequest()(), true)
 })
 
 test('media ids: lists and tracks, anything else is null', () => {

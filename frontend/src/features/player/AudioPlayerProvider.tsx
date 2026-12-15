@@ -23,6 +23,7 @@ import {
   msSetQueue,
 } from './mediaSession'
 import { knownTrackArt, trackArt, type TrackArt } from './trackArt'
+import { cancelCarRequest } from './carLogic'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { getPlaybackTime, setPlaybackTime } from './playbackStore'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
@@ -978,7 +979,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     void msReset().then(() => {
       if (!live) return
       msSetActionHandler('play', () => resume())
-      msSetActionHandler('pause', () => actions.pause())
+      msSetActionHandler('pause', () => {
+        cancelCarRequest()
+        actions.pause()
+      })
       msSetActionHandler('previoustrack', () => actions.prev())
       msSetActionHandler('nexttrack', () => actions.next())
       // Scrubbing + skip from the notification / lock screen / OS now-playing.
@@ -987,7 +991,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       })
       msSetActionHandler('seekbackward', (d) => actions.seek(at() - (d.seekOffset ?? 10)))
       msSetActionHandler('seekforward', (d) => actions.seek(at() + (d.seekOffset ?? 10)))
-      msSetActionHandler('stop', () => release())
+      msSetActionHandler('stop', () => {
+        cancelCarRequest()
+        release()
+      })
     })
     return () => {
       live = false

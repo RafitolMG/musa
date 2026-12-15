@@ -63,6 +63,15 @@ export function latest(): () => () => boolean {
   }
 }
 
+/** The car's requests, shared with the player. */
+export const beginCarRequest = latest()
+
+/** Paused or stopped from the session: what the car asked for and is still
+ *  loading doesn't start afterwards. */
+export function cancelCarRequest(): void {
+  beginCarRequest()
+}
+
 export type CarTarget =
   | { kind: 'list'; list: string }
   | { kind: 'track'; list: string; index: number; videoId: string }
