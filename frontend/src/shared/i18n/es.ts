@@ -127,6 +127,7 @@ export const es = {
   'player.sleepCleared': 'Temporizador desactivado',
   'player.sleepSet': 'Temporizador: {label}',
   'player.trackFailed': 'No se ha podido reproducir «{title}»',
+  'player.offlineStopped': 'Sin conexión: reproducción detenida',
 
   // ── home ──
   'home.morning': 'Buenos días',

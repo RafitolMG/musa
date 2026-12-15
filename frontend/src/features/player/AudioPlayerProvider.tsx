@@ -14,6 +14,8 @@ import { API_BASE, IS_REMOTE, api, ensureMediaToken } from '@/shared/api/client'
 import type { LibraryItem } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
 import {
+  msPlayFailed,
+  msReset,
   msSetActionHandler,
   msSetMetadata,
   msSetPlaybackState,
@@ -29,6 +31,7 @@ import { t as tr } from '@/shared/i18n'
 import { classifyListen, ListeningSession } from './listeningSession'
 import { nowPlayingKey, setNowPlaying } from './nowPlayingStore'
 import { notePreviewLoading, warmPreviews } from './previewWarm'
+import { sessionPosition } from './sessionSync'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -152,6 +155,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const [pos, setPos] = useState(-1)
   const [isPlaying, setIsPlaying] = useState(false)
   const [isBuffering, setIsBuffering] = useState(false)
+  // Waiting for the radio at the tail. Loading to the UI, but not to the
+  // session: the current song may still be playing.
+  const [radioLoading, setRadioLoading] = useState(false)
   // Bumped to load the current track again from the start.
   const [reloads, setReloads] = useState(0)
   // position/duration live in the external playbackStore, not React state — see
@@ -179,6 +185,15 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const consecutiveFailuresRef = useRef(0)
   // The track (key) already reloaded once with a fresh media token.
   const tokenRetryRef = useRef<string | null>(null)
+  // The track whose src the <audio> holds. Its load can wait for the media
+  // token, and until then the element still has the previous one.
+  const loadedKeyRef = useRef<string | null>(null)
+  // Stopped from the session (car, assistant, swiping the notification): the
+  // queue stays, but the session shows nothing until something plays again.
+  const releasedRef = useRef(false)
+  // Asked to play before the <audio> holds the current track (right after
+  // launch it waits for the media token): load() starts it.
+  const playOnLoadRef = useRef(false)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
 
   const index = pos >= 0 && pos < order.length ? order[pos] : -1
@@ -265,11 +280,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         (track.codec === 'preview'
           ? api.previewUrl(track.video_id)
           : api.trackStreamUrl(track.video_id, track.codec, track.bitrate))
+      loadedKeyRef.current = trackKey(track)
       el.currentTime = 0
       // Ignore the AbortError from a play() that a rapid track switch interrupts:
       // only flip isPlaying off if this load is still the active one. Otherwise a
       // stale rejection desyncs the UI after the next track has already started.
-      if (autoplay) {
+      if (autoplay || playOnLoadRef.current) {
+        playOnLoadRef.current = false
         void el.play().catch(() => {
           if (!cancelled) setIsPlaying(false)
         })
@@ -396,24 +413,61 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     [queue, order, pos],
   )
 
-  const jumpTo = useCallback(
-    (orderPos: number) => {
-      if (orderPos >= 0 && orderPos < order.length) setPos(orderPos)
-    },
-    [order.length],
-  )
+  const pause = useCallback(() => {
+    if (playOnLoadRef.current) {
+      playOnLoadRef.current = false
+      setIsPlaying(false)
+    }
+    audioRef.current?.pause()
+  }, [])
+
+  /** Play the current track whatever the element is doing; a no-op if it
+   * already plays, unlike togglePlay. */
+  const resume = useCallback(() => {
+    const el = audioRef.current
+    const cur = currentRef.current
+    if (!el || !cur) return
+    if (el.error) {
+      // A failed load rejects play() at once, without a play event: load it
+      // again, from where it was.
+      consecutiveFailuresRef.current = 0
+      if (el.currentTime > 1) pendingSeekRef.current = el.currentTime
+      autoplayRef.current = false
+      setReloads((n) => n + 1)
+    } else if (loadedKeyRef.current === trackKey(cur)) {
+      if (el.paused) void el.play().catch(() => setIsPlaying(false))
+      return
+    }
+    playOnLoadRef.current = true
+    releasedRef.current = false
+    setIsPlaying(true)
+    setIsBuffering(true)
+  }, [])
 
   const togglePlay = useCallback(() => {
     const el = audioRef.current
-    if (!el || !current) return
-    if (el.paused) {
-      void el.play().catch(() => setIsPlaying(false))
-    } else {
-      el.pause()
-    }
-  }, [current])
+    if (!el || !currentRef.current) return
+    // After a failed load the element may still read as not paused.
+    if (playOnLoadRef.current || (!el.paused && !el.error)) pause()
+    else resume()
+  }, [pause, resume])
 
-  const pause = useCallback(() => audioRef.current?.pause(), [])
+  const jumpTo = useCallback(
+    (orderPos: number) => {
+      if (orderPos < 0 || orderPos >= order.length) return
+      // The song that's already there (paused, maybe still loading) plays.
+      if (orderPos === posRef.current) resume()
+      else setPos(orderPos)
+    },
+    [order.length, resume],
+  )
+
+  // Only the app's own stop button empties the queue.
+  const release = useCallback(() => {
+    releasedRef.current = true
+    pause()
+    msSetPlaybackState('none')
+  }, [pause])
 
   /** End-of-queue advancement shared by `next()` and the audio `ended` event.
    * Behaviour at the tail of the queue:
@@ -450,19 +504,34 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     advanceOrReshuffle()
   }, [advanceOrReshuffle])
 
+  const pushPosition = useCallback(() => {
+    const el = audioRef.current
+    const cur = currentRef.current
+    if (!el || !cur) return
+    const p = sessionPosition(loadedKeyRef.current === trackKey(cur), el, cur.duration_sec)
+    msSetPosition(p.duration, p.position)
+  }, [])
+
+  const seek = useCallback((seconds: number) => {
+    const el = audioRef.current
+    if (!el || Number.isNaN(el.duration)) return
+    el.currentTime = Math.max(0, Math.min(seconds, el.duration))
+    setPlaybackTime({ position: el.currentTime })
+    pushPosition()
+  }, [pushPosition])
+
   const prev = useCallback(() => {
     const el = audioRef.current
-    // If we're more than 3s into the track, restart it instead of stepping back.
-    if (el && el.currentTime > 3) {
-      el.currentTime = 0
+    const p = posRef.current
+    if (p < 0) return
+    // More than 3s in, or nothing to step back to: restart the track. Through
+    // seek(), so the session's bar goes back too.
+    if ((el && el.currentTime > 3) || (p === 0 && repeat !== 'all')) {
+      seek(0)
       return
     }
-    setPos((p) => {
-      if (p < 0) return p
-      if (p > 0) return p - 1
-      return repeat === 'all' ? order.length - 1 : p
-    })
-  }, [order.length, repeat])
+    setPos((q) => (q > 0 ? q - 1 : repeat === 'all' ? order.length - 1 : q))
+  }, [order.length, repeat, seek])
 
   const stop = useCallback(() => {
     const el = audioRef.current
@@ -471,6 +540,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       el.removeAttribute('src')
       el.load()
     }
+    loadedKeyRef.current = null
+    playOnLoadRef.current = false
     prevTrackRef.current = null
     setQueue([])
     setOrder([])
@@ -515,14 +586,6 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) stop()
   }, [user, stop])
-
-  const seek = useCallback((seconds: number) => {
-    const el = audioRef.current
-    if (!el || Number.isNaN(el.duration)) return
-    el.currentTime = Math.max(0, Math.min(seconds, el.duration))
-    setPlaybackTime({ position: el.currentTime })
-    msSetPosition(el.duration, el.currentTime, !el.paused)
-  }, [])
 
   // Computed outside any state updater: StrictMode runs updaters twice, and a
   // nested setOrder would then reshuffle an already shuffled order.
@@ -736,15 +799,16 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   async function continueAtTail() {
     const tail = orderRef.current.length
-    setIsBuffering(true)
+    setRadioLoading(true)
     const added = await triggerAutoRadio()
-    setIsBuffering(false)
+    setRadioLoading(false)
     if (added > 0 || orderRef.current.length > tail) {
       setPos(tail)
     } else {
       // Settings promises radio is always on, so an unexplained stop reads as
       // a bug. Say the queue is finished instead of just falling silent.
       showToast({ message: tr('player.queueEnd'), variant: 'info' })
+      msPlayFailed(tr('player.queueEnd'), 'endOfQueue')
     }
   }
 
@@ -873,37 +937,50 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toWarmKey])
 
-  useEffect(() => {
-    // 'playing' is what starts the native foreground service.
-    msSetPlaybackState(!current ? 'none' : isPlaying ? 'playing' : 'paused')
-  }, [isPlaying, current])
-
   // Keep the notification scrubber roughly in sync (the OS extrapolates while
-  // playing, so a refresh on track change / play-pause is enough; seek() and
-  // onLoadedMetadata push their own update). Read time straight off the element.
+  // playing, so a refresh on track change, play-pause and the end of a stall is
+  // enough; seek() and onLoadedMetadata push their own update). The position
+  // goes first: native republishes it with each state change.
   useEffect(() => {
-    const el = audioRef.current
-    if (el) msSetPosition(el.duration, el.currentTime, isPlaying)
+    pushPosition()
+    // A playing session ('playing' or 'buffering') is what keeps the native
+    // foreground service up.
+    msSetPlaybackState(
+      !current || releasedRef.current
+        ? 'none'
+        : !isPlaying
+          ? 'paused'
+          : isBuffering
+            ? 'buffering'
+            : 'playing',
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current && trackKey(current), isPlaying])
+  }, [current && trackKey(current), isPlaying, isBuffering])
+
+  // Unmounted (a crash above the ErrorBoundary), the <audio> goes silent: the
+  // session mustn't stay playing with dead buttons.
+  useEffect(() => () => msSetPlaybackState('none'), [])
 
   // Registered once: each re-registration is a bridge round-trip on native.
   useEffect(() => {
+    let live = true
     const at = () => audioRef.current?.currentTime ?? 0
-    msSetActionHandler('play', () => {
-      if (audioRef.current?.paused) actions.togglePlay()
+    void msReset().then(() => {
+      if (!live) return
+      msSetActionHandler('play', () => resume())
+      msSetActionHandler('pause', () => actions.pause())
+      msSetActionHandler('previoustrack', () => actions.prev())
+      msSetActionHandler('nexttrack', () => actions.next())
+      // Scrubbing + skip from the notification / lock screen / OS now-playing.
+      msSetActionHandler('seekto', (d) => {
+        if (typeof d.seekTime === 'number') actions.seek(d.seekTime)
+      })
+      msSetActionHandler('seekbackward', (d) => actions.seek(at() - (d.seekOffset ?? 10)))
+      msSetActionHandler('seekforward', (d) => actions.seek(at() + (d.seekOffset ?? 10)))
+      msSetActionHandler('stop', () => release())
     })
-    msSetActionHandler('pause', () => actions.pause())
-    msSetActionHandler('previoustrack', () => actions.prev())
-    msSetActionHandler('nexttrack', () => actions.next())
-    // Scrubbing + skip from the notification / lock screen / OS now-playing.
-    msSetActionHandler('seekto', (d) => {
-      if (typeof d.seekTime === 'number') actions.seek(d.seekTime)
-    })
-    msSetActionHandler('seekbackward', (d) => actions.seek(at() - (d.seekOffset ?? 10)))
-    msSetActionHandler('seekforward', (d) => actions.seek(at() + (d.seekOffset ?? 10)))
-    msSetActionHandler('stop', () => actions.stop())
     return () => {
+      live = false
       for (const a of [
         'play', 'pause', 'previoustrack', 'nexttrack',
         'seekto', 'seekbackward', 'seekforward', 'stop',
@@ -911,7 +988,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         msSetActionHandler(a, null)
       }
     }
-  }, [actions])
+  }, [actions, release, resume])
 
   // What's coming up, for Android Auto's queue view. Ids are queue positions,
   // so picking one there is a jumpTo.
@@ -950,7 +1027,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       canGoNext,
       canGoPrev,
       isPlaying,
-      isBuffering,
+      isBuffering: isBuffering || radioLoading,
       shuffle,
       repeat,
       volume,
@@ -973,7 +1050,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }),
     [
       current, coverUrl, queue, index, pos, canGoNext, canGoPrev, isPlaying, isBuffering,
-      shuffle, repeat, volume, setVolume,
+      radioLoading, shuffle, repeat, volume, setVolume,
       play, togglePlay, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
       playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, orderedQueue,
     ],
@@ -991,10 +1068,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       // files) — stop instead of skipping through every remaining track.
       consecutiveFailuresRef.current = 0
       setIsPlaying(false)
-      showToast({
-        message: tr('player.stoppedLoad', { title }),
-        variant: 'err',
-      })
+      const offline = !navigator.onLine
+      const message = offline ? tr('player.offlineStopped') : tr('player.stoppedLoad', { title })
+      showToast({ message, variant: 'err' })
+      // Even with a connection, a run of failed loads is mostly the network
+      // (a tunnel, wifi without internet, the server down).
+      msPlayFailed(message, 'network')
       return
     }
     showToast({ message: tr('player.skipFailed', { title }), variant: 'err' })
@@ -1008,14 +1087,21 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       {children}
       <audio
         ref={audioRef}
-        onPlay={() => setIsPlaying(true)}
+        onPlay={() => {
+          releasedRef.current = false
+          setIsPlaying(true)
+        }}
         onPause={() => setIsPlaying(false)}
         // `play` fires before the first frame is buffered, so these are the only
         // events that can tell "loading" from "playing". loadstart covers the
         // first load, where `waiting` may never fire at all.
         onLoadStart={() => setIsBuffering(true)}
         onWaiting={() => setIsBuffering(true)}
-        onStalled={() => setIsBuffering(true)}
+        // Stalled is the network, not the sound: it also fires while the
+        // buffer still has plenty to play.
+        onStalled={(e) => {
+          if (e.currentTarget.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) setIsBuffering(true)
+        }}
         onPlaying={() => setIsBuffering(false)}
         onCanPlay={() => setIsBuffering(false)}
         onTimeUpdate={(e) => setPlaybackTime({ position: e.currentTarget.currentTime })}
@@ -1035,7 +1121,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             }
           }
           // Push the now-known duration to the media notification scrubber.
-          msSetPosition(el.duration, el.currentTime, !el.paused)
+          pushPosition()
         }}
         onEnded={() => {
           if (repeat === 'one') {
