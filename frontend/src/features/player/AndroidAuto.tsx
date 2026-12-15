@@ -26,6 +26,7 @@ import { usePlayerActions, type PlayerActions } from './AudioPlayerProvider'
 import { NativeMedia, type CarFailure, type CarIcon, type CarItem } from './mediaSession'
 import {
   CarError,
+  TimeoutError,
   carListsFor,
   failureOf,
   findTrack,
@@ -115,6 +116,10 @@ function art(urls: readonly string[]): string[] {
  *  that's shown instead after a short while. */
 const FETCH_MS = 6_000
 const CACHED_FETCH_MS = 2_500
+/** Home answers with the sections ready by then; the car waits 12 s. */
+const SECTION_MS = 5_000
+/** All of a search; the car gives up after 10 s. */
+const SEARCH_MS = 7_500
 /** Lists the snapshot gets through before it stops. */
 const SNAPSHOT_MS = 60_000
 /** A cold start from the car gets here before the downloads are read. */
@@ -128,8 +133,9 @@ const offlineReady = ({ offline }: Deps) => withTimeout(offline.whenReady(), OFF
 type CarQuery<T> = { queryKey: readonly unknown[]; queryFn: () => Promise<T>; staleTime?: number }
 
 /** fetchQuery for the car, which never comes to the front: no retry, a time
- *  limit, and what's cached when the server is slow or down. */
-async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS): Promise<T> {
+ *  limit, and what's cached when the server is slow or down. `late` runs if
+ *  the fetch finishes after the limit. */
+async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS, late?: () => void): Promise<T> {
   // A retry held until the app is in front would hand this fetch the same
   // promise, and it'd never settle.
   if (qc.getQueryState(q.queryKey)?.fetchStatus === 'paused') {
@@ -141,6 +147,7 @@ async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS): Prom
   try {
     return await withTimeout(p, cached === undefined ? ms : Math.min(ms, CACHED_FETCH_MS))
   } catch (e) {
+    if (late && e instanceof TimeoutError) p.then(late, () => undefined)
     // Not for a 401 or a 404: that list is gone for good.
     if (cached !== undefined && failureOf(e) === 'network') return cached
     throw e
@@ -189,9 +196,8 @@ async function searchSongs(q: string, { qc }: Deps): Promise<LibraryItem[]> {
   let failure: unknown
   const soft = <T,>(p: Promise<T>) => p.catch((e: unknown) => ((failure = e), null))
   const [local, external] = await Promise.all([
-    soft(carFetch(qc, discoverQuery(q, 'local'))),
-    // The car gives up after ten seconds.
-    soft(carFetch(qc, discoverQuery(q, 'external'), 7_000)),
+    soft(carFetch(qc, discoverQuery(q, 'local'), SEARCH_MS)),
+    soft(carFetch(qc, discoverQuery(q, 'external'), SEARCH_MS)),
   ])
   if (!local && !external) throw failure
   const seen = new Set<string>()
@@ -355,17 +361,21 @@ function downloads({ t, offline }: Deps): CarItem[] {
   ]
 }
 
-/** The app's home page, section by section; a section that fails is left out. */
+/** The app's home page, section by section; a section that fails or is late
+ *  is left out. */
 async function home(deps: Deps): Promise<CarItem[]> {
   const { qc, t } = deps
-  const soft = <T,>(p: Promise<T>) => p.catch(() => null)
+  // A section that comes in later (mixes and suggestions can take 10 s cold)
+  // reloads Home in the car.
+  const late = () => changed(['home'])
+  const soft = <T,>(q: CarQuery<T>) => carFetch(qc, q, SECTION_MS, late).catch(() => null)
   const [lists, liked, recent, mixes, stats, sugg] = await Promise.all([
-    soft(carFetch(qc, playlistsQuery)),
-    soft(carFetch(qc, libraryQuery)),
-    soft(carFetch(qc, recentQuery)),
-    soft(carFetch(qc, dailyMixesQuery(0))),
-    soft(carFetch(qc, statsQuery)),
-    soft(carFetch(qc, suggestionsQuery)),
+    soft(playlistsQuery),
+    soft(libraryQuery),
+    soft(recentQuery),
+    soft(dailyMixesQuery(0)),
+    soft(statsQuery),
+    soft(suggestionsQuery),
   ])
   const out: CarItem[] = []
   if (lists || liked) {
@@ -529,16 +539,12 @@ async function search(query: string, deps: Deps): Promise<CarItem[]> {
   const q = query.trim()
   if (!q || !deps.signedIn) return []
   const needle = q.toLocaleLowerCase()
-  const lists = await carFetch(qc, playlistsQuery).catch(() => null)
-  const named = (lists?.items ?? [])
+  const [lists, found] = await Promise.allSettled([carFetch(qc, playlistsQuery, SEARCH_MS), searchSongs(q, deps)])
+  const named = (lists.status === 'fulfilled' ? lists.value.items : [])
     .filter((p) => p.is_owner && p.name.toLocaleLowerCase().includes(needle))
     .map((p) => inGroup(t('library.playlists'), 'grid')(playlistItem(t, p)))
-  let items: LibraryItem[] = []
-  try {
-    items = await searchSongs(q, deps)
-  } catch (e) {
-    if (!named.length) throw e
-  }
+  if (found.status === 'rejected' && !named.length) throw found.reason
+  const items = found.status === 'fulfilled' ? found.value : []
   const rows = songRows(`q:${enc(q)}`, items).map((row, i) =>
     inGroup(items[i].codec === 'preview' ? t('search.onYtm') : t('search.inLibrary'), 'list')(row),
   )
@@ -616,10 +622,12 @@ async function playFromSearch(query: string, deps: Deps, current: Current): Prom
     })
   }
   const needle = q.toLocaleLowerCase()
-  const lists = await carFetch(deps.qc, playlistsQuery).catch(() => null)
+  const [lists, liked] = await Promise.all([
+    carFetch(deps.qc, playlistsQuery).catch(() => null),
+    libraryItems(deps).catch(() => []),
+  ])
   const playlist = lists?.items.find((p) => p.name.toLocaleLowerCase().includes(needle))
   if (playlist) return playFromId(`list|pl:${enc(playlist.id)}`, deps, current)
-  const liked = await libraryItems(deps).catch(() => [])
   let hits = liked.filter((it) =>
     [it.title, it.artist, it.album].some((s) => s?.toLocaleLowerCase().includes(needle)),
   )
