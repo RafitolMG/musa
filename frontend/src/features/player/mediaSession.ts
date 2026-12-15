@@ -57,9 +57,21 @@ export type CarIcon =
   | 'songs' | 'artists' | 'downloads' | 'liked' | 'mix' | 'search'
 export type CarQueueItem = { id: number; title: string; subtitle?: string; art?: string[] }
 
+/** Why something asked for from the car couldn't play. */
+export type CarFailure = 'auth' | 'network' | 'notFound' | 'other'
+
 type NativeMediaSession = {
+  /** All fields empty clears what the session shows. */
   setMetadata(o: { title: string; artist: string; album?: string; artwork: { src: string }[] }): Promise<void>
-  setPlaybackState(o: { playbackState: 'playing' | 'paused' | 'none' }): Promise<void>
+  setPlaybackState(o: { playbackState: 'playing' | 'paused' | 'buffering' | 'none' }): Promise<void>
+  /** Something asked for (from the car, voice or the queue) couldn't play: the car shows `message`. */
+  playFailed(o: { message: string; reason?: CarFailure }): Promise<void>
+  /** These lists changed: the car reloads them if it's showing them. */
+  browseChanged(o: { parentIds: string[] }): Promise<void>
+  /** Forget every cached list (logout, another account). */
+  clearBrowse(): Promise<void>
+  /** A new page: drop action handlers left by the previous one. */
+  reset(): Promise<void>
   setPositionState(o: { duration: number; position: number; playbackRate: number }): Promise<void>
   setActionHandler(o: { action: Action }, cb: (d: MediaActionDetails) => void): Promise<string>
   removeActionHandler(o: { action: Action }): Promise<void>

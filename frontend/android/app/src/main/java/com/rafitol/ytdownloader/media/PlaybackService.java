@@ -42,7 +42,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -171,11 +170,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     /** The whole browse tree, sent while the app runs; with the app closed it's all there is to show. */
     static void cacheBrowse(Context context, JSONObject lists) {
-        for (Iterator<String> it = lists.keys(); it.hasNext(); ) {
-            String parentId = it.next();
-            JSONArray items = lists.optJSONArray(parentId);
-            if (items != null) BrowseCache.put(context, parentId, items.toString());
-        }
+        BrowseCache.putAll(context, lists);
     }
 
     static void deliverBrowse(String requestId, @Nullable JSONArray items) {

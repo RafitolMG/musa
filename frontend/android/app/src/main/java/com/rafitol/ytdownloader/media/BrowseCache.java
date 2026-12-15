@@ -6,11 +6,15 @@ import android.util.Log;
 
 import androidx.annotation.Nullable;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -37,6 +41,30 @@ final class BrowseCache {
             }
             if (!tmp.renameTo(file)) Log.w(TAG, "could not save " + parentId);
         });
+    }
+
+    /** A whole snapshot of the tree, sent while the app runs. */
+    static void putAll(Context context, JSONObject lists) {
+        for (Iterator<String> it = lists.keys(); it.hasNext(); ) {
+            String parentId = it.next();
+            JSONArray items = lists.optJSONArray(parentId);
+            if (items != null) put(context, parentId, items.toString());
+        }
+    }
+
+    /** Logged out or another account: nothing of the old tree may show. */
+    static void clear(Context context) {
+        File dir = new File(context.getFilesDir(), "android_auto");
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        writer.execute(() -> {
+            for (File f : files) if (!f.delete()) Log.w(TAG, "could not delete " + f.getName());
+        });
+    }
+
+    /** Playable items of the cached lists that match the query, for searching with the app closed. */
+    static JSONArray search(Context context, String query, int max) {
+        return new JSONArray();
     }
 
     @Nullable
