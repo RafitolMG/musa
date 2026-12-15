@@ -466,19 +466,34 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     advanceOrReshuffle()
   }, [advanceOrReshuffle])
 
+  const pushPosition = useCallback(() => {
+    const el = audioRef.current
+    const cur = currentRef.current
+    if (!el || !cur) return
+    const p = sessionPosition(loadedKeyRef.current === trackKey(cur), el, cur.duration_sec)
+    msSetPosition(p.duration, p.position)
+  }, [])
+
+  const seek = useCallback((seconds: number) => {
+    const el = audioRef.current
+    if (!el || Number.isNaN(el.duration)) return
+    el.currentTime = Math.max(0, Math.min(seconds, el.duration))
+    setPlaybackTime({ position: el.currentTime })
+    pushPosition()
+  }, [pushPosition])
+
   const prev = useCallback(() => {
     const el = audioRef.current
-    // If we're more than 3s into the track, restart it instead of stepping back.
-    if (el && el.currentTime > 3) {
-      el.currentTime = 0
+    const p = posRef.current
+    if (p < 0) return
+    // More than 3s in, or nothing to step back to: restart the track. Through
+    // seek(), so the session's bar goes back too.
+    if ((el && el.currentTime > 3) || (p === 0 && repeat !== 'all')) {
+      seek(0)
       return
     }
-    setPos((p) => {
-      if (p < 0) return p
-      if (p > 0) return p - 1
-      return repeat === 'all' ? order.length - 1 : p
-    })
-  }, [order.length, repeat])
+    setPos((q) => (q > 0 ? q - 1 : repeat === 'all' ? order.length - 1 : q))
+  }, [order.length, repeat, seek])
 
   const stop = useCallback(() => {
     const el = audioRef.current
@@ -532,22 +547,6 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) stop()
   }, [user, stop])
-
-  const pushPosition = useCallback(() => {
-    const el = audioRef.current
-    const cur = currentRef.current
-    if (!el || !cur) return
-    const p = sessionPosition(loadedKeyRef.current === trackKey(cur), el, cur.duration_sec)
-    msSetPosition(p.duration, p.position)
-  }, [])
-
-  const seek = useCallback((seconds: number) => {
-    const el = audioRef.current
-    if (!el || Number.isNaN(el.duration)) return
-    el.currentTime = Math.max(0, Math.min(seconds, el.duration))
-    setPlaybackTime({ position: el.currentTime })
-    pushPosition()
-  }, [pushPosition])
 
   // Computed outside any state updater: StrictMode runs updaters twice, and a
   // nested setOrder would then reshuffle an already shuffled order.
