@@ -214,12 +214,25 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_FOREGROUND.equals(intent.getAction())) {
-            // Must happen within seconds of startForegroundService, whatever the state.
-            goForeground();
-            if (!NowPlaying.isActive()) main.postDelayed(this::stopIfIdle, IDLE_FOREGROUND_MS + 500);
-        } else {
+        // Any start may be a startForegroundService: ours, MediaButtonReceiver's
+        // for a media button with the service stopped, or another app's. Not
+        // going foreground in time kills the process.
+        if (!foreground) {
+            try {
+                goForeground();
+            } catch (RuntimeException e) {
+                // A plain startService from the background, which doesn't need it.
+                Log.w(TAG, "could not go foreground", e);
+            }
+        }
+        if (intent != null && !ACTION_FOREGROUND.equals(intent.getAction())) {
             MediaButtonReceiver.handleIntent(session, intent);
+        }
+        if (!foreground) {
+            stopSelf(startId);
+        } else if (!NowPlaying.isActive()) {
+            long wait = Math.max(0, keepForegroundUntil - SystemClock.elapsedRealtime());
+            main.postDelayed(this::stopIfIdle, wait + 500);
         }
         return START_NOT_STICKY;
     }
