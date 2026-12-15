@@ -15,6 +15,7 @@ import android.os.CancellationSignal;
 import android.os.OperationCanceledException;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.util.Log;
 
 import androidx.annotation.DrawableRes;
@@ -36,8 +37,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -59,13 +61,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
 /**
  * Cover art for Android Auto's lists. It only accepts content:// URIs, so each
  * cover (or 2×2 collage of four) gets one here; the image is fetched, cropped
  * square and cached the first time it is opened.
  *
- * Only covers this app registered are served, so other apps can't use it to
- * fetch arbitrary URLs.
+ * A cover's URI carries its URLs, so it still works after the process
+ * restarts, and is named by a hash of them keyed per install: other apps can't
+ * have it fetch anything, nor tell which covers are here from URLs they guess.
  *
  * It also serves the built-in icons (tabs, library rows) as white PNGs drawn
  * from their vector drawables: a content:// image is what Android Auto is known
@@ -87,12 +93,15 @@ public class ArtworkProvider extends ContentProvider {
     private static final long TOUCH_MS = 60 * 60_000;
     /** Binder threads that may wait for downloads; the rest stay free for the session's calls. */
     private static final int MAX_WAITING = 8;
+    private static final String DIR = "android-auto-covers";
+    /** Named by a plain hash of the URLs. */
+    private static final String OLD_DIR = "android-auto-art";
+    private static final int B64 = Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING;
     private static final String LOCAL_PREFIX = "https://localhost/_capacitor_file_";
     private static final String PART = ".part.jpg";
     private static final Pattern NAME = Pattern.compile("[0-9a-f]{40}\\.jpg");
     private static final Pattern ICON = Pattern.compile("icon-([a-z]+)\\.png");
 
-    private static final Map<String, String[]> sources = new ConcurrentHashMap<>();
     private static final Set<String> iconsDrawn = ConcurrentHashMap.newKeySet();
     /** Renders queued or running, by key, so a cover asked for twice is fetched once. Also their lock. */
     private static final Map<String, Job> jobs = new HashMap<>();
@@ -103,14 +112,16 @@ public class ArtworkProvider extends ContentProvider {
     private static final int RENDERS = 4;
     private static final ThreadPoolExecutor renders = pool("ArtworkRender", RENDERS);
     private static final ThreadPoolExecutor downloads = pool("ArtworkDownload", RENDERS * 4);
+    private static final Object macLock = new Object();
+    private static Mac mac; // guarded by macLock
 
     static Uri uriFor(Context context, List<String> urls) {
-        String key = sha1(String.join("\n", urls));
-        sources.put(key, urls.toArray(new String[0]));
+        String joined = String.join("\n", urls);
         return new Uri.Builder()
                 .scheme("content")
                 .authority(context.getPackageName() + ".artwork")
-                .appendPath(key + ".jpg")
+                .appendPath(key(context, joined) + ".jpg")
+                .appendQueryParameter("u", Base64.encodeToString(joined.getBytes(StandardCharsets.UTF_8), B64))
                 .build();
     }
 
@@ -146,6 +157,8 @@ public class ArtworkProvider extends ContentProvider {
 
     @Override
     public boolean onCreate() {
+        Context context = getContext();
+        if (context != null) renders.execute(() -> deleteAll(new File(context.getCacheDir(), OLD_DIR)));
         return true;
     }
 
@@ -174,7 +187,7 @@ public class ArtworkProvider extends ContentProvider {
             return fd;
         }
         String key = name.substring(0, 40);
-        String[] urls = sources.get(key);
+        String[] urls = sources(getContext(), uri, key);
         if (urls == null) throw new FileNotFoundException(uri.toString());
         File out = fetch(getContext(), key, urls, signal);
         // The partial one may have just made way for the whole collage.
@@ -321,7 +334,7 @@ public class ArtworkProvider extends ContentProvider {
     }
 
     private static File dir(Context context) {
-        File dir = new File(context.getCacheDir(), "android-auto-art");
+        File dir = new File(context.getCacheDir(), DIR);
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
         return dir;
@@ -548,15 +561,74 @@ public class ArtworkProvider extends ContentProvider {
         return pool;
     }
 
-    private static String sha1(String s) {
+    /** The URLs the URI carries, if this app signed them. */
+    @Nullable
+    private static String[] sources(Context context, Uri uri, String key) {
+        String data = uri.getQueryParameter("u");
+        if (data == null) return null;
+        String joined;
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-1").digest(s.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder();
-            for (byte b : digest) hex.append(String.format("%02x", b));
-            return hex.toString();
-        } catch (NoSuchAlgorithmException e) {
+            joined = new String(Base64.decode(data, B64), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        byte[] expected = key(context, joined).getBytes(StandardCharsets.UTF_8);
+        if (joined.isEmpty() || !MessageDigest.isEqual(expected, key.getBytes(StandardCharsets.UTF_8))) return null;
+        return joined.split("\n");
+    }
+
+    private static String key(Context context, String joined) {
+        byte[] digest;
+        synchronized (macLock) {
+            if (mac == null) mac = newMac(context);
+            digest = mac.doFinal(joined.getBytes(StandardCharsets.UTF_8));
+        }
+        StringBuilder hex = new StringBuilder(40);
+        for (int i = 0; i < 20; i++) {
+            hex.append(Character.forDigit((digest[i] >> 4) & 15, 16)).append(Character.forDigit(digest[i] & 15, 16));
+        }
+        return hex.toString();
+    }
+
+    private static Mac newMac(Context context) {
+        try {
+            Mac m = Mac.getInstance("HmacSHA256");
+            m.init(new SecretKeySpec(secret(context), "HmacSHA256"));
+            return m;
+        } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** Per install and out of backups; without it saved, URIs last as long as the process. */
+    private static byte[] secret(Context context) {
+        File file = new File(context.getNoBackupFilesDir(), "artwork.key");
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] key = readAll(in, Long.MAX_VALUE);
+            if (key != null && key.length == 32) return key;
+        } catch (IOException e) {
+            // First time: made below.
+        }
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        File tmp = new File(file.getPath() + ".tmp");
+        try (OutputStream out = new FileOutputStream(tmp)) {
+            out.write(key);
+        } catch (IOException e) {
+            Log.w(TAG, "could not save the artwork key", e);
+            return key;
+        }
+        if (!tmp.renameTo(file)) Log.w(TAG, "could not save the artwork key");
+        return key;
+    }
+
+    private static void deleteAll(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        //noinspection ResultOfMethodCallIgnored
+        for (File f : files) f.delete();
+        //noinspection ResultOfMethodCallIgnored
+        dir.delete();
     }
 
     @Nullable
