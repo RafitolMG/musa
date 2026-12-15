@@ -190,12 +190,22 @@ public class ArtworkProvider extends ContentProvider {
         prune();
     }
 
-    /** Center-crops: video thumbnails are 16:9. */
     private static void drawSquare(Canvas canvas, Bitmap src, Rect dst, Paint paint) {
-        int side = Math.min(src.getWidth(), src.getHeight());
+        int side = squareSide(src.getWidth(), src.getHeight());
         int x = (src.getWidth() - side) / 2;
         int y = (src.getHeight() - side) / 2;
         canvas.drawBitmap(src, new Rect(x, y, x + side, y + side), dst, paint);
+    }
+
+    /**
+     * The centred square to keep. A 4:3 frame (YouTube's hqdefault and
+     * sddefault) is a 16:9 picture between black bars, so only its middle
+     * band counts, as `.cover-zoom` does in the app.
+     */
+    private static int squareSide(int width, int height) {
+        int side = Math.min(width, height);
+        if (Math.abs(width * 3 - height * 4) <= width / 40) side = Math.min(side, width * 9 / 16);
+        return side;
     }
 
     @Nullable
@@ -213,11 +223,11 @@ public class ArtworkProvider extends ContentProvider {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int side = squareSide(bounds.outWidth, bounds.outHeight);
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = 1;
-            while (Math.min(bounds.outWidth, bounds.outHeight) / (opts.inSampleSize * 2) >= size) {
-                opts.inSampleSize *= 2;
-            }
+            while (side / (opts.inSampleSize * 2) >= size) opts.inSampleSize *= 2;
             return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
         } catch (IOException | RuntimeException e) {
             return null;
