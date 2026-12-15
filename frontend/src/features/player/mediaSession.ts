@@ -58,7 +58,7 @@ export type CarIcon =
 export type CarQueueItem = { id: number; title: string; subtitle?: string; art?: string[] }
 
 /** Why something asked for from the car couldn't play. */
-export type CarFailure = 'auth' | 'network' | 'notFound' | 'other'
+export type CarFailure = 'auth' | 'network' | 'notFound' | 'endOfQueue' | 'other'
 
 type NativeMediaSession = {
   /** All fields empty clears what the session shows. */
