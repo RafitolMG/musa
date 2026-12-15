@@ -84,6 +84,8 @@ type PlayerCtx = {
    */
   play: (queue: LibraryItem[], startAt?: number) => void
   togglePlay: () => void
+  /** Play the current track; a no-op when it already plays (unlike togglePlay). */
+  resume: () => void
   /** Pause only; a no-op when already paused (unlike togglePlay). */
   pause: () => void
   next: () => void
@@ -112,7 +114,7 @@ type PlayerCtx = {
 const Ctx = createContext<PlayerCtx | null>(null)
 
 const ACTION_KEYS = [
-  'play', 'togglePlay', 'pause', 'next', 'prev', 'stop', 'seek', 'toggleShuffle',
+  'play', 'togglePlay', 'resume', 'pause', 'next', 'prev', 'stop', 'seek', 'toggleShuffle',
   'cycleRepeat', 'playNext', 'enqueue', 'removeFromQueueAt', 'dropTrack',
   'jumpTo', 'setVolume',
 ] as const
@@ -160,6 +162,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const [radioLoading, setRadioLoading] = useState(false)
   // Bumped to load the current track again from the start.
   const [reloads, setReloads] = useState(0)
+  // Bumped to report the session state again when nothing in it changed: a
+  // request from the car shows as loading until it hears one.
+  const [republish, setRepublish] = useState(0)
   // position/duration live in the external playbackStore, not React state — see
   // playbackStore.ts. The <audio> element itself remains the source of truth and
   // is read directly where a precise current value is needed (seek, mediaSession).
@@ -351,11 +356,14 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       const clamped = Math.max(0, Math.min(startAt, nextQueue.length - 1))
       const newOrder = buildOrder(nextQueue.length, clamped, shuffle)
       autoplayRef.current = true
-      // Picking the paused track that's already loaded (e.g. the one restored on
-      // launch) doesn't change the current track: load it again so it plays.
+      // Picking the track that's already loaded doesn't change the current
+      // track: paused (e.g. the one restored on launch) or failed, it loads
+      // again so it plays; playing, it just goes on.
       const cur = currentRef.current
-      if (cur && trackKey(cur) === trackKey(nextQueue[clamped]) && audioRef.current?.paused) {
-        setReloads((n) => n + 1)
+      const el = audioRef.current
+      if (cur && trackKey(cur) === trackKey(nextQueue[clamped])) {
+        if (el?.paused || el?.error) setReloads((n) => n + 1)
+        else setRepublish((n) => n + 1)
       }
       setQueue(nextQueue)
       setOrder(newOrder)
@@ -436,12 +444,14 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       setReloads((n) => n + 1)
     } else if (loadedKeyRef.current === trackKey(cur)) {
       if (el.paused) void el.play().catch(() => setIsPlaying(false))
+      else setRepublish((n) => n + 1)
       return
     }
     playOnLoadRef.current = true
     releasedRef.current = false
     setIsPlaying(true)
     setIsBuffering(true)
+    setRepublish((n) => n + 1)
   }, [])
 
   const togglePlay = useCallback(() => {
@@ -835,7 +845,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   const actionsRef = useRef<PlayerActions | null>(null)
   actionsRef.current = {
-    play, togglePlay, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
+    play, togglePlay, resume, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
     playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, setVolume,
   }
   // Identity never changes, so components that only trigger playback don't
@@ -955,7 +965,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             : 'playing',
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current && trackKey(current), isPlaying, isBuffering])
+  }, [current && trackKey(current), isPlaying, isBuffering, republish])
 
   // Unmounted (a crash above the ErrorBoundary), the <audio> goes silent: the
   // session mustn't stay playing with dead buttons.
@@ -1034,6 +1044,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       setVolume,
       play,
       togglePlay,
+      resume,
       pause,
       next,
       prev,
@@ -1051,7 +1062,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     [
       current, coverUrl, queue, index, pos, canGoNext, canGoPrev, isPlaying, isBuffering,
       radioLoading, shuffle, repeat, volume, setVolume,
-      play, togglePlay, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
+      play, togglePlay, resume, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
       playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, orderedQueue,
     ],
   )

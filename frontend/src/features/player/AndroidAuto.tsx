@@ -650,9 +650,8 @@ async function playFromSearch(query: string, deps: Deps, current: Current): Prom
   await offlineReady(deps)
   const q = query.trim()
   if (!q) {
-    const np = getNowPlaying()
-    if (np.key) {
-      if (!np.playing && current()) deps.player.togglePlay()
+    if (getNowPlaying().key) {
+      if (current()) deps.player.resume()
       return
     }
     return playFromId('list|liked', deps, current).catch((e) => {
