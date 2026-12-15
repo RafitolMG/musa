@@ -85,7 +85,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     static final String ROOT_ID = "root";
     /** For clients that may control the session but not list the library. */
     private static final String EMPTY_ROOT_ID = "empty";
-    /** The row shown where a list needs the app open; picking it says so. */
+    /** The row shown where a list needs the app open; picking it says so. "open_app|<parentId>" in a list. */
     private static final String OPEN_APP_ID = "open_app";
     private static final String CHANNEL_ID = "playback";
     private static final int NOTIFICATION_ID = 1;
@@ -712,8 +712,9 @@ public class PlaybackService extends MediaBrowserServiceCompat {
             BrowseRequest r = it.next();
             if (!r.waiting) continue;
             it.remove();
+            if (r.parentId != null) staleParents.add(r.parentId);
             r.result.sendResult(openAppRow(r.parentId == null
-                    ? R.string.open_app_to_search : R.string.open_app_to_browse));
+                    ? R.string.open_app_to_search : R.string.open_app_to_browse, r.parentId));
         }
         if (requesting) {
             endRequest();
@@ -822,11 +823,19 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         @Override
         public void onPlayFromMediaId(String mediaId, Bundle extras) {
             commandArrived();
-            if (OPEN_APP_ID.equals(mediaId)) {
-                // A row left from when the app was closed: open now, nothing to say.
+            String inList = OPEN_APP_ID + '|';
+            if (OPEN_APP_ID.equals(mediaId) || mediaId.startsWith(inList)) {
                 if (plugin == null) {
                     needsApp = true;
+                    // A pending command's time-out takes it away too.
+                    if (pendingEvent == null) {
+                        main.removeCallbacks(dropPending);
+                        main.postDelayed(dropPending, PENDING_TTL_MS);
+                    }
                     changed();
+                } else if (mediaId.startsWith(inList)) {
+                    // A row left from when the app was closed: the list it's in loads again.
+                    notifyChildrenChanged(mediaId.substring(inList.length()));
                 }
                 return;
             }
@@ -983,7 +992,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
             launchApp();
         } else {
             browseRequests.remove(requestId);
-            result.sendResult(openAppRow(R.string.open_app_to_browse));
+            staleParents.add(parentId);
+            result.sendResult(openAppRow(R.string.open_app_to_browse, parentId));
         }
     }
 
@@ -1110,7 +1120,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
             launchApp();
         } else {
             browseRequests.remove(requestId);
-            r.result.sendResult(openAppRow(R.string.open_app_to_search));
+            r.result.sendResult(openAppRow(R.string.open_app_to_search, null));
         }
     }
 
@@ -1122,10 +1132,10 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         return out;
     }
 
-    private List<MediaItem> openAppRow(int text) {
+    private List<MediaItem> openAppRow(int text, @Nullable String parentId) {
         List<MediaItem> out = new ArrayList<>();
         out.add(new MediaItem(new MediaDescriptionCompat.Builder()
-                .setMediaId(OPEN_APP_ID)
+                .setMediaId(parentId == null ? OPEN_APP_ID : OPEN_APP_ID + '|' + parentId)
                 .setTitle(getString(text))
                 .build(), MediaItem.FLAG_PLAYABLE));
         return out;
