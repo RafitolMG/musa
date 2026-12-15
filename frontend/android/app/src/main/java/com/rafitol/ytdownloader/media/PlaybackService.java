@@ -1015,7 +1015,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         BrowseRequest r = browseRequests.remove(requestId);
         if (r != null) {
             if (r.parentId != null) {
-                if (r.cacheable) BrowseCache.put(this, r.parentId, items.toString());
+                if (r.cacheable) BrowseCache.put(this, r.parentId, items);
                 staleParents.remove(r.parentId);
             }
             r.result.sendResult(toMediaItems(items));
@@ -1023,7 +1023,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
             r = late.remove(requestId);
             if (r == null || r.parentId == null || !r.cacheable) return;
             // Too late for the car, which got the cached copy: keep this one and have it reload.
-            BrowseCache.put(this, r.parentId, items.toString());
+            BrowseCache.put(this, r.parentId, items);
             staleParents.remove(r.parentId);
             notifyChildrenChanged(r.parentId);
         }
