@@ -95,7 +95,8 @@ const discoverQuery = (q: string, scope: 'local' | 'external') => ({
 const enc = encodeURIComponent
 const rowToItem = (r: PlaylistTrackRow): LibraryItem => ({ ...r, source_playlist_title: null })
 const exploreItem = (s: ExploreTrack): LibraryItem => (s.catalog ? catalogToLibrary(s.catalog) : toPreviewItem(s))
-const mixItems = (m: DailyMix) => (m.tracks.length ? m.tracks.map(catalogToLibrary) : m.external.map(toPreviewItem))
+// Both parts, as the mix's page lists them: Fresh Finds is mostly external.
+const mixItems = (m: DailyMix) => [...m.tracks.map(catalogToLibrary), ...m.external.map(toPreviewItem)]
 const coverOf = (t: { video_id: string; thumbnail_url: string | null }) =>
   offlineIndex.getCover(t.video_id) ?? t.thumbnail_url
 const byTitle = (a: LibraryItem, b: LibraryItem) =>
