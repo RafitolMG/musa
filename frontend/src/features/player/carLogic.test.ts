@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   CarError,
   TimeoutError,
+  carListsFor,
   failureOf,
   findTrack,
   latest,
@@ -91,4 +92,11 @@ test('a bare id plays as a preview', () => {
   assert.equal(p.codec, 'preview')
   assert.equal(p.video_id, 'abc')
   assert.match(p.source_url, /watch\?v=abc$/)
+})
+
+test('library and own playlists map to the car lists built from them', () => {
+  assert.ok(carListsFor(['library'])?.includes('list|liked'))
+  assert.deepEqual(carListsFor(['playlists', 'mine']), ['home', 'playlists'])
+  assert.equal(carListsFor(['playlists', 'public']), null)
+  assert.equal(carListsFor(['recent']), null)
 })

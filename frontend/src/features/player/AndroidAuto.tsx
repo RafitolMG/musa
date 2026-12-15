@@ -14,6 +14,7 @@ import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT, type MsgKey, type TFn, type TParams } from '@/shared/i18n'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useOffline } from '@/features/offline/OfflineProvider'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { collageCovers } from '@/features/playlists/PlaylistArt'
 import { groupLibraryAlbums, groupLibraryArtists } from '@/features/albums/libraryAlbums'
 import { mixText, toPreviewItem } from '@/features/catalog/lib'
@@ -25,6 +26,7 @@ import { usePlayerActions, type PlayerActions } from './AudioPlayerProvider'
 import { NativeMedia, type CarFailure, type CarIcon, type CarItem } from './mediaSession'
 import {
   CarError,
+  carListsFor,
   failureOf,
   findTrack,
   latest,
@@ -55,7 +57,8 @@ import { setPlayContext, type PlayContext } from './playContext'
  */
 type Collection = { items: LibraryItem[]; context: PlayContext | null }
 type Offline = ReturnType<typeof useOffline>
-type Deps = { qc: QueryClient; t: TFn; offline: Offline; player: PlayerActions }
+/** `signedIn` is also true while the session is still being checked. */
+type Deps = { qc: QueryClient; t: TFn; offline: Offline; player: PlayerActions; signedIn: boolean }
 
 /** Plenty for a car screen, and keeps the answer well under Binder's limit. */
 const MAX_ITEMS = 300
@@ -157,6 +160,29 @@ async function libraryItems({ qc, offline }: Deps): Promise<LibraryItem[]> {
 
 // What the car searched for lately, so picking a result doesn't search again.
 const searches = new Map<string, LibraryItem[]>()
+
+const changedLists = new Set<string>()
+let changedTimer: ReturnType<typeof setTimeout> | undefined
+
+/** The car reloads these lists if it's showing them. Batched: a like or a
+ *  download touches several at once. */
+function changed(parentIds: string[]): void {
+  for (const id of parentIds) changedLists.add(id)
+  changedTimer ??= setTimeout(() => {
+    changedTimer = undefined
+    const ids = [...changedLists]
+    changedLists.clear()
+    void NativeMedia.browseChanged({ parentIds: ids }).catch(() => undefined)
+  }, 1_000)
+}
+
+/** The lists built from the downloads. */
+const offlineLists = ({ offline }: Deps) => [
+  'library',
+  'downloads',
+  'list|off:*',
+  ...offline.downloadedCollections().map((c) => `list|off:${enc(c.id)}`),
+]
 
 /** Catalog matches first, then YouTube Music's (played without downloading). */
 async function searchSongs(q: string, { qc }: Deps): Promise<LibraryItem[]> {
@@ -446,6 +472,11 @@ async function playlists(deps: Deps): Promise<CarItem[]> {
 
 async function children(parentId: string, deps: Deps): Promise<CarItem[]> {
   const { t } = deps
+  if (!deps.signedIn && parentId !== 'root') {
+    // An empty folder only to say so; playing anything shows the sign-in error.
+    const tab = ['home', 'explore', 'library'].includes(parentId)
+    return tab ? [{ id: 'signin', title: t('car.signIn'), children: 'list' }] : []
+  }
   switch (parentId) {
     case 'root':
       return [
@@ -496,7 +527,7 @@ async function children(parentId: string, deps: Deps): Promise<CarItem[]> {
 async function search(query: string, deps: Deps): Promise<CarItem[]> {
   const { qc, t } = deps
   const q = query.trim()
-  if (!q) return []
+  if (!q || !deps.signedIn) return []
   const needle = q.toLocaleLowerCase()
   const lists = await carFetch(qc, playlistsQuery).catch(() => null)
   const named = (lists?.items ?? [])
@@ -535,6 +566,7 @@ async function findSong(videoId: string, { qc, offline }: Deps): Promise<Library
 async function playFromId(mediaId: string, deps: Deps, current: Current): Promise<void> {
   const target = parseMediaId(mediaId)
   if (!target) throw carError('notFound')
+  if (!deps.signedIn) throw carError('auth')
   await offlineReady(deps)
   if (target.kind === 'list') {
     const { items, context } = await collection(target.list, deps)
@@ -570,6 +602,7 @@ async function playFromId(mediaId: string, deps: Deps, current: Current): Promis
 /** "Play X on MUSA": a playlist by name, else liked songs that match,
  *  else a search; with no query, resume or start the liked songs. */
 async function playFromSearch(query: string, deps: Deps, current: Current): Promise<void> {
+  if (!deps.signedIn) throw carError('auth')
   await offlineReady(deps)
   const q = query.trim()
   if (!q) {
@@ -638,8 +671,45 @@ export function AndroidAuto() {
   const t = useT()
   const offline = useOffline()
   const player = usePlayerActions()
-  const deps = useRef<Deps>({ qc, t, offline, player })
-  deps.current = { qc, t, offline, player }
+  const { user, loading } = useAuth()
+  const signedIn = !!user || loading
+  const deps = useRef<Deps>({ qc, t, offline, player, signedIn })
+  deps.current = { qc, t, offline, player, signedIn }
+
+  // Signed in, out or as someone else: the tabs again, once this render is in
+  // (clearBrowse can reach the car first), and a fresh search memory.
+  const userId = user?.user_id
+  const lastUser = useRef(userId)
+  useEffect(() => {
+    if (lastUser.current === userId) return
+    lastUser.current = userId
+    searches.clear()
+    changed(['home', 'explore', 'library'])
+  }, [userId])
+
+  useEffect(() => {
+    // Data the car may be showing, changed in the app: a like, a new playlist, a download.
+    const seen = new Map<string, unknown>()
+    const offQueries = qc.getQueryCache().subscribe((e) => {
+      if (e.type !== 'updated' || e.action.type !== 'success') return
+      const ids = carListsFor(e.query.queryKey)
+      if (!ids) return
+      const before = seen.get(e.query.queryHash)
+      seen.set(e.query.queryHash, e.query.state.data)
+      // Same data is the same object (structural sharing).
+      if (before !== undefined && before !== e.query.state.data) changed(ids)
+    })
+    let offlineTimer: ReturnType<typeof setTimeout> | undefined
+    const offOffline = offlineIndex.subscribe(() => {
+      clearTimeout(offlineTimer)
+      offlineTimer = setTimeout(() => changed(offlineLists(deps.current)), 2_000)
+    })
+    return () => {
+      offQueries()
+      offOffline()
+      clearTimeout(offlineTimer)
+    }
+  }, [qc])
 
   useEffect(() => {
     const answer = async (requestId: string, load: () => Promise<CarItem[]>) => {
@@ -694,7 +764,7 @@ export function AndroidAuto() {
     let last = 0
     let running = false
     const sync = async () => {
-      if (running || Date.now() - last < SYNC_GAP_MS) return
+      if (running || !deps.current.signedIn || Date.now() - last < SYNC_GAP_MS) return
       running = true
       try {
         await offlineReady(deps.current)

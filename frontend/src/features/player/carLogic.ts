@@ -164,3 +164,10 @@ function toSong(o: Record<string, unknown>, real: boolean): Song {
 export function previewOf(videoId: string): Song {
   return toSong({ video_id: videoId }, false)
 }
+
+/** The car lists built from a query, to refresh when its data changes. */
+export function carListsFor(queryKey: readonly unknown[]): string[] | null {
+  if (queryKey[0] === 'library') return ['home', 'playlists', 'albums', 'artists', 'list|liked', 'list|songs']
+  if (queryKey[0] === 'playlists' && queryKey[1] === 'mine') return ['home', 'playlists']
+  return null
+}
