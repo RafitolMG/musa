@@ -169,16 +169,20 @@ export function msSetActionHandler(
   }
 }
 
+/** A duration of 0 (or NaN) is not known yet: the native session then shows
+ *  no bar rather than keep the previous song's. */
 export function msSetPosition(durationSec: number, positionSec: number): void {
-  if (!Number.isFinite(durationSec) || durationSec <= 0) return
-  const position = Math.max(0, Math.min(positionSec, durationSec))
+  const known = Number.isFinite(durationSec) && durationSec > 0
+  const duration = known ? durationSec : 0
+  const position =
+    known && Number.isFinite(positionSec) ? Math.max(0, Math.min(positionSec, durationSec)) : 0
   // playbackRate MUST be non-zero: the Web MediaSession spec rejects 0 and
   // throws synchronously, and this runs inside a React effect that sits above
   // the ErrorBoundary — a single throw on pause / track-end unmounts the whole
   // app to a blank page. Paused state is conveyed via setPlaybackState('paused'),
   // not via a zero rate, so we always report the real (positive) rate.
-  const state = { duration: durationSec, position, playbackRate: 1 }
-  if (hasWebMS && navigator.mediaSession.setPositionState) {
+  const state = { duration, position, playbackRate: 1 }
+  if (known && hasWebMS && navigator.mediaSession.setPositionState) {
     navigator.mediaSession.setPositionState(state)
   }
   if (isAndroid) void NativeMedia.setPositionState(state)

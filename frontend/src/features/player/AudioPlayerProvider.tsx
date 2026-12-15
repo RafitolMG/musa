@@ -29,6 +29,7 @@ import { t as tr } from '@/shared/i18n'
 import { classifyListen, ListeningSession } from './listeningSession'
 import { nowPlayingKey, setNowPlaying } from './nowPlayingStore'
 import { notePreviewLoading, warmPreviews } from './previewWarm'
+import { sessionPosition } from './sessionSync'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -179,6 +180,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const consecutiveFailuresRef = useRef(0)
   // The track (key) already reloaded once with a fresh media token.
   const tokenRetryRef = useRef<string | null>(null)
+  // The track whose src the <audio> holds. Its load can wait for the media
+  // token, and until then the element still has the previous one.
+  const loadedKeyRef = useRef<string | null>(null)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
 
   const index = pos >= 0 && pos < order.length ? order[pos] : -1
@@ -265,6 +269,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         (track.codec === 'preview'
           ? api.previewUrl(track.video_id)
           : api.trackStreamUrl(track.video_id, track.codec, track.bitrate))
+      loadedKeyRef.current = trackKey(track)
       el.currentTime = 0
       // Ignore the AbortError from a play() that a rapid track switch interrupts:
       // only flip isPlaying off if this load is still the active one. Otherwise a
@@ -471,6 +476,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       el.removeAttribute('src')
       el.load()
     }
+    loadedKeyRef.current = null
     prevTrackRef.current = null
     setQueue([])
     setOrder([])
@@ -516,13 +522,21 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (!user) stop()
   }, [user, stop])
 
+  const pushPosition = useCallback(() => {
+    const el = audioRef.current
+    const cur = currentRef.current
+    if (!el || !cur) return
+    const p = sessionPosition(loadedKeyRef.current === trackKey(cur), el, cur.duration_sec)
+    msSetPosition(p.duration, p.position)
+  }, [])
+
   const seek = useCallback((seconds: number) => {
     const el = audioRef.current
     if (!el || Number.isNaN(el.duration)) return
     el.currentTime = Math.max(0, Math.min(seconds, el.duration))
     setPlaybackTime({ position: el.currentTime })
-    msSetPosition(el.duration, el.currentTime)
-  }, [])
+    pushPosition()
+  }, [pushPosition])
 
   // Computed outside any state updater: StrictMode runs updaters twice, and a
   // nested setOrder would then reshuffle an already shuffled order.
@@ -878,8 +892,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // enough; seek() and onLoadedMetadata push their own update). The position
   // goes first: native republishes it with each state change.
   useEffect(() => {
-    const el = audioRef.current
-    if (el && current) msSetPosition(el.duration, el.currentTime)
+    pushPosition()
     // A playing session ('playing' or 'buffering') is what keeps the native
     // foreground service up.
     msSetPlaybackState(!current ? 'none' : !isPlaying ? 'paused' : isBuffering ? 'buffering' : 'playing')
@@ -1038,7 +1051,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             }
           }
           // Push the now-known duration to the media notification scrubber.
-          msSetPosition(el.duration, el.currentTime)
+          pushPosition()
         }}
         onEnded={() => {
           if (repeat === 'one') {
