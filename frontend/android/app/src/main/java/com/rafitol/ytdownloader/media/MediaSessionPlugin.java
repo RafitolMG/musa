@@ -111,7 +111,7 @@ public class MediaSessionPlugin extends Plugin {
         main.post(() -> {
             NowPlaying.rebase(SystemClock.elapsedRealtime());
             NowPlaying.state = state;
-            PlaybackService.stateChanged(getContext());
+            PlaybackService.playbackStateSet(getContext());
         });
         call.resolve();
     }
@@ -132,6 +132,15 @@ public class MediaSessionPlugin extends Plugin {
             if (durationChanged) PlaybackService.metadataChanged();
             else PlaybackService.positionChanged();
         });
+        call.resolve();
+    }
+
+    /** Something asked for couldn't play: the car shows the message. */
+    @PluginMethod
+    public void playFailed(PluginCall call) {
+        String message = orEmpty(call.getString("message", ""));
+        String reason = orEmpty(call.getString("reason", "other"));
+        main.post(() -> PlaybackService.playFailed(reason, message));
         call.resolve();
     }
 

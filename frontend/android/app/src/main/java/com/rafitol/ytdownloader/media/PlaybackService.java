@@ -58,8 +58,8 @@ import java.util.UUID;
  * MediaSessionPlugin, and so do browse and search requests, which JS answers
  * with the same data the app shows. When the WebView isn't running (Android
  * Auto woke the process), browsing answers with the last results, and playing
- * asks the user to open the app on the phone: Android doesn't let a service
- * start it.
+ * starts the app in the background if the user allowed it, or asks them to
+ * open it on the phone.
  *
  * While something plays the service runs in the foreground: that is what
  * keeps the WebView's audio alive with the screen off.
@@ -76,6 +76,12 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private static final long IDLE_FOREGROUND_MS = 20_000;
     /** How long a WebView started from the background gets to come up. */
     private static final long LAUNCH_TIMEOUT_MS = 20_000;
+    /** How long JS gets to start playing what the car asked for. */
+    private static final long REQUEST_TIMEOUT_MS = 15_000;
+    /** A command kept for the closed app; any older isn't what the user wants now. */
+    private static final long PENDING_TTL_MS = 2 * 60_000;
+    /** A non-fatal error goes out only with the states published this soon after it. */
+    private static final long SOFT_ERROR_MS = 5_000;
     /** A track change is several updates in a row; the system drops notifications past ~5 a second. */
     private static final long NOTIFY_DELAY_MS = 150;
     private static final int MAX_ITEMS = 300;
@@ -101,13 +107,6 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     @Nullable private static PlaybackService instance;
     @Nullable private static MediaSessionPlugin plugin;
-    /** A command that arrived while the WebView was down; replayed when it attaches. */
-    @Nullable private static String pendingEvent;
-    @Nullable private static JSObject pendingData;
-    /** Something was asked for with no WebView to play it. */
-    private static boolean needsApp;
-    /** The app is being started in the background to play it. */
-    private static boolean launching;
     /** It has played since the foreground service started: a pause keeps the service. */
     private static boolean played;
 
@@ -118,6 +117,19 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private final Map<String, BrowseRequest> browseRequests = new HashMap<>();
     /** Lists answered from the cache, to refresh once the app answers again. */
     private final Set<String> staleParents = new HashSet<>();
+
+    /** A command that arrived while the WebView was down; replayed when it attaches. */
+    @Nullable private String pendingEvent;
+    @Nullable private JSObject pendingData;
+    private long pendingAt;
+    private boolean pendingRequest;
+    /** Something was asked for with no WebView to play it. */
+    private boolean needsApp;
+    /** The app is being started in the background. */
+    private boolean launching;
+    /** The car asked to play something and it hasn't started yet. */
+    private boolean requesting;
+    @Nullable private CarError error;
     private boolean noisyRegistered;
     private boolean notifyPosted;
     @Nullable private String shownKey;
@@ -133,31 +145,44 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         }
     }
 
+    private static final class CarError {
+        final int code;
+        final String message;
+        final long at;
+        /** Nothing was loaded when it failed: STATE_ERROR until something plays or a new command. */
+        final boolean fatal;
+
+        CarError(int code, String message, long at, boolean fatal) {
+            this.code = code;
+            this.message = message;
+            this.at = at;
+            this.fatal = fatal;
+        }
+    }
+
     // ── Called by the plugin (main thread) ──────────────────────────────────
 
     static void attach(MediaSessionPlugin p) {
         plugin = p;
-        needsApp = false;
-        if (pendingEvent != null) {
-            p.fireEvent(pendingEvent, pendingData);
-            pendingEvent = null;
-            pendingData = null;
-        }
-        if (instance != null) {
-            instance.refresh(false);
-            for (String parentId : instance.staleParents) instance.notifyChildrenChanged(parentId);
-            instance.staleParents.clear();
-        }
+        if (instance != null) instance.attached(p);
     }
 
     static void detach(MediaSessionPlugin p) {
         if (plugin == p) plugin = null;
     }
 
+    /** JS reported a new playback state. */
+    static void playbackStateSet(Context context) {
+        if (instance != null && NowPlaying.wantsAudio()) {
+            // What the car asked for is under way, and whatever failed before is over.
+            instance.endRequest();
+            instance.error = null;
+        }
+        stateChanged(context);
+    }
+
     /** The player's state changed: start, refresh or stop the foreground service. */
     static void stateChanged(Context context) {
-        // Started for Android Auto: loading until the player has something.
-        if (NowPlaying.isActive()) launching = false;
         if (NowPlaying.wantsAudio()) {
             played = true;
             if (instance == null || !instance.foreground) startForegroundService(context);
@@ -184,6 +209,10 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         instance.refresh(false);
     }
 
+    static void playFailed(String reason, String message) {
+        if (instance != null) instance.fail(errorCode(reason), message);
+    }
+
     /** The whole browse tree, sent while the app runs; with the app closed it's all there is to show. */
     static void cacheBrowse(Context context, JSONObject lists) {
         BrowseCache.putAll(context, lists);
@@ -202,6 +231,15 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         } catch (RuntimeException e) {
             // Android 12+ refuses it from the background outside the media-command grace window.
             Log.w(TAG, "could not start the foreground service", e);
+        }
+    }
+
+    private static int errorCode(String reason) {
+        switch (reason) {
+            case "auth": return PlaybackStateCompat.ERROR_CODE_AUTHENTICATION_EXPIRED;
+            case "endOfQueue": return PlaybackStateCompat.ERROR_CODE_END_OF_QUEUE;
+            case "notFound": return PlaybackStateCompat.ERROR_CODE_NOT_SUPPORTED;
+            default: return PlaybackStateCompat.ERROR_CODE_APP_ERROR;
         }
     }
 
@@ -253,8 +291,10 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     @Override
     public void onDestroy() {
         main.removeCallbacks(launchTimeout);
+        main.removeCallbacks(requestTimeout);
         main.removeCallbacks(idleCheck);
         main.removeCallbacks(notifyNow);
+        main.removeCallbacks(dropPending);
         setNoisyReceiver(false);
         for (BrowseRequest r : browseRequests.values()) r.result.sendResult(new ArrayList<>());
         browseRequests.clear();
@@ -274,11 +314,12 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     /**
      * Started only to play, the service stays through pauses (Android 17 mutes
-     * background audio without one).
+     * background audio without one) and while the car waits for what it asked.
      */
     private boolean keepsForeground() {
         return NowPlaying.wantsAudio()
-                || (NowPlaying.state == PlaybackStateCompat.STATE_PAUSED && played);
+                || (NowPlaying.state == PlaybackStateCompat.STATE_PAUSED && played)
+                || requesting;
     }
 
     private final Runnable idleCheck = this::stopIfIdle;
@@ -323,6 +364,9 @@ public class PlaybackService extends MediaBrowserServiceCompat {
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, NowPlaying.durationMs)
                     .build());
         }
+        long now = SystemClock.elapsedRealtime();
+        // Reported once, when it happens: not again with every later update.
+        if (error != null && !error.fatal && now - error.at >= SOFT_ERROR_MS) error = null;
         // No REWIND / FAST_FORWARD: with them Android Auto shows ±10 s buttons
         // instead of previous/next, as for a podcast.
         PlaybackStateCompat.Builder state = new PlaybackStateCompat.Builder()
@@ -330,25 +374,46 @@ public class PlaybackService extends MediaBrowserServiceCompat {
                 .setActiveQueueItemId(NowPlaying.activeQueueId);
         if (needsApp) {
             // Android Auto shows the message with a button that opens the app.
-            Bundle extras = new Bundle();
-            extras.putString(MediaConstants.PLAYBACK_STATE_EXTRAS_KEY_ERROR_RESOLUTION_ACTION_LABEL,
-                    getString(R.string.open_app));
-            extras.putParcelable(MediaConstants.PLAYBACK_STATE_EXTRAS_KEY_ERROR_RESOLUTION_ACTION_INTENT,
-                    openAppIntent());
-            state.setState(PlaybackStateCompat.STATE_ERROR, 0, 0f)
+            state.setState(PlaybackStateCompat.STATE_ERROR, 0, 0f, now)
                     .setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, getString(R.string.open_app_to_play))
-                    .setExtras(extras);
-        } else if (launching) {
-            state.setState(PlaybackStateCompat.STATE_CONNECTING, 0, 0f);
+                    .setExtras(resolution(R.string.open_app));
+        } else if (requesting) {
+            state.setState(PlaybackStateCompat.STATE_CONNECTING, NowPlaying.positionNow(now), 0f, now);
+        } else if (error != null && error.fatal) {
+            state.setState(PlaybackStateCompat.STATE_ERROR, 0, 0f, now);
+            setError(state, error);
         } else {
             // Only PLAYING advances: some controllers extrapolate any non-zero speed.
             float speed = NowPlaying.state == PlaybackStateCompat.STATE_PLAYING ? NowPlaying.speed : 0f;
             state.setState(NowPlaying.state, NowPlaying.positionMs, speed, NowPlaying.positionAt);
+            if (error != null) setError(state, error);
         }
         session.setPlaybackState(state.build());
-        session.setActive(NowPlaying.isActive() || needsApp || launching);
+        session.setActive(NowPlaying.isActive() || needsApp || requesting || error != null);
 
         if (foreground && !visibleKey().equals(shownKey)) scheduleNotify();
+    }
+
+    private void setError(PlaybackStateCompat.Builder state, CarError e) {
+        state.setErrorMessage(e.code, e.message);
+        if (e.code == PlaybackStateCompat.ERROR_CODE_AUTHENTICATION_EXPIRED) {
+            state.setExtras(resolution(R.string.open_musa));
+        }
+    }
+
+    private Bundle resolution(int label) {
+        Bundle extras = new Bundle();
+        extras.putString(MediaConstants.PLAYBACK_STATE_EXTRAS_KEY_ERROR_RESOLUTION_ACTION_LABEL, getString(label));
+        extras.putParcelable(MediaConstants.PLAYBACK_STATE_EXTRAS_KEY_ERROR_RESOLUTION_ACTION_INTENT,
+                openAppIntent());
+        return extras;
+    }
+
+    private void fail(int code, String message) {
+        endRequest();
+        error = new CarError(code, message.isEmpty() ? getString(R.string.could_not_play) : message,
+                SystemClock.elapsedRealtime(), !NowPlaying.isActive());
+        changed();
     }
 
     /** What the notification shows: not the position nor the queue. */
@@ -432,7 +497,42 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         noisyRegistered = on;
     }
 
+    // ── The app in the background ───────────────────────────────────────────
+
+    private void attached(MediaSessionPlugin p) {
+        launching = false;
+        needsApp = false;
+        main.removeCallbacks(launchTimeout);
+        main.removeCallbacks(dropPending);
+        long now = SystemClock.elapsedRealtime();
+        if (pendingEvent != null && now - pendingAt < PENDING_TTL_MS) {
+            p.fireEvent(pendingEvent, pendingData);
+            if (pendingRequest) {
+                // JS has it now: from here, the same wait as with the app open.
+                keepForegroundUntil = Math.max(keepForegroundUntil, now + IDLE_FOREGROUND_MS);
+                startRequest();
+            } else {
+                endRequest();
+            }
+        } else {
+            endRequest();
+        }
+        pendingEvent = null;
+        pendingData = null;
+        changed();
+        for (String parentId : staleParents) notifyChildrenChanged(parentId);
+        staleParents.clear();
+    }
+
     /** Starts the app without bringing it to the front, so its WebView can play. */
+    private void launchApp() {
+        // Again would bring the app to the front.
+        if (!launching) startAppInBackground();
+        launching = true;
+        main.removeCallbacks(launchTimeout);
+        main.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
+    }
+
     private void startAppInBackground() {
         Intent intent = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (intent == null) return;
@@ -445,39 +545,97 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         }
     }
 
+    /** The app never came up. */
+    private final Runnable launchTimeout = () -> {
+        launching = false;
+        if (requesting) {
+            endRequest();
+            // Still there for when the user opens it.
+            if (pendingEvent != null) needsApp = true;
+        }
+        changed();
+    };
+
+    /** JS got the request but nothing started playing. */
+    private final Runnable requestTimeout = () -> {
+        if (requesting) fail(PlaybackStateCompat.ERROR_CODE_APP_ERROR, getString(R.string.could_not_play));
+    };
+
+    private final Runnable dropPending = () -> {
+        pendingEvent = null;
+        pendingData = null;
+        if (needsApp) {
+            needsApp = false;
+            changed();
+        }
+    };
+
+    private void startRequest() {
+        requesting = true;
+        main.removeCallbacks(requestTimeout);
+        main.postDelayed(requestTimeout, REQUEST_TIMEOUT_MS);
+    }
+
+    private void endRequest() {
+        requesting = false;
+        main.removeCallbacks(requestTimeout);
+    }
+
+    /** What the closed app was asked for, given up: the user paused, stopped or moved on. */
+    private void dropPendingEvent() {
+        if (pendingEvent == null) return;
+        pendingEvent = null;
+        pendingData = null;
+        main.removeCallbacks(dropPending);
+        needsApp = false;
+        endRequest();
+        changed();
+    }
+
     // ── Commands ────────────────────────────────────────────────────────────
 
     private final MediaSessionCompat.Callback callback = new MediaSessionCompat.Callback() {
         @Override
         public void onPlay() {
+            commandArrived();
+            if (!NowPlaying.isActive()) {
+                // Nothing loaded: JS resumes what it had, or plays the default music.
+                event("playFromSearch", query(""), true);
+                return;
+            }
             mayPlay();
-            if (!action("play", null)) event("playFromSearch", query(""));
+            action("play", null);
         }
 
         @Override
         public void onPause() {
+            commandArrived();
             action("pause", null);
         }
 
         @Override
         public void onSkipToNext() {
+            commandArrived();
             mayPlay();
             action("nexttrack", null);
         }
 
         @Override
         public void onSkipToPrevious() {
+            commandArrived();
             mayPlay();
             action("previoustrack", null);
         }
 
         @Override
         public void onStop() {
+            commandArrived();
             action("stop", null);
         }
 
         @Override
         public void onSeekTo(long pos) {
+            commandArrived();
             JSObject data = new JSObject();
             data.put("seekTime", pos / 1000.0);
             action("seekto", data);
@@ -485,31 +643,34 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
         @Override
         public void onSkipToQueueItem(long id) {
+            commandArrived();
             JSObject data = new JSObject();
             data.put("id", id);
-            event("skipToQueueItem", data);
+            event("skipToQueueItem", data, false);
         }
 
         @Override
         public void onPlayFromMediaId(String mediaId, Bundle extras) {
+            commandArrived();
             JSObject data = new JSObject();
             data.put("mediaId", mediaId);
-            event("playFromId", data);
+            event("playFromId", data, true);
         }
 
         @Override
         public void onPlayFromSearch(String q, Bundle extras) {
-            event("playFromSearch", query(q));
+            commandArrived();
+            event("playFromSearch", query(q), true);
         }
     };
 
-    /** The app never came up, or came up and couldn't play it. */
-    private final Runnable launchTimeout = () -> {
-        if (!launching) return;
-        launching = false;
-        if (plugin == null) needsApp = true;
-        changed();
-    };
+    /** A new command replaces whatever error the car is showing. */
+    private void commandArrived() {
+        if (error == null && !needsApp) return;
+        error = null;
+        needsApp = false;
+        refresh(false);
+    }
 
     /** Commands after which the player may start: the foreground service has to be started now. */
     private void mayPlay() {
@@ -522,32 +683,40 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         return data;
     }
 
-    /** Runs a JS action handler; false when the WebView has none yet. */
-    private boolean action(String name, @Nullable JSObject data) {
+    /** Runs a JS action handler. */
+    private void action(String name, @Nullable JSObject data) {
         MediaSessionPlugin p = plugin;
-        return p != null && p.fireAction(name, data == null ? new JSObject() : data);
+        if (p != null) p.fireAction(name, data == null ? new JSObject() : data);
+        else dropPendingEvent();
     }
 
     /** A request to start playing something; kept for the app if it isn't running. */
-    private void event(String name, JSObject data) {
+    private void event(String name, JSObject data, boolean request) {
         MediaSessionPlugin p = plugin;
         if (p != null) {
             holdForeground(IDLE_FOREGROUND_MS);
+            if (request) {
+                startRequest();
+                refresh(false);
+            }
             p.fireEvent(name, data);
             return;
         }
         pendingEvent = name;
         pendingData = data;
+        pendingAt = SystemClock.elapsedRealtime();
+        pendingRequest = request;
+        main.removeCallbacks(dropPending);
+        main.postDelayed(dropPending, PENDING_TTL_MS);
         if (MediaSessionPlugin.canLaunchFromBackground(this)) {
             // The permission doesn't cover starting the foreground service from
             // Android 15, and the WebView takes a while: start it now, inside the
             // command's grace period.
             holdForeground(LAUNCH_TIMEOUT_MS);
-            // Again would bring the app to the front.
-            if (!launching) startAppInBackground();
-            launching = true;
-            main.removeCallbacks(launchTimeout);
-            main.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS);
+            // The launch time-out covers it until the WebView is up.
+            endRequest();
+            requesting = true;
+            launchApp();
         } else {
             // Android won't let it start itself: the user has to open it.
             needsApp = true;

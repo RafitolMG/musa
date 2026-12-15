@@ -12,6 +12,8 @@
     <string name="queue_title">Queue</string>
     <string name="open_app">Open</string>
     <string name="open_app_to_play">Open MUSA on your phone to play. To skip this step: Settings → Android Auto in the app.</string>
+    <string name="open_musa">Open MUSA</string>
+    <string name="could_not_play">Couldn\'t play that</string>
     <string name="browse_home">Home</string>
     <string name="browse_library">Library</string>
 </resources>
