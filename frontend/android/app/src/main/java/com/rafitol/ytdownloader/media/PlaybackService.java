@@ -73,6 +73,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private static final long IDLE_FOREGROUND_MS = 20_000;
     /** How long a WebView started from the background gets to come up. */
     private static final long LAUNCH_TIMEOUT_MS = 20_000;
+    /** A track change is several updates in a row; the system drops notifications past ~5 a second. */
+    private static final long NOTIFY_DELAY_MS = 150;
     private static final int MAX_ITEMS = 300;
 
     /** Android Auto, Assistant and the system; anything else gets no browse tree. */
@@ -113,6 +115,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private final Map<String, BrowseRequest> browseRequests = new HashMap<>();
     /** Lists answered from the cache, to refresh once the app answers again. */
     private final Set<String> staleParents = new HashSet<>();
+    private boolean notifyPosted;
+    @Nullable private String shownKey;
 
     private static final class BrowseRequest {
         /** Null for a search. */
@@ -242,6 +246,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     public void onDestroy() {
         main.removeCallbacks(launchTimeout);
         main.removeCallbacks(idleCheck);
+        main.removeCallbacks(notifyNow);
         for (BrowseRequest r : browseRequests.values()) r.result.sendResult(new ArrayList<>());
         browseRequests.clear();
         session.setActive(false);
@@ -255,6 +260,7 @@ public class PlaybackService extends MediaBrowserServiceCompat {
                 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK : 0;
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type);
         foreground = true;
+        shownKey = visibleKey();
     }
 
     /**
@@ -333,11 +339,31 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         session.setPlaybackState(state.build());
         session.setActive(NowPlaying.isActive() || needsApp || launching);
 
-        if (foreground) {
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
-        }
+        if (foreground && !visibleKey().equals(shownKey)) scheduleNotify();
     }
+
+    /** What the notification shows: not the position nor the queue. */
+    private static String visibleKey() {
+        return NowPlaying.title + '\n' + NowPlaying.artist + '\n' + NowPlaying.album + '\n'
+                + System.identityHashCode(NowPlaying.artwork) + '\n' + NowPlaying.wantsAudio();
+    }
+
+    private void scheduleNotify() {
+        if (notifyPosted) return;
+        notifyPosted = true;
+        main.postDelayed(notifyNow, NOTIFY_DELAY_MS);
+    }
+
+    private final Runnable notifyNow = () -> {
+        notifyPosted = false;
+        if (!foreground) return;
+        String key = visibleKey();
+        if (key.equals(shownKey)) return;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        shownKey = key;
+        nm.notify(NOTIFICATION_ID, buildNotification());
+    };
 
     private Notification buildNotification() {
         boolean playing = NowPlaying.wantsAudio();
