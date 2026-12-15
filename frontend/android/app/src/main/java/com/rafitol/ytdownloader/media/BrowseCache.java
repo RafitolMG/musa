@@ -26,6 +26,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -51,10 +52,11 @@ final class BrowseCache {
     private static final Pattern NAME = Pattern.compile("[0-9a-f]{40}\\.json");
     private static final int LEGACY_FLAGS = Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING;
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
-    /** Lists out of the snapshot (Explore, a playlist opened from it) stay this long after the car last opened them. */
-    private static final long LIVE_KEEP_MS = 7L * 24 * 60 * 60 * 1000;
-    /** Files written by a snapshot carry this date, so pruning tells them from what the car opened live. */
-    private static final long SNAPSHOT_DATE = 24L * 60 * 60 * 1000;
+    /** A list no longer reachable from the root stays this long after it was last written. */
+    private static final long KEEP_MS = 7L * 24 * 60 * 60 * 1000;
+    private static final String ROOT = "root";
+    /** What the service shows for the root before the app has ever sent one. */
+    private static final String[] DEFAULT_ROOT = { "home", "library" };
 
     private static final ExecutorService writer = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(() -> {
@@ -73,11 +75,9 @@ final class BrowseCache {
     /** A list on its way to disk. */
     private static final class Pending {
         final Object json; // String or JSONArray, serialized on the writer
-        final boolean live;
 
-        Pending(Object json, boolean live) {
+        Pending(Object json) {
             this.json = json;
-            this.live = live;
         }
 
         String text() {
@@ -88,12 +88,12 @@ final class BrowseCache {
     private BrowseCache() {}
 
     static void put(Context context, String parentId, String json) {
-        enqueue(context, parentId, new Pending(json, true));
+        enqueue(context, parentId, new Pending(json));
     }
 
     /** Same, serialized off the caller's thread; the array mustn't change afterwards. */
     static void put(Context context, String parentId, JSONArray items) {
-        enqueue(context, parentId, new Pending(items, true));
+        enqueue(context, parentId, new Pending(items));
     }
 
     private static void enqueue(Context context, String parentId, Pending p) {
@@ -106,10 +106,10 @@ final class BrowseCache {
     }
 
     /**
-     * A whole snapshot of the tree, sent while the app runs. Lists that aren't
-     * in it any more go, except what the car opened live in the last few days
-     * and lists of the tree the app couldn't load this time (it keeps showing
-     * the old copy of those).
+     * A snapshot of the tree, sent while the app runs. It leaves out lists that
+     * failed or were built without signal, and never has Explore's, so only
+     * lists no longer reachable from the root go, and only once they're a few
+     * days old.
      */
     static void putAll(Context context, JSONObject lists) {
         Context app = app(context);
@@ -120,7 +120,7 @@ final class BrowseCache {
                 String parentId = it.next();
                 JSONArray items = lists.optJSONArray(parentId);
                 if (items == null) continue;
-                Pending p = new Pending(items, false);
+                Pending p = new Pending(items);
                 pending.put(parentId, p);
                 mine.put(parentId, p);
             }
@@ -171,7 +171,7 @@ final class BrowseCache {
     }
 
     /**
-     * Playable items of the cached lists whose title or subtitle has every
+     * Playable items of the cached tree whose title or subtitle has every
      * word of the query, ignoring case and accents, each song once, for
      * searching with the app closed. Reads every list: not on the main thread.
      */
@@ -183,31 +183,8 @@ final class BrowseCache {
         Context app = app(context);
         migrate(app);
 
-        List<String> texts = new ArrayList<>();
-        Set<String> inMemory = new HashSet<>();
-        for (Map.Entry<String, Pending> e : pending.entrySet()) {
-            String json = e.getValue().text();
-            if (json != null) texts.add(json);
-            inMemory.add(name(e.getKey()));
-        }
-        File[] files = clearing.get() > 0 ? null : dir(app).listFiles();
-        if (files != null) {
-            for (File f : files) {
-                String n = f.getName();
-                if (!n.endsWith(".json") || inMemory.contains(n)) continue;
-                String json = read(f);
-                if (json != null) texts.add(json);
-            }
-        }
-
         Map<String, Hit> best = new HashMap<>();
-        for (String json : texts) {
-            JSONArray items;
-            try {
-                items = new JSONArray(json);
-            } catch (JSONException e) {
-                continue;
-            }
+        for (JSONArray items : reachable(dir(app), Collections.emptyMap()).values()) {
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
                 if (item == null || !item.optBoolean("playable")) continue;
@@ -306,7 +283,6 @@ final class BrowseCache {
             tmp.delete();
             return;
         }
-        if (!p.live && !tmp.setLastModified(SNAPSHOT_DATE)) Log.w(TAG, "could not date " + parentId);
         if (!tmp.renameTo(file)) Log.w(TAG, "could not save " + parentId);
     }
 
@@ -314,34 +290,13 @@ final class BrowseCache {
         File dir = dir(app);
         File[] files = dir.listFiles();
         if (files == null) return;
+        Map<String, JSONArray> fresh = new HashMap<>();
+        for (Map.Entry<String, Pending> e : snapshot.entrySet()) fresh.put(e.getKey(), (JSONArray) e.getValue().json);
+        Map<String, JSONArray> tree = reachable(dir, fresh);
+        if (!tree.containsKey(ROOT)) return;
         Set<String> keep = new HashSet<>();
-        Set<String> seen = new HashSet<>(snapshot.keySet());
-        ArrayDeque<JSONArray> walk = new ArrayDeque<>();
-        for (Map.Entry<String, Pending> e : snapshot.entrySet()) {
-            keep.add(name(e.getKey()));
-            walk.add((JSONArray) e.getValue().json);
-        }
-        while (!walk.isEmpty()) {
-            JSONArray items = walk.poll();
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject item = items.optJSONObject(i);
-                if (item == null || item.optBoolean("playable")) continue;
-                String id = item.optString("id");
-                if (id.isEmpty() || !seen.add(id)) continue;
-                // In the tree but not in this snapshot: it failed to load and the old copy stands in.
-                File f = new File(dir, name(id));
-                if (!fromSnapshot(f)) continue;
-                keep.add(f.getName());
-                String json = read(f);
-                if (json == null) continue;
-                try {
-                    walk.add(new JSONArray(json));
-                } catch (JSONException ignored) {
-                    // Kept as it is; nothing under it.
-                }
-            }
-        }
-        long cutoff = System.currentTimeMillis() - LIVE_KEEP_MS;
+        for (String id : tree.keySet()) keep.add(name(id));
+        long cutoff = System.currentTimeMillis() - KEEP_MS;
         for (File f : files) {
             String n = f.getName();
             // Only this thread writes, so a temporary file here was left by a crash.
@@ -350,9 +305,55 @@ final class BrowseCache {
         }
     }
 
-    private static boolean fromSnapshot(File f) {
-        long date = f.lastModified();
-        return date > 0 && date <= SNAPSHOT_DATE;
+    /**
+     * The lists reachable from the root through browsable items, with their
+     * items: from {@code fresh} if there, else what's cached.
+     */
+    private static Map<String, JSONArray> reachable(File dir, Map<String, JSONArray> fresh) {
+        Map<String, JSONArray> out = new LinkedHashMap<>();
+        Set<String> seen = new HashSet<>();
+        ArrayDeque<String> todo = new ArrayDeque<>();
+        seen.add(ROOT);
+        todo.add(ROOT);
+        while (!todo.isEmpty()) {
+            String id = todo.poll();
+            JSONArray items = fresh.get(id);
+            if (items == null) items = cached(dir, id);
+            if (items == null) {
+                if (id.equals(ROOT)) {
+                    for (String tab : DEFAULT_ROOT) if (seen.add(tab)) todo.add(tab);
+                }
+                continue;
+            }
+            out.put(id, items);
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null || item.optBoolean("playable")) continue;
+                String child = item.optString("id");
+                if (!child.isEmpty() && seen.add(child)) todo.add(child);
+            }
+        }
+        return out;
+    }
+
+    @Nullable
+    private static JSONArray cached(File dir, String parentId) {
+        Pending p = pending.get(parentId);
+        String json;
+        if (p != null) {
+            json = p.text();
+        } else if (clearing.get() > 0) {
+            return null;
+        } else {
+            json = read(new File(dir, name(parentId)));
+            if (json == null && !migrated) json = read(new File(dir, legacyName(parentId)));
+        }
+        if (json == null) return null;
+        try {
+            return new JSONArray(json);
+        } catch (JSONException e) {
+            return null;
+        }
     }
 
     /** Files were once named after the Base64 of the id, which can pass the 255-byte name limit; renamed once. */
