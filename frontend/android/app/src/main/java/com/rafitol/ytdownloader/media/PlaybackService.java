@@ -92,6 +92,8 @@ public class PlaybackService extends MediaBrowserServiceCompat {
     private static final long BROWSE_TIMEOUT_MS = 12_000;
     private static final long SEARCH_TIMEOUT_MS = 10_000;
     private static final long IDLE_FOREGROUND_MS = 20_000;
+    /** A pause this long lets go of the notification, so it can be swiped away. */
+    private static final long PAUSED_FOREGROUND_MS = 10 * 60_000;
     /** How long a WebView started from the background gets to come up. */
     private static final long LAUNCH_TIMEOUT_MS = 20_000;
     /** How long JS gets to start playing what the car asked for. */
@@ -140,6 +142,10 @@ public class PlaybackService extends MediaBrowserServiceCompat {
 
     private MediaSessionCompat session;
     private boolean foreground;
+    /** Out of the foreground after a long pause, with the notification left up. */
+    private boolean detached;
+    /** When the pause that keeps the service began; 0 if it isn't kept for one. */
+    private long pausedSince;
     /** Set by media commands, which may start the service ahead of the player. */
     private long keepForegroundUntil;
     private final Map<String, BrowseRequest> browseRequests = new HashMap<>();
@@ -454,27 +460,53 @@ public class PlaybackService extends MediaBrowserServiceCompat {
                 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK : 0;
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type);
         foreground = true;
+        detached = false;
         shownKey = visibleKey();
-    }
-
-    /**
-     * Started only to play, the service stays through pauses (Android 17 mutes
-     * background audio without one) and while the car waits for what it asked.
-     */
-    private boolean keepsForeground() {
-        return NowPlaying.wantsAudio()
-                || (NowPlaying.state == PlaybackStateCompat.STATE_PAUSED && played)
-                || requesting;
     }
 
     private final Runnable idleCheck = this::stopIfIdle;
 
+    /**
+     * Started only to play, the service stays while the car waits for what it
+     * asked and through pauses (Android 17 mutes background audio without
+     * one), up to PAUSED_FOREGROUND_MS: a notification of a foreground service
+     * can't be swiped away.
+     */
     private void stopIfIdle() {
         main.removeCallbacks(idleCheck);
-        if (!foreground || keepsForeground()) return;
-        long wait = keepForegroundUntil - SystemClock.elapsedRealtime();
-        if (wait > 0) main.postDelayed(idleCheck, wait + 100);
+        if (!foreground) {
+            if (detached && !NowPlaying.isActive()) dropDetached();
+            return;
+        }
+        if (NowPlaying.wantsAudio() || requesting) {
+            pausedSince = 0;
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        boolean paused = NowPlaying.state == PlaybackStateCompat.STATE_PAUSED && played;
+        if (!paused) pausedSince = 0;
+        else if (pausedSince == 0) pausedSince = now;
+        long until = paused
+                ? Math.max(pausedSince + PAUSED_FOREGROUND_MS, keepForegroundUntil) : keepForegroundUntil;
+        if (until > now) main.postDelayed(idleCheck, until - now + 100);
+        else if (paused) detach();
         else stopForegroundService();
+    }
+
+    /** The notification stays, to resume from it, but it can be swiped away now (that's a stop). */
+    private void detach() {
+        pausedSince = 0;
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH);
+        foreground = false;
+        detached = true;
+    }
+
+    /** Nothing to resume any more: the notification left by a long pause goes too. */
+    private void dropDetached() {
+        detached = false;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(NOTIFICATION_ID);
+        stopSelf();
     }
 
     private void stopForegroundService() {
@@ -800,8 +832,12 @@ public class PlaybackService extends MediaBrowserServiceCompat {
         @Override
         public void onStop() {
             commandArrived();
+            // Nothing is going to play: no grace period to wait out (swiping the
+            // notification away starts the service just to send this).
+            keepForegroundUntil = 0;
             cancelRequest();
             action("stop", null);
+            stopIfIdle();
         }
 
         @Override
