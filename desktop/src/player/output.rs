@@ -59,6 +59,11 @@ impl Device {
         rodio::Player::connect_new(self.sink.mixer())
     }
 
+    /// How many times it has asked for samples (in blocks).
+    pub fn beat(&self) -> u64 {
+        self.beat.load(Ordering::Relaxed)
+    }
+
     /// False once the device has stopped asking for samples. A read waiting
     /// on the network holds the audio thread too, so then it can't tell.
     pub fn alive(&self) -> bool {

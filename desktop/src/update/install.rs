@@ -106,8 +106,10 @@ pub fn place(kind: Kind, part: &Path, dest: &Path, version: &str) -> io::Result<
     }
     executable(part)?;
     if !runs(part, version) {
-        // not downloaded again by itself
-        write_swap(&Swap { failed: version.to_string(), ..Default::default() });
+        // not downloaded again by itself (and a swap still waiting stays)
+        let mut s = read_swap().unwrap_or_default();
+        s.failed = version.to_string();
+        write_swap(&s);
         return Err(io::Error::new(io::ErrorKind::InvalidData, "the new version doesn't start here"));
     }
     let old = dest.with_file_name(format!(".{}.old", dest.file_name().unwrap_or_default().to_string_lossy()));
@@ -210,9 +212,12 @@ pub fn after_swap() {
         return;
     }
     write_swap(&Swap { failed: s.version, ..Default::default() });
+    // the old one is the app now
+    crate::instance::release();
     if relaunch(&s.app).is_ok() {
         std::process::exit(0);
     }
+    crate::instance::claim();
 }
 
 /// The window is up: the new version works here and the old file can go.
@@ -222,6 +227,13 @@ pub fn swap_ok() {
         let _ = std::fs::remove_file(&s.old);
         drop_swap();
     }
+}
+
+/// A new AppImage is in place and hasn't started yet: another one waits
+/// until it has.
+pub fn pending() -> bool {
+    // newer than this one: a record left from before is no hold
+    read_swap().is_some_and(|s| super::newer(&s.version, env!("CARGO_PKG_VERSION")))
 }
 
 /// The version undone by `after_swap`: not swapped in again by itself.

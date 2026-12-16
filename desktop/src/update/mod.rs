@@ -398,6 +398,11 @@ impl App {
             return;
         }
         let kind = Kind::here();
+        // One swap at a time: a newer one waits until the one in place has
+        // started (its record is what undoes it).
+        if kind == Kind::AppImage && (matches!(stage, Stage::Swapped(..)) || install::pending()) {
+            return;
+        }
         match pick(&r, kind) {
             // this version came back from a swap that didn't start here
             Some(_) if kind == Kind::AppImage && install::undone(&r.version) => self.update.borrow_mut().stage = Stage::Out(r.version),

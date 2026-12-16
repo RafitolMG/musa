@@ -121,6 +121,13 @@ fn net(e: impl std::fmt::Display) -> ApiError {
     ApiError { status: 0, message: e.to_string() }
 }
 
+/// What an error answer says (it's short; the wait for it is too).
+async fn refused(res: reqwest::Response) -> ApiError {
+    let status = res.status();
+    let body = tokio::time::timeout(Duration::from_secs(10), res.text()).await.ok().and_then(Result::ok).unwrap_or_default();
+    crate::api::answer_error(status, &body)
+}
+
 fn http(status: reqwest::StatusCode) -> ApiError {
     ApiError { status: status.as_u16(), message: format!("HTTP {}", status.as_u16()) }
 }
@@ -132,7 +139,7 @@ async fn fetch(shared: Arc<Shared>, from: u64, epoch: u64, first: Option<reqwest
             let req = shared.api.http.get(&shared.url).header("Range", format!("bytes={from}-"));
             let r = tokio::time::timeout(ANSWER, req.send()).await.map_err(|_| net("no answer"))?.map_err(net)?;
             if !r.status().is_success() {
-                return Err(http(r.status()));
+                return Err(refused(r).await);
             }
             // A whole file where a part was asked for would land in the wrong place.
             if from > 0 && r.status() != reqwest::StatusCode::PARTIAL_CONTENT {
@@ -183,9 +190,8 @@ fn spawn(shared: Arc<Shared>, from: u64, epoch: u64, first: Option<reqwest::Resp
 /// bytes are read in order as it plays.
 pub async fn open(api: Api, url: String, probe: bool) -> Result<Opened, ApiError> {
     let res = tokio::time::timeout(ANSWER, api.http.get(&url).send()).await.map_err(|_| net("no answer"))?.map_err(net)?;
-    let status = res.status();
-    if !status.is_success() {
-        return Err(http(status));
+    if !res.status().is_success() {
+        return Err(refused(res).await);
     }
     let len = res.content_length();
     let mime = res

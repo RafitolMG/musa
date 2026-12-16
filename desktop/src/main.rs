@@ -65,12 +65,14 @@ fn main() {
         return;
     }
     log_panics();
-    update::after_swap();
     // Open already: that window comes up instead of a second one.
     if !instance::claim() {
         eprintln!("MUSA is already open");
         return;
     }
+    // After claiming: only a start that is going to show its window counts
+    // as a try of a new version.
+    update::after_swap();
     // On Wayland winit already waits for the compositor's frame callback before
     // each frame, and NVIDIA's driver waits for vblank again in the swap Slint
     // asks for: every frame took two refreshes (scrolling at 30 fps on a 60 Hz

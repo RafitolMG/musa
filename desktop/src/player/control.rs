@@ -48,11 +48,15 @@ impl Drop for Loaded {
 #[derive(Default)]
 pub struct PlayerState {
     pub queue: Queue,
-    device: Option<Device>,
-    devices: u64,
+    // The track before the device: fields drop in this order, and the
+    // device's close waits for an audio thread the track may be holding.
     track: Option<Loaded>,
     /// The download of the track being loaded, to stop when another comes.
     building: Option<stream::Handle>,
+    device: Option<Device>,
+    devices: u64,
+    /// The device's count when paused: still the same on resume, it's gone.
+    paused_beat: Option<(u64, std::time::Instant)>,
     /// Bumped per load: late results of an older load are dropped.
     gen: u64,
     /// Bumped when the queue is replaced: an answer for the old one is dropped.
@@ -69,11 +73,17 @@ pub struct PlayerState {
     failures: u32,
     /// Times the playing track was opened again after its download broke.
     resumes: u32,
+    /// Times in a row it was opened again at the same spot after its output
+    /// went, and that spot.
+    reopens: u32,
+    reopened_at: f64,
     pending_seek: Option<f64>,
     session: Option<Session>,
     radio_busy: bool,
-    /// The picks on their way go straight to playing: the queue ran out.
+    /// The picks on their way go straight to playing: the queue ran out
+    /// at `radio_from`.
     radio_play: bool,
+    radio_from: Option<usize>,
     dry_at: Option<usize>,
     seen: HashSet<String>,
     pub label: String,
@@ -101,6 +111,7 @@ impl PlayerState {
     /// The track first: it lets go of the audio thread.
     fn close_device(&mut self) {
         self.track = None;
+        self.paused_beat = None;
         if let Some(d) = self.device.take() {
             d.close();
         }
@@ -467,7 +478,33 @@ impl App {
             (p.loaded, p.playing)
         };
         if loaded {
-            self.reload(at, playing);
+            self.reopen(at, playing);
+        }
+    }
+
+    /// The song again from `at` on a new output. An output that keeps dying
+    /// at the same spot (a decoder panicking there takes the audio thread
+    /// down) gets two goes, then the next song.
+    fn reopen(self: &Rc<Self>, at: f64, autoplay: bool) {
+        let again = {
+            let mut p = self.player.borrow_mut();
+            p.reopens = if p.reopens > 0 && (at - p.reopened_at).abs() < 5.0 { p.reopens + 1 } else { 1 };
+            p.reopened_at = at;
+            p.reopens <= 2
+        };
+        if again {
+            self.reload(at, autoplay);
+            return;
+        }
+        {
+            let mut p = self.player.borrow_mut();
+            p.loaded = false;
+            p.track = None;
+            p.pending_seek = Some(at);
+        }
+        let t = self.player.borrow().queue.current().cloned();
+        if let Some(t) = t {
+            self.give_up(&t);
         }
     }
 
@@ -519,8 +556,34 @@ impl App {
     }
 
     fn report_previous(self: &Rc<Self>) {
+        drop(self.send_previous());
+    }
+
+    /// The playing song's listen, sent now, up to where it is: its request.
+    pub fn send_listen(self: &Rc<Self>) -> Option<tokio::task::JoinHandle<crate::api::Result<serde_json::Value>>> {
+        self.close_listen();
+        self.send_previous()
+    }
+
+    /// The listen in course goes uncounted: it was someone else's.
+    pub fn forget_listen(&self) {
+        self.player.borrow_mut().prev = None;
+    }
+
+    /// The listen of the loaded song ends where it is now.
+    fn close_listen(&self) {
+        if !self.player.borrow().loaded {
+            return;
+        }
+        let at = self.position();
+        if let Some(prev) = self.player.borrow_mut().prev.as_mut() {
+            prev.1 = at;
+        }
+    }
+
+    fn send_previous(self: &Rc<Self>) -> Option<tokio::task::JoinHandle<crate::api::Result<serde_json::Value>>> {
         let prev = self.player.borrow_mut().prev.take();
-        let Some((t, listened, dur)) = prev else { return };
+        let (t, listened, dur) = prev?;
         let ended = self.player.borrow().ended_naturally;
         let outcome = classify(listened, if dur > 0.0 { Some(dur) } else { t.duration_sec }, ended);
         let session_id = {
@@ -538,21 +601,15 @@ impl App {
                 "outcome": outcome,
                 "session_id": session_id,
             });
-            rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await });
+            return Some(rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await }));
         }
+        None
     }
 
     /// Load the queue's current track; `autoplay` false resumes paused.
     pub fn load_current(self: &Rc<Self>, autoplay: bool) {
         // How far the outgoing track got, before its source is dropped.
-        let outgoing = {
-            let p = self.player.borrow();
-            if p.loaded { p.prev.as_ref().map(|(t, _, d)| (t.clone(), *d)) } else { None }
-        };
-        if let Some((t, d)) = outgoing {
-            let pos = self.position();
-            self.player.borrow_mut().prev = Some((t, pos, d));
-        }
+        self.close_listen();
         self.report_previous();
         let Some(track) = self.player.borrow().queue.current().cloned() else {
             self.stop_player();
@@ -567,6 +624,7 @@ impl App {
             p.play_recorded = false;
             p.ended_naturally = false;
             p.resumes = 0;
+            p.reopens = 0;
             if autoplay {
                 p.pending_seek = None;
             }
@@ -633,10 +691,10 @@ impl App {
                     }
                     (r, _) => r,
                 };
-                built.map(|d| (d, handle)).map_err(|e| ApiError { status: 0, message: e.to_string() })
+                built.map(|d| (d, handle)).map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })
             })
             .await
-            .map_err(|e| ApiError { status: 0, message: e.to_string() })?
+            .map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })?
         });
         let app = self.clone();
         let _ = slint::spawn_local(async move {
@@ -651,7 +709,7 @@ impl App {
         });
         let app = self.clone();
         let _ = slint::spawn_local(async move {
-            let res = job.await.unwrap_or_else(|e| Err(ApiError { status: 0, message: e.to_string() }));
+            let res = job.await.unwrap_or_else(|e| Err(ApiError { status: crate::api::UNREADABLE, message: e.to_string() }));
             if app.player.borrow().gen != gen {
                 return;
             }
@@ -659,6 +717,10 @@ impl App {
             match res {
                 Ok((decoder, handle)) => app.loaded(gen, decoder, handle, track),
                 Err(e) if e.status == 401 => app.session_lost(),
+                Err(e) if e.offline() || e.unavailable() => {
+                    eprintln!("load {}: {e}", track.video_id);
+                    app.load_offline();
+                }
                 Err(e) => {
                     eprintln!("load {}: {e}", track.video_id);
                     app.give_up(&track);
@@ -714,6 +776,7 @@ impl App {
     /// The session ran out under the player: it stops where it was, the
     /// queue stays for when you're back, and the login comes up.
     fn session_lost(self: &Rc<Self>) {
+        self.close_listen();
         let at = self.position();
         {
             let mut p = self.player.borrow_mut();
@@ -727,6 +790,22 @@ impl App {
         self.player_changed();
         self.tick();
         self.api_error(&ApiError { status: 401, message: String::new() });
+    }
+
+    /// The server can't be reached: the song stays, paused where it was,
+    /// for when it's back. Not a song that failed.
+    fn load_offline(self: &Rc<Self>) {
+        {
+            let mut p = self.player.borrow_mut();
+            p.loading = false;
+            p.playing = false;
+        }
+        self.ui().global::<Player>().set_loading(false);
+        self.player_changed();
+        self.tick();
+        self.save_snapshot();
+        self.set_offline(true);
+        self.toast_error(&self.t("player.offline"));
     }
 
     /// Paused, keeping the queue and the place: the session went.
@@ -743,9 +822,18 @@ impl App {
 
     fn give_up(self: &Rc<Self>, t: &Track) {
         let title = if t.title.is_empty() { self.t("player.thisTrack") } else { t.title.clone() };
+        // a song that broke on reopening: what was heard of it counts
+        {
+            let mut p = self.player.borrow_mut();
+            let at = p.pending_seek.unwrap_or(0.0);
+            match p.prev.as_mut() {
+                Some(prev) if prev.0.video_id == t.video_id => prev.1 = prev.1.max(at),
+                _ => p.prev = None,
+            }
+        }
+        self.report_previous();
         let stop = {
             let mut p = self.player.borrow_mut();
-            p.prev = None;
             p.loading = false;
             p.failures += 1;
             if p.failures >= MAX_FAILURES {
@@ -764,7 +852,9 @@ impl App {
             return;
         }
         self.toast_error(&self.tp("player.skipFailed", &[("title", &title)]));
-        self.advance();
+        // paused while it loaded: the next one waits paused too
+        let autoplay = self.player.borrow().playing;
+        self.advance(autoplay);
     }
 
     fn ended(self: &Rc<Self>, gen: u64) {
@@ -809,7 +899,7 @@ impl App {
             }
             p.loaded = false;
         }
-        self.advance();
+        self.advance(true);
     }
 
     /// The download gave up mid-song: once more from there, then the next
@@ -846,10 +936,14 @@ impl App {
         }
     }
 
-    fn advance(self: &Rc<Self>) {
+    fn advance(self: &Rc<Self>, autoplay: bool) {
         let step = self.player.borrow_mut().queue.advance();
         match step {
-            Advance::Moved => self.load_current(true),
+            Advance::Moved => {
+                // where the last one was is no place in this one
+                self.player.borrow_mut().pending_seek = None;
+                self.load_current(autoplay)
+            }
             Advance::Tail => self.continue_at_tail(),
         }
     }
@@ -858,7 +952,7 @@ impl App {
         if self.player.borrow().queue.pos.is_none() {
             return;
         }
-        self.advance();
+        self.advance(true);
     }
 
     pub fn prev_track(self: &Rc<Self>) {
@@ -885,19 +979,37 @@ impl App {
             return;
         }
         if !loaded {
-            // Restored or ended: (re)load it, keeping the resume point.
-            let seek = self.player.borrow().pending_seek;
-            self.load_current(true);
-            self.player.borrow_mut().pending_seek = seek;
+            // Unloaded with its listen open (the session or the output went):
+            // the same listen goes on. Restored or ended: a new one, keeping
+            // the resume point.
+            let (same, seek) = {
+                let p = self.player.borrow();
+                let same = !p.ended_naturally && p.prev.as_ref().zip(p.queue.current()).is_some_and(|(prev, cur)| prev.0.video_id == cur.video_id);
+                (same, p.pending_seek)
+            };
+            if same {
+                self.reload(seek.unwrap_or(0.0), true);
+            } else {
+                self.load_current(true);
+                self.player.borrow_mut().pending_seek = seek;
+            }
             return;
         }
         if !playing {
             // The device went quietly: the track opens again on the default one.
-            let ok = self.player.borrow().device.as_ref().is_some_and(|d| d.alive()) && self.player.borrow().track.is_some();
+            let ok = {
+                let p = self.player.borrow();
+                let alive = p.device.as_ref().is_some_and(|d| match p.paused_beat {
+                    // it's asked for samples all along, paused or not
+                    Some((beat, at)) if at.elapsed() >= Duration::from_secs(2) => d.beat() != beat || super::stream::waiting(),
+                    _ => d.alive(),
+                });
+                alive && p.track.is_some()
+            };
             if !ok {
                 let at = self.position();
                 self.player.borrow_mut().close_device();
-                self.reload(at, true);
+                self.reopen(at, true);
                 return;
             }
         }
@@ -911,6 +1023,7 @@ impl App {
                 }
             }
             p.playing = !playing;
+            p.paused_beat = if playing { p.device.as_ref().map(|d| (d.beat(), std::time::Instant::now())) } else { None };
         }
         if playing {
             self.save_snapshot();
@@ -958,6 +1071,7 @@ impl App {
     }
 
     pub fn stop_player(self: &Rc<Self>) {
+        self.close_listen();
         self.report_previous();
         {
             let mut p = self.player.borrow_mut();
@@ -1042,14 +1156,16 @@ impl App {
     fn auto_radio(self: &Rc<Self>, then_play: bool) {
         let (exclude, context, queue_id) = {
             let mut p = self.player.borrow_mut();
+            if then_play {
+                p.radio_play = true;
+                p.radio_from = p.queue.pos;
+            }
+            // the ask on its way plays what it brings
             if p.radio_busy {
-                // the ask on its way plays what it brings
-                p.radio_play |= then_play;
                 return;
             }
             let Some(cur) = p.queue.current().cloned() else { return };
             p.radio_busy = true;
-            p.radio_play = then_play;
             let mut ex: HashSet<String> = p.queue.tracks.iter().map(|t| t.video_id.clone()).collect();
             ex.extend(p.seen.iter().cloned());
             let ctx = p.session.get_or_insert_with(Session::new).context(&cur.video_id);
@@ -1063,14 +1179,38 @@ impl App {
                 Ok(serde_json::from_value::<model::QueueNext>(v).unwrap_or_default())
             },
             move |app, r| {
-                let (added, first, play) = {
+                if let Some(e) = r.as_ref().err().filter(|e| e.status == 401) {
+                    // the session ran out at the end of the queue: the login,
+                    // with the queue kept
+                    let waiting = {
+                        let mut p = app.player.borrow_mut();
+                        let waiting = p.queue_id == queue_id && std::mem::take(&mut p.radio_play) && !p.loaded;
+                        if p.queue_id == queue_id {
+                            p.radio_busy = false;
+                        }
+                        if waiting {
+                            p.loading = false;
+                            p.playing = false;
+                        }
+                        waiting
+                    };
+                    if waiting {
+                        app.ui().global::<Player>().set_loading(false);
+                        app.player_changed();
+                        app.tick();
+                    }
+                    app.api_error(e);
+                    return;
+                }
+                let (next, play) = {
                     let mut p = app.player.borrow_mut();
                     // another queue came in meanwhile: these were for the old one
                     if p.queue_id != queue_id {
                         return;
                     }
                     p.radio_busy = false;
-                    let play = std::mem::take(&mut p.radio_play);
+                    // still at the end where it ran out, nothing else picked meanwhile
+                    let play = std::mem::take(&mut p.radio_play) && p.queue.pos == p.radio_from && !p.loaded;
                     let existing: HashSet<String> = p.queue.tracks.iter().map(crate::lists::key).collect();
                     let fresh: Vec<Track> = match &r {
                         Ok(feed) => feed
@@ -1087,17 +1227,20 @@ impl App {
                     for t in &fresh {
                         p.seen.insert(t.video_id.clone());
                     }
-                    let n = fresh.len();
-                    let first = p.queue.order.len();
+                    let added = !fresh.is_empty();
                     p.queue.append(fresh);
-                    (n, first, play)
+                    // what comes after where it ran out: a song queued
+                    // meanwhile goes before the picks
+                    let next = p.queue.pos.map(|i| i + 1).filter(|i| *i < p.queue.order.len());
+                    (if play || added { next } else { None }, play)
                 };
                 if play {
                     app.ui().global::<Player>().set_loading(false);
-                    if added > 0 {
+                    if let Some(next) = next {
                         let autoplay = {
                             let mut p = app.player.borrow_mut();
-                            p.queue.pos = Some(first);
+                            p.queue.pos = Some(next);
+                            p.pending_seek = None;
                             p.playing
                         };
                         app.load_current(autoplay);
@@ -1111,7 +1254,7 @@ impl App {
                         app.player_changed();
                         app.tick();
                     }
-                } else if added > 0 {
+                } else if next.is_some() {
                     app.player_changed();
                 }
             },
