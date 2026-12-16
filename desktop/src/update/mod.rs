@@ -216,12 +216,21 @@ async fn download(http: reqwest::Client, url: Url, asset: Asset, kind: Kind, ver
         }
     }
     let got = fetch_to(&http, url, &asset, &part, progress).await;
-    let placed = got.and_then(|_| {
-        install::place(kind, &part, &dest).map_err(|e| {
-            eprintln!("update: {}: {e}", dest.display());
-            Fail::Disk
-        })
-    });
+    let placed = match got {
+        Ok(()) => {
+            // the AppImage is started once to see it runs: off the network threads
+            let (p, d) = (part.clone(), dest.clone());
+            let placed = tokio::task::spawn_blocking(move || install::place(kind, &p, &d, &version)).await;
+            match placed.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string()))) {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    eprintln!("update: {}: {e}", dest.display());
+                    Err(if e.kind() == std::io::ErrorKind::InvalidData { Fail::Invalid } else { Fail::Disk })
+                }
+            }
+        }
+        Err(e) => Err(e),
+    };
     if placed.is_err() {
         let _ = std::fs::remove_file(&part);
     }
@@ -282,6 +291,8 @@ async fn fetch_to(http: &reqwest::Client, url: Url, asset: &Asset, part: &Path, 
     }
     Ok(())
 }
+
+pub use install::{after_swap, swap_ok};
 
 impl App {
     pub fn wire_update(self: &Rc<Self>, ui: &AppWindow) {
@@ -388,6 +399,8 @@ impl App {
         }
         let kind = Kind::here();
         match pick(&r, kind) {
+            // this version came back from a swap that didn't start here
+            Some(_) if kind == Kind::AppImage && install::undone(&r.version) => self.update.borrow_mut().stage = Stage::Out(r.version),
             Some((asset, url)) if checkable(&asset) => self.update_download(r.version, asset, url, kind, asked),
             Some(_) => {
                 eprintln!("update: {} has no sha256 to check it against", r.version);

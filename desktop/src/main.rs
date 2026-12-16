@@ -59,7 +59,13 @@ fn log_panics() {
 }
 
 fn main() {
+    // What the updater asks a new version before it takes this one's place.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     log_panics();
+    update::after_swap();
     // Open already: that window comes up instead of a second one.
     if !instance::claim() {
         eprintln!("MUSA is already open");
@@ -94,6 +100,8 @@ fn main() {
             app.media_init();
         }
     });
+    // The window has been up a while: a new version works.
+    slint::Timer::single_shot(std::time::Duration::from_secs(2), update::swap_ok);
     // Windows asks PowerShell for the time zone: once, and not on the way to a page.
     #[cfg(windows)]
     drop(rt().spawn_blocking(|| fmt::timezone()));
