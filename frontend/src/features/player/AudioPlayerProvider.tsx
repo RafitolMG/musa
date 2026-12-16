@@ -34,6 +34,7 @@ import { nowPlayingKey, setNowPlaying } from './nowPlayingStore'
 import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
+import { takePlayContext } from './playContext'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -356,6 +357,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   const play = useCallback(
     (nextQueue: LibraryItem[], startAt = 0) => {
+      takePlayContext()
       if (nextQueue.length === 0) return
       // Fresh queue → let auto-radio seed from scratch again.
       autoRadioSeenRef.current.clear()
