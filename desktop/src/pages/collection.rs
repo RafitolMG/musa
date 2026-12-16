@@ -463,6 +463,18 @@ impl App {
         self.coll_render();
     }
 
+    /// Songs landed (downloads finished): the page on screen shows them
+    /// without going back to its skeletons. Liked songs, the library, an
+    /// album and an artist follow `refresh_library` (`library_changed`).
+    pub fn refresh_page(self: &Rc<Self>) {
+        let route = self.current();
+        match route.page.as_str() {
+            "playlist" if self.playlist_shown(&route.arg) => self.playlist_refresh(&route.arg),
+            "home" => self.load_home(false, false),
+            _ => {}
+        }
+    }
+
     /// The page didn't load: the web's error notice, with the server's
     /// message under it (liked songs show none).
     pub fn coll_failed(self: &Rc<Self>, e: &api::ApiError) {
