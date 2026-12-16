@@ -493,6 +493,9 @@ export const api = {
     context: { video_id: string; skipped: boolean }[]
     exclude: string[]
     count?: number
+    /** The queue was started from this artist: it keeps to them first. */
+    artist?: string
+    artist_id?: string
   }) =>
     json<QueueNextResponse>('/api/queue/next', {
       method: 'POST',

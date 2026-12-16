@@ -260,7 +260,8 @@ export type RadioFeed = {
 }
 
 export type QueueNextResponse = {
-  items: (CatalogItem & { reason: PickReason; seed: string | null })[]
+  /** 'artist': more of the artist the queue was started from. */
+  items: (CatalogItem & { reason: PickReason | 'artist'; seed: string | null })[]
   external: ExternalCatalogItem[]
 }
 
