@@ -34,7 +34,7 @@ import { nowPlayingKey, setNowPlaying } from './nowPlayingStore'
 import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
-import { takePlayContext } from './playContext'
+import { setPlayContext, takePlayContext } from './playContext'
 import { restoreQueue, resumePoint, trackKey } from './restore'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
@@ -186,8 +186,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const [volume, setVolumeState] = useState(1)
   // What unmuting goes back to: muted from 20 %, it mustn't come back at 100 %.
   const unmuteToRef = useRef(1)
-  // Persistence + auto-radio.
+  // Persistence + auto-radio. Hydrated once the saved queue has been looked
+  // at, which waits for a signed-in user.
   const hydratedRef = useRef(false)
+  const volumeReadRef = useRef(false)
+  // The account the queue belongs to.
+  const ownerRef = useRef<string | null>(null)
+  const userIdRef = useRef<string | null>(null)
   const pendingSeekRef = useRef<number | null>(null)
   // Suppress autoplay for the one track restored on mount (resume paused);
   // every subsequent track load autoplays normally.
@@ -466,6 +471,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (nextQueue.length === 0) return
       // Fresh queue → let auto-radio seed from scratch again.
       dropContinuation()
+      ownerRef.current = userIdRef.current
       const clamped = Math.max(0, Math.min(startAt, nextQueue.length - 1))
       const newOrder = buildOrder(nextQueue.length, clamped, shuffle)
       autoplayRef.current = true
@@ -729,13 +735,37 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     [queue, order, pos, stop],
   )
 
-  // Stop playback the moment there's no session — on logout or when a 401
-  // clears the user. Otherwise the <audio> element keeps streaming (and the
-  // stream endpoint would start 401ing) after the user has signed out.
+  // Signed out, by hand or because the session expired (a 401): pause and
+  // keep the queue and where it was, so signing in again picks it up. Another
+  // account signing in on this device gets none of it.
   const { user } = useAuth()
+  const userId = user?.user_id ?? null
+  userIdRef.current = userId
   useEffect(() => {
-    if (!user) stop()
-  }, [user, stop])
+    if (!userId) {
+      dropContinuation()
+      setSleepTimer(null, () => {})
+      release()
+      return
+    }
+    if (!hydratedRef.current) {
+      restoreSaved(userId)
+      return
+    }
+    if (ownerRef.current && ownerRef.current !== userId) {
+      forgetQueue()
+      stop()
+    }
+    ownerRef.current = userId
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId])
+
+  /** Drop the last account's queue without reporting its listen as this one's. */
+  function forgetQueue() {
+    prevTrackRef.current = null
+    startListen()
+    setPlayContext(null)
+  }
 
   // Computed outside any state updater: StrictMode runs updaters twice, and a
   // nested setOrder would then reshuffle an already shuffled order.
@@ -780,7 +810,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (el) el.volume = volume
   }, [current && trackKey(current), volume])
 
-  // ── Persistence: restore on mount (paused), then snapshot on change ─────────
+  // ── Persistence: restore once signed in (paused), then snapshot on change ──
   useEffect(() => {
     // Volume lives in its own key so it survives a cleared queue.
     try {
@@ -794,10 +824,24 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore storage errors */
     }
+    volumeReadRef.current = true
+  }, [])
+
+  function restoreSaved(userId: string) {
+    hydratedRef.current = true
+    ownerRef.current = userId
     try {
       const raw = localStorage.getItem(PLAYER_SNAPSHOT_KEY)
       if (raw) {
         const snap = JSON.parse(raw)
+        if (snap.owner && snap.owner !== userId) {
+          // Left by another account on this device.
+          setPlayContext(null)
+          localStorage.removeItem(PLAYER_SNAPSHOT_KEY)
+          localStorage.removeItem(PLAYER_POSITION_KEY)
+          localStorage.removeItem(PLAYER_QUEUE_POS_KEY)
+          return
+        }
         const at = readQueuePos(localStorage.getItem(PLAYER_QUEUE_POS_KEY))
         // Previews are dropped: they proxy a live, expiring YouTube URL.
         const r = restoreQueue<LibraryItem>(snap.queue, snap.order, at.pos, at.key)
@@ -817,9 +861,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     } catch {
       /* corrupt snapshot — start fresh */
     }
-    hydratedRef.current = true
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }
 
   // The queue (up to ~700 KB serialized) is rewritten only when it changes;
   // the queue position has its own tiny key, written on every track change.
@@ -837,7 +879,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         } else {
           localStorage.setItem(
             PLAYER_SNAPSHOT_KEY,
-            JSON.stringify({ queue, order, shuffle, repeat }),
+            JSON.stringify({ queue, order, shuffle, repeat, owner: ownerRef.current }),
           )
         }
       } catch {
@@ -917,7 +959,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }, [queue.length, isPlaying])
 
   useEffect(() => {
-    if (!hydratedRef.current) return
+    if (!volumeReadRef.current) return
     try {
       localStorage.setItem(PLAYER_VOLUME_KEY, String(volume))
     } catch {
@@ -1355,6 +1397,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           // Ignore spurious errors when nothing is genuinely loaded (e.g. the
           // src being cleared on stop() fires an error in some browsers).
           if (!cur || !el || !el.error || !el.currentSrc) return
+          // Signed out (the stream answers 401): resume() loads it again once
+          // signed back in.
+          if (!userIdRef.current) return
           // An expired or voided media token (a deploy, a long pause) fails
           // like a missing file. Fetch a new one and retry the same track once
           // before counting it as unplayable.
