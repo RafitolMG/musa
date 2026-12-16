@@ -3105,19 +3105,26 @@ def retry_job(
     if row.get("retried_as"):
         raise HTTPException(status_code=409, detail="Job was already retried.")
 
-    started = _replay_job(row, user)
-    # An admin retrying someone's job from the admin page starts a job of their
-    # own; the owner's row stays theirs to retry.
-    if row.get("owner_id") == user.user_id:
-        db.mark_retried(job_id, started["job_id"])
+    started = _replay_job(row, _job_owner(row, user))
+    db.mark_retried(job_id, started["job_id"])
     return started
+
+
+def _job_owner(row: dict, caller: CurrentUser) -> CurrentUser:
+    """Who a retry runs as: the job's owner, even when an admin retries it from
+    the admin page, so the song lands in the owner's library and playlist. The
+    extraction budget was the caller's to spend (none, for an admin)."""
+    owner_id = row.get("owner_id")
+    if not owner_id or owner_id == caller.user_id:
+        return caller
+    username, role = db.user_identity(owner_id) or (owner_id, db.ROLE_USER)
+    return CurrentUser(session_id="retry", user_id=owner_id, username=username, role=role)
 
 
 def _replay_job(row: dict, user: CurrentUser) -> dict:
     as_file = bool(row["as_file"])
-    # The playlist it went into, while it's still there and the caller's: a
-    # retry doesn't make another copy, and an admin retrying someone else's
-    # job doesn't touch their playlists.
+    # The playlist it went into, while it's still there and still the owner's:
+    # a retry doesn't make another copy.
     into = db.get_playlist(row["playlist_id"]) if row.get("playlist_id") else None
     playlist_id = into["id"] if into and into["owner_id"] == user.user_id else None
 

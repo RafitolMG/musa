@@ -1348,6 +1348,17 @@
     "error": "interrupted by backend restart",
     "days_ago": 5
    }
+  ],
+  "crew_jobs": [
+   {
+    "key": "crew_error_import",
+    "owner": "u-marta",
+    "status": "error",
+    "track_id": "057SdyUHLg3",
+    "format_code": "mp3-320",
+    "error": "HTTP Error 403: Forbidden",
+    "days_ago": 1
+   }
   ]
  }
 }

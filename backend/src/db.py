@@ -771,6 +771,15 @@ def get_session(session_id: str) -> dict[str, Any] | None:
     return _row_to_dict(row)
 
 
+def user_identity(user_id: str) -> tuple[str, str] | None:
+    """(username, role) as of the user's latest session, if they ever had one."""
+    row = _get_conn().execute(
+        "SELECT username, role FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    return (row["username"], row["role"]) if row else None
+
+
 def touch_session(session_id: str) -> None:
     with _write() as conn:
         conn.execute(
