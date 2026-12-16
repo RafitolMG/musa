@@ -495,9 +495,12 @@ test('keyboard shortcuts control playback', async ({ page }) => {
   await page.keyboard.press('ArrowLeft')
   await expect.poll(async () => (await audioState(page)).time).toBeLessThan(14)
 
+  // Plain ↑ / ↓ scroll the page; volume takes Shift.
   await page.keyboard.press('ArrowDown')
+  expect((await audioState(page)).volume).toBe(1)
+  await page.keyboard.press('Shift+ArrowDown')
   await expect.poll(async () => (await audioState(page)).volume).toBeCloseTo(0.95, 2)
-  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Shift+ArrowUp')
   await expect.poll(async () => (await audioState(page)).volume).toBeCloseTo(1, 2)
 
   await page.keyboard.press('Shift+ArrowRight')
