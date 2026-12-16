@@ -96,12 +96,12 @@ export component PlaylistEditSheet inherits Sheet {
                 VerticalLayout {
                     spacing: 6px;
                     FieldLabel { text: T.tr("playlist.name"); }
-                    Field { text <=> PlEdit.name; autofocus: true; max-length: PlEdit.creating ? 120 : 100; }
+                    Field { text <=> PlEdit.name; autofocus: true; max-length: 200; }
                 }
                 VerticalLayout {
                     spacing: 6px;
                     FieldLabel { text: T.tr("playlist.description"); }
-                    Field { text <=> PlEdit.description; multi: true; max-length: PlEdit.creating ? 500 : 2000; }
+                    Field { text <=> PlEdit.description; multi: true; max-length: 2000; }
                 }
                 VerticalLayout {
                     spacing: 6px;
