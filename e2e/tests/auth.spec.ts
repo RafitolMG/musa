@@ -132,6 +132,8 @@ test('signing out from the Profile menu locks the app again', async ({ page }) =
   await menu.getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/login$/)
   await expect(signIn(page)).toBeVisible()
+  // The cookie goes too, not only the session behind it.
+  expect((await page.context().cookies()).map((c) => c.name)).not.toContain('ytdl_session')
 
   await page.goto('/library?tab=catalog')
   await expect(page).toHaveURL(/\/login$/)

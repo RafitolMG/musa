@@ -14,7 +14,7 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
 from src import auth, config, db, homeauth, media_token as media_token_mod, rate_limit
@@ -154,17 +154,23 @@ def login(body: LoginRequest, response: Response):
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response, user: CurrentUser = Depends(current_user)):
-    """Revoke the refresh upstream (best effort), then drop the local session."""
-    session = db.get_session(user.session_id)
-    if session is not None:
-        homeauth.logout(session.get("refresh_cookie"))
-        db.delete_session(user.session_id)
-    # Forget the per-session refresh lock too — delete_session drops the row but
-    # the in-memory lock map would otherwise keep an entry per logged-out session.
-    auth._drop_refresh_lock(user.session_id)
+def logout(ytdl_session: str | None = Cookie(default=None, alias=config.SESSION_COOKIE_NAME)):
+    """Revoke the refresh upstream (best effort), drop the local session and
+    the cookie. No live session needed: an expired one still loses its cookie,
+    and there's nothing to refresh first."""
+    if ytdl_session:
+        session = db.get_session(ytdl_session)
+        if session is not None:
+            homeauth.logout(session.get("refresh_cookie"))
+            db.delete_session(ytdl_session)
+        # Forget the per-session refresh lock too — delete_session drops the row but
+        # the in-memory lock map would otherwise keep an entry per logged-out session.
+        auth._drop_refresh_lock(ytdl_session)
+    # The response returned here is the one sent: a cookie set on an injected
+    # Response would be dropped.
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
     auth.clear_session_cookie(response)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return response
 
 
 @router.get("/whoami", response_model=WhoAmIResponse)

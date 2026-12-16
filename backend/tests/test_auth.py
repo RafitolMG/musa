@@ -97,3 +97,23 @@ def test_cookie_is_renewed_about_once_a_day(new_session):
     assert _session_cookie(cli.get("/api/auth/whoami")) is None
     auth._cookie_sent[sid] -= auth._COOKIE_RENEW_SEC + 1
     assert _session_cookie(cli.get("/api/auth/whoami")) is not None
+
+
+def test_logout_drops_session_and_cookie(new_session, monkeypatch):
+    revoked = []
+    monkeypatch.setattr(homeauth, "logout", lambda rc: revoked.append(rc))
+    sid, _ = new_session()
+    r = _client(sid).post("/api/auth/logout")
+    assert r.status_code == 204
+    cookie = _session_cookie(r)
+    assert cookie and "Max-Age=0" in cookie
+    assert db.get_session(sid) is None
+    assert revoked == ["rc"]
+
+
+def test_logout_clears_a_dead_cookie_too(new_session):
+    sid, _ = new_session(last_seen_at=_old_iso(config.SESSION_TTL_DAYS + 1))
+    for cli in (_client(sid), _client("never-existed"), _client()):
+        r = cli.post("/api/auth/logout")
+        assert r.status_code == 204
+        assert "Max-Age=0" in (_session_cookie(r) or "")
