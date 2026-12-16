@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 /**
  * A LIFO stack of "close" handlers for the Android back button / back gesture.
@@ -21,16 +21,23 @@ export function runTopBackHandler(): boolean {
 }
 
 /** Register `onClose` as the back handler while `active` (e.g. an open overlay).
- *  Auto-unregisters on close/unmount. */
+ *  Auto-unregisters on close/unmount. The place in the stack is taken when the
+ *  overlay opens: callers pass inline closures, and re-registering one on every
+ *  render would lift an overlay above the menu opened on top of it. */
 export function useBackClose(active: boolean, onClose: () => void): void {
+  const latest = useRef(onClose)
+  useEffect(() => {
+    latest.current = onClose
+  })
   useEffect(() => {
     if (!active) return
-    stack.push(onClose)
+    const handler = () => latest.current()
+    stack.push(handler)
     return () => {
-      const i = stack.lastIndexOf(onClose)
+      const i = stack.lastIndexOf(handler)
       if (i !== -1) stack.splice(i, 1)
     }
-  }, [active, onClose])
+  }, [active])
 }
 
 let escInstalled = false
