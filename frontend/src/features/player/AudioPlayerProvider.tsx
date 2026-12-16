@@ -33,6 +33,7 @@ import { classifyListen, ListeningSession } from './listeningSession'
 import { nowPlayingKey, setNowPlaying } from './nowPlayingStore'
 import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { sessionPosition } from './sessionSync'
+import { setSleepTimer } from './sleepTimer'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -558,6 +559,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     loadedKeyRef.current = null
     playOnLoadRef.current = false
     prevTrackRef.current = null
+    // A timer set for this queue would pause the next one.
+    setSleepTimer(null, () => {})
     setQueue([])
     setOrder([])
     setPos(-1)
