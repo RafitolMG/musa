@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  adoptRenamed,
   audioRel,
   claimUnowned,
   collectionKey,
@@ -99,6 +100,25 @@ test('the audio file is named after its container', () => {
     playlists: {},
   }
   assert.deepEqual(misnamed(m).map((r) => r.to), ['offline/b__flac__lossless.flac'])
+})
+
+test('a file renamed by a start that was stopped before saving is taken under its new name', () => {
+  const m: Manifest = {
+    tracks: [
+      entry('a', ['k'], { codec: 'm4a', bitrate: '256', audioFile: 'offline/a__m4a__256.mp3' }),
+      entry('b', ['k'], { codec: 'flac', bitrate: 'lossless', audioFile: 'offline/b__flac__lossless.mp3' }),
+    ],
+    playlists: {},
+  }
+  const files = [
+    { name: 'a__m4a__256.m4a', mtime: 1 },
+    { name: 'b__flac__lossless.mp3', mtime: 1 },
+  ]
+  assert.equal(adoptRenamed(m, files), true)
+  assert.deepEqual(m.tracks.map((e) => e.audioFile), ['offline/a__m4a__256.m4a', 'offline/b__flac__lossless.mp3'])
+  assert.equal(pruneMissing(m, files), true) // only the covers, which aren't listed
+  assert.equal(m.tracks.length, 2)
+  assert.equal(adoptRenamed(m, files), false)
 })
 
 test('entries whose audio is gone are dropped, a missing cover just cleared', () => {

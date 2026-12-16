@@ -182,13 +182,32 @@ export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: Ma
 
 export type FileStat = { name: string; mtime: number | null }
 
-/** Paths of the entries whose audio is stored under an old name and the name
- *  it should have (`.mp3` was used for every codec). */
+/** Whether this entry's audio is stored under an old name (`.mp3` was used
+ *  for every codec). */
+export function isMisnamed(e: ManifestEntry): boolean {
+  return e.audioFile !== audioRel(e.video_id, e.codec, e.bitrate)
+}
+
+/** The entries whose audio is stored under an old name and the name it should
+ *  have. */
 export function misnamed(m: Manifest): { entry: ManifestEntry; to: string }[] {
-  return m.tracks.flatMap((entry) => {
-    const to = audioRel(entry.video_id, entry.codec, entry.bitrate)
-    return entry.audioFile === to ? [] : [{ entry, to }]
-  })
+  return m.tracks.flatMap((entry) =>
+    isMisnamed(entry) ? [{ entry, to: audioRel(entry.video_id, entry.codec, entry.bitrate) }] : [],
+  )
+}
+
+/** Point the entries whose file already has its new name (a start stopped
+ *  between renaming it and saving the manifest) at that name. Returns whether
+ *  anything changed. */
+export function adoptRenamed(m: Manifest, files: FileStat[]): boolean {
+  const names = new Set(files.map((f) => f.name))
+  let changed = false
+  for (const { entry, to } of misnamed(m)) {
+    if (!names.has(basename(to))) continue
+    entry.audioFile = to
+    changed = true
+  }
+  return changed
 }
 
 /** Drop the entries whose audio isn't on disk (the app was stopped between

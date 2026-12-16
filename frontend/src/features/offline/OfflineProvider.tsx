@@ -25,6 +25,7 @@ import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { offlineIndex } from './offlineIndex'
 import {
+  adoptRenamed,
   basename,
   claimUnowned,
   collectionKey,
@@ -32,6 +33,7 @@ import {
   dropCollections,
   emptyManifest,
   failureOf,
+  isMisnamed,
   leftovers,
   misnamed,
   pruneMissing,
@@ -119,22 +121,19 @@ const toRow = (e: ManifestEntry, i: number): PlaylistTrackRow => ({
 })
 
 /** Give the entries stored under an old file name the right one. Returns the
- *  listing as it is afterwards and whether the manifest changed. */
-async function renameMisnamed(m: Manifest, files: FileStat[]): Promise<{ files: FileStat[]; changed: boolean }> {
+ *  listing as it is afterwards, or null when nothing was renamed. */
+async function renameMisnamed(m: Manifest, files: FileStat[]): Promise<FileStat[] | null> {
   const byName = new Map(files.map((f) => [f.name, f]))
   let changed = false
   for (const { entry, to } of misnamed(m)) {
-    const from = basename(entry.audioFile)
-    const toName = basename(to)
-    // Already moved by a start that was stopped before saving the manifest.
-    const moved = byName.has(toName) || (byName.has(from) && (await storage.renameFile(entry.audioFile, to)))
-    if (!moved) continue
-    if (!byName.has(toName)) byName.set(toName, { name: toName, mtime: byName.get(from)?.mtime ?? null })
-    byName.delete(from)
+    const from = byName.get(basename(entry.audioFile))
+    if (!from || !(await storage.renameFile(entry.audioFile, to))) continue
+    byName.delete(from.name)
+    byName.set(basename(to), { ...from, name: basename(to) })
     entry.audioFile = to
     changed = true
   }
-  return { files: [...byName.values()], changed }
+  return changed ? [...byName.values()] : null
 }
 
 export function OfflineProvider({ children }: { children: ReactNode }) {
@@ -168,7 +167,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   const publish = useCallback(() => {
     const u = uidRef.current
     const urlOf = urlOfRef.current
-    const mine = u && urlOf ? userTracks(manifestRef.current, u) : []
+    // Until renamed, a file under its old name only plays where the player
+    // looks at what's inside rather than at the name.
+    const mine = u && urlOf ? userTracks(manifestRef.current, u).filter((e) => !storage.playsByName || !isMisnamed(e)) : []
     offlineIndex.reset(
       mine.map((e) => ({
         videoId: e.video_id,
@@ -207,9 +208,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       let files = read.files
       let changed = false
       if (files) {
-        const renamed = await renameMisnamed(m, files)
-        files = renamed.files
-        changed = pruneMissing(m, files) || renamed.changed
+        const adopted = adoptRenamed(m, files)
+        changed = pruneMissing(m, files) || adopted
       }
       manifestRef.current = m
       try {
@@ -219,6 +219,14 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       }
       if (cancelled) return
       setLoaded(true)
+      // After ready: one bridge call per file, and a library from before the
+      // names followed the codec can have hundreds.
+      const renamed = files && (await renameMisnamed(m, files))
+      if (renamed) {
+        files = renamed
+        changed = true
+        publish()
+      }
       if (changed) await storage.writeManifest(m).catch(() => undefined)
       // Reclaim files left behind by a download the app was killed mid-way
       // through (written to disk but never recorded in the manifest). Inside the
@@ -228,7 +236,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [supported, runExclusive])
+  }, [supported, runExclusive, publish])
 
   // Once loaded, and again whenever the account changes: show that account's
   // downloads only. The ones from before downloads were per account go to the

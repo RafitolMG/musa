@@ -31,6 +31,9 @@ export type { Manifest, ManifestEntry } from './manifest'
 // go); there the offline copies stay in Library, out of Files and iCloud backups.
 const DIR = Capacitor.getPlatform() === 'ios' ? Directory.LibraryNoCloud : Directory.Data
 
+/** iOS plays a local file by what its name says it is; Android looks inside. */
+export const playsByName = Capacitor.getPlatform() === 'ios'
+
 export function isOfflineSupported(): boolean {
   return Capacitor.isNativePlatform()
 }
