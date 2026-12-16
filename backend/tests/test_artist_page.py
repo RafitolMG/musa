@@ -33,10 +33,22 @@ SONGS = [
     ("avYT0000012", "Duodecima"),
 ]
 
+# An artist whose list repeats itself, the way real ones do.
+DUO = "Duo Enfermo"
+DUO_ID = "UCduoenfermo"
+DUO_SONGS = [
+    ("dvYT0000001", "Estoy enfermo (con Melendi) (feat. Melendi)", f"{DUO}, Melendi"),
+    ("dvYT0000002", "Estoy enfermo", DUO),
+    ("dvYT0000003", "Dos Palabras", DUO),          # the catalog has it as "Dos Palabras con Amigos"
+    ("dvYT0000004", "Otra Cancion", DUO),
+    ("dvYT0000005", "Otra Cancion (Official Video)", DUO),
+    ("dvYT0000006", "Ultima", DUO),
+]
+LISTS = {ART: (NAME, [(vid, title, NAME) for vid, title in SONGS]), DUO_ID: (DUO, DUO_SONGS)}
 
-def _song(vid, title):
+def _song(vid, title, credit=NAME):
     return {
-        "videoId": vid, "title": title, "artists": [{"name": NAME, "id": ART}],
+        "videoId": vid, "title": title, "artists": [{"name": n, "id": None} for n in credit.split(", ")],
         "thumbnails": [{"url": f"https://lh3/{vid}=w60-h60-l90-rj"}], "duration_seconds": 200,
         "isAvailable": True,
     }
@@ -54,16 +66,20 @@ class FakeYTM:
 
     def search(self, query, filter=None, limit=20):
         self._hit("search", query)
-        if db.fold(query) == db.fold(NAME):
-            return [{"artist": NAME, "browseId": ART}]
+        for cid, (name, _) in LISTS.items():
+            if db.fold(query) == db.fold(name):
+                return [{"artist": name, "browseId": cid}]
         return [{"artist": "Somebody Else", "browseId": "UCsomebody"}]
 
     def get_artist(self, channel_id):
         self._hit("artist", channel_id)
+        name, songs = LISTS[channel_id]
+        if channel_id == DUO_ID:
+            return {"name": name, "songs": {"browseId": "VLPL" + channel_id, "results": [_song(*s) for s in songs[:5]]}}
         return {
             "name": NAME,
             "thumbnails": [{"url": "https://lh3/vega=w1440-h600-p-l90-rj"}],
-            "songs": {"browseId": "VLPLvegasongs", "results": [_song(*s) for s in SONGS[:5]]},
+            "songs": {"browseId": "VLPL" + channel_id, "results": [_song(*s) for s in songs[:5]]},
             "albums": {"results": [
                 {"title": "Disco", "year": "2024", "browseId": "MPREb_vegadisco",
                  "thumbnails": [{"url": "https://lh3/disco=w226-h226-l90-rj"}]},
@@ -76,7 +92,8 @@ class FakeYTM:
 
     def get_playlist(self, playlist_id, limit=100):
         self._hit("songs", playlist_id)
-        return {"tracks": [_song(*s) for s in SONGS][:limit]}
+        _, songs = LISTS[playlist_id.removeprefix("VLPL")]
+        return {"tracks": [_song(*s) for s in songs][:limit]}
 
 
 def _track(vid, title, artist, owner=None):
@@ -96,6 +113,9 @@ def ytm(monkeypatch):
         _track("avB00000002", "Segunda (Official Video)", NAME, owner=USER)
         _track("avC00000003", "Solo En El Catalogo", f"{NAME}, Otra Gente")
         _track("avD00000004", "Ajena", "Otra Gente")
+        _track("dvC00000001", "Dos Palabras con Amigos", DUO)
+        _track("dvC00000002", "Vieja", DUO)
+        _track("dvC00000003", "Vieja (Lyric Video)", DUO)
     fake = FakeYTM()
     monkeypatch.setattr(config, "YTMUSIC_ENABLED", True)
     monkeypatch.setattr(ytmusic, "_get_client", lambda: fake)
@@ -218,3 +238,35 @@ def test_the_view_refuses_a_bad_channel_id(ytm):
         asyncio.run(routes.artist_page(name=NAME, id="MPREb_notachannel", user=ME))
     assert e.value.status_code == 400
     assert ytm.calls == []
+
+
+def test_one_recording_plays_once_in_an_artist_queue(ytm):
+    # Their two catalog uploads of "Vieja" are one song; "Dos Palabras" is in
+    # the catalog under another id and title, so it isn't offered as a preview.
+    first = engine_artist.continue_artist(USER, DUO, count=2)
+    picks = [p.video_id for p in first.picks]
+    assert picks[0] == "dvC00000001" and picks[1] in {"dvC00000002", "dvC00000003"}
+    assert first.external == []
+
+    queued = set(picks)
+    res = engine_artist.continue_artist(USER, DUO, exclude=queued, count=1)
+    assert res.picks == []
+    assert [e["video_id"] for e in res.external] == ["dvYT0000001"]
+
+    # "Estoy enfermo" is the song already queued with Melendi credited.
+    queued.add("dvYT0000001")
+    res = engine_artist.continue_artist(USER, DUO, exclude=queued, count=15)
+    assert res.picks == []
+    assert [e["video_id"] for e in res.external] == ["dvYT0000004", "dvYT0000006"]
+
+
+def test_the_page_lists_one_copy_of_each_song(ytm):
+    p = engine_artist.page(USER, DUO)
+    assert [(s["video_id"], (s["db"] or {}).get("video_id")) for s in p["top"]] == [
+        ("dvYT0000001", None),
+        ("dvYT0000003", "dvC00000001"),
+        ("dvYT0000004", None),
+        ("dvYT0000006", None),
+    ]
+    assert len(p["catalog"]) == 1 and p["catalog"][0]["video_id"] in {"dvC00000002", "dvC00000003"}
+
