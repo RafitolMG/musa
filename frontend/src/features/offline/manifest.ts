@@ -84,6 +84,29 @@ export function basename(relPath: string): string {
  *  directory (the manifest and its copies) is never treated as a leftover. */
 const OWN_FILE = /^[\w-]+\.(mp3|m4a|flac|jpg)$/
 
+// ── Removing ─────────────────────────────────────────────────────────────────
+
+/** Drop the collections in `keys`. Returns the tracks no collection holds any
+ *  more and the files only they used: a cover is per video, so another copy of
+ *  the same video can still need it. */
+export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: ManifestEntry[]; files: string[] } {
+  const drop = new Set(keys)
+  const kept: ManifestEntry[] = []
+  const gone: ManifestEntry[] = []
+  for (const e of m.tracks) {
+    const ids = e.playlistIds.filter((p) => !drop.has(p))
+    if (ids.length > 0) kept.push({ ...e, playlistIds: ids })
+    else gone.push(e)
+  }
+  for (const k of drop) delete m.playlists[k]
+  m.tracks = kept
+  const used = new Set(kept.flatMap((e) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])))
+  const files = new Set(
+    gone.flatMap((e) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])).filter((f) => !used.has(f)),
+  )
+  return { gone, files: [...files] }
+}
+
 // ── Reconciling with the disk ────────────────────────────────────────────────
 
 export type FileStat = { name: string; mtime: number | null }

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   audioRel,
+  dropCollections,
   leftovers,
   parseManifest,
   pruneMissing,
@@ -37,6 +38,17 @@ test('a manifest cut short does not parse, so it is never taken for an empty one
 test('entries without the fields playback needs are dropped on parse', () => {
   const m = parseManifest(JSON.stringify({ tracks: [entry('a', ['k']), { video_id: 'b' }, null], playlists: {} }))
   assert.deepEqual(m?.tracks.map((e) => e.video_id), ['a'])
+})
+
+test('removing one copy of a video keeps the cover another copy still shows', () => {
+  const m: Manifest = {
+    tracks: [entry('v', ['p1']), entry('v', ['p2'], { codec: 'flac', bitrate: 'lossless' })],
+    playlists: { p1: { name: '1' }, p2: { name: '2' } },
+  }
+  const { gone, files } = dropCollections(m, ['p1'])
+  assert.equal(gone.length, 1)
+  assert.deepEqual(files, [audioRel('v', 'mp3', '320')])
+  assert.equal(m.playlists.p1, undefined)
 })
 
 test('entries whose audio is gone are dropped, a missing cover just cleared', () => {

@@ -20,7 +20,7 @@ import {
 import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { offlineIndex } from './offlineIndex'
-import { leftovers, pruneMissing } from './manifest'
+import { dropCollections, leftovers, pruneMissing } from './manifest'
 import * as storage from './storage'
 import type { Manifest, ManifestEntry } from './storage'
 
@@ -258,18 +258,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   const removePlaylist = useCallback(
     (playlistId: string) => runExclusive(async () => {
       if (!supported) return
-      const next: ManifestEntry[] = []
-      for (const e of manifestRef.current.tracks) {
-        const ids = e.playlistIds.filter((p) => p !== playlistId)
-        if (ids.length === 0) {
-          await storage.deleteFiles(e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])
-          offlineIndex.remove(e.video_id, e.codec, e.bitrate)
-        } else {
-          next.push({ ...e, playlistIds: ids })
-        }
-      }
-      manifestRef.current.tracks = next
-      delete manifestRef.current.playlists[playlistId]
+      const { gone, files } = dropCollections(manifestRef.current, [playlistId])
+      for (const e of gone) offlineIndex.remove(e.video_id, e.codec, e.bitrate)
+      await storage.deleteFiles(files)
       await storage.writeManifest(manifestRef.current)
       recomputeBytes()
     }),
