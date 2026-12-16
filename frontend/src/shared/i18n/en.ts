@@ -102,6 +102,7 @@ export const en: Dict = {
   'player.upNext': 'Up next',
   'player.queueEmpty': 'When the queue runs out, similar music keeps playing',
   'player.queueEnd': 'That\'s the end of the queue: nothing similar left to play',
+  'player.radioFailed': "Couldn't continue the queue",
   'player.removeFromQueue': 'Remove from queue',
   'player.saveQueue': 'Save as playlist',
   'player.queueSaved': 'Queue saved as a playlist',

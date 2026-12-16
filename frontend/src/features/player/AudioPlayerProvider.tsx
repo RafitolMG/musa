@@ -73,6 +73,8 @@ type PlayerCtx = {
   /** Media is loading and cannot play yet. `isPlaying` alone can't say this:
    *  the `play` event fires before the first frame is buffered. */
   isBuffering: boolean
+  /** Waiting at the end of the queue for what plays next. */
+  loadingNext: boolean
   // Live position/duration are NOT here — they tick many times a second and
   // would re-render every consumer. Read them from `usePlaybackTime()` instead.
   shuffle: boolean
@@ -165,6 +167,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // Waiting for the radio at the tail. Loading to the UI, but not to the
   // session: the current song may still be playing.
   const [radioLoading, setRadioLoading] = useState(false)
+  const radioLoadingRef = useRef(false)
+  radioLoadingRef.current = radioLoading
   // Bumped to load the current track again from the start.
   const [reloads, setReloads] = useState(0)
   // Bumped to report the session state again when nothing in it changed: a
@@ -189,6 +193,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // doesn't re-ask until the queue changes.
   const autoRadioDryAtRef = useRef(-1)
   const autoRadioSeenRef = useRef<Set<string>>(new Set())
+  // Bumped when the queue is replaced or emptied: a continuation asked for the
+  // old one is dropped when it comes back.
+  const queueGenRef = useRef(0)
+  // Bumped to call off the jump to the continuation at the tail (a new queue,
+  // or pausing while it loads).
+  const tailWaitRef = useRef(0)
   const sessionRef = useRef(new ListeningSession())
   const prevTrackRef = useRef<LibraryItem | null>(null)
   const endedNaturallyRef = useRef(false)
@@ -360,7 +370,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       takePlayContext()
       if (nextQueue.length === 0) return
       // Fresh queue → let auto-radio seed from scratch again.
-      autoRadioSeenRef.current.clear()
+      dropContinuation()
       const clamped = Math.max(0, Math.min(startAt, nextQueue.length - 1))
       const newOrder = buildOrder(nextQueue.length, clamped, shuffle)
       autoplayRef.current = true
@@ -430,6 +440,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   )
 
   const pause = useCallback(() => {
+    if (radioLoadingRef.current) {
+      tailWaitRef.current += 1
+      setRadioLoading(false)
+    }
     if (playOnLoadRef.current) {
       playOnLoadRef.current = false
       setIsPlaying(false)
@@ -442,7 +456,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const resume = useCallback(() => {
     const el = audioRef.current
     const cur = currentRef.current
-    if (!el || !cur) return
+    if (!el || !cur || radioLoadingRef.current) return
     if (el.error) {
       // A failed load rejects play() at once, without a play event: load it
       // again, from where it was.
@@ -466,7 +480,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const el = audioRef.current
     if (!el || !currentRef.current) return
     // After a failed load the element may still read as not paused.
-    if (playOnLoadRef.current || (!el.paused && !el.error)) pause()
+    if (radioLoadingRef.current || playOnLoadRef.current || (!el.paused && !el.error)) pause()
     else resume()
   }, [pause, resume])
 
@@ -561,6 +575,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     loadedKeyRef.current = null
     playOnLoadRef.current = false
     prevTrackRef.current = null
+    dropContinuation()
     // A timer set for this queue would pause the next one.
     setSleepTimer(null, () => {})
     setQueue([])
@@ -789,20 +804,24 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   // Ask the engine to continue the queue from this listening session and
   // append what it picks (catalog tracks only, so nothing downloads silently).
-  // Resolves to how many tracks were appended. Single-flight: a caller that
-  // arrives mid-fetch awaits the same request.
+  // Resolves to how many tracks were appended, or -1 when the request failed.
+  // Single-flight: a caller that arrives mid-fetch awaits the same request.
   function triggerAutoRadio(): Promise<number> {
     const cur = currentRef.current
     if (!cur) return Promise.resolve(0)
     if (autoRadioRef.current) return autoRadioRef.current
+    const gen = queueGenRef.current
     const run = (async () => {
       try {
         const seen = autoRadioSeenRef.current
+        const exclude = [...new Set([...queueRef.current.map((t) => t.video_id), ...seen])]
         const feed = await api.queueNext({
           context: sessionRef.current.context(cur.video_id),
-          exclude: [...new Set([...queueRef.current.map((t) => t.video_id), ...seen])],
+          // The server takes 2000 at most; the latest matter the most.
+          exclude: exclude.slice(-2000),
           count: 15,
         })
+        if (gen !== queueGenRef.current) return 0
         // Re-read queue/order after the await: the user may have edited it.
         const curQueue = queueRef.current
         const curOrder = orderRef.current
@@ -820,10 +839,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         setOrder([...curOrder, ...fresh.map((_, i) => startIdx + i)])
         return fresh.length
       } catch {
+        if (gen !== queueGenRef.current) return 0
         autoRadioDryAtRef.current = orderRef.current.length
-        return 0
+        return -1
       } finally {
-        autoRadioRef.current = null
+        if (gen === queueGenRef.current) autoRadioRef.current = null
       }
     })()
     autoRadioRef.current = run
@@ -831,18 +851,33 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }
 
   async function continueAtTail() {
+    const wait = tailWaitRef.current
     const tail = orderRef.current.length
     setRadioLoading(true)
     const added = await triggerAutoRadio()
+    if (wait !== tailWaitRef.current) return
     setRadioLoading(false)
     if (added > 0 || orderRef.current.length > tail) {
       setPos(tail)
+    } else if (added < 0) {
+      showToast({ message: tr('player.radioFailed'), variant: 'err' })
+      msPlayFailed(tr('player.radioFailed'), 'network')
     } else {
       // Settings promises radio is always on, so an unexplained stop reads as
       // a bug. Say the queue is finished instead of just falling silent.
       showToast({ message: tr('player.queueEnd'), variant: 'info' })
       msPlayFailed(tr('player.queueEnd'), 'endOfQueue')
     }
+  }
+
+  /** Forget the continuation of the queue being replaced or emptied. */
+  function dropContinuation() {
+    queueGenRef.current += 1
+    tailWaitRef.current += 1
+    autoRadioRef.current = null
+    autoRadioDryAtRef.current = -1
+    autoRadioSeenRef.current.clear()
+    setRadioLoading(false)
   }
 
   // Top the queue up while a few tracks remain, so the continuation is
@@ -1067,6 +1102,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       canGoPrev,
       isPlaying,
       isBuffering: isBuffering || radioLoading,
+      loadingNext: radioLoading,
       shuffle,
       repeat,
       volume,

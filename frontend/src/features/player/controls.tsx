@@ -96,7 +96,7 @@ export function Scrubber({
 export function PlayPauseButton({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
   const t = useT()
   const p = useAudioPlayer()
-  const loading = p.isBuffering && p.isPlaying
+  const loading = (p.isBuffering && p.isPlaying) || p.loadingNext
   const label = loading ? t('player.buffering') : p.isPlaying ? t('common.pause') : t('common.play')
   const dims = size === 'lg' ? 'size-[4.5rem]' : size === 'md' ? 'size-11 short:size-10' : 'size-10'
   const icon = size === 'lg' ? 'size-8' : 'size-5'
