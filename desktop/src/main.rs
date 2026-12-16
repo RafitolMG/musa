@@ -35,7 +35,30 @@ pub fn rt() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// A panic goes to crash.log next to the player's state, besides stderr:
+/// started from the launcher (and on Windows, always) that is nowhere.
+fn log_panics() {
+    use std::io::Write;
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default(info);
+        let Some(dir) = dirs::data_dir().map(|d| d.join("ytdl")) else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("crash.log");
+        // the latest are what matter
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+            let _ = std::fs::remove_file(&path);
+        }
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        let line = format!("{} {} thread {thread}: {info}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), env!("CARGO_PKG_VERSION"));
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }));
+}
+
 fn main() {
+    log_panics();
     // On Wayland winit already waits for the compositor's frame callback before
     // each frame, and NVIDIA's driver waits for vblank again in the swap Slint
     // asks for: every frame took two refreshes (scrolling at 30 fps on a 60 Hz
