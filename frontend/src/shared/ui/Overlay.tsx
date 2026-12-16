@@ -190,7 +190,12 @@ export function Popover({
   }, [anchor, width])
 
   useEffect(() => {
-    const close = () => onClose()
+    // The page moving leaves the menu pointing at nothing; the menu scrolling
+    // its own items (a long one in a short window) is just reading it.
+    const close = (e: Event) => {
+      if (e.type === 'scroll' && e.target instanceof Node && ref.current?.contains(e.target)) return
+      onClose()
+    }
     window.addEventListener('resize', close)
     window.addEventListener('scroll', close, { passive: true, capture: true })
     return () => {
