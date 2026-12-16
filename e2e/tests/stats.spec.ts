@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { byId, catalogRow, expect, expectAudible, expectNowPlaying, openFullCatalog, test, track, world } from './fixtures'
+import { byId, catalogRow, expect, expectAudible, expectNowPlaying, openFullCatalog, playerBar, test, track, world } from './fixtures'
 
 // The seed only has plays (no listen events), so each counts the whole song.
 const seeded = world.seed.dev_plays.flatMap(([id, ago]) => ago.map(() => byId(id)))
@@ -101,23 +101,50 @@ test('a play is recorded after 20 seconds of listening', async ({ page }) => {
   await expect(reading(page, 'listens')).toHaveText(String(seeded.length + 1))
 })
 
-test('a preview never counts as a play', async ({ page }) => {
-  await page.clock.install()
-  let recorded = 0
-  page.on('request', (r) => {
-    if (r.url().endsWith('/api/track/play')) recorded++
-  })
+async function previewHarborLights(page: Page) {
   // Harbor Lights is only on YouTube Music: the Indie genre offers it as a preview.
   await page.goto('/explore/indie-alternative')
   await expect(page.getByRole('heading', { name: 'Indie & Alternative', level: 1 })).toBeVisible()
   await main(page).getByRole('button', { name: 'Listen without downloading: Harbor Lights' }).click()
   await expectNowPlaying(page, 'Harbor Lights')
   await expectAudible(page)
+}
+
+test('a preview heard for less than 20 s is no play', async ({ page }) => {
+  await page.clock.install()
+  let asked = 0
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname
+    if (path === '/api/track/play' || path.endsWith('/keep')) asked++
+  })
+  await previewHarborLights(page)
+  await page.clock.fastForward(15_000)
+  await playerBar(page).pause.click()
   await page.clock.fastForward(25_000)
-  // Visiting stats round-trips the API, so a stray play POST would have landed by now.
+  // Visiting stats round-trips the API, so a stray request would have landed by now.
   await openStats(page)
   await chip(page, 'All time').click()
   await expect(reading(page, 'listens')).toHaveText(String(seeded.length))
+  expect(asked).toBe(0)
+})
+
+test('a preview heard for 20 s counts once, when the server has it in the catalog', async ({ page }) => {
+  await page.clock.install()
+  let recorded = 0
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/api/track/play') recorded++
+  })
+  await previewHarborLights(page)
+  const kept = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/keep') && r.request().method() === 'POST')
+  await page.clock.fastForward(21_000)
+  expect((await kept).ok()).toBe(true)
+  // Liking it is there once it's in the catalog.
+  await expect(playerBar(page).like).toBeVisible({ timeout: 20_000 })
+
+  await openStats(page)
+  await chip(page, 'All time').click()
+  await expect(reading(page, 'listens')).toHaveText(String(seeded.length + 1))
+  // The server logs it, not the page.
   expect(recorded).toBe(0)
 })
 
