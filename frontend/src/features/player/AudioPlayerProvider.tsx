@@ -39,6 +39,7 @@ import { keepPreview, onPreviewKept } from './previewKeep'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
 import { getPlayContext, setPlayContext, takePlayContext } from './playContext'
+import { spreadPreviews } from './spreadPreviews'
 import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
@@ -1101,9 +1102,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }, [volume])
 
   // Ask the engine to continue the queue from this listening session and
-  // append what it picks: catalog tracks, so nothing downloads silently, and
-  // for a queue started from an artist their songs on YouTube Music too, as
-  // previews, before the radio takes over.
+  // append what it picks: catalog tracks; for a queue started from an
+  // artist, their songs on YouTube Music too, as previews, before the radio
+  // takes over; and for a listener with little history of their own,
+  // YouTube Music songs as previews where the catalog has nothing of theirs.
   // Resolves to how many tracks were appended, -1 when the request failed, or
   // SIGNED_OUT when it found the session gone.
   // Single-flight: a caller that arrives mid-fetch awaits the same request.
@@ -1124,13 +1126,19 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           exclude: exclude.slice(-2000),
           count: 15,
           ...artist,
+          previews: 15,
         })
         if (gen !== queueGenRef.current) return 0
         // Re-read queue/order after the await: the user may have edited it.
         const curQueue = queueRef.current
         const curOrder = orderRef.current
         const existing = new Set(curQueue.map(trackKey))
-        const fresh = [...feed.items.map(catalogToLibrary), ...feed.external.map(toPreviewItem)]
+        const previews = feed.external.map(toPreviewItem)
+        const catalog = feed.items.map(catalogToLibrary)
+        // More of an artist comes in order, the catalog's first; the radio's
+        // previews are spread among its picks.
+        const ofArtist = feed.items[0]?.reason === 'artist'
+        const fresh = (ofArtist ? [...catalog, ...previews] : spreadPreviews(catalog, previews))
           .filter((t) => !existing.has(trackKey(t)) && !seen.has(t.video_id))
         if (fresh.length === 0) {
           autoRadioDryAtRef.current = curOrder.length

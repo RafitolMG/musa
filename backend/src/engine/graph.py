@@ -3,7 +3,9 @@
 Signals, strongest first:
   - co-listening: tracks heard close together in the same session, by anyone.
     Each pair counts once per session, so a 6-song loop on repeat-all teaches
-    the graph once rather than drowning every other signal;
+    the graph once rather than drowning every other signal; and each listener's
+    sessions weigh 1/sqrt(how many they have), so the one who listens the most
+    cannot drown everyone else on the tracks they share;
   - shared playlists / import labels (an explicit "these go together");
   - same album;
   - artist relations: same lead artist, shared credit, artists co-listened.
@@ -31,6 +33,7 @@ class Weights:
     shared_member: float = 0.22
     artist_colisten: float = 0.18
     shrink: float = 0.5
+    per_user: bool = True
 
 
 DEFAULT = Weights()
@@ -45,16 +48,23 @@ class Graph:
         self.groups_of: dict[str, list[tuple[int, float]]] = {}
         self.group_members: list[list[str]] = []
         self.album_of: dict[str, tuple[str, str]] = {}
+        self.credited: dict[str, set[str]] = {}   # artist → artists sharing a credit with them
         self._build()
 
     def _build(self) -> None:
         snap = self.snap
         pair: dict[tuple[str, str], float] = {}
         pair_n: dict[tuple[str, str], int] = {}
-        occ: dict[str, int] = {}
+        occ: dict[str, float] = {}
         a_pair: dict[tuple[str, str], float] = {}
-        a_occ: dict[str, int] = {}
+        a_pair_n: dict[tuple[str, str], int] = {}
+        a_occ: dict[str, float] = {}
         for sessions in snap.sessions.values():
+            # Cosine is a ratio, so on tracks only one listener played this
+            # changes nothing; where listeners overlap, a heavy one counts
+            # sqrt(sessions) instead of sessions. Shrinkage and the two-session
+            # rule below still count raw sessions: they are about evidence.
+            uw = 1.0 / math.sqrt(len(sessions)) if self.w.per_user and sessions else 1.0
             for s in sessions:
                 vids = [e.video_id for e in s]
                 weight = [0.35 if (e.listened is not None and e.listened < 0.5) else 1.0 for e in s]
@@ -69,18 +79,20 @@ class Graph:
                         if w > best.get(k, 0.0):
                             best[k] = w
                 for k, w in best.items():
-                    pair[k] = pair.get(k, 0.0) + w
+                    pair[k] = pair.get(k, 0.0) + w * uw
                     pair_n[k] = pair_n.get(k, 0) + 1
                 for v in set(vids):
-                    occ[v] = occ.get(v, 0) + 1
+                    occ[v] = occ.get(v, 0.0) + uw
                 artists = {snap.tracks[v].primary for v in set(vids) if v in snap.tracks}
                 artists.discard("")
                 for a in artists:
-                    a_occ[a] = a_occ.get(a, 0) + 1
+                    a_occ[a] = a_occ.get(a, 0.0) + uw
                 al = sorted(artists)
                 for i in range(len(al)):
                     for j in range(i + 1, len(al)):
-                        a_pair[(al[i], al[j])] = a_pair.get((al[i], al[j]), 0.0) + 1.0
+                        k = (al[i], al[j])
+                        a_pair[k] = a_pair.get(k, 0.0) + uw
+                        a_pair_n[k] = a_pair_n.get(k, 0) + 1
 
         shrink = self.w.shrink
         raw: dict[str, dict[str, float]] = {}
@@ -95,9 +107,10 @@ class Graph:
             self.colisten[a] = nb
 
         for (a, b), w in a_pair.items():
-            if w < 2:
+            n = a_pair_n[(a, b)]
+            if n < 2:
                 continue  # one shared session is coincidence at artist level
-            s = w / math.sqrt(a_occ[a] * a_occ[b]) * (w / (w + 3))
+            s = w / math.sqrt(a_occ[a] * a_occ[b]) * (n / (n + 3))
             self.artist_colisten.setdefault(a, {})[b] = s
             self.artist_colisten.setdefault(b, {})[a] = s
 
@@ -117,6 +130,13 @@ class Graph:
         for key, vids in snap.by_album.items():
             for v in vids:
                 self.album_of[v] = key
+
+        for tr in snap.tracks.values():
+            ms = tr.members
+            for i in range(len(ms)):
+                for j in range(i + 1, len(ms)):
+                    self.credited.setdefault(ms[i], set()).add(ms[j])
+                    self.credited.setdefault(ms[j], set()).add(ms[i])
 
     def playlist_sim(self, a: str, b: str) -> float:
         ga = self.groups_of.get(a)

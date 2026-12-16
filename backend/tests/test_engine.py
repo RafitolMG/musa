@@ -1,5 +1,6 @@
 """Engine v2: text keys, library search, queue continuation, related cache."""
 import json
+import math
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -195,7 +196,9 @@ def test_queue_honours_exclusions_and_artist_cap():
     vids = [p.video_id for p in res.picks]
     assert "engA0000002" not in vids
     prim = [model.snapshot().tracks[v].primary for v in vids]
-    assert max(prim.count(p) for p in set(prim)) <= 2
+    # The cap is a share of the queue, not a fixed 2: what this used to assert
+    # held only for some contents of the shared test DB.
+    assert max(prim.count(p) for p in set(prim)) <= math.ceil(6 * queue.DEFAULT.artist_share)
 
 
 def test_upstream_radio_matches_other_uploads_of_owned_songs():

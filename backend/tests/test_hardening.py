@@ -64,7 +64,10 @@ def test_related_cache_is_keyed_by_limit(monkeypatch):
     ranges = []
 
     def fake_extract(self, url, download=False):
-        ranges.append(self.params.get("playlist_items"))
+        # Background radio refreshes left by other tests run yt-dlp in other
+        # threads and land here too: count only this test's seed.
+        if url.endswith("list=RDseed"):
+            ranges.append(self.params.get("playlist_items"))
         return {"entries": [{"id": f"v{i}", "title": f"t{i}"} for i in range(40)]}
 
     monkeypatch.setattr(search.yt_dlp.YoutubeDL, "extract_info", fake_extract)
