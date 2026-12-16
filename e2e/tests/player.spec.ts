@@ -612,3 +612,28 @@ test('starting a song in another tab pauses this one, and a reload brings back t
   await page.reload()
   await expectNowPlaying(page, lateNightTitles[0])
 })
+
+test('naming the saved queue can be called off, and a failed save leaves no empty playlist', async ({ page, apiURL }) => {
+  await playLateNight(page)
+  await playerBar(page).queueButton.click()
+  const queue = queuePanel(page)
+  const name = queue.getByRole('textbox', { name: 'Playlist name' })
+  await queue.getByRole('button', { name: 'Save as playlist' }).click()
+  await name.press('Escape')
+  await expect(name).toBeHidden()
+  await expect(queue).toBeVisible()
+  await queue.getByRole('button', { name: 'Save as playlist' }).click()
+  await queue.getByRole('button', { name: 'Cancel' }).click()
+  await expect(name).toBeHidden()
+
+  const listed = async () => {
+    const res = await page.request.get(`${apiURL}/api/playlists`)
+    return ((await res.json()) as { items: { name: string }[] }).items.filter((p) => p.name === 'Half Saved').length
+  }
+  await page.route('**/api/playlists/*/tracks/bulk', (r) => r.abort())
+  await queue.getByRole('button', { name: 'Save as playlist' }).click()
+  await name.fill('Half Saved')
+  await queue.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(name).toBeVisible()
+  await expect.poll(listed).toBe(0)
+})
