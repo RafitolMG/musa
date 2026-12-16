@@ -7,6 +7,7 @@
   "update.restartNow": "Reiniciar ahora",
   "login.code": "Código de verificación",
   "login.codeInvalid": "El código no es válido",
+  "update.unverified": "La versión {version} no trae con qué comprobarla: descárgala desde la web",
   "login.tooMany": "Demasiados intentos: prueba de nuevo en un momento"
  },
  "en": {
@@ -17,6 +18,7 @@
   "update.restartNow": "Restart now",
   "login.code": "Verification code",
   "login.codeInvalid": "That code isn't valid",
+  "update.unverified": "Version {version} comes with nothing to check it against: download it from the website",
   "login.tooMany": "Too many attempts: try again in a moment"
  }
 }

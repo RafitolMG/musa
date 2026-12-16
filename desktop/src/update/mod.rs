@@ -1,6 +1,7 @@
 //! New versions of the app (docs/app-updates.md). The server says which one
 //! is current; the file itself only ever comes from the repo's releases, and
-//! has to match the sha256 GitHub keeps for it.
+//! has to match the sha256 GitHub keeps for it: without one it isn't
+//! installed.
 
 mod install;
 
@@ -137,12 +138,17 @@ fn pick(r: &Release, kind: Kind) -> Option<(Asset, Url)> {
     Some((asset.clone(), allowed(&asset.url)?))
 }
 
+/// Has a sum to check the download against.
+fn checkable(asset: &Asset) -> bool {
+    asset.sha256.as_deref().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn parse(body: &str) -> Option<Option<Release>> {
     serde_json::from_str::<Releases>(body).ok().map(|r| r.desktop)
 }
 
 fn sum_ok(asset: &Asset, sum: &str) -> bool {
-    asset.sha256.as_deref().filter(|s| !s.is_empty()).is_none_or(|s| s.eq_ignore_ascii_case(sum))
+    asset.sha256.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(sum))
 }
 
 /// The last answer, so the server can say "same as before" with a 304.
@@ -382,7 +388,14 @@ impl App {
         }
         let kind = Kind::here();
         match pick(&r, kind) {
-            Some((asset, url)) => self.update_download(r.version, asset, url, kind, asked),
+            Some((asset, url)) if checkable(&asset) => self.update_download(r.version, asset, url, kind, asked),
+            Some(_) => {
+                eprintln!("update: {} has no sha256 to check it against", r.version);
+                if asked {
+                    self.toast_error(&self.tp("update.unverified", &[("version", &r.version)]));
+                }
+                self.update.borrow_mut().stage = Stage::Out(r.version);
+            }
             None => self.update.borrow_mut().stage = Stage::Out(r.version),
         }
     }
@@ -495,6 +508,7 @@ mod tests {
         "notes": "…",
         "files": {
           "YTDL-windows-x64-setup.exe": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-windows-x64-setup.exe", "size": 10485760, "sha256": null },
+          "YTDL-linux-x86_64.rpm": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-linux-x86_64.rpm", "size": 9000000, "sha256": "2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824" },
           "YTDL-macos-universal.dmg": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-macos-universal.dmg", "size": 12000000, "sha256": "AB12" },
           "YTDL-linux-x86_64.AppImage": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-linux-x86_64.AppImage", "size": 11000000, "sha256": "ab12" },
           "YTDL-linux-amd64.deb": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-linux-amd64.deb", "size": 9000000, "sha256": "cd34" }
@@ -604,7 +618,7 @@ mod tests {
     fn parses_the_releases() {
         let r = parse(BODY).unwrap().unwrap();
         assert_eq!(r.version, "1.0.6");
-        assert_eq!(r.files.len(), 4);
+        assert_eq!(r.files.len(), 5);
         assert_eq!(parse(r#"{"desktop": null, "mobile": null}"#).unwrap().map(|r| r.version), None);
         assert_eq!(parse(r#"{"mobile": {"version": "1.1.0"}}"#).unwrap().map(|r| r.version), None);
         assert_eq!(parse(r#"{"desktop": {"version": "1.0.7"}}"#).unwrap().map(|r| r.files.len()), Some(0));
@@ -618,8 +632,19 @@ mod tests {
         let dmg = &r.files["YTDL-macos-universal.dmg"];
         assert!(sum_ok(dmg, "ab12"));
         assert!(!sum_ok(dmg, "ab13"));
-        // no sum given: the size is all there is to check
-        assert!(sum_ok(&r.files["YTDL-windows-x64-setup.exe"], "anything"));
+        // no sum given: nothing to vouch for the file
+        assert!(!sum_ok(&r.files["YTDL-windows-x64-setup.exe"], "anything"));
+    }
+
+    #[test]
+    fn only_a_file_with_its_sum_is_installed() {
+        let r = parse(BODY).unwrap().unwrap();
+        assert!(!checkable(&r.files["YTDL-windows-x64-setup.exe"]));
+        // too short to be a sha256
+        assert!(!checkable(&r.files["YTDL-macos-universal.dmg"]));
+        assert!(checkable(&r.files["YTDL-linux-x86_64.rpm"]));
+        let empty = Asset { url: String::new(), size: 0, sha256: Some(String::new()) };
+        assert!(!checkable(&empty));
     }
 
     #[test]
@@ -631,8 +656,9 @@ mod tests {
         let sum = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
         let asset = |size, sha256: Option<&str>| Asset { url: String::new(), size, sha256: sha256.map(str::to_string) };
         assert!(intact(&path, &asset(5, Some(sum))));
-        assert!(intact(&path, &asset(0, None)));
-        assert!(!intact(&path, &asset(6, None)));
+        assert!(intact(&path, &asset(0, Some(&sum.to_uppercase()))));
+        assert!(!intact(&path, &asset(0, None)));
+        assert!(!intact(&path, &asset(6, Some(sum))));
         assert!(!intact(&path, &asset(5, Some("00"))));
         assert!(!intact(&dir.join("missing"), &asset(0, None)));
         let _ = std::fs::remove_dir_all(dir);
