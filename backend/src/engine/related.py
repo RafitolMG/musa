@@ -5,7 +5,8 @@ YT Music's watch-playlist radio answers in under a second; yt-dlp's RD mix took
 11s from the datacenter or failed outright, which left autoplay with nothing.
 Lists are stored in SQLite: fresh ones are served directly, stale ones are
 served immediately and refreshed in the background, and only a seed never seen
-before waits on the network.
+before waits on the network. When YouTube says "too many requests", nothing
+goes to it for a while: the cache answers alone.
 """
 from __future__ import annotations
 
@@ -22,7 +23,9 @@ from src.engine.model import Snapshot
 log = logging.getLogger(__name__)
 
 FRESH_SEC = 3 * 86400
+COOL_SEC = 600
 _FETCH_LIMIT = 50
+_cool_until = 0.0
 _refresh_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ytdl-related")
 _fetch_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ytdl-related-fetch")
 _inflight: set[str] = set()
@@ -33,8 +36,20 @@ _mem_lock = threading.Lock()
 _MEM_MAX = 2048
 
 
+def _cooling() -> bool:
+    return time.time() < _cool_until
+
+
+def _throttled(e: Exception) -> None:
+    global _cool_until
+    msg = str(e)
+    if "429" in msg or "Too Many Requests" in msg:
+        _cool_until = time.time() + COOL_SEC
+        log.warning("upstream radio throttled, cache only for %ds", COOL_SEC)
+
+
 def _fetch_ytm(seed: str) -> list[dict] | None:
-    if not config.YTMUSIC_ENABLED:
+    if not config.YTMUSIC_ENABLED or _cooling():
         return None
     from src import ytmusic
 
@@ -45,6 +60,7 @@ def _fetch_ytm(seed: str) -> list[dict] | None:
         data = client.get_watch_playlist(videoId=seed, radio=True, limit=_FETCH_LIMIT)
     except Exception as e:
         log.info("ytm radio failed for %s: %s", seed, e)
+        _throttled(e)
         return None
     out = []
     for t in (data or {}).get("tracks") or []:
@@ -67,9 +83,12 @@ def _fetch_ytm(seed: str) -> list[dict] | None:
 def _fetch_ytdlp(seed: str) -> list[dict] | None:
     from src import search as search_mod
 
+    if _cooling():
+        return None
     try:
         rel = search_mod.related(seed, limit=40)
-    except Exception:
+    except Exception as e:
+        _throttled(e)
         return None
     if not rel:
         return None
@@ -107,6 +126,8 @@ def _refresh(seed: str, *, allow_slow: bool) -> list[dict] | None:
 
 
 def _refresh_async(seed: str) -> None:
+    if _cooling():
+        return
     with _inflight_lock:
         if seed in _inflight:
             return
@@ -139,10 +160,13 @@ def _cached(seed: str) -> tuple[float, list[dict]] | None:
     return hit
 
 
-def related_many(seeds: list[str], *, timeout: float = 4.0) -> dict[str, list[dict]]:
+def related_many(seeds: list[str], *, timeout: float = 4.0,
+                 fetch_max: int | None = None) -> dict[str, list[dict]]:
     """{seed: related items in upstream relevance order}. Missing seeds are
     fetched concurrently up to `timeout`; whatever doesn't make it is left to a
-    background refresh and comes back empty this time."""
+    background refresh and comes back empty this time. With `fetch_max`, only
+    that many missing seeds are waited for; the rest go to the background
+    refresh (two at a time) for the next ask."""
     seeds = [s for s in dict.fromkeys(seeds) if s]
     out: dict[str, list[dict]] = {}
     missing: list[str] = []
@@ -155,6 +179,15 @@ def related_many(seeds: list[str], *, timeout: float = 4.0) -> dict[str, list[di
         out[s] = hit[1]
         if now - hit[0] > FRESH_SEC:
             _refresh_async(s)
+    if fetch_max is not None and len(missing) > fetch_max:
+        for s in missing[fetch_max:]:
+            out[s] = []
+            _refresh_async(s)
+        missing = missing[:fetch_max]
+    if missing and _cooling():
+        for s in missing:
+            out[s] = []
+        missing = []
     if missing:
         # A shared pool, not a `with` block: leaving one would wait for the
         # stragglers and defeat the timeout. Late answers still land in the cache.
