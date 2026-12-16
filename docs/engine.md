@@ -31,10 +31,12 @@ the same inputs, so the home page, the radio card and autoplay agree on taste.
   The page puts the artist's YouTube Music top songs (from their "Songs"
   list, cached 12 h) next to the catalog, which is ranked by that list, then
   by the viewer's taste and owner count. Releases and related artists come
-  from the same `get_artist` call, cached 3 days. A queue started from an
-  artist sends `artist` to `/api/queue/next`: their catalog songs come first,
-  then their YouTube Music songs as previews, and only then the normal
-  continuation.
+  from the same `get_artist` call, cached 3 days; "See all" asks for the
+  whole list behind a release shelf (`/api/artists/discography`), cached 3
+  days too. A queue started from an artist sends `artist` to
+  `/api/queue/next`: their catalog songs come first, then their YouTube Music
+  songs as previews, and only then the normal continuation. Page and queue
+  hold each recording once (`text.same_recording`), the catalog copy first.
 - **Suggestions** (`recommend.suggestions`): upstream radio of 8 seeds drawn
   from taste (weighted sampling, so ↻ re-rolls), ranked by consensus across
   seeds, minus what is already in the catalog, with a quota for new artists.
