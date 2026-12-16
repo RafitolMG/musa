@@ -36,9 +36,11 @@ test('an expired session pauses the music and keeps the queue for the next sign-
   await playLateNight(page)
   await page.locator('audio').evaluate((a: HTMLAudioElement) => { a.currentTime = 12 })
 
-  // Stats is what finds the session gone, not a cover or a photo fetched meanwhile.
-  await page.route('**/api/artists/images**', (route) => route.abort())
-  await page.route('**/api/track/*/cover', (route) => route.abort())
+  // Stats is what finds the session gone, not a cover, a photo or a preview
+  // warmed meanwhile.
+  for (const url of ['**/api/artists/images**', '**/api/track/*/cover', '**/api/preview/warm']) {
+    await page.route(url, (route) => route.abort())
+  }
   await context.clearCookies()
   await page.getByRole('button', { name: 'Profile' }).click()
   await page.getByRole('menu', { name: 'Profile' }).getByRole('menuitem', { name: 'Stats' }).click()
@@ -75,7 +77,7 @@ test('another account signing in on the device gets none of the last queue', asy
 test('signed out, the media keys play nothing and leave the queue where it was', async ({ page }) => {
   // The handlers the page gives the browser's media session, to press its keys.
   await page.addInitScript(() => {
-    const keys: Record<string, (d: object) => void> = {}
+    const keys: Record<string, MediaSessionActionHandler> = {}
     ;(window as unknown as { mediaKeys: typeof keys }).mediaKeys = keys
     const set = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession)
     navigator.mediaSession.setActionHandler = (action, handler) => {
@@ -93,7 +95,7 @@ test('signed out, the media keys play nothing and leave the queue where it was',
   await expect.poll(async () => (await audioState(page)).paused).toBe(true)
 
   const press = (key: string) =>
-    page.evaluate((k) => (window as unknown as { mediaKeys: Record<string, (d: object) => void> }).mediaKeys[k]({ action: k }), key)
+    page.evaluate((k) => (window as unknown as { mediaKeys: Record<string, MediaSessionActionHandler> }).mediaKeys[k]({ action: k as MediaSessionAction }), key)
   await press('play')
   await page.waitForTimeout(1_500)
   expect((await audioState(page)).paused).toBe(true)
@@ -109,7 +111,7 @@ test('a song refused because the session ended goes to the login instead of skip
   await login(page, 'rafa')
   await playLateNight(page)
   // Nothing else finds the session gone first: only the next song's stream.
-  for (const url of ['**/api/artists/images**', '**/api/track/*/cover', '**/api/track/listen', '**/api/track/play', '**/api/queue/next']) {
+  for (const url of ['**/api/artists/images**', '**/api/track/*/cover', '**/api/track/listen', '**/api/track/play', '**/api/queue/next', '**/api/preview/warm']) {
     await page.route(url, (route) => route.abort())
   }
   await context.clearCookies()
