@@ -816,7 +816,9 @@ impl App {
             return;
         }
         self.toast_error(&self.tp("player.skipFailed", &[("title", &title)]));
-        self.advance();
+        // paused while it loaded: the next one waits paused too
+        let autoplay = self.player.borrow().playing;
+        self.advance(autoplay);
     }
 
     fn ended(self: &Rc<Self>, gen: u64) {
@@ -861,7 +863,7 @@ impl App {
             }
             p.loaded = false;
         }
-        self.advance();
+        self.advance(true);
     }
 
     /// The download gave up mid-song: once more from there, then the next
@@ -898,10 +900,14 @@ impl App {
         }
     }
 
-    fn advance(self: &Rc<Self>) {
+    fn advance(self: &Rc<Self>, autoplay: bool) {
         let step = self.player.borrow_mut().queue.advance();
         match step {
-            Advance::Moved => self.load_current(true),
+            Advance::Moved => {
+                // where the last one was is no place in this one
+                self.player.borrow_mut().pending_seek = None;
+                self.load_current(autoplay)
+            }
             Advance::Tail => self.continue_at_tail(),
         }
     }
@@ -910,7 +916,7 @@ impl App {
         if self.player.borrow().queue.pos.is_none() {
             return;
         }
-        self.advance();
+        self.advance(true);
     }
 
     pub fn prev_track(self: &Rc<Self>) {
