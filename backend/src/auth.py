@@ -5,7 +5,7 @@ protected routes must declare. Handles three states:
   - cookie missing / session unknown          → 401
   - session unused for SESSION_TTL_DAYS        → 401
   - access about to expire → try refresh, OK   → continue (DB updated)
-  - HomeAuth unreachable                      → 503 (fail-closed)
+  - HomeAuth unreachable or failing           → 503 (fail-closed, session kept)
 """
 from __future__ import annotations
 
@@ -94,8 +94,14 @@ def _refresh_session(session: dict) -> dict:
     try:
         result = homeauth.refresh(refresh_cookie)
     except homeauth.HomeAuthError as e:
-        if e.unreachable:
-            log.warning("HomeAuth unreachable while refreshing user=%s", session["user_id"])
+        if e.unreachable or e.status_code not in (401, 403):
+            # A 5xx or a 429 (HomeAuth rate-limits refresh per IP, and every
+            # MUSA user shares ours) says nothing about this session: keep it
+            # and let the next request try again.
+            log.warning(
+                "HomeAuth %s while refreshing user=%s",
+                "unreachable" if e.unreachable else e.status_code, session["user_id"],
+            )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="auth service unreachable",

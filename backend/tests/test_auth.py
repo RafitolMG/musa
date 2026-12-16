@@ -62,6 +62,40 @@ def test_bulk_sweep_drops_expired_keeps_fresh(new_session):
     assert db.get_session(in_use) is not None
 
 
+def _due_for_refresh(sid: str) -> None:
+    with db._write() as c:
+        c.execute("UPDATE sessions SET access_expires_at=? WHERE id=?", (_old_iso(0), sid))
+
+
+@pytest.mark.parametrize("status", [500, 502, 429])
+def test_failing_homeauth_keeps_the_session(new_session, monkeypatch, status):
+    sid, _ = new_session()
+    _due_for_refresh(sid)
+
+    def boom(rc):
+        raise homeauth.HomeAuthError(f"auth service error: {status}", status_code=status)
+
+    monkeypatch.setattr(homeauth, "refresh", boom)
+    with pytest.raises(HTTPException) as exc:
+        auth.current_user(ytdl_session=sid)
+    assert exc.value.status_code == 503
+    assert db.get_session(sid) is not None
+
+
+def test_rejected_refresh_drops_the_session(new_session, monkeypatch):
+    sid, _ = new_session()
+    _due_for_refresh(sid)
+
+    def rejected(rc):
+        raise homeauth.HomeAuthError("refresh rejected", status_code=401)
+
+    monkeypatch.setattr(homeauth, "refresh", rejected)
+    with pytest.raises(HTTPException) as exc:
+        auth.current_user(ytdl_session=sid)
+    assert exc.value.status_code == 401
+    assert db.get_session(sid) is None
+
+
 def test_touch_is_throttled(monkeypatch):
     calls = {"n": 0}
     monkeypatch.setattr(db, "touch_session", lambda sid: calls.__setitem__("n", calls["n"] + 1))
