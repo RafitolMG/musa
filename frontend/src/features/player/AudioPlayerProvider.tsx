@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { Capacitor } from '@capacitor/core'
 import { API_BASE, IS_REMOTE, api, ensureMediaToken } from '@/shared/api/client'
 import type { LibraryItem, ListenOutcome } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -1551,9 +1552,19 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
 }
 
+// The server sends a preview in whichever format it picks, WebM/Opus included,
+// which WebKit on iPhone and iPad can't be relied on to play: ask for AAC there.
+const PREVIEW_AAC =
+  Capacitor.getPlatform() === 'ios' ||
+  (typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)))
+
 /** Where the server streams a song from. */
 function remoteUrl(t: LibraryItem): string {
-  return t.codec === 'preview' ? api.previewUrl(t.video_id) : api.trackStreamUrl(t.video_id, t.codec, t.bitrate)
+  if (t.codec !== 'preview') return api.trackStreamUrl(t.video_id, t.codec, t.bitrate)
+  const url = api.previewUrl(t.video_id)
+  return PREVIEW_AAC ? `${url}${url.includes('?') ? '&' : '?'}format=m4a` : url
 }
 
 /** The saved queue position: `{pos, key}`, or a bare number from older versions. */
