@@ -67,9 +67,11 @@ history:
   YouTube Music's radio of their own songs (cached only, ×0.8, decaying with
   rank) count more than co-listening (×0.5), which is where someone else's
   taste gets in. Queue continuation and Daily Mix N add `w_reach·cold·reach`
-  and subtract `w_foreign·max(0.25, cold)·foreign`; a cold listener's
-  candidates also include their nearest artists' tracks and the cached radio
-  of up to three more songs of the session.
+  and subtract `w_foreign·cold·foreign`. In the queue the session being
+  played counts as theirs too — its songs, their artists and related ones,
+  what its radio proposes — since the history only knows what came before
+  it. A cold listener's candidates also include their nearest artists'
+  tracks and the cached radio of up to three more songs of the session.
 - **Cold start from YouTube Music.** For a listener at least 0.25 cold, a
   Daily Mix leaves foreign tracks out, counts catalog tracks that the radio of
   the mix's own songs proposes, and gives 30%·cold of itself (at most half,
@@ -85,9 +87,11 @@ history:
   minutes.
 
 Knobs: `queue.Params` (`w_reach`, `w_foreign`, `foreign_min`, `cold_*`,
-`preview_share`, `fill_from`), `recommend.MixParams`, `graph.Weights.per_user`,
-`taste.DEPTH_PLAYS`, `reach.FLOOR`. They were set on the synthetic world
-below, not tuned on real history.
+`session_reach`, `preview_share`, `fill_from`), `recommend.MixParams`,
+`graph.Weights.per_user`, `taste.DEPTH_PLAYS`, `reach.FLOOR`. They were set on
+the synthetic world below and then checked by `replay` on a copy of the
+server's database, which brought `w_reach` from 0.5 to 0.2, `foreign_min`
+from 0.25 to 0 and made the session count (see "On real history").
 
 ### Measuring it
 
@@ -99,8 +103,16 @@ below, not tuned on real history.
   artist and played 32 songs 42 times, all but one the heavy listener's, in
   her two genres — and compares the engine before, with only the graph
   weighting, and after. `tests/test_engine_taste.py` asserts the same.
-- `replay --db copy.db [--cut YYYY-MM-DD]` is the evaluation above for every
-  listener with sessions after the cut, in the same three configurations.
+- `replay --db copy.db [--cut YYYY-MM-DD] [--previews 15]` is the evaluation
+  below for every listener with sessions after the cut, in the same three
+  configurations. It also splits the targets by what leads to them: `theirs`
+  when their history does (reach ≥ `FLOOR`), `session` when only the session
+  so far does, `foreign` when nothing does — someone whose history the old
+  engine filled with another listener's catalog has foreign targets no
+  per-user ranking is meant to hit. With `--previews` the queue is asked for
+  them as the player does: HR then counts catalog slots only, `played@10`
+  the first ten as the player lays them out, `slots` how many of those are
+  catalog.
 - `whose --db copy.db --user NAME [--vs OTHER] [--before]` prints, per mix,
   for the queue continuing their last session and for the radio of their
   favourite, how much is theirs, how much only someone else's (and whose), and
@@ -122,10 +134,40 @@ sessions, 68 asks):
 three weeks before the last play): the heavy listener's 298 transitions score
 HR@10 0.074, HR@20 0.121, MRR 0.029, artist diversity 0.52 in all three
 configurations; the light listener's 36 go from HR@10 0.167 / HR@20 0.278 to
-0.222 / 0.306. The synthetic history is much noisier than a real one (a third
-of its sessions are shuffle), so only the comparison means something; the
-real check is `replay` on a copy of the server's database, where a heavy
-listener's numbers should not move either.
+0.222 / 0.250. The synthetic history is much noisier than a real one (a third
+of its sessions are shuffle), so only the comparison means something.
+
+### On real history
+
+`replay --previews 15` on a copy of the server's database, cut 2026-11-25,
+through 2026-12-16. The heavy listener has 236 transitions; the new one 33,
+so one hit is 0.03. Of her 33 targets, 31 are songs only he owns: the old
+engine queued them and she listened. "First version" is this section's
+engine before the replay was run on real data.
+
+| | listener | HR@10 | HR@20 | MRR | div@10 | theirs | session | foreign | played@10 |
+|---|---|---|---|---|---|---|---|---|---|
+| before | heavy | 0.386 | 0.432 | 0.183 | 0.65 | 89/232 | – | 2/4 | 0.386 |
+| | new | 0.515 | 0.545 | 0.180 | 0.62 | 12/18 | 5/14 | 0/1 | 0.515 |
+| first version | heavy | 0.377 | 0.428 | 0.181 | 0.65 | 89/232 | – | 0/4 | 0.377 |
+| | new | 0.273 | 0.273 | 0.118 | 0.72 | 9/18 | 0/14 | 0/1 | 0.242 |
+| after | heavy | 0.386 | 0.432 | 0.183 | 0.65 | 89/232 | – | 2/4 | 0.386 |
+| | new | 0.485 | 0.576 | 0.205 | 0.55 | 10/18 | 6/14 | 0/1 | 0.455 |
+
+The first version lost her session targets, mostly the next song of an
+artist she had just found in the session: her history didn't lead there, so
+it was foreign and paid `w_foreign·cold`, about 0.5, against her own library. Counting the
+session as hers brings them back. `foreign_min` 0.25 cost the heavy listener
+two of the four hits on songs nobody owns; at 0 his numbers are those of
+before. `w_reach` 0.3 scores one hit more at HR@10 but takes div@10 to 0.51,
+under the 0.55 floor of the tuning below; 0.2 is the highest that keeps it.
+Previews took no slot in that drop (the replay asks for none unless told);
+asked for as the player does, they are 2.5 of her first ten and none of his.
+
+`whose` on the same copy: the continuation of her last session went from 33%
+songs only he owns to 13% (60% hers, 27% previews); her mixes have nothing
+foreign left, and 14 of her 187 mix songs are also in his mixes, against 21
+of 169 before.
 
 ## Client side
 
