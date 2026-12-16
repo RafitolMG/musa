@@ -89,11 +89,13 @@ export function useToggleLike() {
           ? { message: t('track.liked'), variant: 'success', durationMs: 1800 }
           : { message: t('track.unliked'), variant: 'success', action: { label: t('playlist.undo'), onClick: () => relike.current(track) } },
       )
-      // The patched library is already right; only the views that show
-      // owner counts or liked lists need fresh data.
-      for (const key of ['catalog', 'discover', 'playlists', 'radio', 'explore', 'album', 'my-stats']) {
-        void qc.invalidateQueries({ queryKey: [key] })
+      // The hearts read the patched library. Lists on screen are only marked
+      // old, not refetched under the finger: they'd spend the rate budget and
+      // reshuffle ("popular" sorts by owner count).
+      for (const key of ['catalog', 'discover', 'radio', 'explore', 'album']) {
+        void qc.invalidateQueries({ queryKey: [key], refetchType: 'none' })
       }
+      for (const key of ['playlists', 'my-stats']) void qc.invalidateQueries({ queryKey: [key] })
     },
     onSettled: () => {
       // After the last queued tap, or the refetch would miss the ones still to go.
