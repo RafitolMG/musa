@@ -418,6 +418,9 @@ export type ArtistPageResponse = {
   top: ArtistSong[]
   albums: ArtistRelease[]
   singles: ArtistRelease[]
+  /** Whether YouTube Music has more of each kind than the page's shelf
+   *  (`/api/artists/discography`). */
+  more: Record<'albums' | 'singles', boolean>
   related: RelatedArtist[]
   catalog: CatalogItem[]
 }

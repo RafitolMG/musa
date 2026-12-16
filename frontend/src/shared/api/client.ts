@@ -22,6 +22,7 @@ import type {
   AlbumsSearchResponse,
   AlbumDetailResponse,
   ArtistPageResponse,
+  ArtistRelease,
   DailyMixesResponse,
   ExploreDetail,
   ExploreOverview,
@@ -709,6 +710,9 @@ export const api = {
     json<ArtistPageResponse>(
       `/api/artists/page?name=${encodeURIComponent(name)}${id ? `&id=${encodeURIComponent(id)}` : ''}`,
     ),
+
+  artistDiscography: (id: string, kind: 'albums' | 'singles') =>
+    json<{ items: ArtistRelease[] }>(`/api/artists/discography?id=${encodeURIComponent(id)}&kind=${kind}`),
 
   artistImages: (names: string[]) =>
     json<{ images: Record<string, string | null>; pending: string[] }>(
