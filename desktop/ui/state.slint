@@ -113,6 +113,9 @@ export struct ArtistLink {
 // What's playing, for every row and card that lights up with it.
 export global Player {
     in property <string> key;
+    // the song's video: a row of its preview stays lit once it plays from
+    // the catalog
+    in property <string> vid;
     in property <bool> active;
     in property <bool> playing;
     in property <bool> loading;

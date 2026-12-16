@@ -217,6 +217,14 @@ pub struct DailyMix {
     pub cover_urls: Vec<String>,
 }
 
+impl DailyMix {
+    /// What playing it plays: its songs here, then the ones still on
+    /// YouTube Music as previews, as its page lists them.
+    pub fn queue(&self) -> Vec<Track> {
+        self.tracks.iter().chain(self.external.iter().filter(|t| !t.playable())).cloned().collect()
+    }
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct DailyMixes {
@@ -443,6 +451,88 @@ pub struct Stats {
     pub discoveries: Option<Discoveries>,
 }
 
+/// A year as YouTube Music gives it: text, or now and then a number.
+fn loose_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(d)? {
+        Some(serde_json::Value::String(s)) => s,
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    })
+}
+
+/// One of an artist's most played songs on YouTube Music; `db` is the
+/// catalog copy that plays it, when there is one.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtistSong {
+    #[serde(flatten)]
+    pub song: Track,
+    pub db: Option<Track>,
+}
+
+/// An album, single or EP on an artist's page; opens as an album.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtistRelease {
+    pub album_id: String,
+    #[serde(deserialize_with = "null_default")]
+    pub title: String,
+    #[serde(deserialize_with = "loose_string")]
+    pub year: String,
+    #[serde(deserialize_with = "null_default")]
+    pub thumbnail: String,
+    /// album, single or ep
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct RelatedArtist {
+    pub id: String,
+    pub name: String,
+    #[serde(deserialize_with = "null_default")]
+    pub image: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ReleasesMore {
+    pub albums: bool,
+    pub singles: bool,
+}
+
+/// `/api/artists/page`. `ytm` says whether YouTube Music answered ("ok"),
+/// doesn't know them ("unknown") or failed; `catalog`, what the catalog has
+/// by them besides `top`, comes back in every case.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtistView {
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(deserialize_with = "null_default")]
+    pub image: String,
+    pub ytm: String,
+    pub top: Vec<ArtistSong>,
+    pub albums: Vec<ArtistRelease>,
+    pub singles: Vec<ArtistRelease>,
+    pub more: ReleasesMore,
+    pub related: Vec<RelatedArtist>,
+    pub catalog: Vec<Track>,
+}
+
+/// `/api/preview/{id}/keep`: in the catalog (`ready`, with its row),
+/// downloading (`pending`, its job), `failed` lately, refused for now
+/// (`busy`) or never asked for (`none`).
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct PreviewKeep {
+    pub status: String,
+    pub track: Option<Track>,
+    #[serde(deserialize_with = "null_default")]
+    pub job_id: String,
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct ArtistImages {
@@ -464,6 +554,54 @@ mod tests {
         assert_eq!(j.retried_as.as_deref(), Some("j3"));
         let j: Job = serde_json::from_value(serde_json::json!({ "id": "j1", "retried_as": null })).unwrap();
         assert_eq!(j.retried_as, None);
+    }
+
+    #[test]
+    fn an_artist_page_reads_its_songs_with_their_catalog_copy() {
+        let v: super::ArtistView = serde_json::from_value(serde_json::json!({
+            "id": "UCx", "name": "Glass Harbor", "image": null, "ytm": "ok",
+            "top": [
+                { "video_id": "a1", "title": "Here", "artist": "Glass Harbor", "thumbnail_url": "t", "duration_sec": 200,
+                  "source_url": "u", "db": { "video_id": "a1", "codec": "mp3", "bitrate": "320", "title": "Here", "is_owned": 1 } },
+                { "video_id": "a2", "title": "Not yet", "artist": "Glass Harbor", "thumbnail_url": null, "duration_sec": null, "db": null }
+            ],
+            "albums": [{ "album_id": "MPREb_1", "title": "Low Tide", "year": 2021, "thumbnail": null, "type": "album" }],
+            "singles": [{ "album_id": "MPREb_2", "title": null, "year": "2024", "thumbnail": "s", "type": "ep" }],
+            "more": { "albums": false, "singles": true },
+            "related": [{ "id": "UCy", "name": "Other", "image": null }],
+            "catalog": [{ "video_id": "c1", "codec": "mp3", "bitrate": "320", "title": "Old one" }]
+        }))
+        .unwrap();
+        assert_eq!(v.image, "");
+        assert_eq!(v.top[0].song.video_id, "a1");
+        assert!(v.top[0].db.as_ref().is_some_and(|t| t.playable() && t.is_owned));
+        assert!(v.top[1].db.is_none() && !v.top[1].song.playable());
+        assert_eq!((v.albums[0].year.as_str(), v.singles[0].year.as_str()), ("2021", "2024"));
+        assert_eq!(v.singles[0].kind, "ep");
+        assert!(v.more.singles && !v.more.albums);
+        assert_eq!(v.related[0].name, "Other");
+        assert_eq!(v.catalog[0].title, "Old one");
+    }
+
+    #[test]
+    fn a_mix_plays_its_songs_then_its_previews() {
+        let t = |id: &str, codec: &str| super::Track { video_id: id.into(), codec: codec.into(), ..Default::default() };
+        let mix = super::DailyMix { tracks: vec![t("a", "mp3"), t("b", "opus")], external: vec![t("x", ""), t("y", "")], ..Default::default() };
+        let ids: Vec<String> = mix.queue().into_iter().map(|t| t.video_id).collect();
+        assert_eq!(ids, ["a", "b", "x", "y"]);
+        let only = super::DailyMix { external: vec![t("x", "")], ..Default::default() };
+        assert_eq!(only.queue().len(), 1);
+    }
+
+    #[test]
+    fn keeping_a_preview_reads_each_answer() {
+        let k = |v| serde_json::from_value::<super::PreviewKeep>(v).unwrap();
+        let ready = k(serde_json::json!({ "status": "ready", "track": { "video_id": "a1", "codec": "mp3", "bitrate": "320" } }));
+        assert!(ready.status == "ready" && ready.track.is_some_and(|t| t.playable()));
+        let pending = k(serde_json::json!({ "status": "pending", "job_id": "j1" }));
+        assert_eq!((pending.status.as_str(), pending.job_id.as_str()), ("pending", "j1"));
+        let busy = k(serde_json::json!({ "status": "busy" }));
+        assert!(busy.track.is_none() && busy.job_id.is_empty());
     }
 
     #[test]

@@ -230,6 +230,7 @@ impl App {
         app.wire_warm(ui);
         app.wire_menu(ui);
         app.wire_coll(ui);
+        app.wire_artist(ui);
         app.wire_playlist(ui);
         app.wire_downloads(ui);
         app.wire_library(ui);
@@ -965,16 +966,18 @@ impl App {
     }
 
     pub fn play_mix(self: &Rc<Self>, m: &DailyMix) {
-        let tracks = if m.tracks.is_empty() { m.external.clone() } else { m.tracks.clone() };
         let (label, _) = self.mix_text(m);
-        self.play_tracks(tracks, 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() }));
+        self.play_tracks(m.queue(), 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() }));
     }
 
     /// A row clicked: a song that's here plays along with the others here
     /// in the list; one still on YouTube Music is previewed on its own.
     pub fn play_list(self: &Rc<Self>, list: &str, i: usize) {
-        let found = self.lists.borrow().get(list).map(|l| (l.tracks.clone(), l.label.clone(), l.from.clone()));
-        let Some((tracks, label, from)) = found else { return };
+        let found = self.lists.borrow().get(list).map(|l| (l.tracks.clone(), l.label.clone(), l.from.clone(), l.plays.clone()));
+        let Some((tracks, label, from, plays)) = found else { return };
+        if let Some(p) = plays {
+            return self.play_tracks_from(p.queue, p.offset + i, label, from, p.artist_id);
+        }
         let Some(t) = tracks.get(i).map(crate::lists::resolved) else { return };
         if !t.playable() {
             return self.play_tracks(vec![t], 0, label, from);

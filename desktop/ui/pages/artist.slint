@@ -1,0 +1,166 @@
+import { Theme } from "../theme.slint";
+import { T } from "../i18n.slint";
+import { Icons } from "../icons.slint";
+import { Player, TrackItem, CardItem } from "../state.slint";
+import { Button, Variant, IconButton, PlayFab, Chip } from "../widgets/base.slint";
+import { Page } from "../widgets/page.slint";
+import { Section, Notice, RowSkeletons, Shelf, CardGrid, CardSkeletons } from "../widgets/cards.slint";
+import { EntityHeader, TrackRows, RowList } from "../widgets/collection.slint";
+import { Coll } from "collection.slint";
+
+// What an artist's page shows past its header (the header, its keys and
+// whether the player is in it are Coll's, as on every collection).
+export global Art {
+    in property <bool> loading;
+    // under the header: YouTube Music failed (with a retry) or doesn't know them
+    in property <string> note;
+    in property <bool> note-retry;
+    // nothing by them anywhere: only the notice, an error when YouTube Music failed
+    in property <bool> empty;
+    in property <bool> empty-error;
+    in property <string> empty-title;
+    in property <string> empty-hint;
+    // their most played songs, here or previews; the key to show the 10
+    in property <string> pop-list;
+    in property <[TrackItem]> popular;
+    in property <string> pop-more;
+    // the rest of the catalog (a window of it: see TrackRows)
+    in property <string> cat-list;
+    in property <[TrackItem]> catalog;
+    in property <int> cat-count;
+    in property <string> cat-more;
+    // discography: the tabs when there are both kinds, the shelf or, on
+    // "See all", the whole list in a grid
+    in property <bool> disc;
+    in property <[string]> kinds;
+    in property <int> kind;
+    in property <string> disc-more;
+    in property <bool> disc-grid;
+    in property <bool> disc-loading;
+    in property <bool> disc-failed;
+    in property <string> disc-list;
+    in property <[CardItem]> releases;
+    in property <string> rel-list;
+    in property <[CardItem]> related;
+    callback more-popular();
+    callback more-catalog();
+    callback pick-kind(int);
+    callback see-all();
+    callback retry();
+    callback retry-all();
+}
+
+// The pixel-caps key under a list that shows the rest of it.
+component MoreKey inherits HorizontalLayout {
+    in property <string> text;
+    callback clicked();
+    alignment: start;
+    padding-top: 8px;
+    Rectangle {
+        width: label.preferred-width + 16px;
+        height: 28px;
+        label := Text {
+            text: root.text.to-uppercase(); font-family: Theme.pixel; font-size: 14px; letter-spacing: 1.4px;
+            color: touch.has-hover ? Theme.cool : Theme.ink-lo;
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+}
+
+export component ArtistPage inherits Page {
+    if !Art.empty: EntityHeader {
+        bleed: Theme.page-pad;
+        art: Coll.art;
+        accent: Coll.accent;
+        kicker: Coll.kicker;
+        title: Coll.title;
+        meta: Coll.meta;
+        if Coll.can-play: PlayFab {
+            size: "xl";
+            playing: Coll.playing;
+            tip: T.tr(Coll.preview ? "track.preview" : "common.play");
+            clicked => { if Coll.current { Player.toggle(); } else { Coll.play(); } }
+        }
+        if Coll.can-play: IconButton {
+            size: "lg"; icon: Icons.shuffle; icon-size: 24px; label: T.tr("common.shuffle");
+            enabled: Coll.count >= 2;
+            clicked => { Coll.shuffle(); }
+        }
+        if Coll.radio-seed != "": Button {
+            variant: Variant.ghost; icon: Icons.radio; text: Theme.sm ? T.tr("entity.radio") : "";
+            clicked => { Coll.radio(); }
+        }
+        if Coll.rest > 0: Button {
+            variant: Variant.cool; icon: Coll.rest-done ? Icons.check : Icons.cloud-download; busy: Coll.rest-busy;
+            enabled: !Coll.rest-done && !Coll.rest-busy;
+            text: Coll.rest-text;
+            clicked => { Coll.download-rest(); }
+        }
+    }
+
+    if Art.note != "" && !Art.empty: HorizontalLayout {
+        padding-bottom: 32px;
+        spacing: 12px;
+        alignment: start;
+        Text { text: Art.note; font-size: 14px; color: Theme.ink-lo; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+        if Art.note-retry: Button { size: "sm"; icon: Icons.rotate-ccw; text: T.tr("common.retry"); clicked => { Art.retry(); } }
+    }
+
+    if Art.loading: RowSkeletons { count: 5; }
+
+    if Art.popular.length > 0: Section {
+        title: T.tr("artist.popular");
+        padding-bottom: 0px;
+        RowList { rows: Art.popular; list: Art.pop-list; number-from: 0; }
+    }
+    if Art.pop-more != "": MoreKey { text: Art.pop-more; clicked => { Art.more-popular(); } }
+
+    if Art.cat-count > 0: Section {
+        title: T.tr("artist.inCatalog");
+        padding-top: Art.popular.length > 0 ? 36px : 0px;
+        padding-bottom: 12px;
+    }
+    if Art.cat-count > 0: TrackRows {
+        list: Art.cat-list;
+        rows: Art.catalog;
+        count: Art.cat-count;
+        scroll-top: -root.scroll-y - self.y;
+        view-height: root.visible-height;
+    }
+    if Art.cat-more != "": MoreKey { text: Art.cat-more; clicked => { Art.more-catalog(); } }
+
+    if Art.disc: Section {
+        title: T.tr("artist.discography");
+        padding-top: Art.popular.length > 0 || Art.cat-count > 0 ? 36px : 0px;
+        text-action: Art.disc-more;
+        text-act => { Art.see-all(); }
+        if Art.kinds.length > 1: FlexboxLayout {
+            spacing: 8px;
+            padding-bottom: 4px;
+            for k[i] in Art.kinds: Chip { text: k; on: i == Art.kind; clicked => { Art.pick-kind(i); } }
+        }
+        if Art.disc-failed: HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            Text { text: T.tr("common.loadError"); font-size: 14px; color: Theme.crit; vertical-alignment: center; }
+            Button { size: "sm"; icon: Icons.rotate-ccw; text: T.tr("common.retry"); clicked => { Art.retry-all(); } }
+        }
+        if Art.disc-loading: CardSkeletons { }
+        if Art.disc-grid: CardGrid { cards: Art.releases; list: Art.disc-list; }
+        if !Art.disc-grid && !Art.disc-loading: Shelf { cards: Art.releases; list: Art.disc-list; }
+    }
+
+    if Art.related.length > 0: Section {
+        title: T.tr("artist.related");
+        padding-top: Art.disc ? 0px : 36px;
+        Shelf { cards: Art.related; list: Art.rel-list; }
+    }
+
+    if Art.empty: Notice {
+        error: Art.empty-error;
+        icon: Icons.mic-2;
+        title: Art.empty-title;
+        hint: Art.empty-hint;
+        if Art.empty-error: Button { icon: Icons.rotate-ccw; text: T.tr("common.retry"); clicked => { Art.retry(); } }
+    }
+}

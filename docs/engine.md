@@ -86,8 +86,8 @@ history:
   Daily Mix leaves foreign tracks out, counts catalog tracks that the radio of
   the mix's own songs proposes, and gives 30%·cold of itself (at most half,
   more if the catalog falls short) to that radio's songs not on the server, as
-  previews. `/api/queue/next` takes `previews` (the web and mobile player ask
-  for 15, the desktop app doesn't): previews from the session's radio replace
+  previews. `/api/queue/next` takes `previews` (the web, mobile and desktop
+  players ask for 15): previews from the session's radio replace
   foreign picks, then the weakest, up to 30%·cold of the queue, and the player
   spreads them through the picks. Playing a mix plays its songs, then its
   previews, as Android Auto already did. All the radio comes through

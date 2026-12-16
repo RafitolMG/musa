@@ -56,7 +56,10 @@ impl App {
             meta.push(self.tp("common.tracks", &[("n", &m.tracks.len().to_string())]));
         }
         meta.push(self.total_duration(&m.tracks).unwrap_or_default());
+        let queue = m.queue();
         self.feed_shown(title, meta, m.tracks, m.external, true, |_| None);
+        self.coll.borrow_mut().queue = Some(queue);
+        self.coll_sync_playing();
     }
 
     pub fn load_radio(self: &Rc<Self>, route: &Route, roll: u32) {
