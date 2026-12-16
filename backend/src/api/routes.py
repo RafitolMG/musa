@@ -3022,8 +3022,10 @@ def warm_previews(body: PreviewWarmRequest, user: CurrentUser = Depends(current_
 
 @app.get("/api/jobs")
 def list_jobs(user: CurrentUser = Depends(current_user)):
-    """Return all jobs ordered by creation time desc. USER scoped to own jobs; ADMIN sees all."""
-    return {"jobs": [_public_job(r) for r in db.list_jobs(owner_id=user.owner_filter)]}
+    """The caller's own jobs, newest first — admins included. Everyone's jobs
+    are on /api/admin/jobs; here a "clear finished" or a retry must only ever
+    touch what's yours."""
+    return {"jobs": [_public_job(r) for r in db.list_jobs(owner_id=user.user_id)]}
 
 
 @app.get("/api/jobs/{job_id}")
