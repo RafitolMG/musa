@@ -327,9 +327,13 @@ impl App {
             s.save();
         }
         self.ui().global::<Prefs>().set_lang_pref(pref.into());
-        // the YouTube Music lines are worded in Rust
+        // the YouTube Music lines and the account details are worded in Rust
         if self.current().page == "settings" {
             self.prefs_render();
+        }
+        let account = self.settings.borrow().account.clone();
+        if let Some(me) = account {
+            self.show_account(&me);
         }
     }
 
