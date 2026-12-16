@@ -1,4 +1,4 @@
-import type { ListenOutcome } from '@/shared/api/types'
+import type { ListenOutcome } from '../../shared/api/types.ts'
 
 const SESSION_GAP_MS = 30 * 60_000
 const MAX_HISTORY = 50

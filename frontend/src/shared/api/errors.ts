@@ -1,4 +1,8 @@
-import type { MsgKey, TParams } from '@/shared/i18n'
+// Relative imports, and only es.ts: the tests type-check this on plain Node.
+import type { es } from '../i18n/es.ts'
+
+type MsgKey = keyof typeof es
+type TParams = Record<string, string | number>
 
 /** FastAPI's `detail` as one line: a string as is, a validation error (a list
  *  of `{loc, msg}`) as "field: problem; …". */
