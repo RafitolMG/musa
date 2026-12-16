@@ -352,9 +352,10 @@ impl App {
     fn wire_session(self: &Rc<Self>, ui: &AppWindow) {
         let g = ui.global::<Session>();
         let app = Rc::downgrade(self);
-        g.on_login(move |user, pass| {
+        g.on_login(move |user, pass, code| {
             if let Some(app) = app.upgrade() {
-                app.login(user.to_string(), pass.to_string());
+                let code = code.trim().to_string();
+                app.login(user.to_string(), pass.to_string(), (!code.is_empty()).then_some(code));
             }
         });
         let app = Rc::downgrade(self);
@@ -493,6 +494,7 @@ impl App {
         g.set_checking(false);
         g.set_signed_in(true);
         g.set_busy(false);
+        g.set_mfa(false);
         g.set_error(SharedString::default());
         let session = self.api().session();
         {
@@ -576,6 +578,7 @@ impl App {
         g.set_checking(false);
         g.set_signed_in(false);
         g.set_busy(false);
+        g.set_mfa(false);
         self.signed_in_blind.set(false);
         self.set_offline(false);
         // Nothing to ask the server for until someone signs in. The queue
@@ -595,30 +598,35 @@ impl App {
         });
     }
 
-    fn login(self: &Rc<Self>, user: String, pass: String) {
+    /// `code`: the second step's, when the account has one.
+    fn login(self: &Rc<Self>, user: String, pass: String, code: Option<String>) {
         let ui = self.ui();
         let g = ui.global::<Session>();
         g.set_busy(true);
         g.set_error(SharedString::default());
         let api = self.api();
-        let app = self.clone();
-        let _ = slint::spawn_local(async move {
-            let res = rt().spawn(async move { api.login(user.trim(), &pass).await }).await.unwrap();
-            match res {
-                Ok(me) => app.signed_in(me),
-                Err(e) => {
-                    let msg = match e.status {
-                        401 => app.t("login.failed"),
-                        503 => app.t("login.unreachable"),
-                        0 => app.t("login.unreachable"),
-                        _ if e.message.is_empty() => app.t("login.error"),
-                        _ => e.message.clone(),
-                    };
-                    let ui = app.ui();
-        let g = ui.global::<Session>();
-                    g.set_busy(false);
-                    g.set_error(msg.into());
-                }
+        self.fetch(async move { api.login(user.trim(), &pass, code.as_deref()).await }, |app, r| match r {
+            Ok(me) => app.signed_in(me),
+            Err(e) => {
+                let ui = app.ui();
+                let g = ui.global::<Session>();
+                g.set_busy(false);
+                let msg = match login_failure(&e) {
+                    Login::AskCode => {
+                        g.set_mfa(true);
+                        String::new()
+                    }
+                    Login::WrongCode => app.t("login.codeInvalid"),
+                    Login::WrongPassword => {
+                        g.set_mfa(false);
+                        app.t("login.failed")
+                    }
+                    Login::Unreachable => app.t("login.unreachable"),
+                    Login::TooMany => app.t("login.tooMany"),
+                    Login::Other if e.detail().is_empty() => app.t("login.error"),
+                    Login::Other => e.detail().to_string(),
+                };
+                g.set_error(msg.into());
             }
         });
     }
@@ -1144,6 +1152,29 @@ impl App {
     }
 }
 
+/// What a failed login means for the form.
+#[derive(Debug, PartialEq)]
+enum Login {
+    /// Right password; the account wants its second step.
+    AskCode,
+    WrongCode,
+    WrongPassword,
+    Unreachable,
+    TooMany,
+    Other,
+}
+
+fn login_failure(e: &ApiError) -> Login {
+    match (e.status, e.detail()) {
+        (401, "mfa_required") => Login::AskCode,
+        (401, "mfa_invalid") => Login::WrongCode,
+        (401, _) => Login::WrongPassword,
+        (0 | 500..=599, _) => Login::Unreachable,
+        (429, _) => Login::TooMany,
+        _ => Login::Other,
+    }
+}
+
 pub fn playlist_card(p: &model::PlaylistSummary) -> PlaylistCard {
     PlaylistCard {
         id: p.id.clone().into(),
@@ -1163,6 +1194,19 @@ mod tests {
 
     fn r(page: &str) -> Route {
         Route { page: page.into(), arg: String::new() }
+    }
+
+    #[test]
+    fn a_failed_login_says_what_to_do() {
+        let e = |status, message: &str| ApiError { status, message: message.into() };
+        assert_eq!(login_failure(&e(401, "401: mfa_required")), Login::AskCode);
+        assert_eq!(login_failure(&e(401, "401: mfa_invalid")), Login::WrongCode);
+        assert_eq!(login_failure(&e(401, "401: invalid credentials")), Login::WrongPassword);
+        assert_eq!(login_failure(&e(502, "502: Bad Gateway")), Login::Unreachable);
+        assert_eq!(login_failure(&e(503, "503: auth unavailable")), Login::Unreachable);
+        assert_eq!(login_failure(&e(0, "connection refused")), Login::Unreachable);
+        assert_eq!(login_failure(&e(429, "429: too many attempts")), Login::TooMany);
+        assert_eq!(login_failure(&e(400, "400: bad request")), Login::Other);
     }
 
     #[test]

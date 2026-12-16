@@ -139,8 +139,13 @@ impl Api {
     pub async fn whoami(&self) -> Result<WhoAmI> {
         self.get("/api/auth/whoami").await
     }
-    pub async fn login(&self, user: &str, password: &str) -> Result<WhoAmI> {
-        self.post("/api/auth/login", json!({ "usernameOrEmail": user, "password": password })).await
+    /// `code`: the second step's, once the server has asked for it.
+    pub async fn login(&self, user: &str, password: &str, code: Option<&str>) -> Result<WhoAmI> {
+        let mut body = json!({ "usernameOrEmail": user, "password": password });
+        if let Some(code) = code {
+            body["mfaCode"] = json!(code);
+        }
+        self.post("/api/auth/login", body).await
     }
     pub async fn logout(&self) -> Result<Value> {
         self.call(Method::POST, "/api/auth/logout", None).await
