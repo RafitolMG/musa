@@ -226,11 +226,12 @@ test("the next account doesn't see the recent searches of the last one", async (
 test('a session that disappears server-side sends the user to login', async ({ page, context }) => {
   await login(page, 'rafa')
   // Artist photos still being looked up are asked again in the background, and
-  // that request would find the session gone first. Keep it to Stats.
+  // that request would find the session gone first. Keep it to Admin.
   await page.route('**/api/artists/images**', (route) => route.abort())
   await context.clearCookies()
-  // Stats asks the server for something not cached yet.
-  await (await openProfileMenu(page)).getByRole('menuitem', { name: 'Stats' }).click()
+  // Admin asks the server for something not cached yet (Home already
+  // fetched this month's stats).
+  await (await openProfileMenu(page)).getByRole('menuitem', { name: 'Admin' }).click()
   await expect(page).toHaveURL(/\/login$/)
 })
 
