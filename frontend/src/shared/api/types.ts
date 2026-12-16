@@ -276,6 +276,14 @@ export type PlaylistRecommendationsResponse = {
 
 export type ListenOutcome = 'complete' | 'skip' | 'partial'
 
+/** A preview being kept in the catalog: there (`ready`), downloading
+ *  (`pending`, its job on /ws/progress), `failed` lately, refused for now
+ *  (`busy`) or never asked for (`none`). */
+export type PreviewKeep =
+  | { status: 'ready'; track: CatalogItem }
+  | { status: 'pending'; job_id: string }
+  | { status: 'failed' | 'busy' | 'none' }
+
 /** One of the daily-mix kinds the backend blends for variety. */
 export type DailyMixKind =
   | 'artist'

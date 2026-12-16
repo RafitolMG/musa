@@ -34,6 +34,7 @@ import { t as tr } from '@/shared/i18n'
 import { classifyListen, ListeningSession } from './listeningSession'
 import { nowPlayingKey, setNowPlaying } from './nowPlayingStore'
 import { notePreviewLoading, warmPreviews } from './previewWarm'
+import { keepPreview, onPreviewKept } from './previewKeep'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
 import { setPlayContext, takePlayContext } from './playContext'
@@ -296,6 +297,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const [listenGen, setListenGen] = useState(0)
   // The listen a reload brought back, for the restored song's first load.
   const carriedListenRef = useRef<{ key: string; sec: number; played: boolean } | null>(null)
+  // The play of a preview that asked to be kept (whether the server took it).
+  const keptRef = useRef<{ gen: number; videoId: string; accepted: Promise<boolean> } | null>(null)
+  // The song playing as a preview just landed in the catalog: from and to keys.
+  const landedRef = useRef<{ from: string; to: string } | null>(null)
+  // Since then the element still streams the preview.
+  const keptStreamRef = useRef(false)
 
   /** Is `t` the song whose listen is open? */
   function listeningTo(t: LibraryItem | null): t is LibraryItem {
@@ -319,15 +326,27 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }
 
   /** The play of `t` is over: the engine's session hears how it went, and the
-   *  listen is logged (previews aren't, they aren't in the catalog). Nothing
-   *  for a song that never started. */
+   *  listen is logged. A preview's only once the server keeps the song, and
+   *  it logs it when the song is in the catalog. Nothing for a song that
+   *  never started. */
   function endListen(t: LibraryItem, how: { ended?: boolean; interrupted?: boolean } = {}) {
     const h = heardRef.current
     if (!h.started && h.sec === 0) return
     const dur = durationOf(t)
     const outcome = classifyListen(h.sec, dur, !!how.ended, !!how.interrupted || h.cut)
     sessionRef.current.record(t.video_id, outcome)
-    if (t.codec !== 'preview') sendListen(t.video_id, h.sec, dur, outcome)
+    if (t.codec !== 'preview') {
+      sendListen(t.video_id, h.sec, dur, outcome)
+      return
+    }
+    const kept = keptRef.current
+    if (!kept || kept.gen !== listenGenRef.current || kept.videoId !== t.video_id) return
+    const sec = h.sec
+    const endedAt = Date.now()
+    void kept.accepted.then((ok) => {
+      const ago = (Date.now() - endedAt) / 1000
+      if (ok) sendListen(t.video_id, sec, dur, outcome, ago >= 1 ? Math.round(ago) : undefined)
+    })
   }
 
   function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number) {
@@ -396,8 +415,23 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const prevTrack = prevTrackRef.current
     const restarted = restartRef.current
     restartRef.current = false
+    // The preview playing is in the catalog now: the same play goes on, and
+    // so does the stream that's sounding.
+    const up = landedRef.current
+    landedRef.current = null
+    const landed =
+      !restarted && !!up && !!prevTrack && up.from === trackKey(prevTrack) && up.to === trackKey(current)
+    if (landed) {
+      prevTrackRef.current = current
+      if (loadedKeyRef.current === up.from && !el.error) {
+        loadedKeyRef.current = up.to
+        keptStreamRef.current = true
+        savePosition()
+        return
+      }
+    }
     // Not a retry or a reload of the same play.
-    const newPlay = !prevTrack || restarted || trackKey(prevTrack) !== trackKey(current)
+    const newPlay = !landed && (!prevTrack || restarted || trackKey(prevTrack) !== trackKey(current))
     if (newPlay) {
       if (prevTrack) endListen(prevTrack, { ended: endedNaturallyRef.current })
       const carried = carriedListenRef.current
@@ -429,6 +463,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (track.codec === 'preview') notePreviewLoading(track.video_id)
       el.src = local ?? remoteUrl(track)
       loadedKeyRef.current = trackKey(track)
+      keptStreamRef.current = false
       el.currentTime = 0
       // Ignore the AbortError from a play() that a rapid track switch interrupts:
       // only flip isPlaying off if this load is still the active one. Otherwise a
@@ -479,16 +514,19 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // wall-clock to `listenedMsRef`, and the timer is armed for only the time
   // still remaining. A segment of an earlier play adds nothing.
   useEffect(() => {
-    // Don't log plays for previews — the track isn't in the DB (the FK would
-    // fail) and a preview isn't a real listen.
-    if (!current || current.codec === 'preview' || !isPlaying || playRecordedRef.current)
-      return
+    if (!current || !isPlaying || playRecordedRef.current) return
     const gen = listenGenRef.current
     const segmentStart = Date.now()
     const remaining = Math.max(0, 20_000 - listenedMsRef.current)
     const t = setTimeout(() => {
       if (gen !== listenGenRef.current) return
       playRecordedRef.current = true
+      // A preview isn't in the catalog, where a play has to point: the server
+      // keeps the song, and counts the play once it's in.
+      if (current.codec === 'preview') {
+        keptRef.current = { gen, videoId: current.video_id, accepted: keepPreview(current.video_id) }
+        return
+      }
       void api
         .recordPlay({
           video_id: current.video_id,
@@ -1153,6 +1191,21 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     void triggerAutoRadio()
   }, [pos, order.length, repeat, current && trackKey(current)])
 
+  // A kept preview landed: the queue has it from the catalog from now on, the
+  // one playing included (the load effect lets it go on as it is).
+  useEffect(
+    () =>
+      onPreviewKept((videoId, track) => {
+        void queryClient.invalidateQueries({ queryKey: ['recent'] })
+        const isIt = (t: LibraryItem) => t.video_id === videoId && t.codec === 'preview'
+        if (!queueRef.current.some(isIt)) return
+        const cur = currentRef.current
+        if (cur && isIt(cur)) landedRef.current = { from: trackKey(cur), to: trackKey(track) }
+        setQueue((q) => q.map((t) => (isIt(t) ? track : t)))
+      }),
+    [queryClient],
+  )
+
   const orderedQueue = useMemo(
     () =>
       order
@@ -1458,6 +1511,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const el = audioRef.current
     if (!el) return
     el.src = url
+    keptStreamRef.current = false
     el.currentTime = at
     if (play && userIdRef.current) void el.play().catch(() => setIsPlaying(false))
   }
@@ -1623,6 +1677,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           pushPosition()
         }}
         onEnded={() => {
+          // Kept while it played as a preview: round again from the catalog.
+          if (repeat === 'one' && keptStreamRef.current) {
+            endedNaturallyRef.current = true
+            restartRef.current = true
+            setReloads((n) => n + 1)
+            return
+          }
           if (repeat === 'one') {
             const el = audioRef.current
             const cur = prevTrackRef.current
