@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 /** Where the current queue came from ("Playing from: Late Night Drive"), shown
  *  in the now-playing view with a link back. Kept beside the player rather than
  *  inside it so the player's queue logic stays context-free. */
-export type PlayContext = { label: string; to?: string; kind?: string }
+export type PlayContext = { label: string; to?: string; kind?: string; id?: string }
 
 const KEY = 'ytdl.player.context'
 let ctx: PlayContext | null = (() => {
@@ -34,6 +34,11 @@ export function setPlayContext(next: PlayContext | null) {
 export function takePlayContext() {
   if (!claimed) setPlayContext(null)
   claimed = false
+}
+
+/** The context of the queue now, for code outside React. */
+export function getPlayContext(): PlayContext | null {
+  return ctx
 }
 
 export function usePlayContext(): PlayContext | null {

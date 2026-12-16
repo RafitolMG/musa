@@ -389,6 +389,38 @@ export type AlbumDetailResponse = {
   db: CatalogItem[]
 }
 
+// ── Artists (YouTube Music) ──────────────────────────────────────────────────
+
+/** One of an artist's most played songs; `db` is the catalog copy that plays
+ *  it, when there is one. */
+export type ArtistSong = ExternalCatalogItem & { db: CatalogItem | null }
+
+/** An album, single or EP on the artist's page; opens at /albums/:album_id. */
+export type ArtistRelease = {
+  album_id: string
+  title: string | null
+  year: string | null
+  thumbnail: string | null
+  type: 'album' | 'single' | 'ep'
+}
+
+export type RelatedArtist = { id: string; name: string; image: string | null }
+
+/** `/api/artists/page`. `ytm` says whether YouTube Music answered, doesn't
+ *  know the artist or failed; `catalog` (what the catalog has by them and
+ *  isn't in `top`) comes back in every case. */
+export type ArtistPageResponse = {
+  id: string | null
+  name: string
+  image: string | null
+  ytm: 'ok' | 'unknown' | 'failed'
+  top: ArtistSong[]
+  albums: ArtistRelease[]
+  singles: ArtistRelease[]
+  related: RelatedArtist[]
+  catalog: CatalogItem[]
+}
+
 // ── Playlists ────────────────────────────────────────────────────────────────
 
 export type PlaylistVisibility = 'public' | 'private'

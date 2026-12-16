@@ -137,6 +137,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
   own,
   menu,
   into,
+  onPlay,
 }: {
   item: ExternalCatalogItem
   index?: number
@@ -144,6 +145,8 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
   own?: boolean
   menu?: MenuExtras
   into?: { id: string; name: string }
+  /** Plays it within its list instead of on its own. */
+  onPlay?: () => void
 }) {
   const t = useT()
   const toast = useToast()
@@ -179,7 +182,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
       <button
         type="button"
         className="track-main focus-vis"
-        onClick={() => (isCurrent ? player.togglePlay() : player.play([toPreviewItem(item)]))}
+        onClick={() => (isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))}
         aria-label={`${t('track.preview')}: ${title}`}
       >
         <Lead index={index} current={isCurrent} playing={isPlaying} />

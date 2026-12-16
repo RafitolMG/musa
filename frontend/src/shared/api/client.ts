@@ -21,6 +21,7 @@ import type {
   ActivityResponse,
   AlbumsSearchResponse,
   AlbumDetailResponse,
+  ArtistPageResponse,
   DailyMixesResponse,
   ExploreDetail,
   ExploreOverview,
@@ -700,6 +701,11 @@ export const api = {
   },
 
   adminSystem: () => json<AdminSystem>('/api/admin/system'),
+
+  artistPage: (name: string, id?: string | null) =>
+    json<ArtistPageResponse>(
+      `/api/artists/page?name=${encodeURIComponent(name)}${id ? `&id=${encodeURIComponent(id)}` : ''}`,
+    ),
 
   artistImages: (names: string[]) =>
     json<{ images: Record<string, string | null>; pending: string[] }>(

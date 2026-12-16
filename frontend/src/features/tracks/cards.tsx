@@ -164,8 +164,23 @@ function eqHeights(id: string): number[] {
   })
 }
 
-export function ArtistCard({ name, subtitle, inGrid }: { name: string; subtitle?: string; inGrid?: boolean }) {
-  const art = useArtistImage(name)
+/** `image` and `id` when the photo and the YouTube Music channel are known
+ *  already (a related artist): no lookup by name, and the page opens on them. */
+export function ArtistCard({
+  name,
+  subtitle,
+  inGrid,
+  image,
+  id,
+}: {
+  name: string
+  subtitle?: string
+  inGrid?: boolean
+  image?: string | null
+  id?: string
+}) {
+  const known = useArtistImage(name, image === undefined)
+  const art = image ?? known
   return (
     <MediaCard
       round
@@ -181,7 +196,7 @@ export function ArtistCard({ name, subtitle, inGrid }: { name: string; subtitle?
       }
       title={name}
       subtitle={subtitle}
-      to={artistPath(name)}
+      to={id ? `${artistPath(name)}?id=${encodeURIComponent(id)}` : artistPath(name)}
     />
   )
 }

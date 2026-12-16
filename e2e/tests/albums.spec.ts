@@ -150,9 +150,9 @@ test.describe('album page', () => {
     await expect(meta(page, `${catalogByThem.length} songs`)).toBeVisible()
     await expect(meta(page, `${mine.length} liked`)).toBeVisible()
     for (const t of catalogByThem) await expect(catalogRow(page, t.title)).toBeVisible()
-    // Their songs on YouTube Music that aren't downloaded yet.
-    await expect(main(page).getByRole('heading', { name: 'More on YouTube Music' })).toBeVisible()
-    await expect(previewRow(page, 'Analog Dreams')).toBeVisible()
+    // Their most played songs on YouTube Music, downloaded or not.
+    await expect(main(page).getByRole('heading', { name: 'Popular' })).toBeVisible()
+    await expect(previewRow(page, 'Last Exit')).toBeVisible()
 
     await main(page).getByRole('link', { name: /^Midnight Interstate/ }).click()
     await expect(page).toHaveURL(new RegExp(`/albums/${albumId('Midnight Interstate')}$`))

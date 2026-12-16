@@ -1,12 +1,15 @@
 import { useCallback, useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Mic2 } from 'lucide-react'
 import { api } from '@/shared/api/client'
-import type { LibraryItem } from '@/shared/api/types'
+import type { ArtistRelease, ArtistSong, LibraryItem } from '@/shared/api/types'
+import { toPreviewItem } from '@/features/catalog/lib'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
+import { useArtistImage } from '@/features/tracks/artistImages'
+import { ArtistCard } from '@/features/tracks/cards'
 import { useLibrary } from '@/features/tracks/likes'
-import { splitArtists } from '@/features/tracks/links'
+import { albumIdPath, splitArtists } from '@/features/tracks/links'
 import { useCollectionPlayback, usePlayFrom } from '@/features/tracks/play'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
@@ -14,8 +17,7 @@ import { useT } from '@/shared/i18n'
 import { Cover } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
 import { MediaCard } from '@/shared/ui/MediaCard'
-import { useArtistImage } from '@/features/tracks/artistImages'
-import { CardSkeletons, Notice, RowSkeletons, Section, Shelf } from '@/shared/ui/Section'
+import { Chips, Notice, RowSkeletons, Section, Shelf } from '@/shared/ui/Section'
 import { RetryButton } from '@/shared/ui/LoadError'
 
 const fold = (s: string | null | undefined) =>
@@ -25,140 +27,197 @@ const fold = (s: string | null | undefined) =>
     .replace(/\p{Diacritic}/gu, '')
     .trim()
 
-/** Built on the client: the catalog's tracks credited to the artist, their
- *  YouTube Music results we don't have yet, and their albums. */
+/** Popular songs shown before "See more"; the server sends up to 10. */
+const POPULAR = 5
+/** Catalog songs shown before "See all". */
+const CATALOG = 10
+
+type Local = { item: LibraryItem; owned: boolean }
+type Row = ({ kind: 'local' } & Local) | { kind: 'remote'; item: ArtistSong }
+
+/** /artists/:name[?id=<channel>]: the artist as YouTube Music has them (most
+ *  played songs, releases, related artists) next to what the catalog has by
+ *  them. Play queues the popular songs, downloaded or as previews, then the
+ *  rest of the catalog; the player then keeps to the artist. */
 export default function ArtistPage() {
   const t = useT()
   const { name = '' } = useParams()
+  const [params] = useSearchParams()
+  const channel = params.get('id')
   const key = fold(name)
-  const credits = useCallback((artist: string | null) => splitArtists(artist).some((a) => fold(a) === key), [key])
   const playFrom = usePlayFrom()
-  const [expanded, setExpanded] = useState(false)
-
   const lib = useLibrary()
-  const local = useQuery({
-    queryKey: ['artist', 'local', key],
-    queryFn: () => api.discover({ q: name, scope: 'local', limit: 100 }),
-    staleTime: 60_000,
-  })
-  const external = useQuery({
-    queryKey: ['artist', 'external', key],
-    queryFn: () => api.discover({ q: name, scope: 'external', external_limit: 25 }),
+  const [morePopular, setMorePopular] = useState(false)
+  const [allCatalog, setAllCatalog] = useState(false)
+  const [disc, setDisc] = useState<'albums' | 'singles'>('albums')
+
+  const page = useQuery({
+    queryKey: ['artist', 'page', key, channel],
+    queryFn: () => api.artistPage(name, channel),
     staleTime: 10 * 60_000,
   })
-  const albums = useQuery({
-    queryKey: ['artist', 'albums', key],
-    queryFn: () => api.albumSearch(name, 12),
-    staleTime: 10 * 60_000,
-  })
+  const data = page.data
+  const credits = useCallback((artist: string | null) => splitArtists(artist).some((a) => fold(a) === key), [key])
+
+  const { popular, rest, queue, missing } = useMemo(() => {
+    const queue: LibraryItem[] = []
+    const popular: Row[] = (data?.top ?? []).map((s) => {
+      if (!s.db) {
+        queue.push(toPreviewItem(s))
+        return { kind: 'remote', item: s }
+      }
+      const item = catalogToLibrary(s.db)
+      queue.push(item)
+      return { kind: 'local', item, owned: !!s.db.is_owned }
+    })
+    // Without an answer from the server, the liked songs by them still play.
+    const rest: Local[] = data
+      ? data.catalog.map((c) => ({ item: catalogToLibrary(c), owned: !!c.is_owned }))
+      : page.isError
+        ? (lib.data?.items ?? []).filter((it) => credits(it.artist)).map((item) => ({ item, owned: true }))
+        : []
+    queue.push(...rest.map((r) => r.item))
+    const missing = (data?.top ?? []).filter((s) => !s.db)
+    return { popular, rest, queue, missing }
+  }, [data, page.isError, lib.data, credits])
+
+  const title = data?.name ?? name
+  const known = useArtistImage(name, page.isError)
+  const image = data?.image ?? known
+  const pb = useCollectionPlayback(queue)
+  const ctx = { label: title, kind: 'artist', id: data?.id ?? undefined }
+  const playAt = (at: number) => playFrom(queue, at, { ...ctx, to: pb.here })
 
   const ownedIds = useMemo(() => new Set((lib.data?.items ?? []).map((x) => x.video_id)), [lib.data])
-  const tracks = useMemo<LibraryItem[]>(() => {
-    const seen = new Set<string>()
-    const out: LibraryItem[] = []
-    // Library first: liked songs lead, the rest of the catalog follows.
-    for (const it of lib.data?.items ?? []) if (credits(it.artist) && !seen.has(it.video_id)) (seen.add(it.video_id), out.push(it))
-    for (const c of local.data?.db ?? []) if (credits(c.artist) && !seen.has(c.video_id)) (seen.add(c.video_id), out.push(catalogToLibrary(c)))
-    return out
-  }, [lib.data, local.data, credits])
-  const have = useMemo(() => new Set(tracks.map((x) => x.video_id)), [tracks])
-  const remote = useMemo(() => (external.data?.external ?? []).filter((e) => credits(e.artist) && !have.has(e.video_id)), [external.data, have, credits])
-  const artistAlbums = useMemo(() => (albums.data?.albums ?? []).filter((a) => credits(a.artist)), [albums.data, credits])
+  const locals = queue.filter((q) => q.codec !== 'preview')
+  const likedCount = locals.filter((x) => ownedIds.has(x.video_id)).length
+  const ytmFailed = page.isError || data?.ytm === 'failed'
+  const releases: Record<'albums' | 'singles', ArtistRelease[]> = { albums: data?.albums ?? [], singles: data?.singles ?? [] }
+  const kinds = (['albums', 'singles'] as const).filter((k) => releases[k].length > 0)
+  const shelf = kinds.includes(disc) ? disc : kinds[0]
 
-  const pb = useCollectionPlayback(tracks)
-  const loading = local.isLoading && lib.isLoading
-  const art = useArtistImage(name)
-  const ctx = { label: name, kind: 'artist' }
-  const shown = expanded ? tracks : tracks.slice(0, 10)
-
-  if (loading) return <RowSkeletons count={10} />
-  if (tracks.length === 0 && !external.isLoading && !albums.isLoading && remote.length === 0 && artistAlbums.length === 0) {
+  if (!page.isLoading && queue.length === 0 && kinds.length === 0) {
     // Nothing here because YouTube Music failed isn't "nothing by them".
-    if (external.isError || albums.isError)
+    if (ytmFailed)
       return (
         <Notice icon={<Mic2 className="size-6" />} tone="error" title={t('common.loadError')} hint={t('search.ytmFailed')}>
-          <RetryButton
-            onRetry={() => {
-              if (external.isError) void external.refetch()
-              if (albums.isError) void albums.refetch()
-            }}
-          />
+          <RetryButton onRetry={() => void page.refetch()} />
         </Notice>
       )
-    return <Notice icon={<Mic2 className="size-6" />} title={t('artist.notFound', { name })} hint={t('artist.notFoundHint')} />
+    return <Notice icon={<Mic2 className="size-6" />} title={t('artist.notFound', { name: title })} hint={t('artist.notFoundHint')} />
   }
 
-  const likedCount = tracks.filter((x) => ownedIds.has(x.video_id)).length
+  const shownPopular = morePopular ? popular : popular.slice(0, POPULAR)
+  const shownRest = allCatalog ? rest : rest.slice(0, CATALOG)
+  const moreButton = 'focus-vis mt-2 px-2 font-pixel text-sm uppercase tracking-widest text-ink-lo transition hover:text-cool'
   return (
     <div>
       <EntityHeader
         round
         accent="hot"
-        art={art ? <Cover src={art} size="lg" shape="round" eager /> : <div className="aspect-square rounded-full cover-placeholder" />}
+        art={image ? <Cover src={image} size="lg" shape="round" eager /> : <div className="aspect-square rounded-full cover-placeholder" />}
         kicker={t('entity.artist')}
-        title={name}
+        title={title}
         meta={[
-          tracks.length ? t('common.tracks', { n: tracks.length }) : null,
+          locals.length ? t('common.tracks', { n: locals.length }) : null,
           likedCount ? t('artist.liked', { n: likedCount }) : null,
-          remote.length ? <span className="text-cool">{t('entity.missing', { n: remote.length })}</span> : null,
         ]}
-        actions={<CollectionActions local={tracks} external={remote} ctx={ctx} radioSeed={tracks[0]?.video_id ?? remote[0]?.video_id} />}
+        actions={
+          queue.length > 0 && (
+            <CollectionActions local={locals} external={missing} queue={queue} ctx={ctx} radioSeed={locals[0]?.video_id ?? queue[0]?.video_id} />
+          )
+        }
       />
 
-      {tracks.length > 0 && (
+      {(ytmFailed || data?.ytm === 'unknown') && (
+        <div className="mb-8 flex flex-wrap items-center gap-3 text-sm text-ink-lo">
+          <span>{t(ytmFailed ? 'search.ytmFailed' : 'artist.notOnYtm')}</span>
+          {ytmFailed && <RetryButton onRetry={() => void page.refetch()} />}
+        </div>
+      )}
+
+      {page.isLoading && <RowSkeletons count={POPULAR} />}
+
+      {popular.length > 0 && (
         <Section title={t('artist.popular')}>
           <TrackList>
-            {shown.map((it, i) => (
-              <TrackRow
-                key={`${it.video_id}/${it.codec}/${it.bitrate}`}
-                track={it}
-                index={i + 1}
-                owned={ownedIds.has(it.video_id)}
-                menu={{ hideArtist: name }}
-                onPlay={() => playFrom(tracks, i, { ...ctx, to: pb.here })}
-              />
-            ))}
+            {shownPopular.map((r, i) =>
+              r.kind === 'local' ? (
+                <TrackRow
+                  key={`${r.item.video_id}/${r.item.codec}/${r.item.bitrate}`}
+                  track={r.item}
+                  index={i + 1}
+                  owned={r.owned}
+                  menu={{ hideArtist: title }}
+                  onPlay={() => playAt(i)}
+                />
+              ) : (
+                <RemoteTrackRow key={r.item.video_id} item={r.item} index={i + 1} menu={{ hideArtist: title }} onPlay={() => playAt(i)} />
+              ),
+            )}
           </TrackList>
-          {tracks.length > 10 && (
-            <button type="button" onClick={() => setExpanded((v) => !v)} className="focus-vis mt-2 px-2 font-pixel text-sm uppercase tracking-widest text-ink-lo transition hover:text-cool">
-              {expanded ? t('common.showLess') : t('explore.seeAll', { n: tracks.length })}
+          {popular.length > POPULAR && (
+            <button type="button" onClick={() => setMorePopular((v) => !v)} className={moreButton}>
+              {morePopular ? t('common.showLess') : t('common.showMore')}
             </button>
           )}
         </Section>
       )}
 
-      {(albums.isLoading || artistAlbums.length > 0) && (
-        <Section title={t('artist.albums')}>
+      {rest.length > 0 && (
+        <Section title={t('artist.inCatalog')}>
+          <TrackList>
+            {shownRest.map((r, i) => (
+              <TrackRow
+                key={`${r.item.video_id}/${r.item.codec}/${r.item.bitrate}`}
+                track={r.item}
+                index={i + 1}
+                owned={r.owned}
+                menu={{ hideArtist: title }}
+                onPlay={() => playAt(popular.length + i)}
+              />
+            ))}
+          </TrackList>
+          {rest.length > CATALOG && (
+            <button type="button" onClick={() => setAllCatalog((v) => !v)} className={moreButton}>
+              {allCatalog ? t('common.showLess') : t('explore.seeAll', { n: rest.length })}
+            </button>
+          )}
+        </Section>
+      )}
+
+      {shelf && (
+        <Section title={t('artist.discography')}>
+          {kinds.length > 1 && (
+            <Chips
+              label={t('artist.discography')}
+              value={shelf}
+              onChange={setDisc}
+              options={kinds.map((k) => ({ value: k, label: t(k === 'albums' ? 'artist.albums' : 'artist.singles') }))}
+              className="mb-4"
+            />
+          )}
           <Shelf>
-            {albums.isLoading ? (
-              <CardSkeletons />
-            ) : (
-              artistAlbums.map((a) => (
-                <MediaCard
-                  key={a.album_id}
-                  art={<Cover src={a.thumbnail} size="md" />}
-                  title={a.title ?? '—'}
-                  subtitle={t('common.tracks', { n: a.track_count })}
-                  to={`/albums/${encodeURIComponent(a.album_id)}`}
-                />
-              ))
-            )}
+            {releases[shelf].map((a) => (
+              <MediaCard
+                key={a.album_id}
+                art={<Cover src={a.thumbnail} size="md" />}
+                title={a.title ?? '—'}
+                subtitle={[a.year, a.type === 'ep' ? t('artist.ep') : null].filter(Boolean).join(' · ') || undefined}
+                to={albumIdPath(a.album_id)}
+              />
+            ))}
           </Shelf>
         </Section>
       )}
 
-      {external.isError && <p className="mb-8 text-sm text-ink-lo">{t('search.ytmFailed')}</p>}
-      {(external.isLoading || remote.length > 0) && (
-        <Section title={t('artist.more')} note={external.isLoading ? t('search.searchingYtm') : t('search.onYtmNote')}>
-          {external.isLoading ? (
-            <RowSkeletons count={4} />
-          ) : (
-            <TrackList>
-              {remote.map((e) => (
-                <RemoteTrackRow key={e.video_id} item={e} menu={{ hideArtist: name }} />
-              ))}
-            </TrackList>
-          )}
+      {(data?.related.length ?? 0) > 0 && (
+        <Section title={t('artist.related')}>
+          <Shelf>
+            {data!.related.map((a) => (
+              <ArtistCard key={a.id} name={a.name} image={a.image} id={a.id} />
+            ))}
+          </Shelf>
         </Section>
       )}
     </div>
