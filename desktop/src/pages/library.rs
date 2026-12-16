@@ -106,8 +106,11 @@ fn artist_groups(items: &[Track]) -> Vec<(String, usize, String)> {
 
 /// Your library after a like or an unlike, as the web patches it: a like
 /// goes first (the newest), an unlike leaves.
-fn patch_liked(items: &mut Vec<Track>, t: &Track, like: bool, now: &str) {
+fn patch_liked(items: &mut Vec<Track>, t: &Track, like: bool, now: &str) -> LikeUndo {
     let key = crate::lists::key(t);
+    let at = items.iter().position(|x| crate::lists::key(x) == key);
+    let was = at.map(|i| items[i].clone());
+    let next = at.and_then(|i| items.get(i + 1)).map(crate::lists::key);
     items.retain(|x| crate::lists::key(x) != key);
     if like {
         let mut t = t.clone();
@@ -115,31 +118,47 @@ fn patch_liked(items: &mut Vec<Track>, t: &Track, like: bool, now: &str) {
         t.added_at = now.to_string();
         items.insert(0, t);
     }
+    LikeUndo { key, at: at.unwrap_or(0), next, was }
+}
+
+/// One like or unlike, to take back by itself: the others since stay.
+pub struct LikeUndo {
+    key: String,
+    /// Where it was, and the song that came after it then.
+    at: usize,
+    next: Option<String>,
+    was: Option<Track>,
+}
+
+fn unpatch_liked(items: &mut Vec<Track>, undo: LikeUndo) {
+    items.retain(|x| crate::lists::key(x) != undo.key);
+    if let Some(t) = undo.was {
+        let before = undo.next.and_then(|k| items.iter().position(|x| crate::lists::key(x) == k));
+        items.insert(before.unwrap_or(undo.at.min(items.len())), t);
+    }
 }
 
 impl App {
     /// A like or an unlike shows now in the library and the pages built
-    /// from it. Returns the library as it was, to put back if the server
-    /// says no.
-    pub fn library_like(self: &Rc<Self>, t: &Track, like: bool) -> Option<Vec<Track>> {
-        let before = {
+    /// from it. Returns how to take it back if the server says no.
+    pub fn library_like(self: &Rc<Self>, t: &Track, like: bool) -> Option<LikeUndo> {
+        let undo = {
             let mut lib = self.library.borrow_mut();
             let items = lib.as_mut()?;
-            let before = items.clone();
             // the backend's format, so "recent" sorts it first
             let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
-            patch_liked(items, t, like, &now);
-            before
+            patch_liked(items, t, like, &now)
         };
         self.library_changed();
-        Some(before)
+        Some(undo)
     }
 
-    pub fn library_restore(self: &Rc<Self>, before: Option<Vec<Track>>) {
-        if let Some(items) = before {
-            *self.library.borrow_mut() = Some(items);
-            self.library_changed();
+    pub fn library_restore(self: &Rc<Self>, undo: Option<LikeUndo>) {
+        let Some(undo) = undo else { return };
+        if let Some(items) = self.library.borrow_mut().as_mut() {
+            unpatch_liked(items, undo);
         }
+        self.library_changed();
     }
 
     /// The library changed: the page on screen redraws what it built from
@@ -629,7 +648,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::patch_liked;
+    use super::{patch_liked, unpatch_liked};
     use crate::model::Track;
 
     fn t(id: &str, added: &str) -> Track {
@@ -650,5 +669,22 @@ mod tests {
         assert_eq!(items.len(), 3);
         patch_liked(&mut items, &t("a", ""), false, "");
         assert_eq!(items.iter().map(|x| x.video_id.as_str()).collect::<Vec<_>>(), ["c", "b"]);
+    }
+
+    #[test]
+    fn a_failed_like_takes_back_only_itself() {
+        let ids = |items: &[Track]| items.iter().map(|x| x.video_id.clone()).collect::<Vec<_>>();
+        let mut items = vec![t("a", "1"), t("b", "2"), t("c", "3")];
+        // like x, like y; x fails
+        let x = patch_liked(&mut items, &t("x", ""), true, "4");
+        patch_liked(&mut items, &t("y", ""), true, "5");
+        unpatch_liked(&mut items, x);
+        assert_eq!(ids(&items), ["y", "a", "b", "c"]);
+        // unlike b, unlike y; b fails: back where it was, as it was
+        let b = patch_liked(&mut items, &t("b", ""), false, "");
+        patch_liked(&mut items, &t("y", ""), false, "");
+        unpatch_liked(&mut items, b);
+        assert_eq!(ids(&items), ["a", "b", "c"]);
+        assert_eq!(items[1].added_at, "2");
     }
 }
