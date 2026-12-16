@@ -201,6 +201,28 @@ test('signing out from settings', async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/)
 })
 
+test("the next account doesn't see the recent searches of the last one", async ({ page }) => {
+  const box = page.getByRole('search').getByRole('textbox')
+  const recent = page.getByRole('main').locator('section').filter({ has: page.getByRole('heading', { name: 'Recent searches' }) })
+  await login(page, 'rafa')
+  await page.goto('/search')
+  await box.fill('midnight')
+  await box.press('Enter')
+  await page.goto('/search')
+  await expect(recent.getByText('midnight', { exact: true })).toBeVisible()
+  await (await openProfileMenu(page)).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+
+  await login(page, 'lola')
+  await page.goto('/search')
+  await expect(page.getByRole('heading', { name: 'Recent searches' })).toHaveCount(0)
+  await (await openProfileMenu(page)).getByRole('menuitem', { name: 'Sign out' }).click()
+
+  await login(page, 'rafa')
+  await page.goto('/search')
+  await expect(recent.getByText('midnight', { exact: true })).toBeVisible()
+})
+
 test('a session that disappears server-side sends the user to login', async ({ page, context }) => {
   await login(page, 'rafa')
   // Artist photos still being looked up are asked again in the background, and

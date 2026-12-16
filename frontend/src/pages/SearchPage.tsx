@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { History, Search, SlidersHorizontal, X } from 'lucide-react'
 import { api } from '@/shared/api/client'
+import { useAuth } from '@/features/auth/AuthProvider'
 import type { ExternalCatalogItem, LibraryItem, SearchResultItem } from '@/shared/api/types'
 import { LinkPanel, isLink } from '@/features/capture/LinkPanel'
 import { exploreQuery } from '@/features/catalog/queries'
@@ -35,17 +36,25 @@ type Tab = 'all' | 'songs' | 'albums' | 'artists' | 'videos'
 // longer for the typing to settle.
 const REMOTE_SETTLE_MS = 450
 
+// One list per account: on a shared device the next one to sign in mustn't
+// see them. The old list, shared by everyone, is dropped.
 const RECENT_KEY = 'ytdl.search.recent'
-function loadRecent(): string[] {
+try {
+  localStorage.removeItem(RECENT_KEY)
+} catch {
+  /* private mode */
+}
+const recentKey = (userId: string | undefined) => `${RECENT_KEY}.${userId ?? ''}`
+function loadRecent(key: string): string[] {
   try {
-    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') as string[]
+    return JSON.parse(localStorage.getItem(key) ?? '[]') as string[]
   } catch {
     return []
   }
 }
-function saveRecent(list: string[]) {
+function saveRecent(key: string, list: string[]) {
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12)))
+    localStorage.setItem(key, JSON.stringify(list.slice(0, 12)))
   } catch {
     /* private mode */
   }
@@ -65,7 +74,8 @@ export default function SearchPage() {
   const urlQ = params.get('q') ?? ''
   const tab = (params.get('type') as Tab) || 'all'
   const [text, setText] = useState(urlQ)
-  const [recent, setRecent] = useState(loadRecent)
+  const storeKey = recentKey(useAuth().user?.user_id)
+  const [recent, setRecent] = useState(() => loadRecent(storeKey))
   const input = useRef<HTMLInputElement>(null)
   const q = useDebounced(text.trim(), 280)
   const link = isLink(text) ? text.trim() : null
@@ -102,7 +112,7 @@ export default function SearchPage() {
     if (v.length < 2 || isLink(v)) return
     const next = [v, ...recent.filter((r) => norm(r) !== norm(v))]
     setRecent(next)
-    saveRecent(next)
+    saveRecent(storeKey, next)
   }
 
   const setTab = (v: Tab) => {
@@ -166,12 +176,12 @@ export default function SearchPage() {
           }}
           onClear={() => {
             setRecent([])
-            saveRecent([])
+            saveRecent(storeKey, [])
           }}
           onRemove={(r) => {
             const next = recent.filter((x) => x !== r)
             setRecent(next)
-            saveRecent(next)
+            saveRecent(storeKey, next)
           }}
         />
       )}

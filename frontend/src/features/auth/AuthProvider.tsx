@@ -21,6 +21,7 @@ import {
 import type { Whoami } from '@/shared/api/schemas'
 import { reportClient } from '@/features/appUpdate/clientReport'
 import { NativeMedia } from '@/features/player/mediaSession'
+import { setPlayContext } from '@/features/player/playContext'
 
 export type AuthedUser = Whoami
 
@@ -134,6 +135,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     clearMediaToken()
     forgetCarLists()
+    // Signing out ends the queue; where it came from (maybe a private
+    // playlist) mustn't greet the next account.
+    setPlayContext(null)
     navigate('/login', { replace: true })
     // The router moves in a transition. Dropping the user outside it would
     // draw the old page signed out first, and RequireAuth would hand that
