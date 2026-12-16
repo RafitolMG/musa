@@ -129,8 +129,6 @@ impl App {
         on!(on_expand, |app| {
             if app.coll.borrow().explore.is_some() {
                 app.explore_expand(false)
-            } else {
-                app.artist_expand()
             }
         });
         on!(on_expand_remote, |app| app.explore_expand(true));
@@ -310,14 +308,14 @@ impl App {
     }
 
     fn coll_play(self: &Rc<Self>, shuffle: bool) {
-        let (mut tracks, label, from) = {
+        let (mut tracks, label, from, artist_id) = {
             let c = self.coll.borrow();
             let t = match &c.queue {
                 Some(q) => q.clone(),
                 None if c.shown.is_empty() => c.remote.clone(),
                 None => c.shown.clone(),
             };
-            (t, c.label.clone(), c.route.clone())
+            (t, c.label.clone(), c.route.clone(), c.artist.as_ref().and_then(|a| a.channel()))
         };
         if tracks.is_empty() {
             return;
@@ -326,7 +324,7 @@ impl App {
             use rand::seq::SliceRandom;
             tracks.shuffle(&mut rand::rng());
         }
-        self.play_tracks(tracks, 0, label, from);
+        self.play_tracks_from(tracks, 0, label, from, artist_id);
     }
 
     fn coll_download_rest(self: &Rc<Self>) {

@@ -443,6 +443,76 @@ pub struct Stats {
     pub discoveries: Option<Discoveries>,
 }
 
+/// A year as YouTube Music gives it: text, or now and then a number.
+fn loose_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(d)? {
+        Some(serde_json::Value::String(s)) => s,
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    })
+}
+
+/// One of an artist's most played songs on YouTube Music; `db` is the
+/// catalog copy that plays it, when there is one.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtistSong {
+    #[serde(flatten)]
+    pub song: Track,
+    pub db: Option<Track>,
+}
+
+/// An album, single or EP on an artist's page; opens as an album.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtistRelease {
+    pub album_id: String,
+    #[serde(deserialize_with = "null_default")]
+    pub title: String,
+    #[serde(deserialize_with = "loose_string")]
+    pub year: String,
+    #[serde(deserialize_with = "null_default")]
+    pub thumbnail: String,
+    /// album, single or ep
+    #[serde(rename = "type", deserialize_with = "null_default")]
+    pub kind: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct RelatedArtist {
+    pub id: String,
+    pub name: String,
+    #[serde(deserialize_with = "null_default")]
+    pub image: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ReleasesMore {
+    pub albums: bool,
+    pub singles: bool,
+}
+
+/// `/api/artists/page`. `ytm` says whether YouTube Music answered ("ok"),
+/// doesn't know them ("unknown") or failed; `catalog`, what the catalog has
+/// by them besides `top`, comes back in every case.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtistView {
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(deserialize_with = "null_default")]
+    pub image: String,
+    pub ytm: String,
+    pub top: Vec<ArtistSong>,
+    pub albums: Vec<ArtistRelease>,
+    pub singles: Vec<ArtistRelease>,
+    pub more: ReleasesMore,
+    pub related: Vec<RelatedArtist>,
+    pub catalog: Vec<Track>,
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct ArtistImages {
@@ -464,6 +534,33 @@ mod tests {
         assert_eq!(j.retried_as.as_deref(), Some("j3"));
         let j: Job = serde_json::from_value(serde_json::json!({ "id": "j1", "retried_as": null })).unwrap();
         assert_eq!(j.retried_as, None);
+    }
+
+    #[test]
+    fn an_artist_page_reads_its_songs_with_their_catalog_copy() {
+        let v: super::ArtistView = serde_json::from_value(serde_json::json!({
+            "id": "UCx", "name": "Glass Harbor", "image": null, "ytm": "ok",
+            "top": [
+                { "video_id": "a1", "title": "Here", "artist": "Glass Harbor", "thumbnail_url": "t", "duration_sec": 200,
+                  "source_url": "u", "db": { "video_id": "a1", "codec": "mp3", "bitrate": "320", "title": "Here", "is_owned": 1 } },
+                { "video_id": "a2", "title": "Not yet", "artist": "Glass Harbor", "thumbnail_url": null, "duration_sec": null, "db": null }
+            ],
+            "albums": [{ "album_id": "MPREb_1", "title": "Low Tide", "year": 2021, "thumbnail": null, "type": "album" }],
+            "singles": [{ "album_id": "MPREb_2", "title": null, "year": "2024", "thumbnail": "s", "type": "ep" }],
+            "more": { "albums": false, "singles": true },
+            "related": [{ "id": "UCy", "name": "Other", "image": null }],
+            "catalog": [{ "video_id": "c1", "codec": "mp3", "bitrate": "320", "title": "Old one" }]
+        }))
+        .unwrap();
+        assert_eq!(v.image, "");
+        assert_eq!(v.top[0].song.video_id, "a1");
+        assert!(v.top[0].db.as_ref().is_some_and(|t| t.playable() && t.is_owned));
+        assert!(v.top[1].db.is_none() && !v.top[1].song.playable());
+        assert_eq!((v.albums[0].year.as_str(), v.singles[0].year.as_str()), ("2021", "2024"));
+        assert_eq!(v.singles[0].kind, "ep");
+        assert!(v.more.singles && !v.more.albums);
+        assert_eq!(v.related[0].name, "Other");
+        assert_eq!(v.catalog[0].title, "Old one");
     }
 
     #[test]

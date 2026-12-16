@@ -88,6 +88,8 @@ pub struct PlayerState {
     seen: HashSet<String>,
     pub label: String,
     pub from: Option<Route>,
+    /// The YouTube Music channel of the artist the queue came from.
+    pub artist_id: Option<String>,
     volume: f32,
     muted: bool,
     /// The volume to go back to when unmuting from 0.
@@ -401,6 +403,13 @@ impl App {
                 w.dispatch_event(slint::platform::WindowEvent::PointerPressed { position: at, button: slint::platform::PointerEventButton::Left });
                 w.dispatch_event(slint::platform::WindowEvent::PointerReleased { position: at, button: slint::platform::PointerEventButton::Left });
             }
+            // the big play key of a collection or an artist
+            "playall" => self.ui().global::<Coll>().invoke_play(),
+            // an artist's page: artkind:N picks a discography tab, artall
+            // is its "See all", artmore the popular songs' "See more"
+            "artkind" => self.ui().global::<Art>().invoke_pick_kind(arg.parse::<i32>().unwrap_or(0)),
+            "artall" => self.ui().global::<Art>().invoke_see_all(),
+            "artmore" => self.ui().global::<Art>().invoke_more_popular(),
             "admtab" => self.ui().global::<Adm>().invoke_pick_tab(arg.into()),
             "admrun" => self.ui().global::<Adm>().invoke_run(arg.parse::<i32>().unwrap_or(0)),
             "period" => self.ui().global::<St>().invoke_pick_period(arg.into()),
@@ -518,6 +527,12 @@ impl App {
 
     /// Replace the queue and play from `i`; the playing track toggles instead.
     pub fn play_tracks(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>) {
+        self.play_tracks_from(tracks, i, label, from, None);
+    }
+
+    /// `play_tracks`, for a queue from an artist whose YouTube Music
+    /// channel is known: their page asks for more of them by it.
+    pub fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>) {
         let tracks: Vec<Track> = tracks.iter().map(crate::lists::resolved).collect();
         if tracks.is_empty() {
             return;
@@ -534,6 +549,7 @@ impl App {
             p.queue.play(tracks, i);
             p.label = label;
             p.from = from;
+            p.artist_id = artist_id;
         }
         if same && self.player.borrow().loaded {
             if !self.player.borrow().playing {
