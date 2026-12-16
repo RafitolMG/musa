@@ -1,9 +1,17 @@
 import { ArrowDownToLine, CircleCheck, LoaderCircle } from 'lucide-react'
 import type { PlaylistTrackRow } from '@/shared/api/types'
-import { useT } from '@/shared/i18n'
+import { useT, type TFn } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
+import { failureOf, type SaveFailure } from './manifest'
 import { useOffline } from './OfflineProvider'
+
+const WHY: Record<SaveFailure, 'offline.noSpace' | 'offline.noConnection'> = {
+  space: 'offline.noSpace',
+  network: 'offline.noConnection',
+}
+
+const withReason = (t: TFn, message: string, reason: SaveFailure | null) => (reason ? `${message} — ${t(WHY[reason])}` : message)
 
 /** Save a playlist or album on the device (Android app only). Removing asks
  *  through an undo-style toast rather than a second button. */
@@ -47,16 +55,25 @@ export function OfflineDownloadButton({ id, name, tracks }: { id: string; name: 
     )
   }
 
+  const save = async () => {
+    try {
+      const { failed, reason } = await off.downloadPlaylist(id, name, tracks)
+      if (failed > 0) toast({ message: withReason(t, t('offline.notSaved', { n: failed }), reason), variant: 'err' })
+    } catch (e) {
+      const why = failureOf(e)
+      toast({
+        message: why ? withReason(t, t('offline.failed'), why) : `${t('offline.failed')}${e instanceof Error ? ` — ${e.message}` : ''}`,
+        variant: 'err',
+      })
+    }
+  }
+
   return (
     <IconButton
       label={done > 0 ? `${t('track.saveOffline')} (${done}/${real.length})` : t('track.saveOffline')}
       size="lg"
       variant="outline"
-      onClick={() =>
-        off.downloadPlaylist(id, name, tracks).catch((e) =>
-          toast({ message: `${t('offline.failed')}${e instanceof Error ? ` — ${e.message}` : ''}`, variant: 'err' }),
-        )
-      }
+      onClick={() => void save()}
     >
       <ArrowDownToLine className="size-6" />
     </IconButton>

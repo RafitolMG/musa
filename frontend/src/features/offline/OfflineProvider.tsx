@@ -31,6 +31,7 @@ import {
   collectionTracks,
   dropCollections,
   emptyManifest,
+  failureOf,
   leftovers,
   misnamed,
   pruneMissing,
@@ -39,10 +40,15 @@ import {
   type FileStat,
   type Manifest,
   type ManifestEntry,
+  type SaveFailure,
 } from './manifest'
 import * as storage from './storage'
 
 type Progress = { done: number; total: number }
+
+/** Tracks a download couldn't save, and why when the user can do something
+ *  about it. */
+export type DownloadResult = { failed: number; reason: SaveFailure | null }
 
 type OfflineCtx = {
   supported: boolean
@@ -60,7 +66,7 @@ type OfflineCtx = {
     playlistId: string,
     playlistName: string,
     tracks: PlaylistTrackRow[],
-  ) => Promise<void>
+  ) => Promise<DownloadResult>
   removePlaylist: (playlistId: string) => Promise<void>
   /** Tracks downloaded for a playlist, rebuilt from the on-disk manifest — used
    *  to render the playlist with no network. Empty when nothing is downloaded. */
@@ -246,9 +252,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       playlistId: string,
       playlistName: string,
       tracks: PlaylistTrackRow[],
-    ) => runExclusive(async () => {
+    ) => runExclusive(async (): Promise<DownloadResult> => {
       const user = uidRef.current
-      if (!supported || !user) return
+      if (!supported || !user) return { failed: 0, reason: null }
       const key = collectionKey(user, playlistId)
       // Rejects if the session/connection is gone. Nothing is registered yet, so
       // the caller is responsible for surfacing it — see OfflineDownloadButton.
@@ -258,88 +264,106 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       const real = tracks.filter((t) => t.codec !== 'preview')
       setActive((a) => ({ ...a, [key]: { done: 0, total: real.length } }))
 
-      // A few transfers in flight instead of one: per-track latency (token,
-      // cover lookup, two downloads) dominated over bandwidth. The manifest is
-      // saved as tracks land, so killing the app mid-playlist keeps what's done.
-      const urlOf = urlOfRef.current ?? (urlOfRef.current = await storage.playableUrlResolver())
-      // Signed out meanwhile: keep going, but out of the next account's index.
-      const show = (e: ManifestEntry) => {
-        if (uidRef.current !== user) return
-        offlineIndex.set(e.video_id, e.codec, e.bitrate, urlOf(e.audioFile), e.coverFile ? urlOf(e.coverFile) : null)
-      }
-      let done = 0
-      let unsaved = 0
-      let saving: Promise<void> = Promise.resolve()
-      let nextIdx = 0
-      const downloadOne = async (t: PlaylistTrackRow) => {
-        const existing = manifestRef.current.tracks.find(
-          (e) =>
-            e.video_id === t.video_id &&
-            e.codec === t.codec &&
-            e.bitrate === t.bitrate,
-        )
-        if (existing) {
-          // Already on disk (another playlist pulled it in) — just ref it.
-          if (!existing.playlistIds.includes(key)) {
-            existing.playlistIds.push(key)
+      try {
+        // A few transfers in flight instead of one: per-track latency (token,
+        // cover lookup, two downloads) dominated over bandwidth. The manifest is
+        // saved as tracks land, so killing the app mid-playlist keeps what's done.
+        const urlOf = urlOfRef.current ?? (urlOfRef.current = await storage.playableUrlResolver())
+        // Signed out meanwhile: keep going, but out of the next account's index.
+        const show = (e: ManifestEntry) => {
+          if (uidRef.current !== user) return
+          offlineIndex.set(e.video_id, e.codec, e.bitrate, urlOf(e.audioFile), e.coverFile ? urlOf(e.coverFile) : null)
+        }
+        let done = 0
+        let failed = 0
+        let reason: SaveFailure | null = null
+        let full = false
+        let unsaved = 0
+        let saving: Promise<void> = Promise.resolve()
+        let nextIdx = 0
+        const downloadOne = async (t: PlaylistTrackRow) => {
+          const existing = manifestRef.current.tracks.find(
+            (e) =>
+              e.video_id === t.video_id &&
+              e.codec === t.codec &&
+              e.bitrate === t.bitrate,
+          )
+          if (existing) {
+            // Already on disk (another playlist pulled it in) — just ref it.
+            if (!existing.playlistIds.includes(key)) {
+              existing.playlistIds.push(key)
+            }
+            show(existing)
+            return
           }
-          show(existing)
-          return
-        }
-        const streamUrl = api.trackStreamUrl(t.video_id, t.codec, t.bitrate)
-        let coverRemote: string | null = null
-        try {
-          coverRemote = (await api.trackCover(t.video_id)).cover_url
-        } catch {
-          // fall back to the stored thumbnail inside downloadTrackFiles
-        }
-        const res = await storage.downloadTrackFiles(t, streamUrl, coverRemote)
-        const entry: ManifestEntry = {
-          video_id: t.video_id,
-          codec: t.codec,
-          bitrate: t.bitrate,
-          title: t.title,
-          artist: t.artist,
-          duration_sec: t.duration_sec,
-          thumbnail_url: t.thumbnail_url,
-          source_url: t.source_url,
-          audioFile: res.audioFile,
-          coverFile: res.coverFile,
-          bytes: res.bytes,
-          playlistIds: [key],
-        }
-        manifestRef.current.tracks.push(entry)
-        show(entry)
-        if (++unsaved >= 5) {
-          unsaved = 0
-          saving = saving.then(() => storage.writeManifest(manifestRef.current)).catch(() => {})
-        }
-      }
-      const worker = async () => {
-        while (nextIdx < real.length) {
-          const t = real[nextIdx++]
+          const streamUrl = api.trackStreamUrl(t.video_id, t.codec, t.bitrate)
+          let coverRemote: string | null = null
           try {
-            await downloadOne(t)
+            coverRemote = (await api.trackCover(t.video_id)).cover_url
           } catch {
-            // skip this track, keep going through the rest of the playlist
+            // fall back to the stored thumbnail inside downloadTrackFiles
           }
-          done++
-          setActive((a) => ({
-            ...a,
-            [key]: { done, total: real.length },
-          }))
+          const res = await storage.downloadTrackFiles(t, streamUrl, coverRemote)
+          const entry: ManifestEntry = {
+            video_id: t.video_id,
+            codec: t.codec,
+            bitrate: t.bitrate,
+            title: t.title,
+            artist: t.artist,
+            duration_sec: t.duration_sec,
+            thumbnail_url: t.thumbnail_url,
+            source_url: t.source_url,
+            audioFile: res.audioFile,
+            coverFile: res.coverFile,
+            bytes: res.bytes,
+            playlistIds: [key],
+          }
+          manifestRef.current.tracks.push(entry)
+          show(entry)
+          if (++unsaved >= 5) {
+            unsaved = 0
+            saving = saving.then(() => storage.writeManifest(manifestRef.current)).catch(() => {})
+          }
         }
-      }
-      await Promise.all(Array.from({ length: Math.min(3, real.length) }, worker))
-      await saving
+        const worker = async () => {
+          while (nextIdx < real.length && !full) {
+            const t = real[nextIdx++]
+            try {
+              await downloadOne(t)
+            } catch (e) {
+              // skip this track, keep going through the rest of the playlist
+              failed++
+              const why = failureOf(e) ?? (navigator.onLine ? null : 'network')
+              if (why === 'space') {
+                // The rest would fail the same way, each after filling the disk again.
+                full = true
+                reason = 'space'
+              } else {
+                reason ??= why
+              }
+            }
+            done++
+            setActive((a) => ({
+              ...a,
+              [key]: { done, total: real.length },
+            }))
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(3, real.length) }, worker))
+        await saving
 
-      await storage.writeManifest(manifestRef.current)
-      recomputeBytes()
-      setActive((a) => {
-        const next = { ...a }
-        delete next[key]
-        return next
-      })
+        if (collectionTracks(manifestRef.current, key).length === 0) delete manifestRef.current.playlists[key]
+        await storage.writeManifest(manifestRef.current)
+        // Not tried once the disk was full: not saved either.
+        return { failed: failed + real.length - done, reason }
+      } finally {
+        recomputeBytes()
+        setActive((a) => {
+          const next = { ...a }
+          delete next[key]
+          return next
+        })
+      }
     }),
     [supported, recomputeBytes, runExclusive],
   )

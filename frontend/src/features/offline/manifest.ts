@@ -228,3 +228,18 @@ export function leftovers(files: FileStat[], m: Manifest, savedAt: number): stri
     .filter((f) => OWN_FILE.test(f.name) && !keep.has(f.name) && f.mtime !== null && f.mtime >= savedAt - SAVE_SLACK_MS)
     .map((f) => `${ROOT}/${f.name}`)
 }
+
+// ── Errors ───────────────────────────────────────────────────────────────────
+
+export type SaveFailure = 'space' | 'network'
+
+/** Why a file couldn't be written or fetched, when it's something the user
+ *  can act on. */
+export function failureOf(e: unknown): SaveFailure | null {
+  const o = e && typeof e === 'object' ? (e as { code?: unknown; message?: unknown }) : null
+  const message = String(o?.message ?? e ?? '')
+  if (/ENOSPC|no space|not enough (free )?space|out of space|disk (is )?full/i.test(message)) return 'space'
+  // file-transfer's "Failed to connect to server", on Android and iOS alike.
+  if (/FLTR-0*8$/.test(String(o?.code ?? ''))) return 'network'
+  return null
+}

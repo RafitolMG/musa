@@ -5,6 +5,7 @@ import {
   claimUnowned,
   collectionKey,
   dropCollections,
+  failureOf,
   hasUnowned,
   leftovers,
   misnamed,
@@ -129,4 +130,12 @@ test('only files written after the last save count as leftovers', () => {
   assert.deepEqual(leftovers(files, m, saved), ['offline/new__mp3__320.mp3', 'offline/new.jpg'])
   // An empty manifest frees no older file either.
   assert.deepEqual(leftovers(files, { tracks: [], playlists: {} }, saved).includes('offline/old__mp3__320.mp3'), false)
+})
+
+test('a full disk and a lost connection are told apart from other failures', () => {
+  assert.equal(failureOf(new Error('write failed: ENOSPC (No space left on device)')), 'space')
+  assert.equal(failureOf({ code: 'OS-PLUG-FLTR-0011', message: 'The operation failed with an error - No space left on device' }), 'space')
+  assert.equal(failureOf({ code: 'OS-PLUG-FLTR-0008', message: 'Failed to connect to server.' }), 'network')
+  assert.equal(failureOf({ code: 'OS-PLUG-FLTR-0010', message: 'HTTP 500' }), null)
+  assert.equal(failureOf(undefined), null)
 })
