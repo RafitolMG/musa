@@ -20,6 +20,7 @@ import {
 import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { offlineIndex } from './offlineIndex'
+import { leftovers, pruneMissing } from './manifest'
 import * as storage from './storage'
 import type { Manifest, ManifestEntry } from './storage'
 
@@ -113,9 +114,12 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!supported) return
     let cancelled = false
-    void (async () => {
-      const manifest = await storage.readManifest()
+    void runExclusive(async () => {
+      const read = await storage.readManifest()
       if (cancelled) return
+      const manifest = read.manifest
+      const files = read.files
+      const changed = files ? pruneMissing(manifest, files) : false
       manifestRef.current = manifest
       try {
         const urlOf = await storage.playableUrlResolver()
@@ -132,11 +136,12 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       recomputeBytes()
       setReady(true)
       hydrated.resolve()
+      if (changed) await storage.writeManifest(manifest).catch(() => undefined)
       // Reclaim files left behind by a download the app was killed mid-way
-      // through (written to disk but never recorded in the manifest). Through
-      // the mutex so it can't race a download started the instant we're ready.
-      void runExclusive(() => storage.reconcileOrphans(manifestRef.current))
-    })()
+      // through (written to disk but never recorded in the manifest). Inside the
+      // mutex so it can't race a download started the instant we're ready.
+      if (files && read.savedAt !== null) await storage.deleteFiles(leftovers(files, manifest, read.savedAt))
+    })
     return () => {
       cancelled = true
     }
@@ -257,7 +262,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       for (const e of manifestRef.current.tracks) {
         const ids = e.playlistIds.filter((p) => p !== playlistId)
         if (ids.length === 0) {
-          await storage.removeFiles(e.audioFile, e.coverFile)
+          await storage.deleteFiles(e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])
           offlineIndex.remove(e.video_id, e.codec, e.bitrate)
         } else {
           next.push({ ...e, playlistIds: ids })

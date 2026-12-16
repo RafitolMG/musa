@@ -1,0 +1,129 @@
+/**
+ * What the offline manifest means, apart from the filesystem and React so it
+ * can be tested on plain Node. No app imports here.
+ */
+
+export const ROOT = 'offline'
+export const MANIFEST = `${ROOT}/manifest.json`
+/** Written first and then renamed over MANIFEST, so a write cut short never
+ *  leaves the only copy half-written. */
+export const MANIFEST_NEXT = `${ROOT}/manifest.json.next`
+/** Where an unreadable manifest is moved aside instead of being overwritten. */
+export const MANIFEST_BROKEN = `${ROOT}/manifest.json.broken`
+
+/** One downloaded track, with everything needed to rebuild a queue item offline
+ *  and to reference-count it across the collections that pulled it in. */
+export type ManifestEntry = {
+  video_id: string
+  codec: string
+  bitrate: string
+  title: string | null
+  artist: string | null
+  duration_sec: number | null
+  thumbnail_url: string | null
+  source_url: string
+  /** Relative paths under the app's data directory; URLs are recomputed on load. */
+  audioFile: string
+  coverFile: string | null
+  bytes: number
+  /** Playlists this track was downloaded for; file is removed when empty. */
+  playlistIds: string[]
+}
+
+export type Manifest = {
+  tracks: ManifestEntry[]
+  playlists: Record<string, { name: string }>
+}
+
+export function emptyManifest(): Manifest {
+  return { tracks: [], playlists: {} }
+}
+
+const isEntry = (e: unknown): e is ManifestEntry =>
+  !!e &&
+  typeof e === 'object' &&
+  typeof (e as ManifestEntry).video_id === 'string' &&
+  typeof (e as ManifestEntry).audioFile === 'string' &&
+  Array.isArray((e as ManifestEntry).playlistIds)
+
+/** The manifest in `text`, or null when it isn't a whole one. */
+export function parseManifest(text: string): Manifest | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const { tracks, playlists } = parsed as { tracks?: unknown; playlists?: unknown }
+  return {
+    tracks: Array.isArray(tracks) ? tracks.filter(isEntry) : [],
+    playlists: playlists && typeof playlists === 'object' && !Array.isArray(playlists) ? (playlists as Manifest['playlists']) : {},
+  }
+}
+
+// ── File names ───────────────────────────────────────────────────────────────
+
+function safe(s: string): string {
+  return s.replace(/[^a-zA-Z0-9_-]/g, '_')
+}
+
+export function audioRel(videoId: string, codec: string, bitrate: string): string {
+  return `${ROOT}/${safe(videoId)}__${safe(codec)}__${safe(bitrate)}.mp3`
+}
+
+export function coverRel(videoId: string): string {
+  return `${ROOT}/${safe(videoId)}.jpg`
+}
+
+export function basename(relPath: string): string {
+  return relPath.split('/').pop() ?? relPath
+}
+
+/** Names of the audio and cover files this module writes. Anything else in the
+ *  directory (the manifest and its copies) is never treated as a leftover. */
+const OWN_FILE = /^[\w-]+\.(mp3|m4a|flac|jpg)$/
+
+// ── Reconciling with the disk ────────────────────────────────────────────────
+
+export type FileStat = { name: string; mtime: number | null }
+
+/** Drop the entries whose audio isn't on disk (the app was stopped between
+ *  deleting a removed collection's files and saving the manifest), and covers
+ *  that are gone. Returns whether anything changed. */
+export function pruneMissing(m: Manifest, files: FileStat[]): boolean {
+  const names = new Set(files.map((f) => f.name))
+  let changed = false
+  m.tracks = m.tracks.filter((e) => {
+    if (names.has(basename(e.audioFile))) {
+      if (e.coverFile && !names.has(basename(e.coverFile))) {
+        e.coverFile = null
+        changed = true
+      }
+      return true
+    }
+    changed = true
+    return false
+  })
+  return changed
+}
+
+// The manifest is saved every few tracks; a track whose audio landed just
+// before a save can still be recorded after it.
+const SAVE_SLACK_MS = 60_000
+
+/** Files a download left behind without recording them: a track written after
+ *  the manifest was last saved, the app stopped before the next save. Only
+ *  those are leftovers. An older file nobody references may belong to a
+ *  manifest that was lost, so it is kept: a missing, empty or unreadable
+ *  manifest must never cost the downloads. */
+export function leftovers(files: FileStat[], m: Manifest, savedAt: number): string[] {
+  const keep = new Set<string>()
+  for (const e of m.tracks) {
+    keep.add(basename(e.audioFile))
+    if (e.coverFile) keep.add(basename(e.coverFile))
+  }
+  return files
+    .filter((f) => OWN_FILE.test(f.name) && !keep.has(f.name) && f.mtime !== null && f.mtime >= savedAt - SAVE_SLACK_MS)
+    .map((f) => `${ROOT}/${f.name}`)
+}
