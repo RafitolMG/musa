@@ -438,6 +438,8 @@ export const es = {
   'offline.notSaved': { one: 'No se ha podido guardar {n} canción', other: 'No se han podido guardar {n} canciones' },
   'offline.noSpace': 'no queda espacio en el dispositivo',
   'offline.noConnection': 'sin conexión',
+  'offline.removeAll': 'Borrar descargas',
+  'offline.removeAllConfirm': '¿Borrar tus descargas de este dispositivo?',
   'entity.allDownloaded': 'Todo descargado',
   'entity.downloadingCount': 'Descargando {done}/{n}',
   'album.finding': 'Buscando las canciones que faltan…',

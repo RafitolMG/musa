@@ -37,6 +37,7 @@ import {
   pruneMissing,
   trackKey,
   userCollections,
+  userKeys,
   userTracks,
   type FileStat,
   type Manifest,
@@ -69,6 +70,8 @@ type OfflineCtx = {
     tracks: PlaylistTrackRow[],
   ) => Promise<DownloadResult>
   removePlaylist: (playlistId: string) => Promise<void>
+  /** Remove every download of the signed-in account. */
+  removeAll: () => Promise<void>
   /** The tracks (see trackKey) saved for this playlist or album, or null when
    *  it was never saved. A track saved for another one doesn't count. */
   savedTracks: (playlistId: string) => Set<string> | null
@@ -394,6 +397,15 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [supported, removeKeys, runExclusive],
   )
 
+  const removeAll = useCallback(
+    () => runExclusive(async () => {
+      const user = uidRef.current
+      if (!supported || !user) return
+      await removeKeys(userKeys(manifestRef.current, user))
+    }),
+    [supported, removeKeys, runExclusive],
+  )
+
   const savedTracks = useCallback(
     (playlistId: string): Set<string> | null => {
       if (!uid) return null
@@ -444,6 +456,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       progressFor,
       downloadPlaylist,
       removePlaylist,
+      removeAll,
       savedTracks,
       offlineTracksFor,
       playlistName,
@@ -460,6 +473,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       progressFor,
       downloadPlaylist,
       removePlaylist,
+      removeAll,
       savedTracks,
       offlineTracksFor,
       playlistName,

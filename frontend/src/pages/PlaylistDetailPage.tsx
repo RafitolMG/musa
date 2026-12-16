@@ -50,7 +50,7 @@ function PlaylistView({ id }: { id: string }) {
   if (q.isError || !q.data) {
     // Offline: a downloaded playlist still opens from its on-device copy.
     const tracks = off.offlineTracksFor(id)
-    if (tracks.length > 0) return <OfflinePlaylist name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />
+    if (tracks.length > 0) return <OfflinePlaylist id={id} name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />
     return (
       <Notice tone="error" icon={<ListMusic className="size-6" />} title={t('common.loadError')} hint={q.error?.message}>
         <ButtonLink to="/library">{t('nav.library')}</ButtonLink>
@@ -453,9 +453,12 @@ function DeleteSheet({ playlist, onClose }: { playlist: PlaylistDetail; onClose:
   const qc = useQueryClient()
   const toast = useToast()
   const navigate = useNavigate()
+  const off = useOffline()
   const del = useMutation({
     mutationFn: () => api.deletePlaylist(playlist.id),
     onSuccess: () => {
+      // Its copy on this device could no longer be reached to remove it.
+      void off.removePlaylist(playlist.id).catch(() => undefined)
       qc.invalidateQueries({ queryKey: ['playlists'] })
       toast({ message: t('playlist.deleted'), variant: 'success' })
       navigate('/library', { replace: true })
@@ -496,8 +499,9 @@ function exportJson(
     .catch((e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }))
 }
 
-function OfflinePlaylist({ name, tracks }: { name: string; tracks: PlaylistTrackRow[] }) {
+function OfflinePlaylist({ id, name, tracks }: { id: string; name: string; tracks: PlaylistTrackRow[] }) {
   const t = useT()
+  const navigate = useNavigate()
   const playFrom = usePlayFrom()
   const items = useMemo(() => tracks.map(playlistRowToLibrary), [tracks])
   const pb = useCollectionPlayback(items)
@@ -510,7 +514,14 @@ function OfflinePlaylist({ name, tracks }: { name: string; tracks: PlaylistTrack
         kicker={t('library.offline')}
         title={name}
         meta={[t('common.tracks', { n: tracks.length })]}
-        actions={<CollectionActions local={items} external={[]} ctx={ctx} />}
+        actions={
+          <CollectionActions
+            local={items}
+            external={[]}
+            ctx={ctx}
+            extra={<OfflineDownloadButton id={id} name={name} tracks={tracks} onRemoved={() => navigate('/library?tab=offline', { replace: true })} />}
+          />
+        }
       />
       <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, { ...ctx, to: pb.here })} />
     </div>

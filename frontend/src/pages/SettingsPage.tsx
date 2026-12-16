@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
-import { ArrowUpRight, Car, Keyboard, LogOut, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, Car, Keyboard, LogOut, RefreshCw, Trash2 } from 'lucide-react'
 import { updatesSupported } from '@/features/appUpdate/appUpdate'
 import { UpdateSection, useAppVersion } from '@/features/appUpdate/UpdateSection'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -80,12 +80,7 @@ export default function SettingsPage() {
 
       {user?.role === 'ADMIN' && <YtmSyncSection />}
 
-      {off.supported && (
-        <section className="settings-card">
-          <h2 className="settings-heading">{t('settings.storage')}</h2>
-          <Row label={t('library.offline')} value={`${(off.totalBytes / 1024 / 1024).toFixed(0)} MB`} />
-        </section>
-      )}
+      {off.supported && <StorageSection />}
 
       <section className="settings-card">
         <h2 className="settings-heading">{t('settings.app')}</h2>
@@ -292,6 +287,34 @@ function CarSection() {
           </Button>
         )}
       </div>
+    </section>
+  )
+}
+
+/** Offline copies: what they take, and a way to drop them all. */
+function StorageSection() {
+  const t = useT()
+  const toast = useToast()
+  const off = useOffline()
+  const confirm = () =>
+    toast({
+      message: t('offline.removeAllConfirm'),
+      variant: 'info',
+      durationMs: 6000,
+      action: {
+        label: t('common.delete'),
+        onClick: () => void off.removeAll().catch(() => toast({ message: t('common.error'), variant: 'err' })),
+      },
+    })
+  return (
+    <section className="settings-card">
+      <h2 className="settings-heading">{t('settings.storage')}</h2>
+      <Row label={t('library.offline')} value={`${(off.totalBytes / 1024 / 1024).toFixed(0)} MB`} />
+      {off.ready && off.downloadedCollections().length > 0 && (
+        <Button className="mt-4" icon={<Trash2 className="size-4" />} onClick={confirm}>
+          {t('offline.removeAll')}
+        </Button>
+      )}
     </section>
   )
 }

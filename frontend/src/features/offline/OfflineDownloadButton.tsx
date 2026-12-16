@@ -16,7 +16,17 @@ const withReason = (t: TFn, message: string, reason: SaveFailure | null) => (rea
 /** Save a playlist or album on the device (Android app only). Removing asks
  *  through an undo-style toast rather than a second button. Done means saved
  *  for this one: the same songs saved for another playlist don't count. */
-export function OfflineDownloadButton({ id, name, tracks }: { id: string; name: string; tracks: PlaylistTrackRow[] }) {
+export function OfflineDownloadButton({
+  id,
+  name,
+  tracks,
+  onRemoved,
+}: {
+  id: string
+  name: string
+  tracks: PlaylistTrackRow[]
+  onRemoved?: () => void
+}) {
   const t = useT()
   const off = useOffline()
   const toast = useToast()
@@ -48,7 +58,11 @@ export function OfflineDownloadButton({ id, name, tracks }: { id: string; name: 
             message: t('offline.removeConfirm', { name }),
             variant: 'info',
             durationMs: 6000,
-            action: { label: t('common.delete'), onClick: () => void off.removePlaylist(id) },
+            action: {
+              label: t('common.delete'),
+              onClick: () =>
+                void off.removePlaylist(id).then(onRemoved, () => toast({ message: t('common.error'), variant: 'err' })),
+            },
           })
         }
       >

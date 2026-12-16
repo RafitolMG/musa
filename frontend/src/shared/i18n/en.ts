@@ -426,6 +426,8 @@ export const en: Dict = {
   'offline.notSaved': { one: "Couldn't save {n} song", other: "Couldn't save {n} songs" },
   'offline.noSpace': 'not enough space on the device',
   'offline.noConnection': 'no connection',
+  'offline.removeAll': 'Delete downloads',
+  'offline.removeAllConfirm': 'Delete your downloads from this device?',
   'entity.allDownloaded': 'All downloaded',
   'entity.downloadingCount': 'Downloading {done}/{n}',
   'album.finding': 'Looking for the missing songs…',
