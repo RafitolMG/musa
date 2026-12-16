@@ -1,5 +1,6 @@
 import {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -132,10 +133,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // ignore — we drop local state regardless
     }
     clearMediaToken()
-    setUser(null)
-    queryClient.clear()
     forgetCarLists()
     navigate('/login', { replace: true })
+    // The router moves in a transition. Dropping the user outside it would
+    // draw the old page signed out first, and RequireAuth would hand that
+    // page to the login as where to go back: the next account landed there.
+    startTransition(() => {
+      setUser(null)
+      queryClient.clear()
+    })
   }, [navigate, setUser, queryClient])
 
   // Wire the global 401 handler — when any API call gets a 401, redirect to
