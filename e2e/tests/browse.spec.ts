@@ -144,6 +144,18 @@ test.describe('daily mixes', () => {
     await expect(page).toHaveURL(/\/$/)
   })
 
+  test('a mix plays its songs, then the ones still on YouTube Music', async ({ page, request, apiURL }) => {
+    const mix = (await dailyMixes(request, apiURL)).find((m) => m.tracks.length > 0 && m.external.length > 0)
+    expect(mix, 'a mix with songs here and songs to discover').toBeTruthy()
+    await page.goto(`/mixes/${encodeURIComponent(mix!.id)}`)
+    await main(page).getByRole('button', { name: 'Play', exact: true }).click()
+    await expectNowPlaying(page, mix!.tracks[0].title)
+    await playerBar(page).queueButton.click()
+    const rows = page.getByTestId('play-queue').getByRole('listitem')
+    await expect(rows).toHaveCount(mix!.tracks.length + mix!.external.length)
+    await expect(rows.last()).toContainText(mix!.external.at(-1)!.title)
+  })
+
   test('re-rolling asks the server for a new set', async ({ page }) => {
     await page.goto('/')
     await expect(section(page, MIXES).getByRole('link').first()).toBeVisible()
