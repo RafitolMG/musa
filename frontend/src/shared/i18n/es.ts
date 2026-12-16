@@ -105,6 +105,7 @@ export const es = {
   'player.upNext': 'A continuación',
   'player.queueEmpty': 'Cuando se acabe la cola sigue sonando música parecida',
   'player.queueEnd': 'Se acabó la cola: no hay más música parecida',
+  'player.radioFailed': 'No se ha podido continuar la cola',
   'player.removeFromQueue': 'Quitar de la cola',
   'player.saveQueue': 'Guardar como playlist',
   'player.queueSaved': 'Cola guardada como playlist',

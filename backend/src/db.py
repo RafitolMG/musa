@@ -1947,13 +1947,14 @@ LISTEN_OUTCOMES = ("complete", "skip", "partial")
 def record_listen(
     user_id: str, video_id: str, *, listened_sec: float | None,
     listened_frac: float | None, outcome: str, context: str | None,
-    session_id: str | None,
+    session_id: str | None, at: str | None = None,
 ) -> None:
+    """`at` is when the listen ended, for one reported late; now by default."""
     with _write() as conn:
         conn.execute(
             "INSERT INTO listen_events (user_id, video_id, at, listened_sec,"
             " listened_frac, outcome, context, session_id) VALUES (?,?,?,?,?,?,?,?)",
-            (user_id, video_id, _now(), listened_sec, listened_frac, outcome,
+            (user_id, video_id, at or _now(), listened_sec, listened_frac, outcome,
              context, session_id),
         )
 

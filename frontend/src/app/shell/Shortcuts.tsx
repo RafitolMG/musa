@@ -68,7 +68,7 @@ export function ShortcutsHost() {
     [<>Shift {RIGHT}</>, 'keys.next'],
     [<>Shift {LEFT}</>, 'keys.prev'],
     [<>{LEFT} {RIGHT}</>, 'keys.seek'],
-    [<>{UP} {DOWN}</>, 'keys.volume'],
+    [<>Shift {UP} {DOWN}</>, 'keys.volume'],
     ['M', 'keys.mute'],
     ['S', 'keys.shuffle'],
     ['R', 'keys.repeat'],

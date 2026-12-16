@@ -13,7 +13,7 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Callable, Literal
 from urllib.parse import parse_qs, urlparse
 
@@ -1875,6 +1875,8 @@ class ListenEvent(BaseModel):
     outcome: Literal["complete", "skip", "partial"]
     context: str | None = Field(default=None, max_length=80)
     session_id: str | None = Field(default=None, max_length=64)
+    # Sent late: the app was closed mid-song and reports it once it opens again.
+    ago_sec: float | None = Field(default=None, ge=0, le=30 * 86400)
 
 
 @app.post("/api/track/listen")
@@ -1886,11 +1888,14 @@ def track_listen(body: ListenEvent, user: CurrentUser = Depends(current_user)):
     frac = None
     if body.duration_sec:
         frac = max(0.0, min(1.0, body.listened_sec / body.duration_sec))
+    at = None
+    if body.ago_sec:
+        at = (datetime.now(timezone.utc) - timedelta(seconds=body.ago_sec)).isoformat(timespec="seconds")
     try:
         db.record_listen(
             user.user_id, body.video_id, listened_sec=body.listened_sec,
             listened_frac=frac, outcome=body.outcome, context=body.context,
-            session_id=body.session_id,
+            session_id=body.session_id, at=at,
         )
     except Exception:
         traceback.print_exc()
@@ -2626,11 +2631,7 @@ def _cover_cache_put(video_id: str, url: str | None) -> None:
 
 
 @app.get("/api/track/{video_id}/cover")
-async def track_cover(
-    video_id: str,
-    user: CurrentUser = Depends(current_user),
-    _rl: CurrentUser = Depends(rate_limit_extraction),
-):
+async def track_cover(video_id: str, user: CurrentUser = Depends(current_user)):
     """Square album-cover URL for a track (YT Music), for the now-playing screen
     and the media notification — the stored thumbnail is a 16:9 video frame that
     crops badly into a square slot. Cached per process (the art URL is stable);
@@ -2638,6 +2639,9 @@ async def track_cover(
     if not _VIDEO_ID_RE.match(video_id):
         raise HTTPException(status_code=422, detail="invalid video id")
     if video_id not in _cover_cache:
+        # Only a lookup costs from the extraction budget: the player asks for
+        # the covers around every song, and previews share that budget.
+        _enforce_extraction_budget(user)
         # square_cover hits YT Music over the network — keep it off the event loop.
         try:
             cover = await run_extraction(
@@ -2866,6 +2870,40 @@ def _pick_preview(res: _Resolved, fmt: str | None) -> tuple[str, str] | None:
     return f["url"], _PREVIEW_CONTENT_TYPES.get((f.get("ext") or "").lower(), "audio/webm")
 
 
+# The format each listener's preview started on. A request that picks up
+# mid-file (a seek, a resume) must get the same file: bytes from another format
+# break the decoder, and the player skipped the song.
+_preview_served: dict[tuple[str, str], str] = {}
+_PREVIEW_SERVED_MAX = 1024
+
+
+def _format_id(url: str) -> str:
+    """Which format a direct URL is: its itag, which a fresh resolution keeps."""
+    return parse_qs(urlparse(url).query).get("itag", [url])[0]
+
+
+def _pick_format(res: _Resolved, format_id: str) -> tuple[str, str] | None:
+    """That same format from this resolution, unless refused."""
+    for f in [*res.formats, *([res.fallback] if res.fallback else [])]:
+        if f["url"] not in res.refused and _format_id(f["url"]) == format_id:
+            return f["url"], _PREVIEW_CONTENT_TYPES.get((f.get("ext") or "").lower(), "audio/webm")
+    return None
+
+
+def _range_start(range_header: str | None) -> int:
+    m = re.match(r"\s*bytes\s*=\s*(\d+)-", range_header or "")
+    return int(m.group(1)) if m else 0
+
+
+def _preview_served_put(key: tuple[str, str], format_id: str) -> None:
+    with _preview_lock:
+        _preview_served.pop(key, None)
+        if len(_preview_served) >= _PREVIEW_SERVED_MAX:
+            for k in list(_preview_served)[: _PREVIEW_SERVED_MAX // 8]:
+                _preview_served.pop(k, None)
+        _preview_served[key] = format_id
+
+
 def _open_preview_upstream(direct: str, range_header: str | None):
     """Open a streaming GET to the direct YouTube URL, forwarding Range."""
     headers = {"User-Agent": "Mozilla/5.0"}
@@ -2928,11 +2966,18 @@ async def preview_track(
             traceback.print_exc()
             raise HTTPException(status_code=502, detail="upstream fetch failed")
 
+    served_key = (user.user_id, video_id)
+    mid_file = _range_start(range_header) > 0
+    # Mid-file, only the format it started with will do.
+    want = _preview_served.get(served_key) if mid_file else None
     res = await resolve()
     renewed = False
     tries = 0
     while True:
-        picked = _pick_preview(res, fmt) if tries < _PREVIEW_FORMAT_TRIES else None
+        if want is not None:
+            picked = _pick_format(res, want)
+        else:
+            picked = _pick_preview(res, fmt) if tries < _PREVIEW_FORMAT_TRIES else None
         if picked is None:
             # Every format tried (or refused): the URLs went stale — resolve once more.
             if renewed:
@@ -2951,6 +2996,10 @@ async def preview_track(
         client.close()
         res.refused.add(direct)
         tries += 1
+        if mid_file and want is None:
+            want = _format_id(direct)
+    if not mid_file:
+        _preview_served_put(served_key, _format_id(direct))
 
     headers = {"Accept-Ranges": "bytes"}
     for h in ("Content-Range", "Content-Length"):

@@ -14,8 +14,12 @@ let ctx: PlayContext | null = (() => {
   }
 })()
 const listeners = new Set<() => void>()
+// Set for the queue about to start: the player's play() takes it.
+let claimed = false
 
+/** Call right before player.play(); a queue started without one shows none. */
 export function setPlayContext(next: PlayContext | null) {
+  claimed = true
   ctx = next
   try {
     if (next) localStorage.setItem(KEY, JSON.stringify(next))
@@ -24,6 +28,12 @@ export function setPlayContext(next: PlayContext | null) {
     /* quota / private mode */
   }
   listeners.forEach((l) => l())
+}
+
+/** For play(): keep the context set for this queue, or drop the last one's. */
+export function takePlayContext() {
+  if (!claimed) setPlayContext(null)
+  claimed = false
 }
 
 export function usePlayContext(): PlayContext | null {
