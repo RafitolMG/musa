@@ -48,11 +48,15 @@ impl Drop for Loaded {
 #[derive(Default)]
 pub struct PlayerState {
     pub queue: Queue,
-    device: Option<Device>,
-    devices: u64,
+    // The track before the device: fields drop in this order, and the
+    // device's close waits for an audio thread the track may be holding.
     track: Option<Loaded>,
     /// The download of the track being loaded, to stop when another comes.
     building: Option<stream::Handle>,
+    device: Option<Device>,
+    devices: u64,
+    /// The device's count when paused: still the same on resume, it's gone.
+    paused_beat: Option<(u64, std::time::Instant)>,
     /// Bumped per load: late results of an older load are dropped.
     gen: u64,
     /// Bumped when the queue is replaced: an answer for the old one is dropped.
@@ -69,6 +73,10 @@ pub struct PlayerState {
     failures: u32,
     /// Times the playing track was opened again after its download broke.
     resumes: u32,
+    /// Times in a row it was opened again at the same spot after its output
+    /// went, and that spot.
+    reopens: u32,
+    reopened_at: f64,
     pending_seek: Option<f64>,
     session: Option<Session>,
     radio_busy: bool,
@@ -103,6 +111,7 @@ impl PlayerState {
     /// The track first: it lets go of the audio thread.
     fn close_device(&mut self) {
         self.track = None;
+        self.paused_beat = None;
         if let Some(d) = self.device.take() {
             d.close();
         }
@@ -469,7 +478,33 @@ impl App {
             (p.loaded, p.playing)
         };
         if loaded {
-            self.reload(at, playing);
+            self.reopen(at, playing);
+        }
+    }
+
+    /// The song again from `at` on a new output. An output that keeps dying
+    /// at the same spot (a decoder panicking there takes the audio thread
+    /// down) gets two goes, then the next song.
+    fn reopen(self: &Rc<Self>, at: f64, autoplay: bool) {
+        let again = {
+            let mut p = self.player.borrow_mut();
+            p.reopens = if p.reopens > 0 && (at - p.reopened_at).abs() < 5.0 { p.reopens + 1 } else { 1 };
+            p.reopened_at = at;
+            p.reopens <= 2
+        };
+        if again {
+            self.reload(at, autoplay);
+            return;
+        }
+        {
+            let mut p = self.player.borrow_mut();
+            p.loaded = false;
+            p.track = None;
+            p.pending_seek = Some(at);
+        }
+        let t = self.player.borrow().queue.current().cloned();
+        if let Some(t) = t {
+            self.give_up(&t);
         }
     }
 
@@ -589,6 +624,7 @@ impl App {
             p.play_recorded = false;
             p.ended_naturally = false;
             p.resumes = 0;
+            p.reopens = 0;
             if autoplay {
                 p.pending_seek = None;
             }
@@ -961,11 +997,19 @@ impl App {
         }
         if !playing {
             // The device went quietly: the track opens again on the default one.
-            let ok = self.player.borrow().device.as_ref().is_some_and(|d| d.alive()) && self.player.borrow().track.is_some();
+            let ok = {
+                let p = self.player.borrow();
+                let alive = p.device.as_ref().is_some_and(|d| match p.paused_beat {
+                    // it's asked for samples all along, paused or not
+                    Some((beat, at)) if at.elapsed() >= Duration::from_secs(2) => d.beat() != beat || super::stream::waiting(),
+                    _ => d.alive(),
+                });
+                alive && p.track.is_some()
+            };
             if !ok {
                 let at = self.position();
                 self.player.borrow_mut().close_device();
-                self.reload(at, true);
+                self.reopen(at, true);
                 return;
             }
         }
@@ -979,6 +1023,7 @@ impl App {
                 }
             }
             p.playing = !playing;
+            p.paused_beat = if playing { p.device.as_ref().map(|d| (d.beat(), std::time::Instant::now())) } else { None };
         }
         if playing {
             self.save_snapshot();
