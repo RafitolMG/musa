@@ -570,6 +570,16 @@ def _mirrors_by_list(owner_id: str) -> dict[str, str]:
     return out
 
 
+def _mirror_of(owner_id: str, source_url: str | None) -> str | None:
+    """The user's playlist copied from this source (a Spotify playlist), if any."""
+    if not source_url:
+        return None
+    for p in db.list_playlists(owner_id, owner_id=owner_id, limit=10_000):
+        if p.get("source_url") == source_url:
+            return p["id"]
+    return None
+
+
 def _cap_import_tracks(tracks: list) -> tuple[list, bool]:
     """Bound a playlist download / tracklist import to MAX_IMPORT_TRACKS so a
     single request can't fill the library volume or run for hours. Returns the
@@ -710,6 +720,7 @@ def start_download(
         ext=body.ext,
         owner_id=user.user_id,
         own=body.own,
+        playlist_id=body.playlist_id,
     )
 
     def run_audio_import():
@@ -1338,6 +1349,9 @@ class TrackImportRequest(BaseModel):
     # The playlist's name. Optional: a Spotify link brings its own, and a CSV
     # gets its file name from the client.
     name: str | None = Field(default=None, max_length=200)
+    # One of the caller's playlists to fill instead of making a new one (a
+    # retry fills the one the failed attempt made).
+    playlist_id: str | None = Field(default=None, max_length=64)
 
 
 def _imported_description(text: str | None) -> str | None:
@@ -1358,6 +1372,11 @@ def start_tracklist_import(
     library, dedup, a private mirror playlist) and adds a `no_match` tally.
     Returns a job_id to follow over the same /ws/progress channel."""
     codec, bitrate, ext = ytDownloaderFunctions.parse_audio_quality('mp3-320')
+    if body.playlist_id is not None:
+        into = db.get_playlist(body.playlist_id)
+        if into is None:
+            raise HTTPException(status_code=404, detail="playlist not found")
+        _ensure_playlist_owner(into, user)
 
     job_id = str(uuid.uuid4())
     progress_queue: _ProgressHub = _ProgressHub(job_id)
@@ -1370,6 +1389,7 @@ def start_tracklist_import(
         is_playlist=True,
         owner_id=user.user_id,
         import_source=source if len(source) <= _RETRYABLE_SOURCE_MAX else None,
+        playlist_id=body.playlist_id,
     )
 
     def run():
@@ -1394,7 +1414,11 @@ def start_tracklist_import(
             db.mark_started(job_id)
             imported = reused = skipped = no_match = 0
 
-            mirrored_playlist_id: str | None = None
+            # Importing the same Spotify playlist again, like a YouTube one,
+            # adds what's new to its copy.
+            mirrored_playlist_id: str | None = body.playlist_id or _mirror_of(user.user_id, wl.source_url)
+            if mirrored_playlist_id and not body.playlist_id:
+                db.set_job_playlist(job_id, mirrored_playlist_id)
 
             def ensure_mirrored_playlist() -> str:
                 nonlocal mirrored_playlist_id
@@ -1408,6 +1432,7 @@ def start_tracklist_import(
                         visibility="private",
                         source_url=wl.source_url,
                     )
+                    db.set_job_playlist(job_id, pid)
                     mirrored_playlist_id = pid
                 return mirrored_playlist_id
 
@@ -3076,8 +3101,25 @@ def retry_job(
     _ensure_owner(row, user)
     if row["status"] in db.ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="Job is still active.")
+    # A second tap, or another device, would run it again: retry the new one.
+    if row.get("retried_as"):
+        raise HTTPException(status_code=409, detail="Job was already retried.")
 
+    started = _replay_job(row, user)
+    # An admin retrying someone's job from the admin page starts a job of their
+    # own; the owner's row stays theirs to retry.
+    if row.get("owner_id") == user.user_id:
+        db.mark_retried(job_id, started["job_id"])
+    return started
+
+
+def _replay_job(row: dict, user: CurrentUser) -> dict:
     as_file = bool(row["as_file"])
+    # The playlist it went into, while it's still there and the caller's: a
+    # retry doesn't make another copy, and an admin retrying someone else's
+    # job doesn't touch their playlists.
+    into = db.get_playlist(row["playlist_id"]) if row.get("playlist_id") else None
+    playlist_id = into["id"] if into and into["owner_id"] == user.user_id else None
 
     # A track-list import is flagged is_playlist but has no url of its own, so
     # dispatching on is_playlist alone sent it to the playlist handler and it
@@ -3091,12 +3133,16 @@ def retry_job(
             )
         # A pasted list's name came from the client; a Spotify link reads its own again.
         name = None if spotify.looks_like_playlist_link(source) else row.get("playlist_title")
-        return start_tracklist_import(TrackImportRequest(source=source, name=name), user=user)
+        return start_tracklist_import(
+            TrackImportRequest(source=source, name=name, playlist_id=playlist_id), user=user,
+        )
 
     if row["is_playlist"]:
         return start_playlist_download(
             PlaylistDownloadRequest(
                 url=row["url"], quality=row["format_code"], as_file=as_file,
+                # The name it was given, if it got that far.
+                name=row.get("playlist_title"),
             ),
             user=user,
         )
@@ -3110,6 +3156,7 @@ def retry_job(
             # Defaults to True on the model, so omitting it turned a catalog-only
             # fetch into a favourite on every retry.
             own=bool(row["own"]),
+            playlist_id=playlist_id,
         ),
         user=user,
     )

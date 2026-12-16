@@ -124,8 +124,8 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
                 <Play className="size-5 fill-current" />
               </IconButton>
             )}
-            {status !== 'done' && (
-              <IconButton label={t('downloads.retry')} onClick={() => retry.mutate()} disabled={retry.isPending}>
+            {status !== 'done' && !job.retried_as && (
+              <IconButton label={t('downloads.retry')} onClick={() => retry.mutate()} disabled={retry.isPending || retry.isSuccess}>
                 <RotateCcw className="size-5" />
               </IconButton>
             )}

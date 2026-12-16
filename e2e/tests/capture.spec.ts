@@ -306,6 +306,8 @@ test.describe('downloads page', () => {
     await jobRow(page, 'Starlight Diary').getByRole('button', { name: 'Retry' }).click()
     await expect(jobRows(page)).toHaveCount(world.seed.jobs.length + 1)
     await expect(jobRow(page, 'Starlight Diary').filter({ hasText: 'Done' })).toHaveCount(1, { timeout: 20_000 })
+    // The failed one stays, no longer offered again.
+    await expect(jobRow(page, 'Starlight Diary').getByRole('button', { name: 'Retry' })).toHaveCount(0)
 
     await page.goto('/playlists/liked')
     await expectLiked(page, ['Starlight Diary'])

@@ -40,6 +40,8 @@ export type JobRow = {
   /** A finished file or zip still waiting on the server to be saved (it can
    *  be fetched once). Only on the caller's own job list. */
   file_name?: string | null
+  /** The job a retry of this one started: it isn't offered again. */
+  retried_as?: string | null
 }
 
 export type FormatInfo = {

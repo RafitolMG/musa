@@ -315,6 +315,17 @@ def _migrate_jobs_retry_inputs(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE jobs ADD COLUMN import_source TEXT")
 
 
+def _migrate_jobs_retry_links(conn: sqlite3.Connection) -> None:
+    # `playlist_id`: the playlist a download goes into, or the one a track-list
+    # import made, so a retry fills the same one instead of a copy. `retried_as`:
+    # the job a retry started, so the failed one can't be retried twice.
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+    if "playlist_id" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN playlist_id TEXT")
+    if "retried_as" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN retried_as TEXT")
+
+
 def _migrate_engine_tables(conn: sqlite3.Connection) -> None:
     # `plays` only holds listens that passed the ~20s gate, so the engine never
     # saw a skip. listen_events records how each track ended (complete / skip /
@@ -473,6 +484,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (10, _migrate_playlist_source_url),
     (11, _migrate_user_profiles),
     (12, _migrate_session_client),
+    (13, _migrate_jobs_retry_links),
 ]
 
 
@@ -528,18 +540,20 @@ def create_job(
     owner_id: str | None = None,
     own: bool = True,
     import_source: str | None = None,
+    playlist_id: str | None = None,
 ) -> None:
-    """`own` and `import_source` exist so retry can replay the job exactly —
-    see `_migrate_jobs_retry_inputs`. `import_source` is the caller's pasted
-    track list and must not be served back out; the job routes strip it."""
+    """`own`, `import_source` and `playlist_id` exist so retry can replay the
+    job exactly — see `_migrate_jobs_retry_inputs`. `import_source` is the
+    caller's pasted track list and must not be served back out; the job routes
+    strip it."""
     with _write() as conn:
         conn.execute(
             """
             INSERT INTO jobs (
                 id, url, format_code, status, progress_pct,
                 is_playlist, as_file, resolution, ext, owner_id, own,
-                import_source, created_at
-            ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+                import_source, playlist_id, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -553,9 +567,20 @@ def create_job(
                 owner_id,
                 1 if own else 0,
                 import_source,
+                playlist_id,
                 _now(),
             ),
         )
+
+
+def set_job_playlist(job_id: str, playlist_id: str) -> None:
+    with _write() as conn:
+        conn.execute("UPDATE jobs SET playlist_id = ? WHERE id = ?", (playlist_id, job_id))
+
+
+def mark_retried(job_id: str, new_job_id: str) -> None:
+    with _write() as conn:
+        conn.execute("UPDATE jobs SET retried_as = ? WHERE id = ?", (new_job_id, job_id))
 
 
 def set_metadata(
