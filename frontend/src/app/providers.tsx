@@ -8,7 +8,10 @@ import { AuthProvider } from '@/features/auth/AuthProvider'
 import { AudioPlayerProvider } from '@/features/player/AudioPlayerProvider'
 import { AndroidAuto } from '@/features/player/AndroidAuto'
 import { OfflineProvider } from '@/features/offline/OfflineProvider'
+import { scheduleRefresh } from '@/features/tracks/downloads'
 import { setJobsChangedHandler } from '@/shared/api/client'
+import { finishedJobs } from '@/shared/api/jobWatch'
+import type { JobRow } from '@/shared/api/types'
 import { ToastProvider } from '@/shared/ui/ToastProvider'
 
 const queryClient = new QueryClient({
@@ -42,6 +45,23 @@ focusManager.subscribe((focused) => {
 })
 
 setJobsChangedHandler(() => void queryClient.invalidateQueries({ queryKey: ['jobs'] }))
+
+// The page that started an import or a download may be long gone when it ends,
+// and the library never goes stale on its own. The job list, which the shell
+// always watches and polls while anything runs, tells when one has finished.
+let seenJobs: JobRow[] | undefined
+queryClient.getQueryCache().subscribe((e) => {
+  if (e.query.queryKey.length !== 1 || e.query.queryKey[0] !== 'jobs') return
+  if (e.type === 'removed') {
+    seenJobs = undefined
+    return
+  }
+  if (e.type !== 'updated' || e.action.type !== 'success') return
+  const jobs = e.query.state.data as JobRow[] | undefined
+  if (!jobs) return
+  if (finishedJobs(seenJobs, jobs).length > 0) scheduleRefresh(queryClient)
+  seenJobs = jobs
+})
 
 export function AppProviders({ children }: { children: ReactNode }) {
   return (

@@ -52,12 +52,18 @@ export function useDownloadSummary(videoIds: string[]): { running: number; done:
   return { running, done, failed }
 }
 
-const REFRESH_AFTER_DOWNLOAD = ['discover', 'catalog', 'daily-mixes', 'library', 'activity', 'album', 'radio', 'explore', 'artist']
+const REFRESH_AFTER_DOWNLOAD = [
+  'discover', 'catalog', 'daily-mixes', 'library', 'activity', 'album', 'radio', 'explore', 'artist',
+  // Imports fill a playlist of their own.
+  'playlists', 'playlist', 'ytm-playlists',
+]
 
 // A "download all" finishes a dozen jobs within seconds; refetch once for the
 // lot instead of pulling the whole library after each.
 let refreshTimer = 0
-function scheduleRefresh(qc: QueryClient) {
+/** Refetch what a finished download or import changes. Called for every job
+ *  that ends, wherever it was started from. */
+export function scheduleRefresh(qc: QueryClient) {
   window.clearTimeout(refreshTimer)
   refreshTimer = window.setTimeout(() => {
     for (const key of REFRESH_AFTER_DOWNLOAD) void qc.invalidateQueries({ queryKey: [key] })
