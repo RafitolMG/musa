@@ -575,6 +575,7 @@ export const es = {
   'admin.refetchArtists': 'Recuperar artistas',
   'admin.refetchArtistsHint': 'Pide a YouTube Music los intérpretes reales de cada canción. Una llamada por canción.',
   'admin.run': 'Ejecutar',
+  'admin.confirmRun': 'Confirmar',
   'admin.updatedOf': '{n} de {total} actualizadas',
   'admin.sort.largest': 'Más grandes',
   'admin.sort.smallest': 'Más pequeñas',

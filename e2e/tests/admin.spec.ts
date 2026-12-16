@@ -156,7 +156,10 @@ test('every maintenance action reports what it touched', async ({ page }) => {
   const reports = main(page).getByRole('status').filter({ hasText: /^\d+ of \d+ updated$/ })
   await expect(run).toHaveCount(3)
   for (let i = 0; i < 3; i++) {
+    // The first tap only asks.
     await run.nth(i).click()
+    await expect(reports).toHaveCount(i)
+    await main(page).getByRole('button', { name: /^Confirm: / }).click()
     await expect(reports).toHaveCount(i + 1, { timeout: 20_000 })
   }
   // Refetching artists asks YouTube Music about every downloaded song.
@@ -168,6 +171,7 @@ test('each maintenance action names what it runs', async ({ page }) => {
   for (const action of ['Backfill metadata', 'Tidy artists', 'Refetch artists']) {
     const run = main(page).getByRole('button', { name: `Run: ${action}` })
     await run.click()
+    await main(page).getByRole('button', { name: `Confirm: ${action}` }).click()
     await expect(run).toBeEnabled({ timeout: 20_000 })
   }
 })

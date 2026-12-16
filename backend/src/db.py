@@ -969,7 +969,7 @@ def list_tracks_for_backfill(only_missing_album: bool = False) -> list[dict[str,
     conn = _get_conn()
     where = "WHERE album IS NULL OR album = ''" if only_missing_album else ""
     rows = conn.execute(
-        f"SELECT video_id, codec, bitrate, file_path, artist, album FROM tracks {where}"
+        f"SELECT video_id, codec, bitrate, file_path, title, artist, album FROM tracks {where}"
     ).fetchall()
     return [dict(r) for r in rows]
 

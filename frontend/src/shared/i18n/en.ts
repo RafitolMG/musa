@@ -563,6 +563,7 @@ export const en: Dict = {
   'admin.refetchArtists': 'Refetch artists',
   'admin.refetchArtistsHint': 'Asks YouTube Music for each song\'s real performers. One call per song.',
   'admin.run': 'Run',
+  'admin.confirmRun': 'Confirm',
   'admin.updatedOf': '{n} of {total} updated',
   'admin.sort.largest': 'Largest',
   'admin.sort.smallest': 'Smallest',
