@@ -68,8 +68,12 @@ function safe(s: string): string {
   return s.replace(/[^a-zA-Z0-9_-]/g, '_')
 }
 
+// The extension has to match the container: iOS plays a local file by what its
+// name says it is.
+const AUDIO_EXT: Record<string, string> = { mp3: 'mp3', m4a: 'm4a', flac: 'flac' }
+
 export function audioRel(videoId: string, codec: string, bitrate: string): string {
-  return `${ROOT}/${safe(videoId)}__${safe(codec)}__${safe(bitrate)}.mp3`
+  return `${ROOT}/${safe(videoId)}__${safe(codec)}__${safe(bitrate)}.${AUDIO_EXT[codec] ?? 'mp3'}`
 }
 
 export function coverRel(videoId: string): string {
@@ -110,6 +114,15 @@ export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: Ma
 // ── Reconciling with the disk ────────────────────────────────────────────────
 
 export type FileStat = { name: string; mtime: number | null }
+
+/** Paths of the entries whose audio is stored under an old name and the name
+ *  it should have (`.mp3` was used for every codec). */
+export function misnamed(m: Manifest): { entry: ManifestEntry; to: string }[] {
+  return m.tracks.flatMap((entry) => {
+    const to = audioRel(entry.video_id, entry.codec, entry.bitrate)
+    return entry.audioFile === to ? [] : [{ entry, to }]
+  })
+}
 
 /** Drop the entries whose audio isn't on disk (the app was stopped between
  *  deleting a removed collection's files and saving the manifest), and covers

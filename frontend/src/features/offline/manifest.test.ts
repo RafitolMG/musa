@@ -4,6 +4,7 @@ import {
   audioRel,
   dropCollections,
   leftovers,
+  misnamed,
   parseManifest,
   pruneMissing,
   type Manifest,
@@ -49,6 +50,17 @@ test('removing one copy of a video keeps the cover another copy still shows', ()
   assert.equal(gone.length, 1)
   assert.deepEqual(files, [audioRel('v', 'mp3', '320')])
   assert.equal(m.playlists.p1, undefined)
+})
+
+test('the audio file is named after its container', () => {
+  assert.match(audioRel('x', 'mp3', '320'), /\.mp3$/)
+  assert.match(audioRel('x', 'm4a', '256'), /\.m4a$/)
+  assert.match(audioRel('x', 'flac', 'lossless'), /\.flac$/)
+  const m: Manifest = {
+    tracks: [entry('a', ['k']), entry('b', ['k'], { codec: 'flac', bitrate: 'lossless', audioFile: 'offline/b__flac__lossless.mp3' })],
+    playlists: {},
+  }
+  assert.deepEqual(misnamed(m).map((r) => r.to), ['offline/b__flac__lossless.flac'])
 })
 
 test('entries whose audio is gone are dropped, a missing cover just cleared', () => {

@@ -20,7 +20,7 @@ import {
 import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { offlineIndex } from './offlineIndex'
-import { dropCollections, leftovers, pruneMissing } from './manifest'
+import { basename, dropCollections, leftovers, misnamed, pruneMissing, type FileStat } from './manifest'
 import * as storage from './storage'
 import type { Manifest, ManifestEntry } from './storage'
 
@@ -65,6 +65,25 @@ export type DownloadedCollection = {
 }
 
 const Ctx = createContext<OfflineCtx | null>(null)
+
+/** Give the entries stored under an old file name the right one. Returns the
+ *  listing as it is afterwards and whether the manifest changed. */
+async function renameMisnamed(m: Manifest, files: FileStat[]): Promise<{ files: FileStat[]; changed: boolean }> {
+  const byName = new Map(files.map((f) => [f.name, f]))
+  let changed = false
+  for (const { entry, to } of misnamed(m)) {
+    const from = basename(entry.audioFile)
+    const toName = basename(to)
+    // Already moved by a start that was stopped before saving the manifest.
+    const moved = byName.has(toName) || (byName.has(from) && (await storage.renameFile(entry.audioFile, to)))
+    if (!moved) continue
+    if (!byName.has(toName)) byName.set(toName, { name: toName, mtime: byName.get(from)?.mtime ?? null })
+    byName.delete(from)
+    entry.audioFile = to
+    changed = true
+  }
+  return { files: [...byName.values()], changed }
+}
 
 function deferred() {
   let resolve!: () => void
@@ -118,8 +137,13 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       const read = await storage.readManifest()
       if (cancelled) return
       const manifest = read.manifest
-      const files = read.files
-      const changed = files ? pruneMissing(manifest, files) : false
+      let files = read.files
+      let changed = false
+      if (files) {
+        const renamed = await renameMisnamed(manifest, files)
+        files = renamed.files
+        changed = pruneMissing(manifest, files) || renamed.changed
+      }
       manifestRef.current = manifest
       try {
         const urlOf = await storage.playableUrlResolver()
