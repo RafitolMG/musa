@@ -104,7 +104,76 @@ fn artist_groups(items: &[Track]) -> Vec<(String, usize, String)> {
     out
 }
 
+/// Your library after a like or an unlike, as the web patches it: a like
+/// goes first (the newest), an unlike leaves.
+fn patch_liked(items: &mut Vec<Track>, t: &Track, like: bool, now: &str) {
+    let key = crate::lists::key(t);
+    items.retain(|x| crate::lists::key(x) != key);
+    if like {
+        let mut t = t.clone();
+        t.is_owned = true;
+        t.added_at = now.to_string();
+        items.insert(0, t);
+    }
+}
+
 impl App {
+    /// A like or an unlike shows now in the library and the pages built
+    /// from it. Returns the library as it was, to put back if the server
+    /// says no.
+    pub fn library_like(self: &Rc<Self>, t: &Track, like: bool) -> Option<Vec<Track>> {
+        let before = {
+            let mut lib = self.library.borrow_mut();
+            let items = lib.as_mut()?;
+            let before = items.clone();
+            // the backend's format, so "recent" sorts it first
+            let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
+            patch_liked(items, t, like, &now);
+            before
+        };
+        self.library_changed();
+        Some(before)
+    }
+
+    pub fn library_restore(self: &Rc<Self>, before: Option<Vec<Track>>) {
+        if let Some(items) = before {
+            *self.library.borrow_mut() = Some(items);
+            self.library_changed();
+        }
+    }
+
+    /// The library changed: the page on screen redraws what it built from
+    /// it, keeping its filter, sort and scroll; and the player's ♥.
+    pub fn library_changed(self: &Rc<Self>) {
+        let now = self.player.borrow().queue.current().cloned();
+        if let Some(t) = now {
+            self.player_liked(&crate::lists::key(&t), t.playable() && self.is_liked(&t));
+        }
+        let route = self.current();
+        let shown = self.coll.borrow().route.as_ref() == Some(&route) && self.ui().global::<Coll>().get_error().is_empty();
+        match route.page.as_str() {
+            "liked" if shown => {
+                let items = self.library.borrow().clone();
+                if let Some(items) = items {
+                    let gen = self.coll.borrow().gen;
+                    self.liked_loaded(gen, items);
+                }
+            }
+            "album" if shown => self.album_refresh(),
+            "artist" if shown => self.artist_render(),
+            "library" if matches!(self.lib_tab().as_str(), "albums" | "artists") && self.library.borrow().is_some() => self.lib_render(),
+            _ => {}
+        }
+    }
+
+    /// The player's ♥, when `key` is the song playing.
+    pub fn player_liked(&self, key: &str, liked: bool) {
+        let playing = self.player.borrow().queue.current().map(crate::lists::key);
+        if playing.as_deref() == Some(key) {
+            self.ui().global::<Player>().set_liked(liked);
+        }
+    }
+
     pub fn wire_library(self: &Rc<Self>, ui: &AppWindow) {
         let g = ui.global::<Lib>();
         macro_rules! on {
@@ -531,5 +600,31 @@ impl App {
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::patch_liked;
+    use crate::model::Track;
+
+    fn t(id: &str, added: &str) -> Track {
+        Track { video_id: id.into(), codec: "mp3".into(), bitrate: "320".into(), added_at: added.into(), is_owned: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_like_goes_first_and_an_unlike_leaves() {
+        let mut items = vec![t("a", "2026-01-02T00:00:00+00:00"), t("b", "2026-01-01T00:00:00+00:00")];
+        let mut c = t("c", "");
+        c.is_owned = false;
+        patch_liked(&mut items, &c, true, "2026-12-16T10:00:00+00:00");
+        assert_eq!(items.iter().map(|x| x.video_id.as_str()).collect::<Vec<_>>(), ["c", "a", "b"]);
+        assert!(items[0].is_owned);
+        assert_eq!(items[0].added_at, "2026-12-16T10:00:00+00:00");
+        // liked twice: still once
+        patch_liked(&mut items, &c, true, "2026-12-16T10:00:01+00:00");
+        assert_eq!(items.len(), 3);
+        patch_liked(&mut items, &t("a", ""), false, "");
+        assert_eq!(items.iter().map(|x| x.video_id.as_str()).collect::<Vec<_>>(), ["c", "b"]);
     }
 }

@@ -23,6 +23,9 @@ pub struct CollState {
     /// What the big play key plays, when it isn't the rows (an album).
     pub queue: Option<Vec<Track>>,
     pub artist: Option<crate::pages::artist::ArtistState>,
+    /// The album as YouTube Music answered (by id?, title, artist), to
+    /// draw it again when the library changes.
+    pub album: Option<(bool, String, String, crate::model::AlbumDetail)>,
     pub explore: Option<crate::pages::explore::ExploreState>,
     /// A radio's re-rolls.
     pub roll: u32,
@@ -447,7 +450,7 @@ impl App {
         }
     }
 
-    fn liked_loaded(self: &Rc<Self>, gen: u64, items: Vec<Track>) {
+    pub fn liked_loaded(self: &Rc<Self>, gen: u64, items: Vec<Track>) {
         if !self.coll_current(gen) {
             return;
         }

@@ -441,6 +441,7 @@ impl App {
                 for (k, liked) in keys {
                     app.refresh_liked(&k, liked);
                 }
+                app.library_changed();
                 // a link just downloaded can be played now
                 if app.ui().global::<Cap>().get_open() {
                     app.cap_render();
@@ -797,7 +798,8 @@ impl App {
     }
 
     pub fn toggle_like(self: &Rc<Self>, t: &Track) {
-        let like = !self.liked.borrow().contains(&crate::lists::key(t));
+        // as the ♥ shows it (its own flag while the library hasn't loaded)
+        let like = !self.is_liked(t);
         self.set_like(t, like);
     }
 
@@ -811,6 +813,8 @@ impl App {
             self.liked.borrow_mut().remove(&key);
         }
         self.refresh_liked(&key, like);
+        self.player_liked(&key, like);
+        let before = self.library_like(t, like);
         let api = self.api();
         let track = t.clone();
         self.fetch(
@@ -829,6 +833,10 @@ impl App {
                             });
                         }
                         app.refresh_lists();
+                        // without it the ♥ goes by each song's own flag
+                        if app.library.borrow().is_none() {
+                            app.refresh_library();
+                        }
                     }
                     Err(_) => {
                         if like {
@@ -837,6 +845,8 @@ impl App {
                             app.liked.borrow_mut().insert(key.clone());
                         }
                         app.refresh_liked(&key, !like);
+                        app.player_liked(&key, !like);
+                        app.library_restore(before);
                         app.toast_error(&app.t("track.likeFailed"));
                     }
                 }

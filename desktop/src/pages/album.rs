@@ -92,9 +92,24 @@ impl App {
         );
     }
 
+    /// The album on screen again from the library as it is now (a song
+    /// liked, unliked or downloaded), without asking YouTube Music.
+    pub fn album_refresh(self: &Rc<Self>) {
+        let (gen, seen) = {
+            let c = self.coll.borrow();
+            (c.gen, c.album.clone())
+        };
+        if let Some((by_id, title, artist, detail)) = seen {
+            self.album_shown(gen, by_id, &title, &artist, Some(detail), None);
+        }
+    }
+
     fn album_shown(self: &Rc<Self>, gen: u64, by_id: bool, find_title: &str, find_artist: &str, detail: Option<AlbumDetail>, err: Option<api::ApiError>) {
         if !self.coll_current(gen) {
             return;
+        }
+        if let Some(d) = &detail {
+            self.coll.borrow_mut().album = Some((by_id, find_title.to_string(), find_artist.to_string(), d.clone()));
         }
         let loading = detail.is_none() && err.is_none();
         let lib = self.library.borrow().clone().unwrap_or_default();
