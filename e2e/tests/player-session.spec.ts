@@ -3,15 +3,24 @@
 import type { Page } from '@playwright/test'
 import { audioState, byId, expect, expectAudible, expectNowPlaying, playerBar, seedPlaylist, test } from './fixtures'
 
-const PASSWORDS = { rafa: 'correct-horse', lola: 'lola-pass-123' } as const
+// rafa has the second factor on (auth.spec.ts)
+const USERS = {
+  rafa: { password: 'correct-horse', code: '246810' },
+  lola: { password: 'lola-pass-123', code: null },
+} as const
 const lateNight = seedPlaylist('late_night')
 const first = byId(lateNight.track_ids[0]).title
 
-async function login(page: Page, name: keyof typeof PASSWORDS) {
+async function login(page: Page, name: keyof typeof USERS) {
   if (!page.url().endsWith('/login')) await page.goto('/login')
   await page.getByLabel('Username or email').fill(name)
-  await page.getByLabel('Password').fill(PASSWORDS[name])
+  await page.getByLabel('Password').fill(USERS[name].password)
   await page.getByRole('button', { name: 'Sign in' }).click()
+  const code = USERS[name].code
+  if (code) {
+    await page.getByLabel('Verification code').fill(code)
+    await page.getByRole('button', { name: 'Verify' }).click()
+  }
   await expect(page).not.toHaveURL(/\/login/)
 }
 
