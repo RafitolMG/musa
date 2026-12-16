@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Sparkles } from 'lucide-react'
-import { mixText } from '@/features/catalog/lib'
+import { mixQueue, mixText } from '@/features/catalog/lib'
 import { dailyMixesQuery } from '@/features/catalog/queries'
 import { CollectionActions, CollectionBody } from '@/features/tracks/CollectionBody'
 import { useDurationText } from '@/features/tracks/play'
@@ -29,6 +29,7 @@ export default function MixPage() {
   if (found) last.current = found
   const mix = found ?? last.current
   const local = useMemo(() => (mix?.tracks ?? []).map(catalogToLibrary), [mix])
+  const queue = useMemo(() => (mix ? mixQueue(mix) : []), [mix])
 
   if (!mix && lineup.isLoading) return <RowSkeletons count={10} />
   if (!mix)
@@ -56,7 +57,7 @@ export default function MixPage() {
           duration(local.map((x) => x.duration_sec)),
           mix.external.length ? <span className="text-cool">{t('mix.toDiscover', { n: mix.external.length })}</span> : null,
         ]}
-        actions={<CollectionActions local={local} external={mix.external} ctx={ctx} own={false} />}
+        actions={<CollectionActions local={local} external={mix.external} ctx={ctx} own={false} queue={queue} />}
       />
       <CollectionBody local={local} external={mix.external} ctx={ctx} own={false} externalTitle={t('radio.toDownload')} />
     </div>

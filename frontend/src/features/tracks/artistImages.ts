@@ -53,13 +53,15 @@ function subscribe(fn: () => void) {
   return () => listeners.delete(fn)
 }
 
-/** The artist's photo URL; null when they have none, undefined while unknown. */
-export function useArtistImage(name: string | null | undefined): string | null | undefined {
+/** The artist's photo URL; null when they have none, undefined while unknown.
+ *  With `ask` false it only reads what is already known: for a page that gets
+ *  the photo some other way, so the server doesn't look the artist up twice. */
+export function useArtistImage(name: string | null | undefined, ask = true): string | null | undefined {
   const url = useSyncExternalStore(subscribe, () => (name ? cache.get(name) : null))
   useEffect(() => {
-    if (!name || asked.has(name)) return
+    if (!ask || !name || asked.has(name)) return
     asked.add(name)
     enqueue(name)
-  }, [name])
+  }, [name, ask])
   return url
 }

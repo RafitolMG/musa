@@ -1,5 +1,6 @@
 import type { CatalogAccent, DailyMix, ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import type { TFn } from '@/shared/i18n'
+import { catalogToLibrary } from '@/shared/lib/libraryItem'
 
 /** Map an external (undownloaded) candidate to a player item that streams via
  * the preview proxy. The sentinel codec 'preview' tells the player to use
@@ -18,6 +19,12 @@ export function toPreviewItem(e: ExternalCatalogItem): LibraryItem {
     added_at: '',
     source_playlist_title: null,
   }
+}
+
+/** What playing a mix plays: its downloaded songs, then the ones still on
+ *  YouTube Music as previews, in the order the mix's page lists them. */
+export function mixQueue(mix: DailyMix): LibraryItem[] {
+  return [...mix.tracks.map(catalogToLibrary), ...mix.external.map(toPreviewItem)]
 }
 
 // Accent → literal Tailwind classes (kept whole so the JIT sees them). These

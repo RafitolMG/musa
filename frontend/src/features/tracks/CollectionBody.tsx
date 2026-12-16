@@ -13,7 +13,8 @@ import { useCollectionPlayback, usePlayFrom } from './play'
 import { RemoteTrackRow, TrackList, TrackRow } from './TrackRow'
 
 /** Play / shuffle / radio / "download the rest" — the action row every
- *  collection header shares. Plays previews when nothing is downloaded. */
+ *  collection header shares. Plays previews when nothing is downloaded, or
+ *  `queue` when the page puts its own together. */
 export function CollectionActions({
   local,
   external,
@@ -21,6 +22,7 @@ export function CollectionActions({
   own,
   radioSeed,
   extra,
+  queue: given,
 }: {
   local: LibraryItem[]
   external: ExternalCatalogItem[]
@@ -28,18 +30,19 @@ export function CollectionActions({
   own?: boolean
   radioSeed?: string
   extra?: ReactNode
+  queue?: LibraryItem[]
 }) {
   const t = useT()
   const player = usePlayerActions()
   const playFrom = usePlayFrom()
-  const queue = local.length ? local : external.map(toPreviewItem)
+  const queue = given ?? (local.length ? local : external.map(toPreviewItem))
   const pb = useCollectionPlayback(queue)
   const full = { ...ctx, to: pb.here }
   return (
     <>
       <PlayFab
         size="xl"
-        label={local.length ? t('common.play') : t('track.preview')}
+        label={queue.some((q) => q.codec !== 'preview') ? t('common.play') : t('track.preview')}
         playing={pb.isPlaying}
         onClick={() => (pb.isCurrent ? player.togglePlay() : playFrom(queue, 0, full))}
       />

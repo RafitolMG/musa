@@ -260,7 +260,8 @@ export type RadioFeed = {
 }
 
 export type QueueNextResponse = {
-  items: (CatalogItem & { reason: PickReason; seed: string | null })[]
+  /** 'artist': more of the artist the queue was started from. */
+  items: (CatalogItem & { reason: PickReason | 'artist'; seed: string | null })[]
   external: ExternalCatalogItem[]
 }
 
@@ -275,6 +276,14 @@ export type PlaylistRecommendationsResponse = {
 }
 
 export type ListenOutcome = 'complete' | 'skip' | 'partial'
+
+/** A preview being kept in the catalog: there (`ready`), downloading
+ *  (`pending`, its job on /ws/progress), `failed` lately, refused for now
+ *  (`busy`) or never asked for (`none`). */
+export type PreviewKeep =
+  | { status: 'ready'; track: CatalogItem }
+  | { status: 'pending'; job_id: string }
+  | { status: 'failed' | 'busy' | 'none' }
 
 /** One of the daily-mix kinds the backend blends for variety. */
 export type DailyMixKind =
@@ -387,6 +396,41 @@ export type AlbumDetailResponse = {
   album: AlbumCard
   tracks: ExternalCatalogItem[]
   db: CatalogItem[]
+}
+
+// ── Artists (YouTube Music) ──────────────────────────────────────────────────
+
+/** One of an artist's most played songs; `db` is the catalog copy that plays
+ *  it, when there is one. */
+export type ArtistSong = ExternalCatalogItem & { db: CatalogItem | null }
+
+/** An album, single or EP on the artist's page; opens at /albums/:album_id. */
+export type ArtistRelease = {
+  album_id: string
+  title: string | null
+  year: string | null
+  thumbnail: string | null
+  type: 'album' | 'single' | 'ep'
+}
+
+export type RelatedArtist = { id: string; name: string; image: string | null }
+
+/** `/api/artists/page`. `ytm` says whether YouTube Music answered, doesn't
+ *  know the artist or failed; `catalog` (what the catalog has by them and
+ *  isn't in `top`) comes back in every case. */
+export type ArtistPageResponse = {
+  id: string | null
+  name: string
+  image: string | null
+  ytm: 'ok' | 'unknown' | 'failed'
+  top: ArtistSong[]
+  albums: ArtistRelease[]
+  singles: ArtistRelease[]
+  /** Whether YouTube Music has more of each kind than the page's shelf
+   *  (`/api/artists/discography`). */
+  more: Record<'albums' | 'singles', boolean>
+  related: RelatedArtist[]
+  catalog: CatalogItem[]
 }
 
 // ── Playlists ────────────────────────────────────────────────────────────────
