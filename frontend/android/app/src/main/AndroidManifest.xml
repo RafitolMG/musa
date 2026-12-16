@@ -69,11 +69,16 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Saving to the public Downloads folder. Only needed up to API 28; from
-         API 29 DownloadManager and MediaStore handle it without a permission. -->
+    <!-- Saving to the public Downloads folder needs WRITE up to API 28; from API
+         29 DownloadManager and MediaStore handle it without a permission. Up to
+         API 29 file-transfer also asks for both before any download, even into
+         the app's own folder, so offline downloads need them there too. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
+        android:maxSdkVersion="29" />
     <!-- Background audio: PlaybackService is a mediaPlayback foreground
          service (FOREGROUND_SERVICE_MEDIA_PLAYBACK from Android 14). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
