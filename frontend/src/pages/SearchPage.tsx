@@ -24,6 +24,7 @@ import { PlayFab } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { CardGrid, MediaCard } from '@/shared/ui/MediaCard'
 import { NowPlayingTick } from '@/shared/ui/NowPlayingTick'
+import { LoadError, RetryButton } from '@/shared/ui/LoadError'
 import { useArtistImage } from '@/features/tracks/artistImages'
 import { CardSkeletons, Chips, Notice, RowSkeletons, Section, Shelf } from '@/shared/ui/Section'
 
@@ -331,8 +332,17 @@ function Results({
   // Pending, not loading: a query still waiting for the typing to settle has
   // no answer yet either.
   const loading = local.isLoading && external.isPending
+  // Only an answer from everyone can say nothing matches: a failed YouTube
+  // Music is said as such, further down.
   const empty =
-    !local.isLoading && !external.isPending && songs.length === 0 && remote.length === 0 && (albums.data?.albums.length ?? 0) === 0
+    !local.isLoading &&
+    !external.isPending &&
+    !albums.isPending &&
+    !external.isError &&
+    !albums.isError &&
+    songs.length === 0 &&
+    remote.length === 0 &&
+    (albums.data?.albums.length ?? 0) === 0
   const altSuggestions = (suggest.data?.suggestions ?? []).filter((s) => norm(s) !== norm(q)).slice(0, 6)
 
   if (tab === 'videos') return <VideoResults q={q} query={videos} />
@@ -373,6 +383,10 @@ function Results({
       <CardGrid>
         <CardSkeletons count={8} />
       </CardGrid>
+    ) : albums.isError ? (
+      <Notice tone="error" title={t('common.loadError')} hint={t('search.ytmFailed')}>
+        <RetryButton onRetry={() => void albums.refetch()} />
+      </Notice>
     ) : (albums.data?.albums.length ?? 0) === 0 ? (
       noResults
     ) : (
@@ -450,7 +464,11 @@ function Results({
         </Section>
       )}
 
-      {(albums.isPending || (albums.data?.albums.length ?? 0) > 0) && (
+      {albums.isError ? (
+        <Section title={t('search.albums')}>
+          <LoadError onRetry={() => void albums.refetch()} />
+        </Section>
+      ) : (albums.isPending || (albums.data?.albums.length ?? 0) > 0) && (
         <Section title={t('search.albums')} action={<SeeAll onClick={() => goTab('albums')} />}>
           <Shelf>
             {albums.isPending ? (

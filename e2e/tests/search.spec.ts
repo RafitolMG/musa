@@ -187,6 +187,24 @@ test.describe('results', () => {
 })
 
 test.describe('recent searches', () => {
+  test('YouTube Music failing is not "nothing matches"', async ({ page }) => {
+    const down = { status: 502, json: { detail: 'youtube music unavailable' } }
+    await page.route(/\/api\/catalog\/discover\?.*scope=external/, (route) => route.fulfill(down))
+    await page.route(/\/api\/albums\/search\?/, (route) => route.fulfill(down))
+    await search(page, 'qqqzzzxxx')
+    await expect(page.getByText("YouTube Music isn't answering: showing the catalog only.")).toBeVisible()
+    await expect(page.getByText('Nothing matches "qqqzzzxxx"')).toHaveCount(0)
+    await expect(section(page, 'Albums').getByRole('button', { name: 'Retry' })).toBeVisible()
+
+    await tab(page, 'Albums').click()
+    await expect(page.getByText("Couldn't load")).toBeVisible()
+    await expect(page.getByText('Nothing matches "qqqzzzxxx"')).toHaveCount(0)
+
+    await page.goto('/artists/Nobody%20Known')
+    await expect(page.getByText("Couldn't load")).toBeVisible()
+    await expect(page.getByText('Nothing by Nobody Known yet')).toHaveCount(0)
+  })
+
   test('a submitted search is remembered and can be run again @mobile', async ({ page }) => {
     await search(page, 'lighthouse')
     await searchBox(page).press('Enter')
