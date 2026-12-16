@@ -27,6 +27,7 @@ import type {
   RadioFeed,
   QueueNextResponse,
   ListenOutcome,
+  PreviewKeep,
   RecentResponse,
   StatsPeriod,
   StatsResponse,
@@ -411,6 +412,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ids }),
     }),
+
+  /** This preview has been heard for as long as a play takes to count: the
+   *  server downloads it into the catalog (not your library) and counts the
+   *  play once it's there. */
+  keepPreview: (videoId: string) =>
+    json<PreviewKeep>(`/api/preview/${encodeURIComponent(videoId)}/keep`, { method: 'POST' }),
+
+  /** How keeping that preview goes, without asking for it. */
+  previewKeep: (videoId: string) => json<PreviewKeep>(`/api/preview/${encodeURIComponent(videoId)}/keep`),
 
   /** Square album cover (YT Music) for the now-playing screen + notification —
    *  the stored thumbnail is a 16:9 video frame. Cached per session. */
