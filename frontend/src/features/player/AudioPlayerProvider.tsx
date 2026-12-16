@@ -359,7 +359,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           key: trackKey(cur),
           at: Math.floor(getPlaybackTime().position),
           vid: cur.video_id,
-          heard: Math.round(heardRef.current.sec),
+          // A preview's listen isn't logged (the song isn't in the catalog).
+          heard: cur.codec === 'preview' ? 0 : Math.round(heardRef.current.sec),
           played: playRecordedRef.current,
           dur: durationOf(cur),
           ts: Date.now(),
