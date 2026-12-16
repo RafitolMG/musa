@@ -104,3 +104,20 @@ test('signed out, the media keys play nothing and leave the queue where it was',
   await login(page, 'rafa')
   await expectNowPlaying(page, first)
 })
+
+test('a song refused because the session ended goes to the login instead of skipping on', async ({ page, context }) => {
+  await login(page, 'rafa')
+  await playLateNight(page)
+  // Nothing else finds the session gone first: only the next song's stream.
+  for (const url of ['**/api/artists/images**', '**/api/track/*/cover', '**/api/track/listen', '**/api/track/play', '**/api/queue/next']) {
+    await page.route(url, (route) => route.abort())
+  }
+  await context.clearCookies()
+  await playerBar(page).next.click()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+  expect((await audioState(page)).src).toContain(lateNight.track_ids[1])
+
+  await login(page, 'rafa')
+  await expectNowPlaying(page, byId(lateNight.track_ids[1]).title)
+})

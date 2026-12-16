@@ -657,3 +657,17 @@ test('naming the saved queue can be called off, and a failed save leaves no empt
   await expect(name).toBeVisible()
   await expect.poll(listed).toBe(0)
 })
+
+test('with no connection the next song waits, and plays once the connection is back', async ({ page, context }) => {
+  await playLateNight(page)
+  await context.setOffline(true)
+  await playerBar(page).next.click()
+  await expectNowPlaying(page, lateNightTitles[1])
+  await expect(toast(page, 'No connection: playback stopped')).toBeVisible()
+  await expect.poll(async () => (await audioState(page)).src).toContain(lateNight.track_ids[1])
+  expect((await audioState(page)).paused).toBe(true)
+
+  await context.setOffline(false)
+  await expectAudible(page)
+  await expectNowPlaying(page, lateNightTitles[1])
+})
