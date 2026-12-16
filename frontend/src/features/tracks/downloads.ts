@@ -20,6 +20,7 @@ const states = new Map<string, DownloadState>()
 const listeners = new Set<() => void>()
 // Bumped when the store is wiped, so requests and sockets of before let go.
 let generation = 0
+const sockets = new Set<WebSocket>()
 
 function set(id: string, s: DownloadState) {
   states.set(id, s)
@@ -75,9 +76,12 @@ export function scheduleRefresh(qc: QueryClient) {
 
 function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string) {
   let ended = false
+  const gen = generation
+  const gone = () => gen !== generation
   const ws = new WebSocket(wsUrl(`/ws/progress/${jobId}`))
+  sockets.add(ws)
   const finish = (ok: boolean, error?: string) => {
-    if (ended) return
+    if (ended || gone()) return
     ended = true
     set(id, { phase: ok ? 'done' : 'error', pct: ok ? 100 : states.get(id)?.pct ?? 0, jobId, error, playlistId })
     void qc.invalidateQueries({ queryKey: ['jobs'] })
@@ -91,13 +95,15 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
   }
   // Cancelled (from Downloads, say) isn't a failure: the row offers it again.
   const cancelled = () => {
-    if (ended) return
+    if (ended || gone()) return
     ended = true
     states.delete(id)
     listeners.forEach((l) => l())
     void qc.invalidateQueries({ queryKey: ['jobs'] })
   }
-  const running = (pct: number) => set(id, { phase: 'running', pct, jobId, playlistId })
+  const running = (pct: number) => {
+    if (!gone()) set(id, { phase: 'running', pct, jobId, playlistId })
+  }
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data) as WsEvent
     if (data.type === 'progress') running(data.value)
@@ -109,16 +115,21 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
     else if (data.type === 'cancelled') cancelled()
   }
   ws.onclose = async () => {
-    if (ended) return
+    sockets.delete(ws)
+    if (ended || gone()) return
     // The socket can drop without a terminal event (network blip): ask the
     // job list how it ended rather than guessing.
     try {
       const { jobs } = await api.jobs()
+      if (gone()) return
       const job = jobs.find((j) => j.id === jobId)
       if (job?.status === 'done') finish(true)
       else if (job?.status === 'cancelled') cancelled()
-      else if (job && ACTIVE_STATUSES.includes(job.status)) setTimeout(() => follow(id, jobId, qc, playlistId), 2000)
-      else finish(false, job?.error_message ?? undefined)
+      else if (job && ACTIVE_STATUSES.includes(job.status)) {
+        setTimeout(() => {
+          if (!gone()) follow(id, jobId, qc, playlistId)
+        }, 2000)
+      } else finish(false, job?.error_message ?? undefined)
     } catch {
       finish(false)
     }
@@ -221,4 +232,19 @@ export function startDownloads(items: Item[], qc: QueryClient, opts: Opts = {}):
   }
   pump()
   return n
+}
+
+/** Forget every download: another account is signing in (or none). Their
+ *  progress, ticks and failures aren't this one's, and nor are the sockets. */
+export function resetDownloads() {
+  generation++
+  for (const ws of sockets) ws.close()
+  sockets.clear()
+  for (const q of queue.splice(0)) q.settle(false)
+  pausedUntil = 0
+  paced = false
+  window.clearTimeout(pumpTimer)
+  window.clearTimeout(refreshTimer)
+  states.clear()
+  listeners.forEach((l) => l())
 }

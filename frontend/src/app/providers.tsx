@@ -1,14 +1,14 @@
 import { Capacitor } from '@capacitor/core'
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { UpdateNotice } from '@/features/appUpdate/UpdateNotice'
 import { updatesSupported } from '@/features/appUpdate/appUpdate'
-import { AuthProvider } from '@/features/auth/AuthProvider'
+import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
 import { AudioPlayerProvider } from '@/features/player/AudioPlayerProvider'
 import { AndroidAuto } from '@/features/player/AndroidAuto'
 import { OfflineProvider } from '@/features/offline/OfflineProvider'
-import { scheduleRefresh } from '@/features/tracks/downloads'
+import { resetDownloads, scheduleRefresh } from '@/features/tracks/downloads'
 import { setJobsChangedHandler } from '@/shared/api/client'
 import { finishedJobs } from '@/shared/api/jobWatch'
 import type { JobRow } from '@/shared/api/types'
@@ -63,11 +63,25 @@ queryClient.getQueryCache().subscribe((e) => {
   seenJobs = jobs
 })
 
+/** Downloads are tracked outside the query cache, which the sign-in and
+ *  sign-out already clear: drop them too when the account changes. */
+function ForgetOnAccountChange() {
+  const id = useAuth().user?.user_id ?? null
+  const seen = useRef(id)
+  useEffect(() => {
+    if (seen.current === id) return
+    seen.current = id
+    resetDownloads()
+  }, [id])
+  return null
+}
+
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AuthProvider>
+          <ForgetOnAccountChange />
           <OfflineProvider>
             {/* ToastProvider wraps the player so the player can surface toasts
                 (e.g. a track that fails to load). Children get both contexts. */}
