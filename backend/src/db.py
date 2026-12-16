@@ -705,6 +705,17 @@ def get(job_id: str) -> dict[str, Any] | None:
     return _row_to_dict(row)
 
 
+def active_single_jobs(video_id: str) -> list[dict[str, Any]]:
+    """Jobs under way for one video (not a playlist or a file) whose url names
+    this video id, oldest first."""
+    rows = _get_conn().execute(
+        f"SELECT * FROM jobs WHERE status IN ({','.join('?' * len(ACTIVE_STATUSES))})"
+        " AND is_playlist = 0 AND as_file = 0 AND instr(url, ?) > 0 ORDER BY created_at",
+        (*ACTIVE_STATUSES, video_id),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def list_jobs(*, owner_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
     """
     Return jobs sorted newest-first. If `owner_id` is given, restrict to that

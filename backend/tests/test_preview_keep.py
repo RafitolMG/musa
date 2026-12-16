@@ -112,6 +112,22 @@ def test_a_preview_is_downloaded_once_however_many_ask(jobs):
     assert [p[0] for p in _plays(vid)].count(c.user_id) == 1
 
 
+def test_a_download_someone_has_running_is_waited_for_instead_of_starting_another(jobs):
+    owner, u = _user(), _user()
+    vid = _vid()
+    mine = routes.start_download(
+        routes.DownloadRequest(url=f"https://music.youtube.com/watch?v={vid}", format_code="mp3-320"),
+        user=owner, _rl=owner,
+    )["job_id"]
+    assert routes.keep_preview(vid, user=u) == {"status": "pending", "job_id": mine}
+    assert len(jobs.queued) == 1
+
+    jobs.run()
+    assert [p[0] for p in _plays(vid)] == [u.user_id]
+    # Theirs, in their library.
+    assert _owners(vid) == 1
+
+
 def test_a_song_already_in_the_catalog_counts_the_play_at_once(jobs, tmp_path):
     vid = _vid()
     db.register_track(
@@ -224,7 +240,10 @@ def test_whoever_asked_can_follow_the_download_and_nobody_else(jobs, new_session
         with TestClient(routes.app, cookies={config.SESSION_COOKIE_NAME: sid}).websocket_connect(
             f"/ws/progress/{job_id}"
         ) as ws:
-            assert ws.receive_json()["type"] == "snapshot"
+            snapshot = ws.receive_json()
+            # How it goes, and nothing else of a job that isn't theirs.
+            assert snapshot["type"] == "snapshot"
+            assert set(snapshot["job"]) == {"id", "status", "progress_pct"}
             for _ in range(200):
                 if hub._subs:
                     break

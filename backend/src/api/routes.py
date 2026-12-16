@@ -1600,9 +1600,12 @@ async def progress_ws(websocket: WebSocket, job_id: str):
     if row is None:
         await websocket.close(code=4004)
         return
+    owner = True
     try:
         _ensure_owner(row, user)
     except HTTPException:
+        # Waiting on it to keep a preview: how it goes, and nothing else of it.
+        owner = False
         if not _keep_followed_by(job_id, user.user_id):
             await websocket.close(code=4403)  # not the caller's job
             return
@@ -1621,7 +1624,8 @@ async def progress_ws(websocket: WebSocket, job_id: str):
     # Re-read now that nothing can be lost. Anything published from here on is
     # queued behind the snapshot.
     row = db.get(job_id) or row
-    await websocket.send_json({"type": "snapshot", "job": _public_job(row)})
+    job = _public_job(row) if owner else {k: row[k] for k in ("id", "status", "progress_pct")}
+    await websocket.send_json({"type": "snapshot", "job": job})
     metadata, terminal = hub.replay() if hub is not None else _recent_end(job_id)
     if metadata is not None:
         await websocket.send_json(metadata)
@@ -3134,8 +3138,9 @@ def warm_previews(body: PreviewWarmRequest, user: CurrentUser = Depends(current_
 # ── Keeping a preview ─────────────────────────────────────────────────────────
 # A preview heard for as long as a play takes to count (the client's 20 s) is
 # downloaded into the shared catalog, in nobody's library, so its next play is
-# a catalog track. One download per video however many listeners or tabs ask;
-# the play of each (and the listen, if the song ends first) is logged when the
+# a catalog track. One download per video however many listeners or tabs ask,
+# and none when one is under way already (someone downloading it by hand); the
+# play of each (and the listen, if the song ends first) is logged when the
 # track lands. A download that failed isn't tried again for a while.
 
 _KEEP_FORMAT = "mp3-320"
@@ -3149,10 +3154,11 @@ class _Keep:
     """A video on its way into the catalog, or whose download failed at
     `failed_at`."""
 
-    def __init__(self, job_id: str) -> None:
+    def __init__(self, job_id: str, format_code: str) -> None:
         self.job_id = job_id
+        self.format_code = format_code
         self.failed_at: float | None = None
-        # Who asked for it: they may follow its job, which is nobody's.
+        # Who asked for it: they may follow its job, though it isn't theirs.
         self.asked_by: set[str] = set()
         # (user_id, when it was heard), and record_listen's arguments.
         self.plays: list[tuple[str, str]] = []
@@ -3209,7 +3215,7 @@ def _keep_ended(video_id: str, job_id: str, kind: str) -> None:
             del _keep_cache[video_id]
     if kind != "done":
         return
-    codec, bitrate, _ext = ytDownloaderFunctions.parse_audio_quality(_KEEP_FORMAT)
+    codec, bitrate, _ext = ytDownloaderFunctions.parse_audio_quality(keep.format_code)
     for user_id, at in plays:
         try:
             db.record_play(user_id, video_id, codec, bitrate, at=at)
@@ -3222,14 +3228,9 @@ def _keep_ended(video_id: str, job_id: str, kind: str) -> None:
             traceback.print_exc()
 
 
-def _start_keep(video_id: str, user: CurrentUser, at: str) -> _Keep:
-    """Queue the download, with the caller's play on it. Under _keep_lock."""
-    job_id = _queue_download(
-        DownloadRequest(url=f"https://music.youtube.com/watch?v={video_id}", format_code=_KEEP_FORMAT, own=False),
-        user,
-        job_owner=None,
-    )["job_id"]
-    keep = _Keep(job_id)
+def _keep_on(video_id: str, job_id: str, format_code: str, user: CurrentUser, at: str) -> _Keep:
+    """Hold the caller's play on this download until it ends. Under _keep_lock."""
+    keep = _Keep(job_id, format_code)
     keep.asked_by.add(user.user_id)
     keep.plays.append((user.user_id, at))
     _keep_cache[video_id] = keep
@@ -3242,6 +3243,23 @@ def _start_keep(video_id: str, user: CurrentUser, at: str) -> _Keep:
         status = row["status"] if row else db.ERROR
         _keep_ended(video_id, job_id, {db.DONE: "done", db.CANCELLED: "cancelled"}.get(status, "error"))
     return keep
+
+
+def _start_keep_job(video_id: str, user: CurrentUser) -> str:
+    """Queue the download, in nobody's job list."""
+    return _queue_download(
+        DownloadRequest(url=f"https://music.youtube.com/watch?v={video_id}", format_code=_KEEP_FORMAT, own=False),
+        user,
+        job_owner=None,
+    )["job_id"]
+
+
+def _download_under_way(video_id: str) -> dict | None:
+    """A library import of this video someone has running, to wait for."""
+    for job in db.active_single_jobs(video_id):
+        if ytDownloaderFunctions.is_audio_quality(job["format_code"]) and job["id"] in _jobs:
+            return job
+    return None
 
 
 def _keep_followed_by(job_id: str, user_id: str) -> bool:
@@ -3265,8 +3283,9 @@ def _hold_listen_for_keep(video_id: str, listen: dict) -> bool:
 def keep_preview(video_id: str, user: CurrentUser = Depends(current_user)):
     """The caller has heard this preview for as long as a play takes to count:
     download it into the catalog (not their library) and count the play once
-    it's there. Asked again while it downloads, or for a while after it
-    failed, nothing new starts. Answers `ready` with the catalog track, the
+    it's there. Asked again while it downloads (or while someone downloads it
+    by hand), or for a while after it failed, nothing new starts. Answers
+    `ready` with the catalog track, the
     play counted; `pending` with the job to follow on /ws/progress; `failed`;
     or `busy`, as many on their way as there are download slots. Only starting
     a download spends the extraction budget."""
@@ -3277,15 +3296,18 @@ def keep_preview(video_id: str, user: CurrentUser = Depends(current_user)):
         track = _catalog_track(video_id, user.user_id)
         if track is None:
             keep = _live_keep(video_id)
-            if keep is None:
-                if sum(k.failed_at is None for k in _keep_cache.values()) >= config.MAX_CONCURRENT_DOWNLOADS:
-                    return {"status": "busy"}
+            if keep is not None:
+                if keep.failed_at is None:
+                    keep.asked_by.add(user.user_id)
+                    if len(keep.plays) < _KEEP_MAX_EVENTS:
+                        keep.plays.append((user.user_id, at))
+            elif (job := _download_under_way(video_id)) is not None:
+                keep = _keep_on(video_id, job["id"], job["format_code"], user, at)
+            elif sum(k.failed_at is None for k in _keep_cache.values()) >= config.MAX_CONCURRENT_DOWNLOADS:
+                return {"status": "busy"}
+            else:
                 _enforce_extraction_budget(user)
-                keep = _start_keep(video_id, user, at)
-            elif keep.failed_at is None:
-                keep.asked_by.add(user.user_id)
-                if len(keep.plays) < _KEEP_MAX_EVENTS:
-                    keep.plays.append((user.user_id, at))
+                keep = _keep_on(video_id, _start_keep_job(video_id, user), _KEEP_FORMAT, user, at)
             if _keep_cache.get(video_id) is keep:
                 return _keep_state(keep)
             # Over before this answer, with the play logged.
