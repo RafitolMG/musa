@@ -13,7 +13,8 @@ import { useCollectionPlayback, usePlayFrom } from './play'
 import { RemoteTrackRow, TrackList, TrackRow } from './TrackRow'
 
 /** Play / shuffle / radio / "download the rest" — the action row every
- *  collection header shares. Plays previews when nothing is downloaded. */
+ *  collection header shares. Plays previews when nothing is downloaded, or
+ *  `queue` when the collection says what it plays. */
 export function CollectionActions({
   local,
   external,
@@ -21,6 +22,7 @@ export function CollectionActions({
   own,
   radioSeed,
   extra,
+  queue: playQueue,
 }: {
   local: LibraryItem[]
   external: ExternalCatalogItem[]
@@ -28,11 +30,12 @@ export function CollectionActions({
   own?: boolean
   radioSeed?: string
   extra?: ReactNode
+  queue?: LibraryItem[]
 }) {
   const t = useT()
   const player = usePlayerActions()
   const playFrom = usePlayFrom()
-  const queue = local.length ? local : external.map(toPreviewItem)
+  const queue = playQueue ?? (local.length ? local : external.map(toPreviewItem))
   const pb = useCollectionPlayback(queue)
   const full = { ...ctx, to: pb.here }
   return (

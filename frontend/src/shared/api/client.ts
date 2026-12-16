@@ -492,6 +492,9 @@ export const api = {
     context: { video_id: string; skipped: boolean }[]
     exclude: string[]
     count?: number
+    /** Up to this many YouTube Music songs (in `external`) for a listener
+     *  whose own catalog runs thin. */
+    previews?: number
   }) =>
     json<QueueNextResponse>('/api/queue/next', {
       method: 'POST',

@@ -29,6 +29,7 @@ import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { getPlaybackTime, setPlaybackTime } from './playbackStore'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
+import { toPreviewItem } from '@/features/catalog/lib'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { t as tr } from '@/shared/i18n'
 import { classifyListen, ListeningSession } from './listeningSession'
@@ -37,6 +38,7 @@ import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
 import { setPlayContext, takePlayContext } from './playContext'
+import { spreadPreviews } from './spreadPreviews'
 import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
@@ -1062,7 +1064,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }, [volume])
 
   // Ask the engine to continue the queue from this listening session and
-  // append what it picks (catalog tracks only, so nothing downloads silently).
+  // append what it picks: catalog tracks, and for a listener with little
+  // history of their own, YouTube Music songs as previews where the catalog
+  // has nothing of theirs (the server decides how many, none for most).
   // Resolves to how many tracks were appended, -1 when the request failed, or
   // SIGNED_OUT when it found the session gone.
   // Single-flight: a caller that arrives mid-fetch awaits the same request.
@@ -1080,14 +1084,14 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           // The server takes 2000 at most; the latest matter the most.
           exclude: exclude.slice(-2000),
           count: 15,
+          previews: 15,
         })
         if (gen !== queueGenRef.current) return 0
         // Re-read queue/order after the await: the user may have edited it.
         const curQueue = queueRef.current
         const curOrder = orderRef.current
         const existing = new Set(curQueue.map(trackKey))
-        const fresh = feed.items
-          .map(catalogToLibrary)
+        const fresh = spreadPreviews(feed.items.map(catalogToLibrary), feed.external.map(toPreviewItem))
           .filter((t) => !existing.has(trackKey(t)) && !seen.has(t.video_id))
         if (fresh.length === 0) {
           autoRadioDryAtRef.current = curOrder.length
