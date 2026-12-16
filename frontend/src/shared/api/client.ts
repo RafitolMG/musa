@@ -469,6 +469,8 @@ export const api = {
     outcome: ListenOutcome
     context?: string
     session_id?: string
+    /** For a listen reported late: how long ago it ended. */
+    ago_sec?: number
   }) =>
     json<{ ok: true }>('/api/track/listen', {
       method: 'POST',

@@ -13,7 +13,7 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Callable, Literal
 from urllib.parse import parse_qs, urlparse
 
@@ -1875,6 +1875,8 @@ class ListenEvent(BaseModel):
     outcome: Literal["complete", "skip", "partial"]
     context: str | None = Field(default=None, max_length=80)
     session_id: str | None = Field(default=None, max_length=64)
+    # Sent late: the app was closed mid-song and reports it once it opens again.
+    ago_sec: float | None = Field(default=None, ge=0, le=30 * 86400)
 
 
 @app.post("/api/track/listen")
@@ -1886,11 +1888,14 @@ def track_listen(body: ListenEvent, user: CurrentUser = Depends(current_user)):
     frac = None
     if body.duration_sec:
         frac = max(0.0, min(1.0, body.listened_sec / body.duration_sec))
+    at = None
+    if body.ago_sec:
+        at = (datetime.now(timezone.utc) - timedelta(seconds=body.ago_sec)).isoformat(timespec="seconds")
     try:
         db.record_listen(
             user.user_id, body.video_id, listened_sec=body.listened_sec,
             listened_frac=frac, outcome=body.outcome, context=body.context,
-            session_id=body.session_id,
+            session_id=body.session_id, at=at,
         )
     except Exception:
         traceback.print_exc()

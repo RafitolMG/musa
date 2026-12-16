@@ -11,7 +11,7 @@ import {
 } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { API_BASE, IS_REMOTE, api, ensureMediaToken } from '@/shared/api/client'
-import type { LibraryItem } from '@/shared/api/types'
+import type { LibraryItem, ListenOutcome } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
 import {
   msPlayFailed,
@@ -46,6 +46,10 @@ const PLAYER_SNAPSHOT_KEY = 'ytdl.player.v1'
 const PLAYER_POSITION_KEY = 'ytdl.player.position'
 const PLAYER_QUEUE_POS_KEY = 'ytdl.player.pos'
 const PLAYER_VOLUME_KEY = 'ytdl.player.volume'
+// A listen left open by a reload goes on if the song is picked up within this;
+// later it's sent on its own, dated when it was left.
+const LISTEN_CARRY_MS = 30 * 60_000
+const LATE_LISTEN_MAX_SEC = 30 * 86400
 
 export type RepeatMode = 'off' | 'one' | 'all'
 
@@ -241,46 +245,132 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // and doesn't need to be reflected in this flag.
   const canGoPrev = pos > 0 || (pos >= 0 && repeat === 'all')
 
-  // Has the current track load already been counted as a play? Reset on every
-  // track change so each load can be recorded at most once.
+  // The listen of `prevTrackRef`'s song: seconds of it actually heard (seeks
+  // and stalls add nothing), where the last timeupdate left it (`mark`, with
+  // the clock then), whether it started at all, and `cut` when it was carried
+  // over a reload. Started again with every new play of a song.
+  const heardRef = useRef({ sec: 0, mark: null as number | null, wall: 0, started: false, cut: false })
+  // Has this play of the song been counted? Feeds "recently played" and the
+  // daily mixes. `listenedMsRef` is the time it has been playing (not paused),
+  // toward the 20 s that count it.
   const playRecordedRef = useRef(false)
-  // Accumulated wall-clock the current track has actually been *playing* (ms),
-  // so the play-recording threshold survives pause/resume instead of restarting
-  // its countdown each time. Reset on track change.
   const listenedMsRef = useRef(0)
+  // Bumped with every new play, so the play timer starts over even when the
+  // song and isPlaying look the same (repeat-one going round).
+  const listenGenRef = useRef(0)
+  const [listenGen, setListenGen] = useState(0)
+  // The listen a reload brought back, for the restored song's first load.
+  const carriedListenRef = useRef<{ key: string; sec: number; played: boolean } | null>(null)
+
+  /** Is `t` the song whose listen is open? */
+  function listeningTo(t: LibraryItem | null): t is LibraryItem {
+    const open = prevTrackRef.current
+    return !!t && !!open && trackKey(open) === trackKey(t)
+  }
+
+  function startListen(carried?: { sec: number; played: boolean }) {
+    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried }
+    playRecordedRef.current = carried?.played ?? false
+    listenedMsRef.current = (carried?.sec ?? 0) * 1000
+    listenGenRef.current += 1
+    setListenGen(listenGenRef.current)
+  }
+
+  /** Length of `t`, from the element while it holds it. */
+  function durationOf(t: LibraryItem): number | null {
+    const el = audioRef.current
+    if (el && loadedKeyRef.current === trackKey(t) && Number.isFinite(el.duration)) return el.duration
+    return t.duration_sec ?? null
+  }
+
+  /** The play of `t` is over: the engine's session hears how it went, and the
+   *  listen is logged (previews aren't, they aren't in the catalog). Nothing
+   *  for a song that never started. */
+  function endListen(t: LibraryItem, how: { ended?: boolean; interrupted?: boolean } = {}) {
+    const h = heardRef.current
+    if (!h.started && h.sec === 0) return
+    const dur = durationOf(t)
+    const outcome = classifyListen(h.sec, dur, !!how.ended, !!how.interrupted || h.cut)
+    sessionRef.current.record(t.video_id, outcome)
+    if (t.codec !== 'preview') sendListen(t.video_id, h.sec, dur, outcome)
+  }
+
+  function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number) {
+    void api
+      .recordListen({
+        video_id: videoId,
+        listened_sec: Math.round(sec),
+        duration_sec: dur,
+        outcome,
+        session_id: sessionRef.current.id,
+        ago_sec: agoSec,
+      })
+      .catch(() => {})
+  }
+
+  /** On every timeupdate: add what played since the last one. */
+  function countHeard(el: HTMLAudioElement) {
+    const cur = currentRef.current
+    const h = heardRef.current
+    if (!listeningTo(cur) || loadedKeyRef.current !== trackKey(cur) || el.seeking) {
+      h.mark = null
+      return
+    }
+    const now = performance.now()
+    const t = el.currentTime
+    if (h.mark != null && !el.paused) {
+      const d = t - h.mark
+      // Further than the clock went is a seek, not listening.
+      if (d > 0 && d <= (now - h.wall) / 1000 + 1) h.sec += d
+    }
+    h.mark = t
+    h.wall = now
+  }
+
+  /** Where the song is and what's been heard of it, for a reload or a kill. */
+  function savePosition() {
+    const cur = currentRef.current
+    // Until the restored resume point is applied the store still reads 0.
+    if (!hydratedRef.current || pendingSeekRef.current != null || !listeningTo(cur)) return
+    try {
+      localStorage.setItem(
+        PLAYER_POSITION_KEY,
+        JSON.stringify({
+          key: trackKey(cur),
+          at: Math.floor(getPlaybackTime().position),
+          vid: cur.video_id,
+          heard: Math.round(heardRef.current.sec),
+          played: playRecordedRef.current,
+          dur: durationOf(cur),
+          ts: Date.now(),
+        }),
+      )
+    } catch {
+      /* ignore */
+    }
+  }
 
   // Load the new src whenever the logical current track changes.
   useEffect(() => {
     const el = audioRef.current
     if (!el || !current) return
     let cancelled = false
-    // The element still holds the previous track here: its position says how
-    // far that one got before this change.
+    // The element still holds the previous track here, so the listen that
+    // ends reads that one's length.
     const prevTrack = prevTrackRef.current
     const restarted = restartRef.current
     restartRef.current = false
-    if (prevTrack && (restarted || trackKey(prevTrack) !== trackKey(current))) {
-      const dur = Number.isFinite(el.duration) ? el.duration : prevTrack.duration_sec
-      const listened = el.currentTime || 0
-      const outcome = classifyListen(listened, dur, endedNaturallyRef.current)
-      sessionRef.current.record(prevTrack.video_id, outcome)
-      if (prevTrack.codec !== 'preview') {
-        void api
-          .recordListen({
-            video_id: prevTrack.video_id,
-            listened_sec: Math.round(listened),
-            duration_sec: dur ?? null,
-            outcome,
-            session_id: sessionRef.current.id,
-          })
-          .catch(() => {})
-      }
+    // Not a retry or a reload of the same play.
+    const newPlay = !prevTrack || restarted || trackKey(prevTrack) !== trackKey(current)
+    if (newPlay) {
+      if (prevTrack) endListen(prevTrack, { ended: endedNaturallyRef.current })
+      const carried = carriedListenRef.current
+      carriedListenRef.current = null
+      startListen(carried?.key === trackKey(current) ? carried : undefined)
+      endedNaturallyRef.current = false
     }
     prevTrackRef.current = current
     tokenRetryRef.current = null
-    endedNaturallyRef.current = false
-    playRecordedRef.current = false
-    listenedMsRef.current = 0
     // codec 'preview' = a not-yet-downloaded track proxy-streamed from YouTube.
     // Offline-first: if this track has been downloaded to the device, play the
     // local file (faster, no data, works with no connection) regardless of net.
@@ -296,6 +386,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // before it loaded (e.g. from Android Auto) begins at 0.
     if (autoplay) pendingSeekRef.current = null
     setPlaybackTime({ position: 0, duration: NaN })
+    // The saved listen is this one's now: a kill must not send the last again.
+    if (newPlay) savePosition()
     const track = current
     const load = () => {
       if (track.codec === 'preview') notePreviewLoading(track.video_id)
@@ -335,16 +427,17 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // history that drives "recently played" and personalized daily mixes. The
   // 20s is cumulative across pause/resume: each playing segment adds its
   // wall-clock to `listenedMsRef`, and the timer is armed for only the time
-  // still remaining — so pausing at 19s and resuming records almost at once
-  // instead of restarting the full countdown. Reset per track above.
+  // still remaining. A segment of an earlier play adds nothing.
   useEffect(() => {
     // Don't log plays for previews — the track isn't in the DB (the FK would
     // fail) and a preview isn't a real listen.
     if (!current || current.codec === 'preview' || !isPlaying || playRecordedRef.current)
       return
+    const gen = listenGenRef.current
     const segmentStart = Date.now()
     const remaining = Math.max(0, 20_000 - listenedMsRef.current)
     const t = setTimeout(() => {
+      if (gen !== listenGenRef.current) return
       playRecordedRef.current = true
       void api
         .recordPlay({
@@ -362,10 +455,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         })
     }, remaining)
     return () => {
-      listenedMsRef.current += Date.now() - segmentStart
+      if (gen === listenGenRef.current) listenedMsRef.current += Date.now() - segmentStart
       clearTimeout(t)
     }
-  }, [current && trackKey(current), isPlaying, queryClient])
+  }, [current && trackKey(current), isPlaying, listenGen, queryClient])
 
   const play = useCallback(
     (nextQueue: LibraryItem[], startAt = 0) => {
@@ -587,6 +680,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       el.removeAttribute('src')
       el.load()
     }
+    if (prevTrackRef.current) endListen(prevTrackRef.current)
+    startListen()
+    try {
+      localStorage.removeItem(PLAYER_POSITION_KEY)
+    } catch {
+      /* ignore */
+    }
     loadedKeyRef.current = null
     playOnLoadRef.current = false
     prevTrackRef.current = null
@@ -709,7 +809,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           if (snap.shuffle) setShuffle(true)
           if (snap.repeat === 'one' || snap.repeat === 'all') setRepeat(snap.repeat)
           const key = trackKey(r.queue[r.order[r.pos]])
-          pendingSeekRef.current = resumePoint(localStorage.getItem(PLAYER_POSITION_KEY), key, r.same)
+          const saved = localStorage.getItem(PLAYER_POSITION_KEY)
+          pendingSeekRef.current = resumePoint(saved, key, r.same)
+          pickUpListen(saved, key)
         }
       }
     } catch {
@@ -769,23 +871,37 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [pos, currentKey])
 
+  /** The listen a reload or a kill left open: it goes on if it's the restored
+   *  song and recent; otherwise it's sent now, dated when it was left. */
+  function pickUpListen(saved: string | null, key: string) {
+    let rec: { key?: unknown; vid?: unknown; heard?: unknown; played?: unknown; dur?: unknown; ts?: unknown }
+    try {
+      rec = JSON.parse(saved ?? 'null')
+    } catch {
+      return
+    }
+    if (!rec || typeof rec !== 'object' || typeof rec.heard !== 'number' || rec.heard <= 0) return
+    const ago = typeof rec.ts === 'number' ? Date.now() - rec.ts : Infinity
+    if (rec.key === key && ago < LISTEN_CARRY_MS) {
+      carriedListenRef.current = { key, sec: rec.heard, played: rec.played === true }
+      return
+    }
+    const dur = typeof rec.dur === 'number' ? rec.dur : null
+    if (typeof rec.vid === 'string' && ago / 1000 <= LATE_LISTEN_MAX_SEC) {
+      sendListen(rec.vid, rec.heard, dur, classifyListen(rec.heard, dur, false, true), Math.round(ago / 1000))
+    }
+    try {
+      localStorage.setItem(PLAYER_POSITION_KEY, JSON.stringify({ ...rec, heard: 0, played: false }))
+    } catch {
+      /* ignore */
+    }
+  }
+
   // Resume point: saved when playback pauses, when the app goes to the
   // background, and every 15s while playing — not every 2s regardless.
   useEffect(() => {
     if (queue.length === 0) return
-    const save = () => {
-      // Until the restored resume point is applied the store still reads 0.
-      const cur = currentRef.current
-      if (!hydratedRef.current || pendingSeekRef.current != null || !cur) return
-      try {
-        localStorage.setItem(
-          PLAYER_POSITION_KEY,
-          JSON.stringify({ key: trackKey(cur), at: Math.floor(getPlaybackTime().position) }),
-        )
-      } catch {
-        /* ignore */
-      }
-    }
+    const save = () => savePosition()
     const onHide = () => {
       if (document.visibilityState === 'hidden') save()
     }
@@ -1143,7 +1259,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // A load that failed for good: count it, then skip, or stop if the whole
   // queue looks unplayable.
   const giveUp = (cur: LibraryItem) => {
-    // It never played: not a skip, so it must not count against it.
+    // Not a skip, so it must not count against it.
+    if (prevTrackRef.current) endListen(prevTrackRef.current, { interrupted: true })
     prevTrackRef.current = null
     consecutiveFailuresRef.current += 1
     const title = cur.title || tr('player.thisTrack')
@@ -1173,6 +1290,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         ref={audioRef}
         onPlay={() => {
           releasedRef.current = false
+          if (listeningTo(currentRef.current)) heardRef.current.started = true
           setIsPlaying(true)
         }}
         onPause={() => setIsPlaying(false)}
@@ -1188,7 +1306,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         }}
         onPlaying={() => setIsBuffering(false)}
         onCanPlay={() => setIsBuffering(false)}
-        onTimeUpdate={(e) => setPlaybackTime({ position: e.currentTarget.currentTime })}
+        onTimeUpdate={(e) => {
+          setPlaybackTime({ position: e.currentTarget.currentTime })
+          countHeard(e.currentTarget)
+        }}
+        onSeeking={() => {
+          heardRef.current.mark = null
+        }}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget
           // This track reached the browser → the streak of failures is broken.
@@ -1210,6 +1334,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         onEnded={() => {
           if (repeat === 'one') {
             const el = audioRef.current
+            const cur = prevTrackRef.current
+            // Each time round is a play of its own.
+            if (cur) endListen(cur, { ended: true })
+            startListen()
+            savePosition()
             if (el) {
               el.currentTime = 0
               void el.play().catch(() => setIsPlaying(false))
