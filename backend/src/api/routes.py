@@ -3685,6 +3685,33 @@ async def artist_page(
         raise HTTPException(status_code=504, detail="artist page timed out")
 
 
+@app.get("/api/artists/discography")
+async def artist_discography(
+    id: str = Query(max_length=64),
+    kind: str = Query(),
+    user: CurrentUser = Depends(current_user),
+):
+    """Every album (`kind=albums`) or single and EP (`kind=singles`) of an
+    artist, for the page's "See all": the shelf there stops at about ten."""
+    if not _ARTIST_ID_RE.match(id):
+        raise HTTPException(status_code=400, detail="invalid artist id")
+    if kind not in artists.KINDS:
+        raise HTTPException(status_code=400, detail="invalid kind")
+
+    def work():
+        if artists.discography_needs_network(id, kind):
+            _enforce_extraction_budget(user)
+        return artists.discography(id, kind)
+
+    try:
+        items = await run_extraction(work, timeout=config.EXTRACTION_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="discography timed out")
+    if items is None:
+        raise HTTPException(status_code=502, detail="youtube music unavailable")
+    return {"items": items}
+
+
 @app.get("/api/artists/images")
 def artist_images(
     name: Annotated[list[str], Query(max_length=60)] = [],

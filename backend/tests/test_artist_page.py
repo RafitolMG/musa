@@ -33,10 +33,33 @@ SONGS = [
     ("avYT0000012", "Duodecima"),
 ]
 
+# An artist whose list repeats itself, the way real ones do.
+DUO = "Duo Enfermo"
+DUO_ID = "UCduoenfermo"
+DUO_SONGS = [
+    ("dvYT0000001", "Estoy enfermo (con Melendi) (feat. Melendi)", f"{DUO}, Melendi"),
+    ("dvYT0000002", "Estoy enfermo", DUO),
+    ("dvYT0000003", "Dos Palabras", DUO),          # the catalog has it as "Dos Palabras con Amigos"
+    ("dvYT0000004", "Otra Cancion", DUO),
+    ("dvYT0000005", "Otra Cancion (Official Video)", DUO),
+    ("dvYT0000006", "Ultima", DUO),
+]
+LISTS = {ART: (NAME, [(vid, title, NAME) for vid, title in SONGS]), DUO_ID: (DUO, DUO_SONGS)}
 
-def _song(vid, title):
+# The page shows a shelf of albums; "See all" asks for these.
+ALL_ALBUMS = [
+    {"title": "Disco", "type": "Album", "year": "2024", "browseId": "MPREb_vegadisco",
+     "thumbnails": [{"url": "https://lh3/disco=w226-h226-l90-rj"}]},
+    {"title": "Disco Viejo", "type": "Album", "year": "2019", "browseId": "MPREb_vegaviejo",
+     "thumbnails": [{"url": "https://lh3/viejo=w226-h226-l90-rj"}]},
+    {"title": "Recopilatorio", "type": "Album", "year": "2015", "browseId": "OLAK5uy_vegarecop"},
+    {"title": "Not an album", "browseId": "UCnotanalbum"},
+]
+
+
+def _song(vid, title, credit=NAME):
     return {
-        "videoId": vid, "title": title, "artists": [{"name": NAME, "id": ART}],
+        "videoId": vid, "title": title, "artists": [{"name": n, "id": None} for n in credit.split(", ")],
         "thumbnails": [{"url": f"https://lh3/{vid}=w60-h60-l90-rj"}], "duration_seconds": 200,
         "isAvailable": True,
     }
@@ -54,17 +77,21 @@ class FakeYTM:
 
     def search(self, query, filter=None, limit=20):
         self._hit("search", query)
-        if db.fold(query) == db.fold(NAME):
-            return [{"artist": NAME, "browseId": ART}]
+        for cid, (name, _) in LISTS.items():
+            if db.fold(query) == db.fold(name):
+                return [{"artist": name, "browseId": cid}]
         return [{"artist": "Somebody Else", "browseId": "UCsomebody"}]
 
     def get_artist(self, channel_id):
         self._hit("artist", channel_id)
+        name, songs = LISTS[channel_id]
+        if channel_id == DUO_ID:
+            return {"name": name, "songs": {"browseId": "VLPL" + channel_id, "results": [_song(*s) for s in songs[:5]]}}
         return {
             "name": NAME,
             "thumbnails": [{"url": "https://lh3/vega=w1440-h600-p-l90-rj"}],
-            "songs": {"browseId": "VLPLvegasongs", "results": [_song(*s) for s in SONGS[:5]]},
-            "albums": {"results": [
+            "songs": {"browseId": "VLPL" + channel_id, "results": [_song(*s) for s in songs[:5]]},
+            "albums": {"browseId": ART, "params": "vega-albums", "results": [
                 {"title": "Disco", "year": "2024", "browseId": "MPREb_vegadisco",
                  "thumbnails": [{"url": "https://lh3/disco=w226-h226-l90-rj"}]},
                 {"title": "Not an album", "browseId": "UCnotanalbum"},
@@ -76,7 +103,13 @@ class FakeYTM:
 
     def get_playlist(self, playlist_id, limit=100):
         self._hit("songs", playlist_id)
-        return {"tracks": [_song(*s) for s in SONGS][:limit]}
+        _, songs = LISTS[playlist_id.removeprefix("VLPL")]
+        return {"tracks": [_song(*s) for s in songs][:limit]}
+
+    def get_artist_albums(self, channel_id, params, limit=100, order=None):
+        self._hit("discography", params)
+        assert (channel_id, params) == (ART, "vega-albums")
+        return ALL_ALBUMS[:limit]
 
 
 def _track(vid, title, artist, owner=None):
@@ -96,6 +129,9 @@ def ytm(monkeypatch):
         _track("avB00000002", "Segunda (Official Video)", NAME, owner=USER)
         _track("avC00000003", "Solo En El Catalogo", f"{NAME}, Otra Gente")
         _track("avD00000004", "Ajena", "Otra Gente")
+        _track("dvC00000001", "Dos Palabras con Amigos", DUO)
+        _track("dvC00000002", "Vieja", DUO)
+        _track("dvC00000003", "Vieja (Lyric Video)", DUO)
     fake = FakeYTM()
     monkeypatch.setattr(config, "YTMUSIC_ENABLED", True)
     monkeypatch.setattr(ytmusic, "_get_client", lambda: fake)
@@ -218,3 +254,78 @@ def test_the_view_refuses_a_bad_channel_id(ytm):
         asyncio.run(routes.artist_page(name=NAME, id="MPREb_notachannel", user=ME))
     assert e.value.status_code == 400
     assert ytm.calls == []
+
+
+def test_one_recording_plays_once_in_an_artist_queue(ytm):
+    # Their two catalog uploads of "Vieja" are one song; "Dos Palabras" is in
+    # the catalog under another id and title, so it isn't offered as a preview.
+    first = engine_artist.continue_artist(USER, DUO, count=2)
+    picks = [p.video_id for p in first.picks]
+    assert picks[0] == "dvC00000001" and picks[1] in {"dvC00000002", "dvC00000003"}
+    assert first.external == []
+
+    queued = set(picks)
+    res = engine_artist.continue_artist(USER, DUO, exclude=queued, count=1)
+    assert res.picks == []
+    assert [e["video_id"] for e in res.external] == ["dvYT0000001"]
+
+    # "Estoy enfermo" is the song already queued with Melendi credited.
+    queued.add("dvYT0000001")
+    res = engine_artist.continue_artist(USER, DUO, exclude=queued, count=15)
+    assert res.picks == []
+    assert [e["video_id"] for e in res.external] == ["dvYT0000004", "dvYT0000006"]
+
+
+def test_the_page_lists_one_copy_of_each_song(ytm):
+    p = engine_artist.page(USER, DUO)
+    assert [(s["video_id"], (s["db"] or {}).get("video_id")) for s in p["top"]] == [
+        ("dvYT0000001", None),
+        ("dvYT0000003", "dvC00000001"),
+        ("dvYT0000004", None),
+        ("dvYT0000006", None),
+    ]
+    assert len(p["catalog"]) == 1 and p["catalog"][0]["video_id"] in {"dvC00000002", "dvC00000003"}
+
+
+def test_see_all_asks_for_the_whole_discography_once(ytm):
+    p = engine_artist.page(USER, NAME)
+    assert p["more"] == {"albums": True, "singles": False}
+    assert not any(what == "discography" for what, _ in ytm.calls)
+
+    assert artists.discography_needs_network(ART, "albums")
+    got = asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))["items"]
+    assert [(a["album_id"], a["year"], a["type"]) for a in got] == [
+        ("MPREb_vegadisco", "2024", "album"), ("MPREb_vegaviejo", "2019", "album"), ("OLAK5uy_vegarecop", "2015", "album"),
+    ]
+    assert not artists.discography_needs_network(ART, "albums")
+    asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))
+    assert [c for c in ytm.calls if c[0] == "discography"] == [("discography", "vega-albums")]
+
+    # The shelf of singles is all there is: it answers without asking.
+    n = len(ytm.calls)
+    singles = asyncio.run(routes.artist_discography(id=ART, kind="singles", user=ME))["items"]
+    assert [a["album_id"] for a in singles] == ["MPREb_vegacorto"]
+    assert len(ytm.calls) == n
+
+
+def test_see_all_falls_back_to_what_it_had(ytm):
+    engine_artist.page(USER, NAME)
+    ytm.down = True
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))
+    assert e.value.status_code == 502
+
+    ytm.down = False
+    artists._miss_cache.clear()
+    asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))
+    old = time.time() - artists.DISCOGRAPHY_TTL_SEC - 60
+    with db._write() as c:
+        c.execute("UPDATE ytm_cache SET fetched_at = ? WHERE key LIKE 'artist-albums:%'", (old,))
+    artists._page_cache.clear()
+    ytm.down = True
+    got = asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))["items"]
+    assert len(got) == 3
+
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(routes.artist_discography(id=ART, kind="videos", user=ME))
+    assert e.value.status_code == 400

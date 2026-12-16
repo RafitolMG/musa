@@ -16,9 +16,9 @@ import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
 import { Cover } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
-import { MediaCard } from '@/shared/ui/MediaCard'
-import { Chips, Notice, RowSkeletons, Section, Shelf } from '@/shared/ui/Section'
-import { RetryButton } from '@/shared/ui/LoadError'
+import { CardGrid, MediaCard } from '@/shared/ui/MediaCard'
+import { CardSkeletons, Chips, Notice, RowSkeletons, Section, Shelf } from '@/shared/ui/Section'
+import { LoadError, RetryButton } from '@/shared/ui/LoadError'
 
 const fold = (s: string | null | undefined) =>
   (s ?? '')
@@ -33,6 +33,7 @@ const POPULAR = 5
 const CATALOG = 10
 
 type Local = { item: LibraryItem; owned: boolean }
+type Kind = 'albums' | 'singles'
 type Row = ({ kind: 'local' } & Local) | { kind: 'remote'; item: ArtistSong }
 
 /** /artists/:name[?id=<channel>]: the artist as YouTube Music has them (most
@@ -49,7 +50,8 @@ export default function ArtistPage() {
   const lib = useLibrary()
   const [morePopular, setMorePopular] = useState(false)
   const [allCatalog, setAllCatalog] = useState(false)
-  const [disc, setDisc] = useState<'albums' | 'singles'>('albums')
+  const [disc, setDisc] = useState<Kind>('albums')
+  const [seeAll, setSeeAll] = useState<Record<Kind, boolean>>({ albums: false, singles: false })
 
   const page = useQuery({
     queryKey: ['artist', 'page', key, channel],
@@ -92,9 +94,18 @@ export default function ArtistPage() {
   const locals = queue.filter((q) => q.codec !== 'preview')
   const likedCount = locals.filter((x) => ownedIds.has(x.video_id)).length
   const ytmFailed = page.isError || data?.ytm === 'failed'
-  const releases: Record<'albums' | 'singles', ArtistRelease[]> = { albums: data?.albums ?? [], singles: data?.singles ?? [] }
+  const releases: Record<Kind, ArtistRelease[]> = { albums: data?.albums ?? [], singles: data?.singles ?? [] }
   const kinds = (['albums', 'singles'] as const).filter((k) => releases[k].length > 0)
   const shelf = kinds.includes(disc) ? disc : kinds[0]
+  // The shelf stops at about ten; the whole list is only asked for on "See all".
+  const hasMore = !!(shelf && data?.id && data.more?.[shelf])
+  const showAll = hasMore && seeAll[shelf!]
+  const full = useQuery({
+    queryKey: ['artistDiscography', data?.id, shelf],
+    queryFn: () => api.artistDiscography(data!.id!, shelf!),
+    enabled: showAll,
+    staleTime: 60 * 60_000,
+  })
 
   if (!page.isLoading && queue.length === 0 && kinds.length === 0) {
     // Nothing here because YouTube Music failed isn't "nothing by them".
@@ -110,6 +121,16 @@ export default function ArtistPage() {
   const shownPopular = morePopular ? popular : popular.slice(0, POPULAR)
   const shownRest = allCatalog ? rest : rest.slice(0, CATALOG)
   const moreButton = 'focus-vis mt-2 px-2 font-pixel text-sm uppercase tracking-widest text-ink-lo transition hover:text-cool'
+  const releaseCard = (a: ArtistRelease, inGrid: boolean) => (
+    <MediaCard
+      key={a.album_id}
+      inGrid={inGrid}
+      art={<Cover src={a.thumbnail} size="md" />}
+      title={a.title ?? '—'}
+      subtitle={[a.year, a.type === 'ep' ? t('artist.ep') : null].filter(Boolean).join(' · ') || undefined}
+      to={albumIdPath(a.album_id)}
+    />
+  )
   return (
     <div>
       <EntityHeader
@@ -187,7 +208,21 @@ export default function ArtistPage() {
       )}
 
       {shelf && (
-        <Section title={t('artist.discography')}>
+        <Section
+          title={t('artist.discography')}
+          action={
+            hasMore && (
+              <button
+                type="button"
+                aria-expanded={showAll}
+                onClick={() => setSeeAll((s) => ({ ...s, [shelf]: !s[shelf] }))}
+                className="focus-vis shrink-0 font-pixel text-sm uppercase tracking-widest text-ink-lo transition hover:text-cool"
+              >
+                {showAll ? t('common.showLess') : t('common.seeAll')}
+              </button>
+            )
+          }
+        >
           {kinds.length > 1 && (
             <Chips
               label={t('artist.discography')}
@@ -197,17 +232,18 @@ export default function ArtistPage() {
               className="mb-4"
             />
           )}
-          <Shelf>
-            {releases[shelf].map((a) => (
-              <MediaCard
-                key={a.album_id}
-                art={<Cover src={a.thumbnail} size="md" />}
-                title={a.title ?? '—'}
-                subtitle={[a.year, a.type === 'ep' ? t('artist.ep') : null].filter(Boolean).join(' · ') || undefined}
-                to={albumIdPath(a.album_id)}
-              />
-            ))}
-          </Shelf>
+          {showAll && full.data ? (
+            <CardGrid>{full.data.items.map((a) => releaseCard(a, true))}</CardGrid>
+          ) : showAll && full.isPending ? (
+            <CardGrid>
+              <CardSkeletons count={12} grid />
+            </CardGrid>
+          ) : (
+            <>
+              {showAll && full.isError && <LoadError onRetry={() => void full.refetch()} className="mb-4" />}
+              <Shelf>{releases[shelf].map((a) => releaseCard(a, false))}</Shelf>
+            </>
+          )}
         </Section>
       )}
 

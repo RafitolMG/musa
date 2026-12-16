@@ -38,10 +38,35 @@ test('an artist shows their popular songs, the rest of the catalog and their dis
   const disc = section(page, 'Discography')
   await expect(disc.getByRole('link', { name: /^Low Tide Letters/ })).toBeVisible()
   await disc.getByRole('tab', { name: 'Singles and EPs' }).click()
-  await expect(disc.getByRole('link', { name: /^Glasshouse \(Acoustic\)/ })).toBeVisible()
+  await expect(disc.getByRole('link', { name: /^Northern Static/ })).toBeVisible()
   await disc.getByRole('link', { name: /^Northern Static/ }).click()
   await expect(page).toHaveURL(/\/albums\/MPREb_s[\w-]+$/)
   await expect(page.getByRole('heading', { name: 'Northern Static', level: 1 })).toBeVisible()
+})
+
+test('"See all" brings the whole discography, and only when asked @mobile', async ({ page }) => {
+  // The fake page shows one release of each kind (server/fakes.py RELEASE_SHELF).
+  const singles = world.tracks.filter((t) => t.artist === 'Glass Harbor' && !t.album)
+  let asked = 0
+  page.on('request', (r) => {
+    if (r.url().includes('/api/artists/discography')) asked++
+  })
+  await page.goto('/artists/Glass%20Harbor')
+  const disc = section(page, 'Discography')
+  await expect(disc.getByRole('link', { name: /^Low Tide Letters/ })).toBeVisible()
+  // Their one album is all there is.
+  await expect(disc.getByRole('button', { name: 'See all' })).toHaveCount(0)
+
+  await disc.getByRole('tab', { name: 'Singles and EPs' }).click()
+  await expect(disc.getByRole('link')).toHaveCount(1)
+  expect(asked).toBe(0)
+  await disc.getByRole('button', { name: 'See all' }).click()
+  for (const t of singles) await expect(disc.getByRole('link', { name: new RegExp(`^${t.title.replace(/[()]/g, '\\$&')}`) })).toBeVisible()
+  await expect(disc.getByRole('link')).toHaveCount(singles.length)
+  expect(asked).toBe(1)
+
+  await disc.getByRole('button', { name: 'Show less' }).click()
+  await expect(disc.getByRole('link')).toHaveCount(1)
 })
 
 test('a related artist opens on their own page @mobile', async ({ page }) => {

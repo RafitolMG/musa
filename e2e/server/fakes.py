@@ -454,6 +454,30 @@ def songs_playlist_id(channel_id: str) -> str:
     return "PLe2esongs" + channel_id[2:]
 
 
+# An artist page's release shelves stop here (YouTube Music's stop at about
+# ten, but the world is small); the rest is behind "more", get_artist_albums.
+RELEASE_SHELF = 1
+
+
+def _artist_releases(name: str, kind: str) -> list[dict]:
+    """Everything an artist has out of one kind, in get_artist_albums' shape."""
+    if kind == "albums":
+        return [{"title": a["title"], "type": "Album", "year": str(a["year"]), "browseId": a["id"],
+                 "audioPlaylistId": "OLAK5uy_" + a["id"][6:], "isExplicit": False,
+                 "thumbnails": _ytm_thumbs(W.album_tracks(a["id"])[0]["id"])}
+                for a in W.ALBUMS if a["artist"] == name]
+    return [{"title": t["title"], "type": "Single", "year": str(t["year"]), "browseId": sid,
+             "audioPlaylistId": "OLAK5uy_" + sid[6:], "isExplicit": False, "thumbnails": _ytm_thumbs(t["id"])}
+            for sid, t in W.SINGLE_BY_ID.items() if t["artist"] == name]
+
+
+def _release_shelf(channel_id: str, name: str, kind: str) -> dict:
+    every = _artist_releases(name, kind)
+    more = len(every) > RELEASE_SHELF
+    return {"browseId": channel_id if more else None, "params": f"e2e-{kind}-{channel_id}" if more else None,
+            "results": every[:RELEASE_SHELF]}
+
+
 def _ytm_watch_track(t: dict) -> dict:
     return {
         "videoId": t["id"], "title": t["title"], "length": _fmt_len(t["duration"]),
@@ -607,20 +631,11 @@ class FakeYTMusic:
             raise Exception(f"Server returned HTTP 404: Not Found ({channelId})")
         url = f"https://lh3.googleusercontent.com/e2e-artist-{channelId}=w1440-h600-p-l90-rj"
         songs = W.artist_songs(name)
-        params = "e2e-" + channelId
         return {
             "name": name, "channelId": channelId, "thumbnails": [{"url": url, "width": 1440, "height": 600}],
             "songs": {"browseId": "VL" + songs_playlist_id(channelId), "results": [_ytm_song(t) for t in songs[:5]]},
-            "albums": {"browseId": channelId, "params": params, "results": [
-                {"title": a["title"], "year": str(a["year"]), "browseId": a["id"], "isExplicit": False,
-                 "thumbnails": _ytm_thumbs(W.album_tracks(a["id"])[0]["id"])}
-                for a in W.ALBUMS if a["artist"] == name
-            ]},
-            "singles": {"browseId": channelId, "params": params, "results": [
-                {"title": t["title"], "type": "Single", "year": str(t["year"]), "browseId": sid,
-                 "thumbnails": _ytm_thumbs(t["id"])}
-                for sid, t in W.SINGLE_BY_ID.items() if t["artist"] == name
-            ]},
+            "albums": _release_shelf(channelId, name, "albums"),
+            "singles": _release_shelf(channelId, name, "singles"),
             "related": {"browseId": None, "results": [
                 {"title": other, "browseId": artist_id(other), "subscribers": "1.2M",
                  "thumbnails": [{"url": f"https://lh3.googleusercontent.com/e2e-artist-{artist_id(other)}=w226-h226-p-l90-rj",
@@ -628,6 +643,13 @@ class FakeYTMusic:
                 for other in W.related_artists(name)
             ]},
         }
+
+    def get_artist_albums(self, channelId, params, limit=100, order=None):
+        name = _ARTIST_BY_ID.get(channelId)
+        kind = next((k for k in ("albums", "singles") if params == f"e2e-{k}-{channelId}"), None)
+        if name is None or kind is None:
+            raise Exception(f"Server returned HTTP 400: Bad Request ({channelId}, {params})")
+        return _artist_releases(name, kind)[:limit]
 
     def get_song(self, videoId, signatureTimestamp=None):
         item = W.TRACK_BY_ID.get(videoId)

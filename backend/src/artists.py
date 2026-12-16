@@ -12,7 +12,9 @@ with songwriters, stays the fallback for videos YT Music doesn't know.
 The same page feeds the artist view: their releases and related artists are
 kept for days, their most played songs (the playlist the page links to) for
 hours, both in `ytm_cache`, so a busy artist costs Google a couple of requests
-a day and not one per visit.
+a day and not one per visit. The page only shows a shelf of each kind of
+release; the whole list behind its "more" link is asked for when someone wants
+to see it, and kept for days too.
 """
 from __future__ import annotations
 
@@ -36,6 +38,9 @@ IMAGE_SIZE = 544
 RELEASES_TTL_SEC = 3 * 86400
 SONGS_TTL_SEC = 12 * 3600
 SONGS_LIMIT = 100
+DISCOGRAPHY_TTL_SEC = 3 * 86400
+DISCOGRAPHY_LIMIT = 200
+KINDS = ("albums", "singles")
 # A request that waits on YouTube Music gives up after this; the answer still
 # lands in the cache when it comes.
 FETCH_TIMEOUT_SEC = 8.0
@@ -96,6 +101,12 @@ def _release(r: dict, kind: str) -> dict | None:
     }
 
 
+def _more(shelf: dict) -> dict | None:
+    """Where the whole list behind a release shelf is, when it has more."""
+    browse_id, params = shelf.get("browseId"), shelf.get("params")
+    return {"browse_id": browse_id, "params": params} if browse_id and params else None
+
+
 def _shape(artist_id: str, raw: dict) -> dict:
     songs = raw.get("songs") or {}
     related = []
@@ -111,6 +122,7 @@ def _shape(artist_id: str, raw: dict) -> dict:
         "top": [s for s in map(_song, songs.get("results") or []) if s],
         "albums": [a for r in (raw.get("albums") or {}).get("results") or [] if (a := _release(r, "album"))],
         "singles": [a for r in (raw.get("singles") or {}).get("results") or [] if (a := _release(r, "single"))],
+        "more": {kind: _more(raw.get(kind) or {}) for kind in KINDS},
         "related": related,
     }
 
@@ -396,6 +408,56 @@ def songs(artist_id: str, page: dict | None) -> list[dict]:
         return got
 
     return _bounded(key, fetch) or cached or top
+
+
+def _fetch_discography(more: dict, kind: str) -> list[dict] | None:
+    client = ytmusic._get_client()
+    if client is None:
+        return None
+    try:
+        raw = client.get_artist_albums(more["browse_id"], more["params"], limit=DISCOGRAPHY_LIMIT)
+    except Exception as e:
+        log.info("artists: %s of %s failed: %s", kind, more["browse_id"], e)
+        return None
+    shown = "album" if kind == "albums" else "single"
+    got = [a for r in raw or [] if (a := _release(r, shown))]
+    return got or None
+
+
+def discography(artist_id: str, kind: str) -> list[dict] | None:
+    """Every album (`kind` "albums") or single and EP ("singles") of the artist,
+    newest first as YouTube Music lists them. Just the page's shelf when that
+    is all there is; None when YouTube Music can't be asked and nothing is
+    kept. A stale copy beats none."""
+    key = f"artist-{kind}:{artist_id}"
+    cached, fresh = _fresh(key, DISCOGRAPHY_TTL_SEC)
+    if fresh:
+        return cached
+    page = releases(artist_id)
+    if page is None:
+        return cached
+    more = (page.get("more") or {}).get(kind)
+    if more is None:
+        return page.get(kind) or []
+    if not config.YTMUSIC_ENABLED or _missed(key):
+        return cached
+
+    def fetch():
+        got = _fetch_discography(more, kind)
+        if got is not None:
+            _store(key, got)
+        return got
+
+    return _bounded(key, fetch) or cached
+
+
+def discography_needs_network(artist_id: str, kind: str) -> bool:
+    if not config.YTMUSIC_ENABLED:
+        return False
+    key = f"artist-{kind}:{artist_id}"
+    if _fresh(key, DISCOGRAPHY_TTL_SEC)[1]:
+        return False
+    return not _missed(key) or not _fresh(f"artist:{artist_id}", RELEASES_TTL_SEC)[1]
 
 
 def needs_network(name: str, artist_id: str | None) -> bool:
