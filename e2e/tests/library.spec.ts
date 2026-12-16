@@ -136,6 +136,8 @@ test.describe('library tabs', () => {
     await card(page, 'Mila Sato').click()
     await expect(page).toHaveURL(/\/artists\/Mila%20Sato$/)
     await expect(page.getByRole('heading', { name: 'Mila Sato', level: 1 })).toBeVisible()
+    // Past the fifth, popular songs wait behind "See more".
+    await page.getByRole('main').getByRole('button', { name: 'See more' }).click()
     for (const t of liked.filter((x) => x.artist === 'Mila Sato')) await expect(catalogRow(page, t.title)).toBeVisible()
   })
 

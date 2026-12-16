@@ -321,7 +321,9 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
       const items = (await libraryItems(deps)).filter((it) =>
         splitArtists(it.artist).some((n) => n.toLocaleLowerCase() === name),
       )
-      return { items, context: { label: arg, to: artistPath(arg) } }
+      // The list stays your songs by them (opening it asks YouTube Music
+      // nothing, nor does the car's snapshot); the player then keeps to them.
+      return { items, context: { label: arg, to: artistPath(arg), kind: 'artist' } }
     }
     case 'ex': {
       const d = await carFetch(qc, exploreCategoryQuery(arg))

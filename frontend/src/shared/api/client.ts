@@ -21,6 +21,7 @@ import type {
   ActivityResponse,
   AlbumsSearchResponse,
   AlbumDetailResponse,
+  ArtistPageResponse,
   DailyMixesResponse,
   ExploreDetail,
   ExploreOverview,
@@ -502,6 +503,9 @@ export const api = {
     context: { video_id: string; skipped: boolean }[]
     exclude: string[]
     count?: number
+    /** The queue was started from this artist: it keeps to them first. */
+    artist?: string
+    artist_id?: string
   }) =>
     json<QueueNextResponse>('/api/queue/next', {
       method: 'POST',
@@ -710,6 +714,11 @@ export const api = {
   },
 
   adminSystem: () => json<AdminSystem>('/api/admin/system'),
+
+  artistPage: (name: string, id?: string | null) =>
+    json<ArtistPageResponse>(
+      `/api/artists/page?name=${encodeURIComponent(name)}${id ? `&id=${encodeURIComponent(id)}` : ''}`,
+    ),
 
   artistImages: (names: string[]) =>
     json<{ images: Record<string, string | null>; pending: string[] }>(
