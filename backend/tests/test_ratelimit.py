@@ -83,6 +83,14 @@ def test_suggestions_never_spend_the_budget(monkeypatch):
     assert [_status(routes.search_suggest(q=f"typing {i}", hl="es", user=USER)) for i in range(5)] == [200] * 5
 
 
+def test_suggestions_have_a_limit_of_their_own(monkeypatch):
+    monkeypatch.setattr(search_mod, "suggest", lambda q, hl="es": [q])
+    monkeypatch.setattr(routes, "_suggest_limiter", SlidingWindowLimiter(3, 60))
+    assert [_status(routes.search_suggest(q=f"script {i}", hl="es", user=USER)) for i in range(4)] == [200] * 3 + [429]
+    # Searching still works: the extraction budget is untouched.
+    assert routes._extraction_limiter.check(USER.user_id)[0]
+
+
 def test_song_cache_check_matches_the_cache(monkeypatch):
     monkeypatch.setattr(ytmusic, "_song_search_cache", {})
     assert not ytmusic.songs_cached("Bad Bunny", 50)

@@ -3245,19 +3245,32 @@ def delete_job(job_id: str, user: CurrentUser = Depends(current_user)):
 
 # ── Search ────────────────────────────────────────────────────────────────────
 
+# Suggestions block on Google for up to 5 s: on a pool of their own, a burst
+# of them can't hold up the searches, previews and covers on the extraction one.
+_SUGGEST_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="suggest")
+_suggest_limiter = rate_limit.SlidingWindowLimiter(config.SUGGEST_PER_MIN, 60)
+
+
 @app.get("/api/search/suggest")
 async def search_suggest(
     q: str = "",
     hl: str = "es",
     user: CurrentUser = Depends(current_user),
 ):
-    """Autocomplete strings for the search bar dropdown. Cached 60s. The cache
-    miss does a blocking httpx call, so resolve it on the extraction pool. Not
-    on the extraction budget: it's Google's typeahead, not YouTube, and it
-    goes with every search the user types."""
+    """Autocomplete strings for the search bar dropdown. Cached 60s. Not on the
+    extraction budget: it's Google's typeahead, not YouTube, and it goes with
+    every search the user types. It has a limit of its own instead."""
+    ok, retry_after = (True, 0) if user.is_admin else _suggest_limiter.check(user.user_id)
+    if not ok:
+        raise HTTPException(
+            status_code=429,
+            detail="too many requests — slow down a moment",
+            headers={"Retry-After": str(retry_after)},
+        )
+    loop = asyncio.get_running_loop()
     try:
-        suggestions = await run_extraction(
-            lambda: search_mod.suggest(q, hl=hl),
+        suggestions = await asyncio.wait_for(
+            loop.run_in_executor(_SUGGEST_POOL, lambda: search_mod.suggest(q, hl=hl)),
             timeout=config.EXTRACTION_TIMEOUT_SEC,
         )
         return {"suggestions": suggestions}
