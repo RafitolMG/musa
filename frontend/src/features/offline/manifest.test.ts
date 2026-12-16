@@ -2,11 +2,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   audioRel,
+  claimUnowned,
+  collectionKey,
   dropCollections,
+  hasUnowned,
   leftovers,
   misnamed,
   parseManifest,
   pruneMissing,
+  userCollections,
+  userKeys,
+  userTracks,
   type Manifest,
   type ManifestEntry,
 } from './manifest.ts'
@@ -39,6 +45,37 @@ test('a manifest cut short does not parse, so it is never taken for an empty one
 test('entries without the fields playback needs are dropped on parse', () => {
   const m = parseManifest(JSON.stringify({ tracks: [entry('a', ['k']), { video_id: 'b' }, null], playlists: {} }))
   assert.deepEqual(m?.tracks.map((e) => e.video_id), ['a'])
+})
+
+test('the downloads from before accounts go to the first account, refs and all', () => {
+  const m: Manifest = {
+    tracks: [entry('a', ['liked', 'pl1']), entry('b', ['pl1'])],
+    playlists: { liked: { name: 'Liked' }, pl1: { name: 'Gym' } },
+  }
+  assert.ok(hasUnowned(m))
+  assert.equal(claimUnowned(m, 'u1'), true)
+  assert.equal(hasUnowned(m), false)
+  assert.deepEqual(m.playlists[collectionKey('u1', 'liked')], { name: 'Liked', user: 'u1', id: 'liked' })
+  assert.deepEqual(m.tracks[0].playlistIds, [collectionKey('u1', 'liked'), collectionKey('u1', 'pl1')])
+  // Nothing left for the next account.
+  assert.equal(claimUnowned(m, 'u2'), false)
+  assert.deepEqual(userTracks(m, 'u2'), [])
+})
+
+test('one account neither sees nor removes what another saved', () => {
+  const a = collectionKey('A', 'liked')
+  const b = collectionKey('B', 'liked')
+  const m: Manifest = {
+    tracks: [entry('shared', [a, b]), entry('onlyA', [a]), entry('onlyB', [b])],
+    playlists: { [a]: { name: 'Liked', user: 'A', id: 'liked' }, [b]: { name: 'Liked', user: 'B', id: 'liked' } },
+  }
+  assert.deepEqual(userTracks(m, 'B').map((e) => e.video_id), ['shared', 'onlyB'])
+  assert.deepEqual(userCollections(m, 'B'), [{ key: b, id: 'liked', name: 'Liked', trackCount: 2 }])
+
+  const { files } = dropCollections(m, userKeys(m, 'B'))
+  assert.deepEqual(files.sort(), ['offline/onlyB.jpg', audioRel('onlyB', 'mp3', '320')])
+  assert.deepEqual(userTracks(m, 'A').map((e) => e.video_id), ['shared', 'onlyA'])
+  assert.deepEqual(m.tracks.find((e) => e.video_id === 'shared')?.playlistIds, [a])
 })
 
 test('removing one copy of a video keeps the cover another copy still shows', () => {

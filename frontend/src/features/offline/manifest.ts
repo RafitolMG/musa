@@ -26,13 +26,18 @@ export type ManifestEntry = {
   audioFile: string
   coverFile: string | null
   bytes: number
-  /** Playlists this track was downloaded for; file is removed when empty. */
+  /** Keys (see collectionKey) of the collections this track was downloaded
+   *  for; the file is removed when none is left. */
   playlistIds: string[]
 }
 
+/** A downloaded playlist or album. `user` and `id` are missing on the ones
+ *  saved before downloads belonged to an account. */
+export type CollectionMeta = { name: string; user?: string; id?: string }
+
 export type Manifest = {
   tracks: ManifestEntry[]
-  playlists: Record<string, { name: string }>
+  playlists: Record<string, CollectionMeta>
 }
 
 export function emptyManifest(): Manifest {
@@ -87,6 +92,66 @@ export function basename(relPath: string): string {
 /** Names of the audio and cover files this module writes. Anything else in the
  *  directory (the manifest and its copies) is never treated as a leftover. */
 const OWN_FILE = /^[\w-]+\.(mp3|m4a|flac|jpg)$/
+
+// ── Accounts ─────────────────────────────────────────────────────────────────
+
+/** Manifest key of one account's copy of a collection. Two accounts can both
+ *  save `liked`, and neither sees or removes the other's. */
+export function collectionKey(user: string, id: string): string {
+  return `${encodeURIComponent(user)}/${id}`
+}
+
+export function hasUnowned(m: Manifest): boolean {
+  return Object.values(m.playlists).some((c) => !c.user)
+}
+
+/** Give the collections saved before downloads were per account to `user`,
+ *  the first account signed in since. Returns whether anything changed. */
+export function claimUnowned(m: Manifest, user: string): boolean {
+  const renamed = new Map<string, string>()
+  for (const [key, meta] of Object.entries(m.playlists)) {
+    if (meta.user) continue
+    const next = collectionKey(user, key)
+    renamed.set(key, next)
+    delete m.playlists[key]
+    m.playlists[next] = { name: meta.name, user, id: key }
+  }
+  if (renamed.size === 0) return false
+  for (const e of m.tracks) {
+    e.playlistIds = [...new Set(e.playlistIds.map((p) => renamed.get(p) ?? p))]
+  }
+  return true
+}
+
+function ownedKeys(m: Manifest, user: string): Set<string> {
+  return new Set(Object.entries(m.playlists).flatMap(([k, c]) => (c.user === user ? [k] : [])))
+}
+
+/** Every track one of `user`'s collections holds. */
+export function userTracks(m: Manifest, user: string): ManifestEntry[] {
+  const mine = ownedKeys(m, user)
+  return m.tracks.filter((e) => e.playlistIds.some((p) => mine.has(p)))
+}
+
+export function collectionTracks(m: Manifest, key: string): ManifestEntry[] {
+  return m.tracks.filter((e) => e.playlistIds.includes(key))
+}
+
+export type UserCollection = { key: string; id: string; name: string; trackCount: number }
+
+export function userCollections(m: Manifest, user: string): UserCollection[] {
+  return Object.entries(m.playlists)
+    .flatMap(([key, c]) =>
+      c.user === user ? [{ key, id: c.id ?? key, name: c.name, trackCount: collectionTracks(m, key).length }] : [],
+    )
+    .filter((c) => c.trackCount > 0)
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Every key `user` owns, for removing all of their downloads. */
+export function userKeys(m: Manifest, user: string): string[] {
+  return [...ownedKeys(m, user)]
+}
 
 // ── Removing ─────────────────────────────────────────────────────────────────
 

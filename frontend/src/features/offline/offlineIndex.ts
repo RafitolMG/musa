@@ -2,8 +2,8 @@
  * In-memory index of tracks downloaded to the device, read SYNCHRONOUSLY by the
  * audio player so playback can prefer a local file without any async hop or
  * React-context ordering coupling. The OfflineProvider is the sole writer (it
- * hydrates this from the on-disk manifest on mount and keeps it in step as
- * downloads come and go); everything else only reads.
+ * fills this with the signed-in account's downloads from the on-disk manifest
+ * and keeps it in step as downloads come and go); everything else only reads.
  *
  * Always empty on the web (the provider never populates it there), so the
  * offline-first checks downstream are transparent no-ops off-native.
@@ -73,6 +73,17 @@ export const offlineIndex = {
   clear(): void {
     byTrack.clear()
     coverByVideo.clear()
+    emit()
+  },
+
+  /** Replace everything at once, with a single notification. */
+  reset(entries: { videoId: string; codec: string; bitrate: string; audioUrl: string; coverUrl: string | null }[]): void {
+    byTrack.clear()
+    coverByVideo.clear()
+    for (const e of entries) {
+      byTrack.set(key(e.videoId, e.codec, e.bitrate), { audioUrl: e.audioUrl, coverUrl: e.coverUrl })
+      if (e.coverUrl) coverByVideo.set(e.videoId, e.coverUrl)
+    }
     emit()
   },
 
