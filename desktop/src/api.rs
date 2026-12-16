@@ -38,13 +38,14 @@ impl ApiError {
         ApiError { status: UNREADABLE, message: e.to_string() }
     }
 
+    /// The server couldn't be reached: no answer, or only its proxy's.
     pub fn offline(&self) -> bool {
         self.status == 0
     }
 
-    /// A gateway or the auth service down: the server isn't there either.
+    /// The server answers, but without the auth service it can't do a thing.
     pub fn unavailable(&self) -> bool {
-        matches!(self.status, 502..=504)
+        self.status == 503 && self.detail() == "auth service unreachable"
     }
 
     /// The server's own word for it (`{"detail": "mfa_required"}`).
@@ -111,7 +112,7 @@ impl Api {
         }
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
-        Err(ApiError { status: status.as_u16(), message: format!("{}: {}", status.as_u16(), detail(status, &text)) })
+        Err(answer_error(status, &text))
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
@@ -205,6 +206,19 @@ impl Api {
     }
 }
 
+/// An error answer. A 502-504 without the server's own `detail` comes from
+/// the proxy in front of it: the server isn't there, as with no network.
+/// The server's own (YouTube Music slow or down) are errors like any other.
+pub fn answer_error(status: StatusCode, body: &str) -> ApiError {
+    let own = serde_json::from_str::<Value>(body).ok().is_some_and(|v| v.get("detail").is_some());
+    let code = status.as_u16();
+    let message = format!("{code}: {}", detail(status, body));
+    if matches!(code, 502..=504) && !own {
+        return ApiError { status: 0, message };
+    }
+    ApiError { status: code, message }
+}
+
 /// What an error answer says: FastAPI's `detail`, or a short text. A page
 /// from a proxy in front (its 502) is HTML: its status line instead.
 fn detail(status: StatusCode, body: &str) -> String {
@@ -236,5 +250,20 @@ mod tests {
         let e = ApiError { status: 401, message: "401: mfa_invalid".into() };
         assert_eq!(e.detail(), "mfa_invalid");
         assert_eq!(ApiError { status: 0, message: "connection refused".into() }.detail(), "");
+    }
+
+    #[test]
+    fn only_the_proxy_answering_is_offline() {
+        let proxy = answer_error(StatusCode::BAD_GATEWAY, "<html><h1>502 Bad Gateway</h1></html>");
+        assert!(proxy.offline());
+        assert_eq!(proxy.message, "502: Bad Gateway");
+        assert!(answer_error(StatusCode::GATEWAY_TIMEOUT, "").offline());
+        let slow = answer_error(StatusCode::GATEWAY_TIMEOUT, r#"{"detail": "daily mixes timed out"}"#);
+        assert!(!slow.offline() && !slow.unavailable());
+        assert_eq!(slow.status, 504);
+        assert_eq!(slow.detail(), "daily mixes timed out");
+        let auth = answer_error(StatusCode::SERVICE_UNAVAILABLE, r#"{"detail": "auth service unreachable"}"#);
+        assert!(auth.unavailable() && !auth.offline());
+        assert!(!answer_error(StatusCode::SERVICE_UNAVAILABLE, r#"{"detail": "releases unavailable"}"#).unavailable());
     }
 }

@@ -633,10 +633,10 @@ impl App {
                     }
                     (r, _) => r,
                 };
-                built.map(|d| (d, handle)).map_err(|e| ApiError { status: 0, message: e.to_string() })
+                built.map(|d| (d, handle)).map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })
             })
             .await
-            .map_err(|e| ApiError { status: 0, message: e.to_string() })?
+            .map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })?
         });
         let app = self.clone();
         let _ = slint::spawn_local(async move {
@@ -651,7 +651,7 @@ impl App {
         });
         let app = self.clone();
         let _ = slint::spawn_local(async move {
-            let res = job.await.unwrap_or_else(|e| Err(ApiError { status: 0, message: e.to_string() }));
+            let res = job.await.unwrap_or_else(|e| Err(ApiError { status: crate::api::UNREADABLE, message: e.to_string() }));
             if app.player.borrow().gen != gen {
                 return;
             }
@@ -659,6 +659,10 @@ impl App {
             match res {
                 Ok((decoder, handle)) => app.loaded(gen, decoder, handle, track),
                 Err(e) if e.status == 401 => app.session_lost(),
+                Err(e) if e.offline() || e.unavailable() => {
+                    eprintln!("load {}: {e}", track.video_id);
+                    app.load_offline();
+                }
                 Err(e) => {
                     eprintln!("load {}: {e}", track.video_id);
                     app.give_up(&track);
@@ -727,6 +731,22 @@ impl App {
         self.player_changed();
         self.tick();
         self.api_error(&ApiError { status: 401, message: String::new() });
+    }
+
+    /// The server can't be reached: the song stays, paused where it was,
+    /// for when it's back. Not a song that failed.
+    fn load_offline(self: &Rc<Self>) {
+        {
+            let mut p = self.player.borrow_mut();
+            p.loading = false;
+            p.playing = false;
+        }
+        self.ui().global::<Player>().set_loading(false);
+        self.player_changed();
+        self.tick();
+        self.save_snapshot();
+        self.set_offline(true);
+        self.toast_error(&self.t("player.offline"));
     }
 
     /// Paused, keeping the queue and the place: the session went.

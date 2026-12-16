@@ -151,6 +151,9 @@ pub struct App {
     reconnect: RefCell<Option<slint::Timer>>,
     reconnect_tries: Cell<usize>,
     reconnecting: Cell<bool>,
+    /// When coming back last reloaded the page: a page whose own load
+    /// takes the server down again isn't reloaded over and over.
+    reconnect_reload: Cell<Option<std::time::Instant>>,
     /// Home's sources that failed last time: recent, mixes.
     pub home_failed: Cell<[bool; 2]>,
 }
@@ -212,6 +215,7 @@ impl App {
             reconnect: RefCell::new(None),
             reconnect_tries: Cell::new(0),
             reconnecting: Cell::new(false),
+            reconnect_reload: Cell::new(None),
             home_failed: Cell::new([false; 2]),
         });
         ui.global::<T>().set_lang(lang.into());
@@ -456,11 +460,17 @@ impl App {
                     } else {
                         app.refresh_lists();
                         app.refresh_library();
-                        app.reload_page();
+                        let recent = app.reconnect_reload.get().is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(120));
+                        if !recent {
+                            app.reconnect_reload.set(Some(std::time::Instant::now()));
+                            app.reload_page();
+                        }
                     }
                 }
                 Err(e) if e.status == 401 => app.signed_out(),
-                Err(e) if e.offline() || e.unavailable() => {
+                // the session is still to be filled in: whatever the
+                // answer, it's asked again in a while
+                Err(e) if e.offline() || e.unavailable() || app.signed_in_blind.get() => {
                     app.reconnect_tries.set(app.reconnect_tries.get() + 1);
                     app.set_offline(true);
                 }
