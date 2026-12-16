@@ -144,6 +144,8 @@ def page(user_id: str, name: str, artist_id: str | None = None, *, snap: Snapsho
         "top": top,
         "albums": (up.page or {}).get("albums") or [],
         "singles": (up.page or {}).get("singles") or [],
+        # Whether "See all" has more to show than the shelf (artists.discography).
+        "more": {k: bool(((up.page or {}).get("more") or {}).get(k)) for k in artists.KINDS},
         "related": (up.page or {}).get("related") or [],
         "catalog": [snap.tracks[v].row(user_id) for v in catalog],
     }

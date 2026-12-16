@@ -46,6 +46,17 @@ DUO_SONGS = [
 ]
 LISTS = {ART: (NAME, [(vid, title, NAME) for vid, title in SONGS]), DUO_ID: (DUO, DUO_SONGS)}
 
+# The page shows a shelf of albums; "See all" asks for these.
+ALL_ALBUMS = [
+    {"title": "Disco", "type": "Album", "year": "2024", "browseId": "MPREb_vegadisco",
+     "thumbnails": [{"url": "https://lh3/disco=w226-h226-l90-rj"}]},
+    {"title": "Disco Viejo", "type": "Album", "year": "2019", "browseId": "MPREb_vegaviejo",
+     "thumbnails": [{"url": "https://lh3/viejo=w226-h226-l90-rj"}]},
+    {"title": "Recopilatorio", "type": "Album", "year": "2015", "browseId": "OLAK5uy_vegarecop"},
+    {"title": "Not an album", "browseId": "UCnotanalbum"},
+]
+
+
 def _song(vid, title, credit=NAME):
     return {
         "videoId": vid, "title": title, "artists": [{"name": n, "id": None} for n in credit.split(", ")],
@@ -80,7 +91,7 @@ class FakeYTM:
             "name": NAME,
             "thumbnails": [{"url": "https://lh3/vega=w1440-h600-p-l90-rj"}],
             "songs": {"browseId": "VLPL" + channel_id, "results": [_song(*s) for s in songs[:5]]},
-            "albums": {"results": [
+            "albums": {"browseId": ART, "params": "vega-albums", "results": [
                 {"title": "Disco", "year": "2024", "browseId": "MPREb_vegadisco",
                  "thumbnails": [{"url": "https://lh3/disco=w226-h226-l90-rj"}]},
                 {"title": "Not an album", "browseId": "UCnotanalbum"},
@@ -94,6 +105,11 @@ class FakeYTM:
         self._hit("songs", playlist_id)
         _, songs = LISTS[playlist_id.removeprefix("VLPL")]
         return {"tracks": [_song(*s) for s in songs][:limit]}
+
+    def get_artist_albums(self, channel_id, params, limit=100, order=None):
+        self._hit("discography", params)
+        assert (channel_id, params) == (ART, "vega-albums")
+        return ALL_ALBUMS[:limit]
 
 
 def _track(vid, title, artist, owner=None):
@@ -270,3 +286,46 @@ def test_the_page_lists_one_copy_of_each_song(ytm):
     ]
     assert len(p["catalog"]) == 1 and p["catalog"][0]["video_id"] in {"dvC00000002", "dvC00000003"}
 
+
+def test_see_all_asks_for_the_whole_discography_once(ytm):
+    p = engine_artist.page(USER, NAME)
+    assert p["more"] == {"albums": True, "singles": False}
+    assert not any(what == "discography" for what, _ in ytm.calls)
+
+    assert artists.discography_needs_network(ART, "albums")
+    got = asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))["items"]
+    assert [(a["album_id"], a["year"], a["type"]) for a in got] == [
+        ("MPREb_vegadisco", "2024", "album"), ("MPREb_vegaviejo", "2019", "album"), ("OLAK5uy_vegarecop", "2015", "album"),
+    ]
+    assert not artists.discography_needs_network(ART, "albums")
+    asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))
+    assert [c for c in ytm.calls if c[0] == "discography"] == [("discography", "vega-albums")]
+
+    # The shelf of singles is all there is: it answers without asking.
+    n = len(ytm.calls)
+    singles = asyncio.run(routes.artist_discography(id=ART, kind="singles", user=ME))["items"]
+    assert [a["album_id"] for a in singles] == ["MPREb_vegacorto"]
+    assert len(ytm.calls) == n
+
+
+def test_see_all_falls_back_to_what_it_had(ytm):
+    engine_artist.page(USER, NAME)
+    ytm.down = True
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))
+    assert e.value.status_code == 502
+
+    ytm.down = False
+    artists._miss_cache.clear()
+    asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))
+    old = time.time() - artists.DISCOGRAPHY_TTL_SEC - 60
+    with db._write() as c:
+        c.execute("UPDATE ytm_cache SET fetched_at = ? WHERE key LIKE 'artist-albums:%'", (old,))
+    artists._page_cache.clear()
+    ytm.down = True
+    got = asyncio.run(routes.artist_discography(id=ART, kind="albums", user=ME))["items"]
+    assert len(got) == 3
+
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(routes.artist_discography(id=ART, kind="videos", user=ME))
+    assert e.value.status_code == 400
