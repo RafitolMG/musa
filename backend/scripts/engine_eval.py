@@ -3,7 +3,7 @@ goes to the network.
 
     cd backend
     .venv/bin/python scripts/engine_eval.py synth
-    .venv/bin/python scripts/engine_eval.py replay --db /path/to/copy.db [--cut 2026-11-20]
+    .venv/bin/python scripts/engine_eval.py replay --db /path/to/copy.db [--cut 2026-11-20] [--previews 15]
     .venv/bin/python scripts/engine_eval.py whose --db /path/to/copy.db --user esthersita [--vs rafa] [--before]
 
 `synth` runs the synthetic heavy + light listener world (tests/engine_synth.py)
@@ -100,12 +100,37 @@ def _train(full: model.Snapshot, cut: float) -> model.Snapshot:
     )
 
 
-def replay(full: model.Snapshot, cut: float, end: float, users, radio, cfg) -> dict[str, dict]:
+def _spread(items: list, previews: list) -> list:
+    """frontend/src/features/player/spreadPreviews.ts: how the player lays them out."""
+    if not previews or not items:
+        return items or previews
+    total, out, i, j = len(items) + len(previews), [], 0, 0
+    for n in range(total):
+        due = (n + 1) * (len(previews) + 1) >= (j + 1) * (total + 1)
+        if j < len(previews) and (due or i >= len(items)):
+            out.append(previews[j]); j += 1
+        else:
+            out.append(items[i]); i += 1
+    return out
+
+
+def replay(full: model.Snapshot, cut: float, end: float, users, radio, cfg,
+           previews: int = 0) -> dict[str, dict]:
+    """Every target also counts in one of three sides, by reach: `theirs`
+    when their history leads to it, `session` when only the session so far
+    does (its artists, mostly), `foreign` when nothing does. A listener whose
+    history the old engine filled with someone else's catalog has foreign
+    targets that no per-user ranking is meant to hit.
+
+    With `previews` the queue is asked for them as the player does: they take
+    slots and never hit. `hr10` then counts catalog slots only and `played10`
+    the first ten of the queue as the player lays it out."""
     params, weights, _mixes = cfg
     train = _train(full, cut)
+    g = graph.graph(train, graph.DEFAULT)  # the split is the same for every config
     out: dict[str, dict] = {}
     for u in users:
-        hits10 = hits20 = n = 0
+        m = Counter()
         rr = div = 0.0
         for s in full.sessions.get(u, []):
             if not (cut <= s[0].ts < end) or len(s) < 2:
@@ -119,29 +144,48 @@ def replay(full: model.Snapshot, cut: float, end: float, users, radio, cfg) -> d
                 ctx = [(e.video_id, False) for e in s[:i]]
                 seeds = [v for v, _ in ctx][-4:]
                 res = queue.continue_queue(
-                    u, ctx, count=20, params=params, graph_weights=weights,
+                    u, ctx, count=20, previews=previews, params=params, graph_weights=weights,
                     snap=train, taste=t, radio_lists=radio(seeds),
                 )
                 vids = [p.video_id for p in res.picks]
-                n += 1
-                if target.video_id in vids[:10]:
-                    hits10 += 1
+                rc = reach.reach(train, g, t)
+                tr = full.tracks.get(target.video_id)
+                side = ("theirs" if rc.of(tr) >= reach.FLOOR else
+                        "session" if rc.with_session(train, g, [v for v, _ in ctx], {}).of(tr) >= reach.FLOOR else
+                        "foreign")
+                hit = target.video_id in vids[:10]
+                m["n"] += 1
+                m["n_" + side] += 1
+                m["hr10"] += hit
+                m["hr10_" + side] += hit
                 if target.video_id in vids:
-                    hits20 += 1
+                    m["hr20"] += 1
                     rr += 1.0 / (vids.index(target.video_id) + 1)
+                played = _spread(vids, [None] * len(res.external))[:10]
+                m["played10"] += target.video_id in played
+                m["slots10"] += sum(1 for v in played if v is not None)
                 top = vids[:10]
                 div += len({full.tracks[v].primary for v in top}) / max(1, len(top))
-        if n:
-            out[u] = {"n": n, "hr10": hits10 / n, "hr20": hits20 / n, "mrr": rr / n, "div": div / n}
+        if n := m["n"]:
+            out[u] = {"n": n, "hr10": m["hr10"] / n, "hr20": m["hr20"] / n, "mrr": rr / n, "div": div / n,
+                      "played10": m["played10"] / n, "slots10": m["slots10"] / n}
+            for side in ("theirs", "session", "foreign"):
+                out[u]["n_" + side] = m["n_" + side]
+                out[u]["hr10_" + side] = m["hr10_" + side] / m["n_" + side] if m["n_" + side] else None
     return out
 
 
-def _print_replay(rows: dict[str, dict[str, dict]], names: dict[str, str]) -> None:
-    print(f"{'config':<12} {'user':<16} {'n':>5} {'HR@10':>6} {'HR@20':>6} {'MRR':>6} {'div@10':>6}")
+def _print_replay(rows: dict[str, dict[str, dict]], names: dict[str, str], previews: int = 0) -> None:
+    extra = f" {'played@10':>9} {'slots':>5}" if previews else ""
+    print(f"{'config':<12} {'user':<16} {'n':>5} {'HR@10':>6} {'HR@20':>6} {'MRR':>6} {'div@10':>6}"
+          f" {'theirs':>12} {'session':>12} {'foreign':>12}{extra}")
+    side = lambda m, k: f"{m['hr10_' + k]:.3f} ({m['n_' + k]})" if m["n_" + k] else "-"  # noqa: E731
     for cfg, per in rows.items():
         for u, m in sorted(per.items(), key=lambda kv: -kv[1]["n"]):
+            more = f" {m['played10']:>9.3f} {m['slots10']:>5.1f}" if previews else ""
             print(f"{cfg:<12} {names.get(u, u)[:16]:<16} {m['n']:>5} {m['hr10']:>6.3f} {m['hr20']:>6.3f} "
-                  f"{m['mrr']:>6.3f} {m['div']:>6.2f}")
+                  f"{m['mrr']:>6.3f} {m['div']:>6.2f} {side(m, 'theirs'):>12} {side(m, 'session'):>12} "
+                  f"{side(m, 'foreign'):>12}{more}")
 
 
 # ── synthetic world ───────────────────────────────────────────────────────────
@@ -220,9 +264,9 @@ def cmd_replay(args) -> None:
     end = _date(args.end) if args.end else last + 1
     users = [u for u in full.sessions if not args.user or names.get(u) == args.user or u == args.user]
     radio = related.related_many
-    rows = {name: replay(full, cut, end, users, radio, cfg) for name, cfg in CONFIGS.items()}
+    rows = {name: replay(full, cut, end, users, radio, cfg, args.previews) for name, cfg in CONFIGS.items()}
     print(f"cut {datetime.fromtimestamp(cut, UTC):%Y-%m-%d}, until {datetime.fromtimestamp(end, UTC):%Y-%m-%d}")
-    _print_replay(rows, names)
+    _print_replay(rows, names, args.previews)
 
 
 # ── whose ─────────────────────────────────────────────────────────────────────
@@ -321,6 +365,7 @@ def main() -> None:
     p.add_argument("--cut", help="YYYY-MM-DD; default three weeks before the last play")
     p.add_argument("--end", help="YYYY-MM-DD; default the last play")
     p.add_argument("--user", help="user id or username; default everyone with test sessions")
+    p.add_argument("--previews", type=int, default=0, help="ask for previews too, as the player does (15)")
     p = sub.add_parser("whose")
     p.add_argument("--db", required=True)
     p.add_argument("--user", required=True, help="user id or username")
