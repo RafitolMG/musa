@@ -1,4 +1,4 @@
-"""Session auth: refresh role-sync, absolute expiry, and last_seen throttling."""
+"""Session auth: refresh role-sync, sliding expiry, and last_seen throttling."""
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -36,21 +36,30 @@ def test_fresh_session_accepted(new_session):
 
 
 def test_expired_session_rejected_and_deleted(new_session):
-    sid, _ = new_session(created_at=_old_iso(config.SESSION_TTL_DAYS + 1))
+    sid, _ = new_session(last_seen_at=_old_iso(config.SESSION_TTL_DAYS + 1))
     with pytest.raises(HTTPException) as exc:
         auth.current_user(ytdl_session=sid)
     assert exc.value.status_code == 401
     assert db.get_session(sid) is None
 
 
+def test_session_in_use_outlives_its_first_week(new_session):
+    # The lifetime slides with use: signed in long ago, used yesterday.
+    sid, uid = new_session(created_at=_old_iso(config.SESSION_TTL_DAYS * 3),
+                           last_seen_at=_old_iso(1))
+    assert auth.current_user(ytdl_session=sid).user_id == uid
+
+
 def test_bulk_sweep_drops_expired_keeps_fresh(new_session):
-    old1, _ = new_session(created_at=_old_iso(config.SESSION_TTL_DAYS + 2))
-    old2, _ = new_session(created_at=_old_iso(config.SESSION_TTL_DAYS + 2))
+    old1, _ = new_session(last_seen_at=_old_iso(config.SESSION_TTL_DAYS + 2))
+    old2, _ = new_session(last_seen_at=_old_iso(config.SESSION_TTL_DAYS + 2))
     fresh, _ = new_session()
+    in_use, _ = new_session(created_at=_old_iso(config.SESSION_TTL_DAYS + 2))
     removed = db.delete_expired_sessions(config.SESSION_TTL_DAYS)
     assert removed >= 2
     assert db.get_session(old1) is None and db.get_session(old2) is None
     assert db.get_session(fresh) is not None
+    assert db.get_session(in_use) is not None
 
 
 def test_touch_is_throttled(monkeypatch):
@@ -60,3 +69,31 @@ def test_touch_is_throttled(monkeypatch):
     for _ in range(25):
         auth._touch_session_throttled("s-touch")
     assert calls["n"] == 1
+
+
+# ── cookie: renewed with use, cleared on logout ──────────────────────────────
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from src.api.routes import app  # noqa: E402
+
+
+def _client(sid: str | None = None) -> TestClient:
+    return TestClient(app, cookies={config.SESSION_COOKIE_NAME: sid} if sid else None)
+
+
+def _session_cookie(r) -> str | None:
+    for raw in r.headers.get_list("set-cookie"):
+        if raw.startswith(f"{config.SESSION_COOKIE_NAME}="):
+            return raw
+    return None
+
+
+def test_cookie_is_renewed_about_once_a_day(new_session):
+    sid, _ = new_session()
+    cli = _client(sid)
+    first = _session_cookie(cli.get("/api/auth/whoami"))
+    assert first and f"Max-Age={config.SESSION_TTL_DAYS * 86400}" in first
+    assert _session_cookie(cli.get("/api/auth/whoami")) is None
+    auth._cookie_sent[sid] -= auth._COOKIE_RENEW_SEC + 1
+    assert _session_cookie(cli.get("/api/auth/whoami")) is not None

@@ -88,30 +88,6 @@ def _expires_at(seconds_ahead: int) -> str:
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds_ahead)).isoformat(timespec="seconds")
 
 
-def _set_session_cookie(response: Response, session_id: str) -> None:
-    response.set_cookie(
-        key=config.SESSION_COOKIE_NAME,
-        value=session_id,
-        max_age=config.SESSION_TTL_DAYS * 86400,
-        path="/",
-        httponly=True,
-        secure=config.SESSION_COOKIE_SECURE,
-        samesite=config.SESSION_COOKIE_SAMESITE,
-    )
-
-
-def _clear_session_cookie(response: Response) -> None:
-    response.set_cookie(
-        key=config.SESSION_COOKIE_NAME,
-        value="",
-        max_age=0,
-        path="/",
-        httponly=True,
-        secure=config.SESSION_COOKIE_SECURE,
-        samesite=config.SESSION_COOKIE_SAMESITE,
-    )
-
-
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("/login", response_model=WhoAmIResponse)
@@ -168,7 +144,7 @@ def login(body: LoginRequest, response: Response):
         access_expires_at=_expires_at(result.expires_in),
     )
     auth.remember_profile(result.user_id, result.profile)
-    _set_session_cookie(response, session_id)
+    auth.set_session_cookie(response, session_id)
     _remember_account(ident)
     log.info("login user=%s role=%s", result.user_id, result.role)
     return WhoAmIResponse(
@@ -187,7 +163,7 @@ def logout(response: Response, user: CurrentUser = Depends(current_user)):
     # Forget the per-session refresh lock too — delete_session drops the row but
     # the in-memory lock map would otherwise keep an entry per logged-out session.
     auth._drop_refresh_lock(user.session_id)
-    _clear_session_cookie(response)
+    auth.clear_session_cookie(response)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
