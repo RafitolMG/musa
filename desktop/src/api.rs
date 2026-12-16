@@ -25,12 +25,32 @@ impl std::fmt::Display for ApiError {
     }
 }
 
+/// The status of an answer that came but wasn't what was asked for.
+pub const UNREADABLE: u16 = 1;
+
 impl ApiError {
     fn network(e: reqwest::Error) -> ApiError {
         ApiError { status: 0, message: e.to_string() }
     }
+
+    fn unreadable(path: &str, e: serde_json::Error) -> ApiError {
+        eprintln!("{path}: unexpected answer: {e}");
+        ApiError { status: UNREADABLE, message: e.to_string() }
+    }
+
     pub fn offline(&self) -> bool {
         self.status == 0
+    }
+
+    /// A gateway or the auth service down: the server isn't there either.
+    pub fn unavailable(&self) -> bool {
+        matches!(self.status, 502..=504)
+    }
+
+    /// The server's own word for it (`{"detail": "mfa_required"}`).
+    pub fn detail(&self) -> &str {
+        let prefix = format!("{}: ", self.status);
+        self.message.strip_prefix(&prefix).unwrap_or("")
     }
 }
 
@@ -91,24 +111,22 @@ impl Api {
         }
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
-        let detail = serde_json::from_str::<Value>(&text)
-            .ok()
-            .and_then(|v| v.get("detail").map(|d| d.as_str().map(str::to_string).unwrap_or_else(|| d.to_string())))
-            .unwrap_or(text);
-        Err(ApiError { status: status.as_u16(), message: format!("{}: {detail}", status.as_u16()) })
+        Err(ApiError { status: status.as_u16(), message: format!("{}: {}", status.as_u16(), detail(status, &text)) })
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let res = self.send(Method::GET, path, None).await?;
-        res.json().await.map_err(ApiError::network)
+        let bytes = res.bytes().await.map_err(ApiError::network)?;
+        serde_json::from_slice(&bytes).map_err(|e| ApiError::unreadable(path, e))
     }
 
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T> {
         let res = self.send(Method::POST, path, Some(body)).await?;
         if res.status() == StatusCode::NO_CONTENT {
-            return serde_json::from_value(Value::Null).map_err(|e| ApiError { status: 0, message: e.to_string() });
+            return serde_json::from_value(Value::Null).map_err(|e| ApiError::unreadable(path, e));
         }
-        res.json().await.map_err(ApiError::network)
+        let bytes = res.bytes().await.map_err(ApiError::network)?;
+        serde_json::from_slice(&bytes).map_err(|e| ApiError::unreadable(path, e))
     }
 
     pub async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
@@ -182,7 +200,36 @@ impl Api {
     }
 }
 
+/// What an error answer says: FastAPI's `detail`, or a short text. A page
+/// from a proxy in front (its 502) is HTML: its status line instead.
+fn detail(status: StatusCode, body: &str) -> String {
+    match serde_json::from_str::<Value>(body).ok().and_then(|v| v.get("detail").cloned()) {
+        Some(Value::String(s)) => s,
+        Some(d) => d.to_string(),
+        None if !body.trim().is_empty() && body.len() <= 200 && !body.contains('<') => body.trim().to_string(),
+        None => status.canonical_reason().unwrap_or_default().to_string(),
+    }
+}
+
 /// `encodeURIComponent`
 pub fn enc(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>().replace('+', "%20")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_answers_read_short() {
+        let s = StatusCode::BAD_GATEWAY;
+        assert_eq!(detail(s, r#"{"detail": "mfa_required"}"#), "mfa_required");
+        assert_eq!(detail(s, r#"{"detail": [{"type": "missing"}]}"#), r#"[{"type":"missing"}]"#);
+        assert_eq!(detail(s, "<html><body><h1>502 Bad Gateway</h1></body></html>"), "Bad Gateway");
+        assert_eq!(detail(s, ""), "Bad Gateway");
+        assert_eq!(detail(StatusCode::TOO_MANY_REQUESTS, "slow down"), "slow down");
+        let e = ApiError { status: 401, message: "401: mfa_invalid".into() };
+        assert_eq!(e.detail(), "mfa_invalid");
+        assert_eq!(ApiError { status: 0, message: "connection refused".into() }.detail(), "");
+    }
 }
