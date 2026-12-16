@@ -3160,10 +3160,14 @@ def retry_job(
     if row["status"] in db.ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="Job is still active.")
     # A second tap, or another device, would run it again: retry the new one.
-    if row.get("retried_as"):
+    # Taken in one write, so two at once can't both pass.
+    if not db.claim_retry(job_id):
         raise HTTPException(status_code=409, detail="Job was already retried.")
-
-    started = _replay_job(row, _job_owner(row, user))
+    try:
+        started = _replay_job(row, _job_owner(row, user))
+    except BaseException:
+        db.release_retry(job_id)
+        raise
     db.mark_retried(job_id, started["job_id"])
     return started
 

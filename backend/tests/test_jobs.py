@@ -175,3 +175,63 @@ def test_a_tracklist_import_records_and_reuses_its_playlist(monkeypatch):
     assert db.get(again)["playlist_id"] == made
     mine = [p for p in db.list_playlists(owner, owner_id=owner, limit=100) if p["source_url"] == link]
     assert len(mine) == 1
+
+
+def test_two_retries_at_once_run_the_job_once(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+
+    owner = f"user-{uuid.uuid4()}"
+    jid = _job(owner, status=db.ERROR)
+    user = _user(owner)
+    second = []
+
+    def start(body, user):
+        # The other tap arrives while this one is still starting the job.
+        with pytest.raises(HTTPException) as exc:
+            routes.retry_job(jid, user=user, _rl=user)
+        second.append(exc.value.status_code)
+        return {"job_id": "new-1"}
+
+    monkeypatch.setattr(routes, "start_download", start)
+    assert routes.retry_job(jid, user=user, _rl=user) == {"job_id": "new-1"}
+    assert second == [409]
+    assert db.get(jid)["retried_as"] == "new-1"
+
+
+def test_a_retry_that_fails_to_start_can_be_tried_again(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+
+    owner = f"user-{uuid.uuid4()}"
+    jid = _job(owner, status=db.ERROR)
+    user = _user(owner)
+
+    def refuse(body, user):
+        raise HTTPException(status_code=429, detail="slow down")
+
+    monkeypatch.setattr(routes, "start_download", refuse)
+    with pytest.raises(HTTPException):
+        routes.retry_job(jid, user=user, _rl=user)
+    assert db.get(jid)["retried_as"] is None
+
+    calls = []
+    _stub_starters(monkeypatch, calls)
+    assert routes.retry_job(jid, user=user, _rl=user) == {"job_id": "new-1"}
+
+
+def test_deleting_the_retry_lets_the_job_be_retried_again(monkeypatch):
+    owner = f"user-{uuid.uuid4()}"
+    jid = _job(owner, status=db.ERROR)
+    calls = []
+    _stub_starters(monkeypatch, calls)
+    user = _user(owner)
+    retry = _job(owner, status=db.ERROR)
+    monkeypatch.setattr(routes, "start_download", lambda body, user: {"job_id": retry})
+
+    routes.retry_job(jid, user=user, _rl=user)
+    assert db.get(jid)["retried_as"] == retry
+    routes.delete_job(retry, user=user)
+    assert db.get(jid)["retried_as"] is None
+    monkeypatch.setattr(routes, "start_download", lambda body, user: {"job_id": "new-2"})
+    assert routes.retry_job(jid, user=user, _rl=user) == {"job_id": "new-2"}
