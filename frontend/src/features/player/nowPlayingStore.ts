@@ -48,9 +48,10 @@ export function useTrackPlayback(videoId: string, codec: string, bitrate: string
   return { isCurrent: phase > 0, isPlaying: phase === 2 }
 }
 
-/** For not-yet-downloaded rows, which play as a `preview` of the video id. */
+/** For not-yet-downloaded rows, which play as a `preview` of the video id, or
+ *  from the catalog once kept while playing. */
 export function usePreviewPlayback(videoId: string) {
-  const prefix = `${videoId}|preview|`
+  const prefix = `${videoId}|`
   const phase = useTrackPhase((k) => k !== null && k.startsWith(prefix))
   return { isCurrent: phase > 0, isPlaying: phase === 2 }
 }

@@ -221,6 +221,7 @@ test.describe('recent searches', () => {
     await expect(page.getByText("Couldn't load")).toBeVisible()
     await expect(page.getByText('Nothing matches "qqqzzzxxx"')).toHaveCount(0)
 
+    await page.route('**/api/artists/page**', (route) => route.fulfill(down))
     await page.goto('/artists/Nobody%20Known')
     await expect(page.getByText("Couldn't load")).toBeVisible()
     await expect(page.getByText('Nothing by Nobody Known yet')).toHaveCount(0)

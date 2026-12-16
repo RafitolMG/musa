@@ -28,6 +28,10 @@ async function playLateNight(page: Page) {
   await expectAudible(page)
 }
 
+/** The queue is saved for other tabs a moment after it changes. */
+const queueSaved = (page: Page) =>
+  expect.poll(() => page.evaluate(() => localStorage.getItem('ytdl.player.v1') !== null)).toBe(true)
+
 /** Global player keys ignore presses aimed at a focused button. */
 const releaseFocus = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
 
@@ -336,6 +340,29 @@ test('reaching the end of the queue continues with radio from the library', asyn
   await expect(bar.title).not.toContainText('Fuego Lento')
   await expect(bar.root.getByText(/^2\/\d+$/)).toBeVisible()
   await expectAudible(page)
+})
+
+test('with little history of your own the continuation brings songs from YouTube Music', async ({ page }) => {
+  // The seeded listener has a dozen plays: that is a new listener to the engine.
+  await page.goto('/playlists/liked')
+  await page.getByRole('textbox', { name: 'Search in playlist' }).fill('Fuego')
+  await expect(page.getByRole('button', { name: /^Play: / })).toHaveCount(1)
+  const more = page.waitForResponse((r) => r.url().endsWith('/api/queue/next') && r.ok())
+  await page.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click()
+  await expectNowPlaying(page, 'Fuego Lento')
+  const res = await more
+  expect(JSON.parse(res.request().postData() ?? '{}').previews).toBeGreaterThan(0)
+  const feed = (await res.json()) as { items: { title: string }[]; external: { title: string }[] }
+  expect(feed.external.length).toBeGreaterThan(0)
+  expect(feed.items.length).toBeGreaterThan(feed.external.length)
+  expect(feed.items.length + feed.external.length).toBe(15)
+
+  await playerBar(page).queueButton.click()
+  const rows = queuePanel(page).getByRole('listitem')
+  await expect(rows).toHaveCount(1 + 15)
+  for (const e of feed.external) await expect(queueItem(queuePanel(page), e.title)).toHaveCount(1)
+  // spread through the picks, not bunched at the end
+  await expect(rows.last()).not.toContainText(feed.external.at(-1)!.title)
 })
 
 test('queue, track and position survive a reload @mobile', async ({ page }) => {
@@ -675,6 +702,7 @@ test('with no connection the next song waits, and plays once the connection is b
 test('a tab opened beside one with a song open does not log that song as its own', async ({ page, context }) => {
   await playLateNight(page)
   await playerBar(page).pause.click()
+  await queueSaved(page)
   // Left a while ago: a start alone would log it as a late listen.
   await page.evaluate(() => {
     const rec = JSON.parse(localStorage.getItem('ytdl.player.position') ?? '{}')
@@ -693,6 +721,7 @@ test('a tab opened beside one with a song open does not log that song as its own
 
 test('stopping in a tab whose companion has closed clears the saved queue', async ({ page, context }) => {
   await playLateNight(page)
+  await queueSaved(page)
   const other = await context.newPage()
   await other.goto('/')
   await expectNowPlaying(other, lateNightTitles[0])

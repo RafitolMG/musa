@@ -705,6 +705,17 @@ def get(job_id: str) -> dict[str, Any] | None:
     return _row_to_dict(row)
 
 
+def active_single_jobs(video_id: str) -> list[dict[str, Any]]:
+    """Jobs under way for one video (not a playlist or a file) whose url names
+    this video id, oldest first."""
+    rows = _get_conn().execute(
+        f"SELECT * FROM jobs WHERE status IN ({','.join('?' * len(ACTIVE_STATUSES))})"
+        " AND is_playlist = 0 AND as_file = 0 AND instr(url, ?) > 0 ORDER BY created_at",
+        (*ACTIVE_STATUSES, video_id),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def list_jobs(*, owner_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
     """
     Return jobs sorted newest-first. If `owner_id` is given, restrict to that
@@ -1349,14 +1360,15 @@ _TRACK_COLS = """
 """
 
 
-def record_play(user_id: str, video_id: str, codec: str, bitrate: str) -> None:
+def record_play(user_id: str, video_id: str, codec: str, bitrate: str, at: str | None = None) -> None:
     """Append a playback to the listening log. No-op safety: the FK to `tracks`
-    means a play for a track that no longer exists raises — callers swallow it."""
+    means a play for a track that no longer exists raises — callers swallow it.
+    `at` is when it was heard, for one logged later; now by default."""
     with _write() as conn:
         conn.execute(
             "INSERT INTO plays (user_id, video_id, codec, bitrate, played_at)"
             " VALUES (?, ?, ?, ?, ?)",
-            (user_id, video_id, codec, bitrate, _now()),
+            (user_id, video_id, codec, bitrate, at or _now()),
         )
 
 

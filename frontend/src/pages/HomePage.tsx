@@ -6,7 +6,7 @@ import type { DailyMix } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { activityQuery, dailyMixesQuery, exploreQuery, recentQuery, statsQuery } from '@/features/catalog/queries'
 import { YourGenres } from '@/features/explore/ExploreSections'
-import { mixText, toPreviewItem } from '@/features/catalog/lib'
+import { mixQueue, mixText } from '@/features/catalog/lib'
 import { ArtistCard, MixCard, QuickTile, RemoteTrackCard, TrackCard } from '@/features/tracks/cards'
 import { TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { playlistPath } from '@/features/tracks/links'
@@ -53,8 +53,7 @@ export default function HomePage() {
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
 
   const playMix = (mix: DailyMix) => {
-    const items = mix.tracks.length ? mix.tracks.map(catalogToLibrary) : mix.external.map(toPreviewItem)
-    playFrom(items, 0, { label: mixText(mix, t).title, to: `/mixes/${encodeURIComponent(mix.id)}`, kind: 'mix' })
+    playFrom(mixQueue(mix), 0, { label: mixText(mix, t).title, to: `/mixes/${encodeURIComponent(mix.id)}`, kind: 'mix' })
   }
 
   const isNew =

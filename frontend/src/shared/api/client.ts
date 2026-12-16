@@ -21,12 +21,15 @@ import type {
   ActivityResponse,
   AlbumsSearchResponse,
   AlbumDetailResponse,
+  ArtistPageResponse,
+  ArtistRelease,
   DailyMixesResponse,
   ExploreDetail,
   ExploreOverview,
   RadioFeed,
   QueueNextResponse,
   ListenOutcome,
+  PreviewKeep,
   RecentResponse,
   StatsPeriod,
   StatsResponse,
@@ -412,6 +415,15 @@ export const api = {
       body: JSON.stringify({ ids }),
     }),
 
+  /** This preview has been heard for as long as a play takes to count: the
+   *  server downloads it into the catalog (not your library) and counts the
+   *  play once it's there. */
+  keepPreview: (videoId: string) =>
+    json<PreviewKeep>(`/api/preview/${encodeURIComponent(videoId)}/keep`, { method: 'POST' }),
+
+  /** How keeping that preview goes, without asking for it. */
+  previewKeep: (videoId: string) => json<PreviewKeep>(`/api/preview/${encodeURIComponent(videoId)}/keep`),
+
   /** Square album cover (YT Music) for the now-playing screen + notification —
    *  the stored thumbnail is a 16:9 video frame. Cached per session. */
   trackCover: async (videoId: string): Promise<{ cover_url: string | null }> => {
@@ -492,6 +504,12 @@ export const api = {
     context: { video_id: string; skipped: boolean }[]
     exclude: string[]
     count?: number
+    /** The queue was started from this artist: it keeps to them first. */
+    artist?: string
+    artist_id?: string
+    /** Up to this many YouTube Music songs (in `external`) for a listener
+     *  whose own catalog runs thin. */
+    previews?: number
   }) =>
     json<QueueNextResponse>('/api/queue/next', {
       method: 'POST',
@@ -700,6 +718,14 @@ export const api = {
   },
 
   adminSystem: () => json<AdminSystem>('/api/admin/system'),
+
+  artistPage: (name: string, id?: string | null) =>
+    json<ArtistPageResponse>(
+      `/api/artists/page?name=${encodeURIComponent(name)}${id ? `&id=${encodeURIComponent(id)}` : ''}`,
+    ),
+
+  artistDiscography: (id: string, kind: 'albums' | 'singles') =>
+    json<{ items: ArtistRelease[] }>(`/api/artists/discography?id=${encodeURIComponent(id)}&kind=${kind}`),
 
   artistImages: (names: string[]) =>
     json<{ images: Record<string, string | null>; pending: string[] }>(
