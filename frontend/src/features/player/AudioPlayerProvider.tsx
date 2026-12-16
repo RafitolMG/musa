@@ -11,7 +11,7 @@ import {
 } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Capacitor } from '@capacitor/core'
-import { API_BASE, IS_REMOTE, api, ensureMediaToken } from '@/shared/api/client'
+import { API_BASE, ApiError, IS_REMOTE, api, ensureMediaToken } from '@/shared/api/client'
 import type { LibraryItem, ListenOutcome } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
 import {
@@ -52,6 +52,8 @@ const PLAYER_VOLUME_KEY = 'ytdl.player.volume'
 // later it's sent on its own, dated when it was left.
 const LISTEN_CARRY_MS = 30 * 60_000
 const LATE_LISTEN_MAX_SEC = 30 * 86400
+// What the continuation resolves to when the session turned out to be gone.
+const SIGNED_OUT = -2
 // Right after launch, how long a song waits for the downloads to be read.
 const OFFLINE_WAIT_MS = 3_000
 
@@ -574,11 +576,16 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   /** Asked to play with nobody signed in: the car and the lock screen say so. */
   const signInFirst = () => msPlayFailed(tr('car.signIn'), 'auth')
 
+  /** Call off the jump to the continuation the tail is waiting for. */
+  const cancelTailWait = () => {
+    if (!radioLoadingRef.current) return
+    tailWaitRef.current += 1
+    radioLoadingRef.current = false
+    setRadioLoading(false)
+  }
+
   const pause = useCallback(() => {
-    if (radioLoadingRef.current) {
-      tailWaitRef.current += 1
-      setRadioLoading(false)
-    }
+    cancelTailWait()
     if (playOnLoadRef.current) {
       playOnLoadRef.current = false
       setIsPlaying(false)
@@ -625,6 +632,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   /** Go to a position in the play order. One holding the same song changes no
    * track key, so the load effect wouldn't run: load it again from the start. */
   const moveTo = useCallback((target: number, ord: number[] = orderRef.current) => {
+    // A song picked while the continuation loads: the radio mustn't cut it.
+    cancelTailWait()
     const next = queueRef.current[ord[target]]
     const cur = currentRef.current
     if (next && cur && trackKey(next) === trackKey(cur)) {
@@ -639,7 +648,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (orderPos < 0 || orderPos >= order.length) return
       if (!userIdRef.current) return signInFirst()
       // The song that's already there (paused, maybe still loading) plays.
-      if (orderPos === posRef.current) resume()
+      if (orderPos === posRef.current) {
+        cancelTailWait()
+        resume()
+      }
       else moveTo(orderPos)
     },
     [order.length, resume, moveTo],
@@ -1011,7 +1023,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   // Ask the engine to continue the queue from this listening session and
   // append what it picks (catalog tracks only, so nothing downloads silently).
-  // Resolves to how many tracks were appended, or -1 when the request failed.
+  // Resolves to how many tracks were appended, -1 when the request failed, or
+  // SIGNED_OUT when it found the session gone.
   // Single-flight: a caller that arrives mid-fetch awaits the same request.
   function triggerAutoRadio(): Promise<number> {
     const cur = currentRef.current
@@ -1045,8 +1058,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         setQueue([...curQueue, ...fresh])
         setOrder([...curOrder, ...fresh.map((_, i) => startIdx + i)])
         return fresh.length
-      } catch {
+      } catch (e) {
         if (gen !== queueGenRef.current) return 0
+        // Signing in again asks again.
+        if (e instanceof ApiError && e.status === 401) return SIGNED_OUT
         autoRadioDryAtRef.current = orderRef.current.length
         return -1
       } finally {
@@ -1064,6 +1079,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const added = await triggerAutoRadio()
     if (wait !== tailWaitRef.current) return
     setRadioLoading(false)
+    // On the login page now: nothing ended, nothing to tell.
+    if (added === SIGNED_OUT || !userIdRef.current) return
     if (added > 0 || orderRef.current.length > tail) {
       setPos(tail)
     } else if (added < 0) {
