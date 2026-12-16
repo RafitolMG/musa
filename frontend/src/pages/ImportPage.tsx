@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheck, Download, FileUp, ListMusic, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { slimTrackListCsv } from '@/features/capture/trackListCsv'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { YtmPlaylist } from '@/shared/api/types'
@@ -191,7 +192,7 @@ export default function ImportPage() {
       const unnamed = /^https?:\/\/\S+$/.test(source.trim()) ? '' : t('import.defaultName')
       const { job_id } = ytUrl
         ? await api.downloadPlaylist(ytUrl, { name: name.trim() })
-        : await api.importTracklist(source.trim(), name.trim() || unnamed)
+        : await api.importTracklist(slimTrackListCsv(source.trim()), name.trim() || unnamed)
       subscribe(job_id)
     } catch (e) {
       setErrorMsg(errorText(e))
@@ -289,7 +290,7 @@ export default function ImportPage() {
           <div className="mb-3 flex items-baseline justify-between gap-3">
             <div className="min-w-0 truncate font-semibold text-ink-hi">
               {playlistName ?? t('import.importing')}
-              {capped && <span className="ml-2 text-sm font-normal text-sun">{t('import.capped')}</span>}
+              {capped && <span className="ml-2 text-sm font-normal text-sun">{t('import.capped', { n: total })}</span>}
             </div>
             {total > 0 && <div className="shrink-0 text-sm text-ink-lo tabular-nums">{t('common.tracks', { n: total })}</div>}
           </div>

@@ -116,6 +116,21 @@ test('upload a CSV tracklist', async ({ page }) => {
   await expectImportedPlaylist(page, 'Late night jazz', null, null)
 })
 
+test('an Exportify CSV past the size limit imports, its other columns left out', async ({ page }) => {
+  await openImport(page)
+  const genres = `"${'indie, '.repeat(25_000)}"`
+  const csv = [
+    'Track URI,Track Name,Artist Name(s),Genres,Duration (ms)',
+    `spotify:track:1,Midnight at Mabel's,The Blue Lantern Trio,${genres},`,
+    `spotify:track:2,Signal Lost,Solenne,${genres},`,
+  ].join('\n')
+  expect(csv.length).toBeGreaterThan(262_144)
+  await page.getByLabel('Upload CSV').setInputFiles({ name: 'big_export.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+  await importButton(page).click()
+  await expect(complete(page)).toBeVisible()
+  await expect(count(page, '2 new')).toBeVisible()
+})
+
 test('an import that finishes before the progress socket connects still shows its result', async ({ page, apiURL }) => {
   const sp = world.spotify[0]
   await holdProgressSocketUntilFinished(page, apiURL)
