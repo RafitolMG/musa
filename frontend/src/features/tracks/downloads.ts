@@ -152,9 +152,12 @@ let inFlight = 0
 let pausedUntil = 0
 let paced = false
 let pumpTimer = 0
+// Signed out: what's still queued waits for the same account to be back.
+let held = false
 
 function pump() {
   window.clearTimeout(pumpTimer)
+  if (held) return
   const wait = pausedUntil - Date.now()
   if (wait > 0) {
     pumpTimer = window.setTimeout(pump, wait)
@@ -191,6 +194,11 @@ async function request(q: Queued) {
     q.settle(true)
   } catch (e) {
     if (gen !== generation) return
+    if (e instanceof ApiError && e.status === 401) {
+      queue.unshift(q)
+      held = true
+      return
+    }
     if (e instanceof ApiError && e.status === 429) {
       queue.unshift(q)
       pausedUntil = Date.now() + (e.retryAfter ?? 10) * 1000
@@ -234,10 +242,18 @@ export function startDownloads(items: Item[], qc: QueryClient, opts: Opts = {}):
   return n
 }
 
-/** Forget every download: another account is signing in (or none). Their
- *  progress, ticks and failures aren't this one's, and nor are the sockets. */
+/** Signed out (`true`) or back in as the same account: the queue waits, then
+ *  goes on where it was. */
+export function holdDownloads(on: boolean) {
+  held = on
+  if (!on) pump()
+}
+
+/** Forget every download: another account is signing in. Their progress,
+ *  ticks and failures aren't this one's, and nor are the sockets. */
 export function resetDownloads() {
   generation++
+  held = false
   for (const ws of sockets) ws.close()
   sockets.clear()
   for (const q of queue.splice(0)) q.settle(false)
