@@ -108,6 +108,31 @@ def neighbours(video_id: str, limit: int = 25) -> list[dict]:
     return out[:limit]
 
 
+ARTISTS: list[str] = [a["name"] for a in DATA["artists"]]
+# A song without an album is out as a single of its own.
+SINGLE_BY_ID = {"MPREb_s" + t["id"]: t for t in TRACKS if not t["album_id"]}
+
+
+SONGS_LISTED = 7
+
+
+def artist_songs(name: str) -> list[dict]:
+    """The songs on an artist's YouTube Music "Songs" list, most played first.
+    Views grow with length in the fake (see fakes._flat_entry), so the longest
+    lead; ties keep world order. Like the real list it isn't everything: only
+    the SONGS_LISTED most played are on it."""
+    ranked = sorted((t for t in TRACKS if t["artist"] == name), key=lambda t: -t["duration"])
+    return ranked[:SONGS_LISTED]
+
+
+def related_artists(name: str, n: int = 4) -> list[str]:
+    """The artists listed after `name` in world.json, going round."""
+    if name not in ARTISTS:
+        return []
+    i = ARTISTS.index(name)
+    return [ARTISTS[(i + k) % len(ARTISTS)] for k in range(1, n + 1)]
+
+
 def thumb(video_id: str) -> str:
     return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
 
