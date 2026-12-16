@@ -39,30 +39,48 @@ export function useIsLiked(k: Key, fallback = false): boolean {
   return data ? keySet(data).has(trackId(k)) : fallback
 }
 
+const LIKE_KEY = ['track-like']
+let refetchOwed = false
+
 export function useToggleLike() {
   const qc = useQueryClient()
   const toast = useToast()
   const relike = useRef<(track: LibraryItem) => void>(() => {})
   const m = useMutation({
     networkMode: 'always',
+    mutationKey: LIKE_KEY,
+    // One request at a time, in the order tapped: a quick ♥ ♡ ends unliked.
+    scope: { id: 'track-like' },
     mutationFn: async ({ track, like }: { track: LibraryItem; like: boolean }) => {
       if (like) await api.catalogAdopt(track.video_id, track.codec, track.bitrate)
       else await api.catalogUnown(track.video_id, track.codec, track.bitrate)
     },
     onMutate: async ({ track, like }) => {
+      // Patching marks the library fresh, and it never goes stale by itself: a
+      // refetch cancelled here, or one still due, has to be asked for again.
+      const st = qc.getQueryState(['library'])
+      if (st?.fetchStatus === 'fetching' || st?.isInvalidated) refetchOwed = true
       await qc.cancelQueries({ queryKey: ['library'] })
       const prev = qc.getQueryData<LibraryResponse>(['library'])
+      const id = trackId(track)
+      const at = prev ? prev.items.findIndex((i) => trackId(i) === id) : -1
       if (prev) {
-        const id = trackId(track)
         const items = like
           ? [{ ...track, added_at: new Date().toISOString() }, ...prev.items.filter((i) => trackId(i) !== id)]
           : prev.items.filter((i) => trackId(i) !== id)
         qc.setQueryData<LibraryResponse>(['library'], { ...prev, items })
       }
-      return { prev }
+      return { had: at >= 0 ? { item: prev!.items[at], at } : null }
     },
-    onError: (_e, _v, ctx) => {
-      if (ctx?.prev) qc.setQueryData(['library'], ctx.prev)
+    onError: (_e, { track }, ctx) => {
+      // Undo this track only; whatever else was liked meanwhile stays.
+      const id = trackId(track)
+      qc.setQueryData<LibraryResponse>(['library'], (cur) => {
+        if (!cur) return cur
+        const items = cur.items.filter((i) => trackId(i) !== id)
+        if (ctx?.had) items.splice(Math.min(ctx.had.at, items.length), 0, ctx.had.item)
+        return { ...cur, items }
+      })
       toast({ message: t('track.likeFailed'), variant: 'err' })
     },
     onSuccess: (_d, { track, like }) => {
@@ -75,6 +93,13 @@ export function useToggleLike() {
       // owner counts or liked lists need fresh data.
       for (const key of ['catalog', 'discover', 'playlists', 'radio', 'explore', 'album', 'my-stats']) {
         void qc.invalidateQueries({ queryKey: [key] })
+      }
+    },
+    onSettled: () => {
+      // After the last queued tap, or the refetch would miss the ones still to go.
+      if (refetchOwed && qc.isMutating({ mutationKey: LIKE_KEY }) <= 1) {
+        refetchOwed = false
+        void qc.invalidateQueries({ queryKey: ['library'] })
       }
     },
   })
