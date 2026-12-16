@@ -37,6 +37,40 @@ function focusables(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0)
 }
 
+// Open sheets and menus, the top one last: Tab goes round inside that one
+// instead of wandering to the page it covers.
+const traps: HTMLElement[] = []
+let trapInstalled = false
+
+function onTrapKey(e: KeyboardEvent) {
+  const top = traps[traps.length - 1]
+  if (e.key !== 'Tab' || !top) return
+  const items = focusables(top)
+  const active = document.activeElement
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (!first) e.preventDefault()
+  else if (!top.contains(active)) (e.preventDefault(), first.focus())
+  else if (e.shiftKey && active === first) (e.preventDefault(), last.focus())
+  else if (!e.shiftKey && active === last) (e.preventDefault(), first.focus())
+}
+
+function useFocusTrap(ref: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (!trapInstalled) {
+      trapInstalled = true
+      document.addEventListener('keydown', onTrapKey)
+    }
+    traps.push(el)
+    return () => {
+      const i = traps.lastIndexOf(el)
+      if (i !== -1) traps.splice(i, 1)
+    }
+  }, [ref])
+}
+
 function useInitialFocus(ref: React.RefObject<HTMLElement | null>) {
   // Read while rendering: by the time an effect runs, an autoFocus inside the
   // panel has already moved it.
@@ -82,6 +116,7 @@ export function Sheet({
   useModalDismiss(onClose)
   useScrollLock()
   useInitialFocus(panel)
+  useFocusTrap(panel)
 
   const onTouchStart = (e: React.TouchEvent) => {
     // Only from the grab area or when the content is scrolled to the top, so
@@ -166,6 +201,7 @@ export function Popover({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   useModalDismiss(onClose)
   useInitialFocus(ref)
+  useFocusTrap(ref)
 
   useLayoutEffect(() => {
     const el = ref.current

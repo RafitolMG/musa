@@ -31,6 +31,19 @@ test('a page that fails to load takes only itself down', async ({ page }) => {
   await expect(page.getByText('Something went wrong')).toHaveCount(0)
 })
 
+test('Tab stays inside an open dialog', async ({ page }) => {
+  await page.goto('/library')
+  await sidebar(page).getByRole('button', { name: 'New playlist' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New playlist' })
+  await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused()
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab')
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true)
+  }
+  await page.keyboard.press('Shift+Tab')
+  expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true)
+})
+
 test('old URLs redirect to their new homes', async ({ page }) => {
   await page.goto('/catalog')
   await expect(page).toHaveURL(/\/library\?tab=catalog$/)

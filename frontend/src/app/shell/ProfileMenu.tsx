@@ -187,7 +187,10 @@ function ProfileMenu({ anchor, onClose }: { anchor: DOMRect; onClose: () => void
   }
   return (
     <Sheet title={<Identity />} label={t('nav.profile')} onClose={onClose}>
-      {body}
+      {/* The sheet is a dialog: its items need a menu around them. */}
+      <div role="menu" aria-label={t('nav.profile')}>
+        {body}
+      </div>
     </Sheet>
   )
 }

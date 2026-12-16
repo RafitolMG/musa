@@ -130,8 +130,24 @@ export function Chips<T extends string>({
   label: string
   className?: string
 }) {
+  // Tabs as the keyboard expects them: one stop for the whole row, the
+  // arrows (and Home/End) move between them.
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // From the focused tab: the selection may not have redrawn yet when keys
+    // come quickly.
+    const tabs = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')]
+    const focused = tabs.indexOf(document.activeElement as HTMLElement)
+    const i = focused !== -1 ? focused : options.findIndex((o) => o.value === value)
+    const to =
+      e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? options.length - 1 : null
+    if (to === null || options.length === 0) return
+    e.preventDefault()
+    const next = (to + options.length) % options.length
+    onChange(options[next].value)
+    tabs[next]?.focus()
+  }
   return (
-    <div role="tablist" aria-label={label} className={`flex gap-2 overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0 no-scrollbar ${className}`}>
+    <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className={`flex gap-2 overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0 no-scrollbar ${className}`}>
       {options.map((o) => {
         const on = o.value === value
         return (
@@ -140,6 +156,7 @@ export function Chips<T extends string>({
             type="button"
             role="tab"
             aria-selected={on}
+            tabIndex={on ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={`focus-vis chip ${on ? 'chip-on' : ''}`}
           >

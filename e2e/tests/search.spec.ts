@@ -142,6 +142,18 @@ test.describe('results', () => {
     await expectNowPlaying(page, 'Weathervane')
   })
 
+  test('the arrow keys move between the tabs', async ({ page }) => {
+    await search(page, 'midnight')
+    await tab(page, 'All').focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(tab(page, 'Songs')).toHaveAttribute('aria-selected', 'true')
+    await expect(tab(page, 'Songs')).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
+    await expect(tab(page, 'Videos')).toHaveAttribute('aria-selected', 'true')
+    await expect(page).toHaveURL(/type=videos/)
+  })
+
   test('a song on top is labelled as one song', async ({ page }) => {
     await search(page, 'weathervane')
     await expect(section(page, 'Top result').getByText('Song', { exact: true })).toBeVisible()
