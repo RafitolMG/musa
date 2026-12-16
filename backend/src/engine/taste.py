@@ -89,9 +89,11 @@ def build(snap: Snapshot, user_id: str, now: float | None = None,
     for owner, vids in snap.playlists.values():
         if owner == user_id:
             in_playlist.update(vids)
-    for v in t.owned:
+    # Sorted: a set's order changes from process to process, and everything
+    # ranked on taste breaks ties between these equal priors in this order.
+    for v in sorted(t.owned):
         t.track[v] = t.track.get(v, 0.0) + 0.35
-    for v in in_playlist:
+    for v in sorted(in_playlist):
         t.track[v] = t.track.get(v, 0.0) + 0.35
 
     raw: dict[str, float] = {}
