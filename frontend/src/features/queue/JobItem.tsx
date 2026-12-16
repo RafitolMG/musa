@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ListMusic, Play, RotateCcw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Download, ListMusic, Play, RotateCcw, Trash2, X } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import { ACTIVE_STATUSES, type JobRow, type JobStatus } from '@/shared/api/types'
 import { useLibrary } from '@/features/tracks/likes'
 import { usePlayFrom } from '@/features/tracks/play'
+import { SAVE_LOCATION, saveUrlToDevice, savesNatively } from '@/shared/lib/fileSaver'
 import { fmtPercent, fmtRelative, useT } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
@@ -44,6 +45,16 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
   const cancel = useMutation({ mutationFn: () => api.cancel(job.id), ...after })
   const retry = useMutation({ mutationFn: () => api.retry(job.id), ...after })
   const del = useMutation({ mutationFn: () => api.delete(job.id), ...after })
+  // The page that started it may have closed before the end; the file waits
+  // here until fetched once.
+  const fileName = job.file_name
+  const save = useMutation({
+    mutationFn: async (name: string) => saveUrlToDevice(await api.fileUrl(job.id), name),
+    onSuccess: () => {
+      if (savesNatively()) toast({ message: t('downloads.saved', { where: t(SAVE_LOCATION) }), variant: 'success' })
+    },
+    ...after,
+  })
 
   const statusKey =
     status === 'downloading' || status === 'merging' || status === 'transcoding' ? 'running' : (status as 'queued' | 'done' | 'error' | 'cancelled' | 'interrupted')
@@ -97,6 +108,11 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
           </IconButton>
         ) : (
           <>
+            {fileName && !save.isSuccess && (
+              <IconButton label={t('downloads.save')} onClick={() => save.mutate(fileName)} disabled={save.isPending}>
+                <Download className="size-5" />
+              </IconButton>
+            )}
             {landed && (
               <IconButton label={t('common.play')} onClick={() => playFrom([landed], 0, null)}>
                 <Play className="size-5 fill-current" />

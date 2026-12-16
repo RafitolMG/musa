@@ -243,6 +243,7 @@ export const en: Dict = {
   'downloads.cancel': 'Cancel',
   'downloads.delete': 'Delete',
   'downloads.save': 'Save file',
+  'downloads.saved': 'Saved to {where}',
   'downloads.status.queued': 'Queued',
   'downloads.status.running': 'Downloading',
   'downloads.status.done': 'Done',

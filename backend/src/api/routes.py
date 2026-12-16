@@ -3025,7 +3025,18 @@ def list_jobs(user: CurrentUser = Depends(current_user)):
     """The caller's own jobs, newest first — admins included. Everyone's jobs
     are on /api/admin/jobs; here a "clear finished" or a retry must only ever
     touch what's yours."""
-    return {"jobs": [_public_job(r) for r in db.list_jobs(owner_id=user.user_id)]}
+    return {"jobs": [_listed_job(r) for r in db.list_jobs(owner_id=user.user_id)]}
+
+
+def _listed_job(row: dict) -> dict:
+    """`file_name` is set while a finished file / zip job still has its file
+    waiting, so the job list can offer it again: the page that started it may
+    have closed before the end, and the file is gone after one fetch."""
+    out = _public_job(row)
+    path = (_jobs.get(row["id"]) or {}).get("file_path")
+    ready = row["status"] == db.DONE and path and os.path.isfile(path)
+    out["file_name"] = os.path.basename(path) if ready else None
+    return out
 
 
 @app.get("/api/jobs/{job_id}")

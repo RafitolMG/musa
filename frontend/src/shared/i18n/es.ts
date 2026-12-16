@@ -251,6 +251,7 @@ export const es = {
   'downloads.cancel': 'Cancelar',
   'downloads.delete': 'Borrar',
   'downloads.save': 'Guardar archivo',
+  'downloads.saved': 'Guardado en {where}',
   'downloads.status.queued': 'En cola',
   'downloads.status.running': 'Descargando',
   'downloads.status.done': 'Hecha',

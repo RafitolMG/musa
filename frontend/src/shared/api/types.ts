@@ -37,6 +37,9 @@ export type JobRow = {
   completed_at: string | null
   /** Owning user — only populated on the admin jobs view (all owners). */
   owner_id?: string | null
+  /** A finished file or zip still waiting on the server to be saved (it can
+   *  be fetched once). Only on the caller's own job list. */
+  file_name?: string | null
 }
 
 export type FormatInfo = {
