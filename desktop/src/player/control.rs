@@ -72,8 +72,10 @@ pub struct PlayerState {
     pending_seek: Option<f64>,
     session: Option<Session>,
     radio_busy: bool,
-    /// The picks on their way go straight to playing: the queue ran out.
+    /// The picks on their way go straight to playing: the queue ran out
+    /// at `radio_from`.
     radio_play: bool,
+    radio_from: Option<usize>,
     dry_at: Option<usize>,
     seen: HashSet<String>,
     pub label: String,
@@ -1103,14 +1105,16 @@ impl App {
     fn auto_radio(self: &Rc<Self>, then_play: bool) {
         let (exclude, context, queue_id) = {
             let mut p = self.player.borrow_mut();
+            if then_play {
+                p.radio_play = true;
+                p.radio_from = p.queue.pos;
+            }
+            // the ask on its way plays what it brings
             if p.radio_busy {
-                // the ask on its way plays what it brings
-                p.radio_play |= then_play;
                 return;
             }
             let Some(cur) = p.queue.current().cloned() else { return };
             p.radio_busy = true;
-            p.radio_play = then_play;
             let mut ex: HashSet<String> = p.queue.tracks.iter().map(|t| t.video_id.clone()).collect();
             ex.extend(p.seen.iter().cloned());
             let ctx = p.session.get_or_insert_with(Session::new).context(&cur.video_id);
@@ -1124,14 +1128,38 @@ impl App {
                 Ok(serde_json::from_value::<model::QueueNext>(v).unwrap_or_default())
             },
             move |app, r| {
-                let (added, first, play) = {
+                if let Some(e) = r.as_ref().err().filter(|e| e.status == 401) {
+                    // the session ran out at the end of the queue: the login,
+                    // with the queue kept
+                    let waiting = {
+                        let mut p = app.player.borrow_mut();
+                        let waiting = p.queue_id == queue_id && std::mem::take(&mut p.radio_play) && !p.loaded;
+                        if p.queue_id == queue_id {
+                            p.radio_busy = false;
+                        }
+                        if waiting {
+                            p.loading = false;
+                            p.playing = false;
+                        }
+                        waiting
+                    };
+                    if waiting {
+                        app.ui().global::<Player>().set_loading(false);
+                        app.player_changed();
+                        app.tick();
+                    }
+                    app.api_error(e);
+                    return;
+                }
+                let (next, play) = {
                     let mut p = app.player.borrow_mut();
                     // another queue came in meanwhile: these were for the old one
                     if p.queue_id != queue_id {
                         return;
                     }
                     p.radio_busy = false;
-                    let play = std::mem::take(&mut p.radio_play);
+                    // still at the end where it ran out, nothing else picked meanwhile
+                    let play = std::mem::take(&mut p.radio_play) && p.queue.pos == p.radio_from && !p.loaded;
                     let existing: HashSet<String> = p.queue.tracks.iter().map(crate::lists::key).collect();
                     let fresh: Vec<Track> = match &r {
                         Ok(feed) => feed
@@ -1148,17 +1176,20 @@ impl App {
                     for t in &fresh {
                         p.seen.insert(t.video_id.clone());
                     }
-                    let n = fresh.len();
-                    let first = p.queue.order.len();
+                    let added = !fresh.is_empty();
                     p.queue.append(fresh);
-                    (n, first, play)
+                    // what comes after where it ran out: a song queued
+                    // meanwhile goes before the picks
+                    let next = p.queue.pos.map(|i| i + 1).filter(|i| *i < p.queue.order.len());
+                    (if play || added { next } else { None }, play)
                 };
                 if play {
                     app.ui().global::<Player>().set_loading(false);
-                    if added > 0 {
+                    if let Some(next) = next {
                         let autoplay = {
                             let mut p = app.player.borrow_mut();
-                            p.queue.pos = Some(first);
+                            p.queue.pos = Some(next);
+                            p.pending_seek = None;
                             p.playing
                         };
                         app.load_current(autoplay);
@@ -1172,7 +1203,7 @@ impl App {
                         app.player_changed();
                         app.tick();
                     }
-                } else if added > 0 {
+                } else if next.is_some() {
                     app.player_changed();
                 }
             },
