@@ -1,5 +1,6 @@
 """Engine v2: text keys, library search, queue continuation, related cache."""
 import json
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -54,6 +55,57 @@ def _seed_catalog():
     _plays(USER, ["engA0000001", "engB0000001", "engA0000002", "engB0000002"], start=base)
     _plays(USER, ["engA0000002", "engB0000001", "engA0000003", "engB0000002"], start=base + timedelta(hours=5))
     _plays(USER, ["engC0000001", "engC0000002"], start=base + timedelta(hours=10))
+
+
+# ── snapshot ──────────────────────────────────────────────────────────────────
+
+def _held_elsewhere():
+    """Another request holding the snapshot lock, as while it rebuilds."""
+    release = threading.Event()
+    held = threading.Event()
+
+    def hold():
+        with model._lock:
+            held.set()
+            release.wait(5)
+
+    t = threading.Thread(target=hold)
+    t.start()
+    held.wait(5)
+    return release, t
+
+
+def test_after_a_write_the_snapshot_waits_for_a_rebuild_in_flight():
+    _seed_catalog()
+    model.snapshot()
+    release, holder = _held_elsewhere()
+    # An artist of its own, so the queue tests' artist caps don't count it.
+    _track("engF0000001", "Recién Bajada", "Nadie Más", owner=None)
+    try:
+        got = {}
+        reader = threading.Thread(target=lambda: got.update(snap=model.snapshot()))
+        reader.start()
+        reader.join(0.3)
+        assert reader.is_alive()  # waiting, not handing out the snapshot from before the write
+        release.set()
+        holder.join(5)
+        reader.join(5)
+        assert "engF0000001" in got["snap"].tracks
+    finally:
+        release.set()
+        db.delete_track_master("engF0000001", "mp3", "320")
+
+
+def test_with_no_write_a_rebuild_in_flight_does_not_hold_readers_up():
+    _seed_catalog()
+    before = model.snapshot()
+    before.built_at = 0.0  # due for its periodic check
+    release, holder = _held_elsewhere()
+    try:
+        assert model.snapshot() is before
+    finally:
+        release.set()
+        holder.join(5)
 
 
 # ── text ──────────────────────────────────────────────────────────────────────
