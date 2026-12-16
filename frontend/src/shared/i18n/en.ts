@@ -602,6 +602,7 @@ export const en: Dict = {
   'error.title': 'Something went wrong',
   'error.hint': 'A component crashed. Reload to carry on; your music and queue are still there.',
   'error.reload': 'Reload',
+  'error.pageHint': 'This page crashed. Go to another one or reload it.',
   'capture.saveFailed': 'Couldn\'t save the file',
 
   'desktopApp.title': 'Get the app',

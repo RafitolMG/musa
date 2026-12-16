@@ -16,6 +16,21 @@ test('unknown routes render the 404 page with a way home', async ({ page }) => {
   await expect(homeHeading(page)).toBeVisible()
 })
 
+test('a page that fails to load takes only itself down', async ({ page }) => {
+  // The Stats page's code can't be fetched, as after a deploy replaced it.
+  await page.route(/\/src\/pages\/StatsPage\.tsx/, (route) => route.abort())
+  await page.goto('/')
+  await expect(homeHeading(page)).toBeVisible()
+  await page.goto('/stats')
+  // One automatic reload to pick up a new build; then the error, in the page.
+  await expect(page.getByRole('alert').filter({ hasText: 'Something went wrong' })).toBeVisible()
+  await expect(sidebar(page).getByRole('link', { name: 'Library', exact: true })).toBeVisible()
+
+  await sidebar(page).getByRole('link', { name: 'Library', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Your library' })).toBeVisible()
+  await expect(page.getByText('Something went wrong')).toHaveCount(0)
+})
+
 test('old URLs redirect to their new homes', async ({ page }) => {
   await page.goto('/catalog')
   await expect(page).toHaveURL(/\/library\?tab=catalog$/)

@@ -614,6 +614,7 @@ export const es = {
   'error.title': 'Algo ha fallado',
   'error.hint': 'Un componente se ha roto. Recarga para seguir; tu música y tu cola siguen ahí.',
   'error.reload': 'Recargar',
+  'error.pageHint': 'Esta página ha fallado. Ve a otra o recárgala.',
   'capture.saveFailed': 'No se ha podido guardar el archivo',
 
   'desktopApp.title': 'Instalar la app',

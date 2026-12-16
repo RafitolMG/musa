@@ -12,8 +12,10 @@ void i18nReady.then(() =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <AppProviders>
+        {/* Outside the boundary: with the app crashed, back must still minimize
+            it rather than let Android close it. */}
+        <BackButtonHandler />
         <ErrorBoundary>
-          <BackButtonHandler />
           <AppRouter />
         </ErrorBoundary>
       </AppProviders>

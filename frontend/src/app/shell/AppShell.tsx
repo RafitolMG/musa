@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 import { PlayerBar } from '@/features/player/PlayerBar'
 import { TrackMenuHost } from '@/features/tracks/TrackMenu'
 import { useT } from '@/shared/i18n'
+import { ErrorBoundary } from '@/app/ErrorBoundary'
 import { RowSkeletons } from '@/shared/ui/Section'
 import { BottomNav, MobileTopBar } from './MobileChrome'
 import { ShortcutsHost } from './Shortcuts'
@@ -46,6 +47,7 @@ function ScrollManager() {
 
 export function AppShell() {
   const t = useT()
+  const { pathname } = useLocation()
   return (
     <>
       <a href="#main" className="skip-link">{t('shell.skip')}</a>
@@ -54,9 +56,13 @@ export function AppShell() {
         <MobileTopBar />
         <main id="main" className="page pb-bottombars">
           <ScrollManager />
-          <Suspense fallback={<PageFallback />}>
-            <Outlet />
-          </Suspense>
+          {/* A page that crashes takes only itself down: the sidebar, the player
+              and the navigation stay, and going elsewhere starts over. */}
+          <ErrorBoundary resetKey={pathname}>
+            <Suspense fallback={<PageFallback />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
       <PlayerBar />
