@@ -229,6 +229,7 @@ def auth_config():
         "homeauth_base_url": config.HOMEAUTH_PUBLIC_URL,
         "register_url": f"{config.HOMEAUTH_PUBLIC_URL}/register",
         "account_url": f"{config.HOMEAUTH_PUBLIC_URL}/account",
+        "forgot_url": f"{config.HOMEAUTH_PUBLIC_URL}/forgot-password",
     }
 
 

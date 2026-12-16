@@ -308,7 +308,9 @@ export const api = {
     }),
 
   authConfig: () =>
-    json<{ homeauth_base_url: string; register_url: string; account_url?: string }>('/api/auth/config'),
+    json<{ homeauth_base_url: string; register_url: string; account_url?: string; forgot_url?: string }>(
+      '/api/auth/config',
+    ),
 
   // ── search ──
   suggest: (q: string, hl = 'es') =>

@@ -143,9 +143,11 @@ test('an unreachable sign-in service says so', async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/)
 })
 
-test('the register link points at HomeAuth', async ({ page }) => {
+test('the register and forgotten-password links point at HomeAuth', async ({ page }) => {
   await page.goto('/login')
   await expect(page.getByRole('link', { name: /^Create an account/ })).toHaveAttribute('href', 'http://homeauth.e2e.test/register')
+  await expect(page.getByRole('link', { name: /^Forgot your password\?/ })).toHaveAttribute(
+    'href', 'http://homeauth.e2e.test/forgot-password')
 })
 
 test('the login page switches language before signing in', async ({ page }) => {

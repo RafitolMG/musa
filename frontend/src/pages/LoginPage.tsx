@@ -148,6 +148,17 @@ export default function LoginPage() {
                 className="login-input"
               />
             </LoginField>
+            {authConfig.data?.forgot_url && (
+              <a
+                href={authConfig.data.forgot_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => openHomeAuthPage(e, authConfig.data.forgot_url!, () => userInput.current?.focus())}
+                className="focus-vis -mt-3 mb-5 ml-auto flex w-fit items-center gap-1 rounded-sm text-sm text-ink-mid hover:underline"
+              >
+                {t('login.forgot')} <ArrowUpRight className="inline-icon" aria-hidden />
+              </a>
+            )}
           </>
         )}
 

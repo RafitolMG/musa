@@ -420,6 +420,7 @@ export const en: Dict = {
   'login.mfaInvalid': 'Wrong code',
   'login.mfaSubmit': 'Verify',
   'login.otherAccount': 'Use another account',
+  'login.forgot': 'Forgot your password?',
   'login.tooMany': 'Too many attempts. Wait a moment.',
 
   // — added with the redesign —

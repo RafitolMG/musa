@@ -432,6 +432,7 @@ export const es = {
   'login.mfaInvalid': 'Código incorrecto',
   'login.mfaSubmit': 'Verificar',
   'login.otherAccount': 'Usar otra cuenta',
+  'login.forgot': '¿Has olvidado la contraseña?',
   'login.tooMany': 'Demasiados intentos. Espera un momento.',
 
   // — added with the redesign —
