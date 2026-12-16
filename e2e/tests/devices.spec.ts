@@ -16,11 +16,19 @@ const row = (page: Page, username: string) => table(page).getByRole('row').filte
 const reported = (page: Page) =>
   page.waitForResponse((r) => r.url().endsWith('/api/app/client') && r.request().method() === 'POST')
 
+// rafa has two-step verification on (server/fakes.py).
+const CODES: Partial<Record<keyof typeof PASSWORDS, string>> = { rafa: '246810' }
+
 async function login(page: Page, name: keyof typeof PASSWORDS) {
   await page.goto('/login')
   await page.getByLabel('Username or email').fill(name)
   await page.getByLabel('Password').fill(PASSWORDS[name])
   await page.getByRole('button', { name: 'Sign in' }).click()
+  const code = CODES[name]
+  if (code) {
+    await page.getByLabel('Verification code').fill(code)
+    await page.getByRole('button', { name: 'Verify' }).click()
+  }
   await expect(page).toHaveURL(/\/$/)
 }
 

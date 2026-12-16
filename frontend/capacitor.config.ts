@@ -16,6 +16,9 @@ const config: CapacitorConfig = {
     // downloads and WebSockets still go through the WebView — those auth via
     // the `mt` media token instead.)
     CapacitorHttp: { enabled: true },
+    // The app is always dark: light status and navigation bar icons, whatever
+    // the phone's theme (the default follows it and goes dark on light mode).
+    SystemBars: { style: 'DARK' },
   },
   android: {
     backgroundColor: '#0d0420',

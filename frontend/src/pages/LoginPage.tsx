@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, type Location } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowUpRight, LogIn } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { openHomeAuthPage } from '@/features/auth/homeAuthPage'
+import { loginFailure, type LoginFailure } from '@/features/auth/loginError'
 import { Logo } from '@/app/shell/Sidebar'
 import { Button } from '@/shared/ui/Button'
 import { setLangPref, useLang, useT } from '@/shared/i18n'
@@ -24,9 +25,20 @@ export default function LoginPage() {
   // a successful login, or when an authenticated user opens /login).
   const [usernameOrEmail, setUsernameOrEmail] = useState('')
   const [password, setPassword] = useState('')
+  // Set once HomeAuth says the account has a second factor: the form then
+  // asks for the code and sends it along with the same credentials.
+  const [mfa, setMfa] = useState(false)
+  const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const userInput = useRef<HTMLInputElement>(null)
+  const codeInput = useRef<HTMLInputElement>(null)
+
+  // The field of each step takes the focus once it's painted: an autoFocus on
+  // a field that replaces the focused button is lost.
+  useEffect(() => {
+    ;(mfa ? codeInput : userInput).current?.focus()
+  }, [mfa])
 
   const authConfig = useQuery({
     queryKey: ['auth-config'],
@@ -37,27 +49,51 @@ export default function LoginPage() {
   // Already authenticated? Skip the form.
   if (!loading && user) return <Navigate to={redirectTo} replace />
 
-  const ready = Boolean(usernameOrEmail.trim() && password)
+  const ready = mfa ? Boolean(code.trim()) : Boolean(usernameOrEmail.trim() && password)
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!ready) return
+    if (!ready || busy) return
     setBusy(true)
     setErr(null)
     try {
-      await login(usernameOrEmail.trim(), password)
+      await login(usernameOrEmail.trim(), password, mfa ? code.trim() : undefined)
       navigate(redirectTo, { replace: true })
     } catch (e) {
-      if (e instanceof ApiError) {
-        if (e.status === 401) setErr(t('login.failed'))
-        else if (e.status === 503) setErr(t('login.unreachable'))
-        else setErr(e.message || t('login.error'))
-      } else {
-        setErr(e instanceof Error ? e.message : String(e))
+      const failure: LoginFailure =
+        e instanceof ApiError ? loginFailure(e.status, e.message) : e instanceof TypeError ? 'unreachable' : 'other'
+      switch (failure) {
+        case 'mfaRequired':
+          setMfa(true)
+          setCode('')
+          break
+        case 'mfaInvalid':
+          setErr(t('login.mfaInvalid'))
+          codeInput.current?.select()
+          break
+        case 'badCredentials':
+          setMfa(false)
+          setErr(t('login.failed'))
+          break
+        case 'tooMany':
+          setErr(t('login.tooMany'))
+          break
+        case 'unreachable':
+          setErr(t('login.unreachable'))
+          break
+        default:
+          setErr(t('login.error'))
       }
     } finally {
       setBusy(false)
     }
+  }
+
+  const otherAccount = () => {
+    setMfa(false)
+    setCode('')
+    setPassword('')
+    setErr(null)
   }
 
   return (
@@ -67,28 +103,64 @@ export default function LoginPage() {
           <Logo hero />
         </h1>
 
-        <LoginField label={t('login.user')}>
-          <input
-            ref={userInput}
-            type="text"
-            value={usernameOrEmail}
-            onChange={(e) => setUsernameOrEmail(e.target.value)}
-            autoComplete="username"
-            autoFocus
-            spellCheck={false}
-            autoCapitalize="none"
-            className="login-input"
-          />
-        </LoginField>
-        <LoginField label={t('login.password')}>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            className="login-input"
-          />
-        </LoginField>
+        {mfa ? (
+          <>
+            <LoginField label={t('login.mfaCode')}>
+              <input
+                ref={codeInput}
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                autoComplete="one-time-code"
+                maxLength={32}
+                spellCheck={false}
+                autoCapitalize="characters"
+                aria-invalid={err ? true : undefined}
+                aria-describedby="login-mfa-hint"
+                className="login-input font-mono tracking-wider"
+              />
+            </LoginField>
+            <p id="login-mfa-hint" className="-mt-3 mb-5 text-sm text-ink-lo">
+              {t('login.mfaHint')}
+            </p>
+          </>
+        ) : (
+          <>
+            <LoginField label={t('login.user')}>
+              <input
+                ref={userInput}
+                type="text"
+                value={usernameOrEmail}
+                onChange={(e) => setUsernameOrEmail(e.target.value)}
+                autoComplete="username"
+                autoFocus
+                spellCheck={false}
+                autoCapitalize="none"
+                className="login-input"
+              />
+            </LoginField>
+            <LoginField label={t('login.password')}>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                className="login-input"
+              />
+            </LoginField>
+            {authConfig.data?.forgot_url && (
+              <a
+                href={authConfig.data.forgot_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => openHomeAuthPage(e, authConfig.data.forgot_url!, () => userInput.current?.focus())}
+                className="focus-vis -mt-3 mb-5 ml-auto flex w-fit items-center gap-1 rounded-sm text-sm text-ink-mid hover:underline"
+              >
+                {t('login.forgot')} <ArrowUpRight className="inline-icon" aria-hidden />
+              </a>
+            )}
+          </>
+        )}
 
         {err && (
           <div role="alert" className="mb-4 flex items-center gap-3 rounded-sm border border-crit/40 bg-crit/10 px-3 py-2.5">
@@ -106,10 +178,21 @@ export default function LoginPage() {
           busy={busy}
           disabled={!ready}
         >
-          {busy ? t('login.submitting') : t('login.submit')}
+          {busy ? t('login.submitting') : mfa ? t('login.mfaSubmit') : t('login.submit')}
         </Button>
 
-        {authConfig.data?.register_url && (
+        {mfa && (
+          <button
+            type="button"
+            onClick={otherAccount}
+            disabled={busy}
+            className="focus-vis mx-auto mt-5 flex w-fit rounded-sm text-sm font-semibold text-cool hover:underline"
+          >
+            {t('login.otherAccount')}
+          </button>
+        )}
+
+        {!mfa && authConfig.data?.register_url && (
           <a
             href={authConfig.data.register_url}
             target="_blank"

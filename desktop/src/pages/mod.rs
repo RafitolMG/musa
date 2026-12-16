@@ -13,3 +13,4 @@ pub mod import;
 pub mod prefs;
 pub mod stats;
 pub mod admin;
+pub mod scroll;

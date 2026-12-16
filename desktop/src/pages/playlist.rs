@@ -49,6 +49,7 @@ fn prepare_cover(bytes: &[u8]) -> Result<(String, slint::SharedPixelBuffer<slint
 
 impl App {
     pub fn wire_playlist(self: &Rc<Self>, ui: &AppWindow) {
+        ui.global::<TextLimit>().on_clip(|text, n| text.chars().take(n.max(0) as usize).collect::<String>().into());
         let g = ui.global::<PlEdit>();
         macro_rules! on {
             ($set:ident, |$app:ident| $body:expr) => {{
@@ -461,12 +462,7 @@ impl App {
             "description": if p.description.is_empty() { None } else { Some(&p.description) },
             "tracks": tracks.iter().map(|x| json!({ "video_id": x.video_id, "codec": x.codec, "bitrate": x.bitrate, "title": x.title, "artist": x.artist })).collect::<Vec<_>>(),
         });
-        let mut name: String = p.name.chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).collect();
-        name.truncate(80);
-        if name.trim_matches('_').is_empty() {
-            name = "playlist".into();
-        }
-        let file = format!("{name}.json");
+        let file = format!("{}.json", export_name(&p.name));
         let text = serde_json::to_string_pretty(&data).unwrap_or_default();
         self.fetch(
             async move {
@@ -484,5 +480,27 @@ impl App {
                 Err(e) => app.toast_error(&e.message),
             },
         );
+    }
+}
+
+/// The export's file name: the playlist's, safe on any disk. Cut by
+/// characters, since a name in Spanish or Japanese isn't one byte each.
+fn export_name(name: &str) -> String {
+    let name: String = name.chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).take(80).collect();
+    if name.trim_matches('_').is_empty() { "playlist".into() } else { name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::export_name;
+
+    #[test]
+    fn export_name_cuts_by_characters() {
+        let long = "Verano en Málaga, ñ ".repeat(10);
+        assert_eq!(export_name(&long).chars().count(), 80);
+        let cjk = "漢".repeat(100);
+        assert_eq!(export_name(&cjk), "漢".repeat(80));
+        assert_eq!(export_name("Mis favoritas"), "Mis_favoritas");
+        assert_eq!(export_name("!!!"), "playlist");
     }
 }

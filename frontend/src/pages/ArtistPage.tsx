@@ -16,6 +16,7 @@ import { EntityHeader } from '@/shared/ui/EntityHeader'
 import { MediaCard } from '@/shared/ui/MediaCard'
 import { useArtistImage } from '@/features/tracks/artistImages'
 import { CardSkeletons, Notice, RowSkeletons, Section, Shelf } from '@/shared/ui/Section'
+import { RetryButton } from '@/shared/ui/LoadError'
 
 const fold = (s: string | null | undefined) =>
   (s ?? '')
@@ -71,8 +72,21 @@ export default function ArtistPage() {
   const shown = expanded ? tracks : tracks.slice(0, 10)
 
   if (loading) return <RowSkeletons count={10} />
-  if (!loading && tracks.length === 0 && !external.isLoading && remote.length === 0 && artistAlbums.length === 0)
+  if (tracks.length === 0 && !external.isLoading && !albums.isLoading && remote.length === 0 && artistAlbums.length === 0) {
+    // Nothing here because YouTube Music failed isn't "nothing by them".
+    if (external.isError || albums.isError)
+      return (
+        <Notice icon={<Mic2 className="size-6" />} tone="error" title={t('common.loadError')} hint={t('search.ytmFailed')}>
+          <RetryButton
+            onRetry={() => {
+              if (external.isError) void external.refetch()
+              if (albums.isError) void albums.refetch()
+            }}
+          />
+        </Notice>
+      )
     return <Notice icon={<Mic2 className="size-6" />} title={t('artist.notFound', { name })} hint={t('artist.notFoundHint')} />
+  }
 
   const likedCount = tracks.filter((x) => ownedIds.has(x.video_id)).length
   return (
@@ -133,6 +147,7 @@ export default function ArtistPage() {
         </Section>
       )}
 
+      {external.isError && <p className="mb-8 text-sm text-ink-lo">{t('search.ytmFailed')}</p>}
       {(external.isLoading || remote.length > 0) && (
         <Section title={t('artist.more')} note={external.isLoading ? t('search.searchingYtm') : t('search.onYtmNote')}>
           {external.isLoading ? (

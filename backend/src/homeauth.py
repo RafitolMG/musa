@@ -26,12 +26,30 @@ _REFRESH_COOKIE_NAME = "homeauth_refresh"
 
 
 class HomeAuthError(Exception):
-    """Raised when HomeAuth refuses or is unreachable. Translates to 401/503."""
+    """Raised when HomeAuth refuses or is unreachable. Translates to 401/503.
 
-    def __init__(self, message: str, *, status_code: int | None = None, unreachable: bool = False):
+    `reason` tells apart the 401s of a login: "mfa_required" (right password,
+    the account wants its second factor) and "mfa_invalid" (that code was
+    refused). `retry_after` carries HomeAuth's own on a 429."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        unreachable: bool = False,
+        reason: str | None = None,
+        retry_after: str | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.unreachable = unreachable
+        self.reason = reason
+        self.retry_after = retry_after
+
+
+MFA_REQUIRED = "mfa_required"
+MFA_INVALID = "mfa_invalid"
 
 
 # HomeAuth serves profile photos at /avatars/<random token>.jpg on its public
@@ -114,20 +132,41 @@ def _result_from_auth_response(resp: httpx.Response) -> AuthResult:
     )
 
 
-def login(username_or_email: str, password: str) -> AuthResult:
-    """Exchange credentials for an access token + refresh cookie."""
+def _error_body(resp: httpx.Response) -> dict[str, Any]:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def login(username_or_email: str, password: str, mfa_code: str | None = None) -> AuthResult:
+    """Exchange credentials (and the second factor, when the account has one)
+    for an access token + refresh cookie."""
+    payload = {"usernameOrEmail": username_or_email, "password": password}
+    if mfa_code:
+        payload["mfaCode"] = mfa_code
     try:
         with _client() as cli:
-            resp = cli.post(
-                "/auth/login",
-                json={"usernameOrEmail": username_or_email, "password": password},
-            )
+            resp = cli.post("/auth/login", json=payload)
     except httpx.RequestError as e:
         log.warning("HomeAuth unreachable on login: %s", e)
         raise HomeAuthError("auth service unreachable", unreachable=True) from e
 
     if resp.status_code == 401:
+        body = _error_body(resp)
+        # Only a valid password gets MFA_REQUIRED. A refused code comes back as
+        # a plain 401 whose message names the MFA code, unlike a bad password.
+        if body.get("error") == "MFA_REQUIRED":
+            raise HomeAuthError("mfa code required", status_code=401, reason=MFA_REQUIRED)
+        if mfa_code and "mfa" in str(body.get("message") or "").lower():
+            raise HomeAuthError("invalid mfa code", status_code=401, reason=MFA_INVALID)
         raise HomeAuthError("invalid credentials", status_code=401)
+    if resp.status_code == 429:
+        raise HomeAuthError(
+            "too many login attempts", status_code=429,
+            retry_after=resp.headers.get("retry-after"),
+        )
     if resp.status_code >= 400:
         raise HomeAuthError(f"auth service error: {resp.status_code}", status_code=resp.status_code)
     return _result_from_auth_response(resp)

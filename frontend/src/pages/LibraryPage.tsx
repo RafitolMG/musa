@@ -7,6 +7,7 @@ import type { CatalogSort, PlaylistSummary } from '@/shared/api/types'
 import { groupLibraryAlbums, groupLibraryArtists } from '@/features/albums/libraryAlbums'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { CreatePlaylistSheet } from '@/features/playlists/CreatePlaylistSheet'
+import { PLAYLIST_DESCRIPTION_MAX, PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { ArtistCard } from '@/features/tracks/cards'
 import { useLibrary } from '@/features/tracks/likes'
 import { albumPath, playlistPath, splitArtists } from '@/features/tracks/links'
@@ -26,6 +27,16 @@ import { useToast } from '@/shared/ui/ToastProvider'
 type Tab = 'playlists' | 'albums' | 'artists' | 'catalog' | 'offline'
 type Sort = 'recent' | 'name' | 'count'
 
+// What each tab shows comes from these: opening the tab asks again for any of
+// them that failed.
+const TAB_QUERIES: Record<Tab, readonly (readonly string[])[]> = {
+  playlists: [['playlists']],
+  albums: [['library']],
+  artists: [['library']],
+  catalog: [['catalog', 'browse']],
+  offline: [],
+}
+
 const fold = (s: string | null | undefined) =>
   (s ?? '')
     .toLocaleLowerCase()
@@ -42,11 +53,18 @@ export default function LibraryPage() {
   const [creating, setCreating] = useState(false)
   const f = fold(useDebounced(filter.trim(), 150))
 
+  const qc = useQueryClient()
   const setTab = (v: Tab) => {
     const next = new URLSearchParams(params)
     next.set('tab', v)
     setParams(next, { replace: true })
     setFilter('')
+    // The tab's remount would retry them, but the router switches tabs in a
+    // transition: two quick switches land in one render and the tab that
+    // failed stays mounted, still failed.
+    for (const queryKey of TAB_QUERIES[v]) {
+      void qc.refetchQueries({ queryKey, type: 'active', predicate: (q) => q.state.status === 'error' }, { cancelRefetch: false })
+    }
   }
   const pickSort = (s: Sort) => {
     setSort(s)
@@ -122,7 +140,7 @@ function PlaylistsTab({ filter, q, sort, onCreate }: { filter: string; q: string
         <CardSkeletons count={8} grid />
       </CardGrid>
     )
-  if (mine.isError) return <Notice tone="error" title={t('common.loadError')} />
+  if (mine.isError && !mine.data) return <Notice tone="error" title={t('common.loadError')} />
   const showLiked = !filter || fold(t('playlist.liked')).includes(filter)
   if (filter && !showLiked && own.length === 0 && others.length === 0) return <Notice title={t('search.noResults', { q })} />
 
@@ -210,6 +228,7 @@ function AlbumsTab({ filter, q, sort }: { filter: string; q: string; sort: Sort 
         <CardSkeletons count={12} grid />
       </CardGrid>
     )
+  if (lib.isError && !lib.data) return <Notice tone="error" title={t('common.loadError')} />
   if (albums.length === 0) return <Notice title={t('library.emptyAlbums')} hint={t('library.emptyAlbumsHint')} />
   if (shown.length === 0) return <Notice title={t('search.noResults', { q })} />
   return (
@@ -247,6 +266,7 @@ function ArtistsTab({ filter, q, sort }: { filter: string; q: string; sort: Sort
         <CardSkeletons count={12} grid />
       </CardGrid>
     )
+  if (lib.isError && !lib.data) return <Notice tone="error" title={t('common.loadError')} />
   if (artists.length === 0) return <Notice title={t('library.emptyArtists')} />
   if (shown.length === 0) return <Notice title={t('search.noResults', { q })} />
   return (
@@ -312,7 +332,7 @@ function CatalogTab({ filter }: { filter: string }) {
       </div>
       {q.isLoading ? (
         <RowSkeletons count={10} />
-      ) : q.isError ? (
+      ) : q.isError && !q.data ? (
         <Notice tone="error" title={t('common.loadError')} />
       ) : items.length === 0 ? (
         <Notice title={t('search.noResults', { q: filter })} />
@@ -389,28 +409,32 @@ function ImportJsonButton() {
 
   async function onFile(file: File) {
     setBusy(true)
+    let made: string | null = null
+    let added = 0
     try {
       const data = JSON.parse(await file.text())
-      const name = String(data?.name || file.name.replace(/\.json$/i, '') || 'Playlist').slice(0, 100)
+      const name = String(data?.name || file.name.replace(/\.json$/i, '') || 'Playlist').slice(0, PLAYLIST_NAME_MAX)
       const tracks: Array<{ video_id?: string; codec?: string; bitrate?: string }> = Array.isArray(data?.tracks) ? data.tracks : []
       const { id } = await api.createPlaylist({
         name,
-        description: typeof data?.description === 'string' ? data.description : null,
+        description: typeof data?.description === 'string' ? data.description.slice(0, PLAYLIST_DESCRIPTION_MAX) : null,
         visibility: 'private',
       })
+      made = id
       const keys = tracks.flatMap((x) => (x?.video_id && x?.codec && x?.bitrate ? [{ video_id: x.video_id, codec: x.codec, bitrate: x.bitrate }] : []))
-      let added = 0
       for (let i = 0; i < keys.length; i += 500) added += (await api.addTracksToPlaylist(id, keys.slice(i, i + 500))).added
       const missing = tracks.length - added
-      qc.invalidateQueries({ queryKey: ['playlists'] })
       toast({
         message: t('library.imported', { name, n: added, missing }),
         variant: missing ? 'info' : 'success',
         action: { label: t('common.open'), onClick: () => navigate(playlistPath(id)) },
       })
     } catch {
+      // Nothing went in: don't leave an empty copy behind for the next try.
+      if (made && added === 0) await api.deletePlaylist(made).catch(() => {})
       toast({ message: t('library.importFailed'), variant: 'err' })
     } finally {
+      if (made) void qc.invalidateQueries({ queryKey: ['playlists'] })
       setBusy(false)
       if (input.current) input.current.value = ''
     }

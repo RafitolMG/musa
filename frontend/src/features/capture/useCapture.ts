@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, wsUrl } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import { saveUrlToDevice } from '@/shared/lib/fileSaver'
 import { getLang, translate } from '@/shared/i18n'
-import type {
-  FormatInfo,
-  JobStatus,
-  PlaylistTrack,
-  ResolutionsResponse,
-  WsEvent,
+import {
+  ACTIVE_STATUSES,
+  type FormatInfo,
+  type JobStatus,
+  type PlaylistTrack,
+  type ResolutionsResponse,
+  type WsEvent,
 } from '@/shared/api/types'
 
 type Phase = 'idle' | 'analyzing' | 'ready' | 'downloading' | 'done' | 'error'
@@ -106,8 +108,9 @@ export function useCapture() {
     setStatus(null)
     setProgress(0)
     setTrackInfo(null)
-    wsRef.current?.close()
+    const ws = wsRef.current
     wsRef.current = null
+    ws?.close()
   }, [])
 
   const analyze = useCallback(async (overrideUrl?: string) => {
@@ -150,145 +153,170 @@ export function useCapture() {
         throw new Error('Unexpected /api/resolutions response.')
       }
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e))
+      setErrorMsg(errorText(e))
       setPhase('error')
     }
   }, [url])
 
   const subscribeWs = useCallback(
     (id: string) => {
-      const ws = new WebSocket(wsUrl(`/ws/progress/${id}`))
-      wsRef.current = ws
-      // Distinguishes a normal close (after a done/error/cancelled event) from a
-      // mid-download disconnect, so the latter surfaces an error instead of
-      // leaving the UI stuck on "downloading" forever.
-      let terminated = false
-      let snapshotStatus: string | null = null
+      let reconnects = 0
+      const open = (attempt: number) => {
+        const ws = new WebSocket(wsUrl(`/ws/progress/${id}`))
+        wsRef.current = ws
+        // Distinguishes a normal close (after a done/error/cancelled event) from a
+        // mid-download disconnect, so the latter surfaces an error instead of
+        // leaving the UI stuck on "downloading" forever.
+        let terminated = false
+        let heard = false
+        let snapshotStatus: JobStatus | null = null
+        let snapshotError: string | null = null
 
-      ws.onmessage = (ev) => {
-        const data = JSON.parse(ev.data) as WsEvent
-        switch (data.type) {
-          case 'snapshot':
-            snapshotStatus = data.job.status
-            setStatus(data.job.status)
-            setProgress(data.job.progress_pct)
-            if (data.job.title) {
+        ws.onmessage = (ev) => {
+          heard = true
+          const data = JSON.parse(ev.data) as WsEvent
+          switch (data.type) {
+            case 'snapshot':
+              snapshotStatus = data.job.status
+              snapshotError = data.job.error_message
+              setStatus(data.job.status)
+              setProgress(data.job.progress_pct)
+              if (data.job.title) {
+                setMeta((m) => ({
+                  ...m,
+                  title: data.job.title,
+                  uploader: data.job.uploader,
+                  thumbnail_url: data.job.thumbnail_url,
+                  duration_sec: data.job.duration_sec,
+                }))
+                if (data.job.thumbnail_url) setThumbnailUrl(data.job.thumbnail_url)
+              }
+              break
+            case 'metadata':
               setMeta((m) => ({
                 ...m,
-                title: data.job.title,
-                uploader: data.job.uploader,
-                thumbnail_url: data.job.thumbnail_url,
-                duration_sec: data.job.duration_sec,
+                title: data.title ?? m.title,
+                uploader: data.uploader ?? m.uploader,
+                thumbnail_url: data.thumbnail_url ?? m.thumbnail_url,
+                duration_sec: data.duration_sec ?? m.duration_sec,
+                playlist_title: data.playlist_title ?? m.playlist_title,
+                playlist_count: data.playlist_count ?? m.playlist_count,
               }))
-              if (data.job.thumbnail_url) setThumbnailUrl(data.job.thumbnail_url)
-            }
-            break
-          case 'metadata':
-            setMeta((m) => ({
-              ...m,
-              title: data.title ?? m.title,
-              uploader: data.uploader ?? m.uploader,
-              thumbnail_url: data.thumbnail_url ?? m.thumbnail_url,
-              duration_sec: data.duration_sec ?? m.duration_sec,
-              playlist_title: data.playlist_title ?? m.playlist_title,
-              playlist_count: data.playlist_count ?? m.playlist_count,
-            }))
-            if (data.thumbnail_url) setThumbnailUrl(data.thumbnail_url)
-            break
-          case 'progress':
-            setProgress(data.value)
-            setStatus((s) => s ?? 'downloading')
-            break
-          case 'status':
-            setStatus(data.value)
-            break
-          case 'track':
-            setTrackInfo({ index: data.index, total: data.total, title: data.title })
-            break
-          case 'track_skipped':
-            // Backend reports a per-track failure but keeps the playlist
-            // running. We don't show each one inline — the final `done`
-            // event aggregates them as `skipped`.
-            break
-          case 'done':
-            terminated = true
-            setStatus('done')
-            setProgress(100)
-            setPhase('done')
+              if (data.thumbnail_url) setThumbnailUrl(data.thumbnail_url)
+              break
+            case 'progress':
+              setProgress(data.value)
+              // The server says nothing when a queued job starts: progress is the sign.
+              setStatus((s) => (s == null || s === 'queued' ? 'downloading' : s))
+              break
+            case 'status':
+              setStatus(data.value)
+              break
+            case 'track':
+              setTrackInfo({ index: data.index, total: data.total, title: data.title })
+              break
+            case 'track_skipped':
+              // Backend reports a per-track failure but keeps the playlist
+              // running. We don't show each one inline — the final `done`
+              // event aggregates them as `skipped`.
+              break
+            case 'done':
+              terminated = true
+              setStatus('done')
+              setProgress(100)
+              setPhase('done')
+              queryClient.invalidateQueries({ queryKey: ['jobs'] })
+              queryClient.invalidateQueries({ queryKey: ['library'] })
+              // Video downloads still produce a file the user must save.
+              // Library imports (playlist + single-video audio without `as_file`)
+              // emit `filename: null` — the page surfaces a "View library" CTA
+              // instead of a browser download.
+              if (data.filename) {
+                const filename = data.filename
+                void (async () => {
+                  try {
+                    // /api/file is media-token authed and the native saver fetches
+                    // outside the WebView (no cookie jar), so the URL has to carry
+                    // a token — fileUrl mints the file-scoped one.
+                    await saveUrlToDevice(await api.fileUrl(id), filename)
+                  } catch (e) {
+                    setStatus('error')
+                    setPhase('error')
+                    const msg = translate(getLang(), 'capture.saveFailed')
+                    setErrorMsg(e instanceof Error ? `${msg}: ${e.message}` : msg)
+                  }
+                })()
+              } else {
+                setCompletedAsImport(true)
+                setImportSummary({
+                  imported: data.imported ?? 0,
+                  reused: data.reused ?? 0,
+                  skipped: data.skipped ?? 0,
+                })
+                // A library import lands in the shared catalog and the "recent
+                // activity" feed — refresh both so the new track shows without a
+                // reload (the queue + Liked view already refresh above).
+                queryClient.invalidateQueries({ queryKey: ['catalog'] })
+                queryClient.invalidateQueries({ queryKey: ['activity'] })
+              }
+              ws.close()
+              break
+            case 'error':
+              terminated = true
+              setStatus('error')
+              setErrorMsg(data.message)
+              setPhase('error')
+              queryClient.invalidateQueries({ queryKey: ['jobs'] })
+              ws.close()
+              break
+            case 'cancelled':
+              terminated = true
+              setStatus('cancelled')
+              // Back to the format picker so it can be started again.
+              setPhase('ready')
+              queryClient.invalidateQueries({ queryKey: ['jobs'] })
+              ws.close()
+              break
+          }
+        }
+        ws.onerror = () => {
+          // onerror is always followed by onclose, which decides the phase.
+          setErrorMsg(translate(getLang(), 'capture.lostConnection'))
+        }
+        ws.onclose = () => {
+          // Closed on purpose: reset, or the panel went away.
+          if (wsRef.current !== ws || terminated) return
+          // Finished before we subscribed and its outcome has expired
+          // server-side: the row still says how it ended.
+          if (snapshotStatus && !ACTIVE_STATUSES.includes(snapshotStatus)) {
             queryClient.invalidateQueries({ queryKey: ['jobs'] })
-            queryClient.invalidateQueries({ queryKey: ['library'] })
-            // Video downloads still produce a file the user must save.
-            // Library imports (playlist + single-video audio without `as_file`)
-            // emit `filename: null` — the page surfaces a "View library" CTA
-            // instead of a browser download.
-            if (data.filename) {
-              const filename = data.filename
-              void (async () => {
-                try {
-                  // /api/file is media-token authed and the native saver fetches
-                  // outside the WebView (no cookie jar), so the URL has to carry
-                  // a token — fileUrl mints the file-scoped one.
-                  await saveUrlToDevice(await api.fileUrl(id), filename)
-                } catch (e) {
-                  setStatus('error')
-                  setPhase('error')
-                  const msg = translate(getLang(), 'capture.saveFailed')
-                  setErrorMsg(e instanceof Error ? `${msg}: ${e.message}` : msg)
-                }
-              })()
+            if (snapshotStatus === 'done') {
+              setProgress(100)
+              setPhase('done')
+            } else if (snapshotStatus === 'cancelled') {
+              setPhase('ready')
             } else {
-              setCompletedAsImport(true)
-              setImportSummary({
-                imported: data.imported ?? 0,
-                reused: data.reused ?? 0,
-                skipped: data.skipped ?? 0,
-              })
-              // A library import lands in the shared catalog and the "recent
-              // activity" feed — refresh both so the new track shows without a
-              // reload (the queue + Liked view already refresh above).
-              queryClient.invalidateQueries({ queryKey: ['catalog'] })
-              queryClient.invalidateQueries({ queryKey: ['activity'] })
+              setErrorMsg(snapshotError ?? translate(getLang(), 'capture.lostConnection'))
+              setPhase('error')
             }
-            ws.close()
-            break
-          case 'error':
-            terminated = true
-            setStatus('error')
-            setErrorMsg(data.message)
-            setPhase('error')
-            queryClient.invalidateQueries({ queryKey: ['jobs'] })
-            ws.close()
-            break
-          case 'cancelled':
-            terminated = true
-            setStatus('cancelled')
-            // Back to the format picker so it can be started again.
-            setPhase('ready')
-            queryClient.invalidateQueries({ queryKey: ['jobs'] })
-            ws.close()
-            break
-        }
-      }
-      ws.onerror = () => {
-        // onerror is always followed by onclose, which decides the phase.
-        setErrorMsg(translate(getLang(), 'capture.lostConnection'))
-      }
-      ws.onclose = () => {
-        // Finished before we subscribed and its outcome has expired
-        // server-side: the row still says how it ended.
-        if (!terminated && snapshotStatus === 'done') {
-          setProgress(100)
-          setPhase('done')
-          queryClient.invalidateQueries({ queryKey: ['jobs'] })
-          return
-        }
-        // A close without a preceding terminal event means the connection
-        // dropped mid-download — don't leave the UI frozen on "downloading".
-        if (!terminated) {
+            return
+          }
+          // Dropped mid-download (a network blip, the app sent to the
+          // background). The job goes on server-side: follow it again, and the
+          // server replays how it ended if it already has, file included.
+          const next = heard ? 0 : attempt + 1
+          if (next <= 5 && ++reconnects <= 30) {
+            window.setTimeout(() => {
+              if (wsRef.current === ws) open(next)
+            }, 2000)
+            return
+          }
+          // Don't leave the UI frozen on "downloading".
           setErrorMsg((m) => m ?? translate(getLang(), 'capture.lostConnection'))
           setPhase((p) => (p === 'downloading' ? 'error' : p))
         }
       }
+      open(0)
     },
     [queryClient],
   )
@@ -311,7 +339,7 @@ export function useCapture() {
         subscribeWs(job_id)
         queryClient.invalidateQueries({ queryKey: ['jobs'] })
       } catch (e) {
-        setErrorMsg(e instanceof Error ? e.message : String(e))
+        setErrorMsg(errorText(e))
         setPhase('error')
       }
       return
@@ -341,7 +369,7 @@ export function useCapture() {
       subscribeWs(job_id)
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e))
+      setErrorMsg(errorText(e))
       setPhase('error')
     }
   }, [audioMode, meta.is_playlist, playlistMode, playlistQuality, queryClient, selectedAudio, selectedFormat, subscribeWs, url])
@@ -351,11 +379,18 @@ export function useCapture() {
     try {
       await api.cancel(jobId)
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e))
+      setErrorMsg(errorText(e))
     }
   }, [jobId])
 
-  useEffect(() => () => wsRef.current?.close(), [])
+  useEffect(
+    () => () => {
+      const ws = wsRef.current
+      wsRef.current = null
+      ws?.close()
+    },
+    [],
+  )
 
   // Selection helpers that keep video format and audio preset mutually
   // exclusive — picking one always clears the other.

@@ -43,6 +43,14 @@ pub struct Downloads {
     pub by_video: HashMap<String, Dl>,
     timer: Option<slint::Timer>,
     polling: bool,
+    /// The refresh after songs land, once for a burst of them.
+    landed: Option<slint::Timer>,
+}
+
+impl Downloads {
+    pub fn stop_polling(&mut self) {
+        self.timer = None;
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -164,7 +172,13 @@ impl App {
         let api = self.api();
         self.fetch(async move { api.get::<JobsResponse>("/api/jobs").await }, |app, r| {
             app.downloads.borrow_mut().polling = false;
-            let Ok(r) = r else { return };
+            let r = match r {
+                Ok(r) => r,
+                // signed out: the login takes over and the polling stops there
+                Err(e) if e.status == 401 => return app.api_error(&e),
+                // offline: tried again on the next round
+                Err(_) => return,
+            };
             app.jobs_feed(&r.jobs);
             let active = r.jobs.iter().filter(|j| j.active()).count();
             app.ui().global::<Lists>().set_active_jobs(active as i32);
@@ -188,13 +202,15 @@ impl App {
             if finished {
                 // The new songs show up as downloaded where they're listed.
                 let weak = Rc::downgrade(app);
-                slint::Timer::single_shot(Duration::from_millis(1200), move || {
+                let timer = slint::Timer::default();
+                timer.start(slint::TimerMode::SingleShot, Duration::from_millis(1200), move || {
                     if let Some(app) = weak.upgrade() {
                         app.refresh_library();
                         app.refresh_lists();
-                        app.reload_page();
+                        app.refresh_page();
                     }
                 });
+                app.downloads.borrow_mut().landed = Some(timer);
             }
             let running = app.downloads.borrow().by_video.values().any(|d| d.phase == 1);
             if !running && active == 0 {

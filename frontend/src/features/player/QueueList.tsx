@@ -73,6 +73,10 @@ function SaveQueueButton({ onSaved }: { onSaved?: () => void }) {
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
   const real = p.orderedQueue.filter((x) => x.track.codec !== 'preview')
+  const cancel = () => {
+    setNaming(false)
+    setName('')
+  }
 
   const qc = useQueryClient()
   const save = useMutation({
@@ -82,10 +86,16 @@ function SaveQueueButton({ onSaved }: { onSaved?: () => void }) {
         name: name.trim() || (first ? `${t('player.queue')} · ${first}` : t('player.queue')),
         visibility: 'private',
       })
-      await api.addTracksToPlaylist(
-        id,
-        real.map(({ track }) => ({ video_id: track.video_id, codec: track.codec, bitrate: track.bitrate })),
-      )
+      try {
+        await api.addTracksToPlaylist(
+          id,
+          real.map(({ track }) => ({ video_id: track.video_id, codec: track.codec, bitrate: track.bitrate })),
+        )
+      } catch (e) {
+        // Or an empty playlist stays behind, and another one with every retry.
+        await api.deletePlaylist(id).catch(() => {})
+        throw e
+      }
       return id
     },
     onSuccess: (id) => {
@@ -112,6 +122,12 @@ function SaveQueueButton({ onSaved }: { onSaved?: () => void }) {
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return
+            // Only the naming: the panel or view around it stays open.
+            e.stopPropagation()
+            cancel()
+          }}
           placeholder={t('track.playlistName')}
           aria-label={t('track.playlistName')}
           className="input !h-8 w-36 text-sm"
@@ -119,6 +135,15 @@ function SaveQueueButton({ onSaved }: { onSaved?: () => void }) {
         <Button type="submit" size="sm" variant="primary" busy={save.isPending}>
           {t('common.save')}
         </Button>
+        <button
+          type="button"
+          onClick={cancel}
+          aria-label={t('common.cancel')}
+          title={t('common.cancel')}
+          className="focus-vis more-btn"
+        >
+          <X className="size-4" />
+        </button>
       </form>
     )
   }

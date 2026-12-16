@@ -295,9 +295,9 @@ impl App {
                 let api = app.api();
                 let path = format!("/api/jobs/{}{suffix}", api::enc(&id));
                 let method = method.clone();
-                app.fetch(async move { api.call(method, &path, None).await }, |app, r| {
+                app.fetch(async move { api.call(method, &path, None).await }, move |app, r| {
                     if let Err(e) = r {
-                        app.toast_error(&e.message);
+                        app.job_failed(kind, &e);
                     }
                     app.admin_reload();
                     app.poll_jobs();

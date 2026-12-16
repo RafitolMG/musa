@@ -1,4 +1,4 @@
-import type { ListenOutcome } from '@/shared/api/types'
+import type { ListenOutcome } from '../../shared/api/types.ts'
 
 const SESSION_GAP_MS = 30 * 60_000
 const MAX_HISTORY = 50
@@ -7,15 +7,18 @@ export type SessionEntry = { video_id: string; skipped: boolean }
 
 /** How a track ended. A skip is leaving early on purpose: before 30s, or
  * before half of a short track. Stopping later than that is a partial listen,
- * not a dislike. */
+ * not a dislike. `interrupted`: cut short by something else (the app closed,
+ * the song failed to load), never a skip. */
 export function classifyListen(
   listenedSec: number,
   durationSec: number | null,
   endedNaturally: boolean,
+  interrupted = false,
 ): ListenOutcome {
   if (endedNaturally) return 'complete'
   const dur = durationSec && Number.isFinite(durationSec) ? durationSec : null
   if (dur && listenedSec >= dur * 0.9) return 'complete'
+  if (interrupted) return 'partial'
   const skipBefore = dur ? Math.min(30, dur * 0.5) : 30
   return listenedSec < skipBefore ? 'skip' : 'partial'
 }

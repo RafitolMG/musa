@@ -548,11 +548,7 @@ impl App {
                 if !res.status().is_success() {
                     return Err(err(res.status().to_string()));
                 }
-                let mut out = std::fs::File::create(&path).map_err(|e| err(e.to_string()))?;
-                let mut res = res;
-                while let Some(chunk) = res.chunk().await.map_err(|e| err(e.to_string()))? {
-                    std::io::Write::write_all(&mut out, &chunk).map_err(|e| err(e.to_string()))?;
-                }
+                download_to(res, &path).await.map_err(err)?;
                 Ok(Some(path.display().to_string()))
             },
             move |app, r| match r {
@@ -564,5 +560,88 @@ impl App {
                 }
             },
         );
+    }
+}
+
+/// Into `<name>.part` until it's all there, so a cut download never leaves a
+/// file that looks whole under the name chosen. The disk is written off the
+/// async threads.
+async fn download_to(mut res: reqwest::Response, path: &std::path::Path) -> Result<(), String> {
+    let part = path.with_file_name(format!("{}.part", path.file_name().unwrap_or_default().to_string_lossy()));
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
+    let writer = {
+        let part = part.clone();
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let mut out = std::fs::File::create(&part)?;
+            while let Some(chunk) = rx.blocking_recv() {
+                std::io::Write::write_all(&mut out, &chunk)?;
+            }
+            out.sync_all()
+        })
+    };
+    let fetched = loop {
+        match res.chunk().await {
+            Ok(Some(chunk)) => {
+                if tx.send(chunk.into()).await.is_err() {
+                    break Ok(()); // the writer failed: it says why
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    drop(tx);
+    let written = writer.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
+    let done = fetched.and(written);
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let r = done.and_then(|()| std::fs::rename(&part, &path).map_err(|e| e.to_string()));
+        if r.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        r
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::download_to;
+    use std::io::{Read, Write};
+
+    /// Serves one response, `head` then `body`, and hangs up.
+    fn serve(head: &'static str, body: &'static [u8]) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(head.as_bytes());
+            let _ = s.write_all(body);
+        });
+        format!("http://{addr}/")
+    }
+
+    #[test]
+    fn a_cut_download_leaves_nothing_and_a_whole_one_lands() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let dir = std::env::temp_dir().join(format!("musa-capture-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("song.mp3");
+        let part = dir.join("song.mp3.part");
+
+        let url = serve("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n", b"0123456789");
+        let r = rt.block_on(async { download_to(reqwest::get(url).await.unwrap(), &path).await });
+        assert!(r.is_err());
+        assert!(!path.exists() && !part.exists());
+
+        let url = serve("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n", b"0123456789");
+        let r = rt.block_on(async { download_to(reqwest::get(url).await.unwrap(), &path).await });
+        assert_eq!(r, Ok(()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"0123456789");
+        assert!(!part.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

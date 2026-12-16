@@ -28,13 +28,68 @@ function useScrollLock() {
   }, [])
 }
 
-function useInitialFocus(ref: React.RefObject<HTMLElement | null>) {
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** What Tab can reach inside `root`, in order; hidden ones (the sheet's close
+ *  button on phones) left out. */
+function focusables(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0)
+}
+
+// Open sheets and menus, the top one last: Tab goes round inside that one
+// instead of wandering to the page it covers.
+const traps: HTMLElement[] = []
+let trapInstalled = false
+
+function onTrapKey(e: KeyboardEvent) {
+  const top = traps[traps.length - 1]
+  if (e.key !== 'Tab' || !top) return
+  const items = focusables(top)
+  const active = document.activeElement
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (!first) e.preventDefault()
+  else if (!top.contains(active)) (e.preventDefault(), first.focus())
+  else if (e.shiftKey && active === first) (e.preventDefault(), last.focus())
+  else if (!e.shiftKey && active === last) (e.preventDefault(), first.focus())
+}
+
+function useFocusTrap(ref: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null
-    const first = ref.current?.querySelector<HTMLElement>('[data-autofocus], input, button:not([disabled]), [href]')
-    first?.focus({ preventScroll: true })
-    return () => prev?.focus?.({ preventScroll: true })
+    const el = ref.current
+    if (!el) return
+    if (!trapInstalled) {
+      trapInstalled = true
+      document.addEventListener('keydown', onTrapKey)
+    }
+    traps.push(el)
+    return () => {
+      const i = traps.lastIndexOf(el)
+      if (i !== -1) traps.splice(i, 1)
+    }
   }, [ref])
+}
+
+function useInitialFocus(ref: React.RefObject<HTMLElement | null>) {
+  // Read while rendering: by the time an effect runs, an autoFocus inside the
+  // panel has already moved it.
+  const [prev] = useState(() => document.activeElement as HTMLElement | null)
+  useEffect(() => {
+    const panel = ref.current
+    // A field with autoFocus already has it; otherwise the one marked for it,
+    // or the first thing that can take it.
+    if (panel && !panel.contains(document.activeElement)) {
+      const first = panel.querySelector<HTMLElement>('[data-autofocus]') ?? focusables(panel)[0]
+      first?.focus({ preventScroll: true })
+    }
+    return () => {
+      // Hand it back only if nothing else took it meanwhile, like the field
+      // of a sheet opened from this menu.
+      const now = document.activeElement
+      if (!now || now === document.body || panel?.contains(now)) prev?.focus?.({ preventScroll: true })
+    }
+  }, [ref, prev])
 }
 
 /** Modal panel: a bottom sheet on phones (drag down to dismiss), a centred
@@ -61,6 +116,7 @@ export function Sheet({
   useModalDismiss(onClose)
   useScrollLock()
   useInitialFocus(panel)
+  useFocusTrap(panel)
 
   const onTouchStart = (e: React.TouchEvent) => {
     // Only from the grab area or when the content is scrolled to the top, so
@@ -145,6 +201,7 @@ export function Popover({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   useModalDismiss(onClose)
   useInitialFocus(ref)
+  useFocusTrap(ref)
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -169,7 +226,12 @@ export function Popover({
   }, [anchor, width])
 
   useEffect(() => {
-    const close = () => onClose()
+    // The page moving leaves the menu pointing at nothing; the menu scrolling
+    // its own items (a long one in a short window) is just reading it.
+    const close = (e: Event) => {
+      if (e.type === 'scroll' && e.target instanceof Node && ref.current?.contains(e.target)) return
+      onClose()
+    }
     window.addEventListener('resize', close)
     window.addEventListener('scroll', close, { passive: true, capture: true })
     return () => {

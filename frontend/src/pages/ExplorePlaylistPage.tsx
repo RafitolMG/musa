@@ -13,13 +13,13 @@ import { useT } from '@/shared/i18n'
 import { Button, IconButton, PlayFab } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
-import { Notice, RowSkeletons, Skeleton } from '@/shared/ui/Section'
+import { LoadFailed, ytmFailureText } from '@/shared/ui/LoadError'
+import { RowSkeletons, Skeleton } from '@/shared/ui/Section'
 import { useToast } from '@/shared/ui/ToastProvider'
 
 /** A YouTube Music playlist opened from Explore: what plays now, what is
  *  still to download, and importing the whole thing as a playlist. */
 export default function ExplorePlaylistPage() {
-  const t = useT()
   const { id = '' } = useParams()
   const q = useQuery({
     queryKey: ['explore', 'playlist', id],
@@ -40,10 +40,7 @@ export default function ExplorePlaylistPage() {
         <RowSkeletons count={10} />
       </>
     )
-  if (q.isError || !q.data) {
-    const missing = q.error instanceof ApiError && q.error.status === 404
-    return <Notice tone="error" icon={<ListMusic className="size-6" />} title={t(missing ? 'common.notFound' : 'common.loadError')} hint={missing ? undefined : q.error?.message} />
-  }
+  if (q.isError || !q.data) return <LoadFailed error={q.error} icon={<ListMusic className="size-6" />} onRetry={() => void q.refetch()} />
   return <PlaylistView detail={q.data} />
 }
 
@@ -119,7 +116,7 @@ function ImportButton({ url, title }: { url: string; title: string }) {
           toast({ message: t('explore.importing', { title }), variant: 'success', action: { label: t('nav.downloads'), onClick: () => navigate('/downloads') } })
         } catch (e) {
           setState('idle')
-          toast({ message: e instanceof Error ? e.message : String(e), variant: 'err' })
+          toast({ message: ytmFailureText(t, e, 'explore.importFailed'), variant: 'err' })
         }
       }}
     >

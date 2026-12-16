@@ -84,8 +84,24 @@ pub fn epoch(iso: &str) -> Option<i64> {
     Some(days * 86400 + h * 3600 + mi * 60 + se as i64 - off)
 }
 
-/// IANA zone name for the stats buckets; UTC when the OS won't say.
+/// IANA zone name for the stats buckets; UTC when the OS won't say. Asked
+/// once (on Windows it takes starting PowerShell).
 pub fn timezone() -> String {
+    static ZONE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ZONE.get_or_init(zone).clone()
+}
+
+#[cfg(target_os = "windows")]
+fn windows_zone_id() -> std::io::Result<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    // CREATE_NO_WINDOW: a GUI app's child would get a console of its own
+    std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command", "[System.TimeZoneInfo]::Local.Id"])
+        .creation_flags(0x0800_0000)
+        .output()
+}
+
+fn zone() -> String {
     if let Ok(tz) = std::env::var("TZ") {
         if !tz.is_empty() {
             return tz.trim_start_matches(':').to_string();
@@ -99,10 +115,7 @@ pub fn timezone() -> String {
         }
     }
     #[cfg(target_os = "windows")]
-    if let Ok(o) = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", "[System.TimeZoneInfo]::Local.Id"])
-        .output()
-    {
+    if let Ok(o) = windows_zone_id() {
         // Windows ids ("Romance Standard Time") aren't IANA; the server falls
         // back to UTC for names it doesn't know.
         let id = String::from_utf8_lossy(&o.stdout).trim().to_string();

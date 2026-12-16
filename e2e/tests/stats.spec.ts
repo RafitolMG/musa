@@ -120,3 +120,27 @@ test('a preview never counts as a play', async ({ page }) => {
   await expect(reading(page, 'listens')).toHaveText(String(seeded.length))
   expect(recorded).toBe(0)
 })
+
+test('a preview cut off by a reload is not logged as a late listen', async ({ page }) => {
+  await page.goto('/explore/lo-fi')
+  const popular = main(page)
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Popular right now', exact: true }) })
+  // Cat Nap is downloaded, and the list plays on into its previews.
+  await popular.getByRole('button', { name: 'Play: Cat Nap', exact: true }).click()
+  await expectNowPlaying(page, 'Cat Nap')
+  await expectAudible(page)
+  await page.locator('audio').evaluate((a: HTMLAudioElement) => { a.currentTime = a.duration - 1 })
+  await expectNowPlaying(page, 'Polaroid Afternoon')
+  await expectAudible(page)
+  await page.waitForTimeout(3_000)
+
+  const listens: string[] = []
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/track/listen') listens.push(r.postData() ?? '')
+  })
+  await page.reload()
+  await expectNowPlaying(page, 'Cat Nap')
+  await page.waitForTimeout(1_500)
+  expect(listens).toEqual([])
+})

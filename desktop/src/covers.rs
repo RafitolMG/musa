@@ -5,12 +5,14 @@
 //! Only covers on screen ask (`get` runs as they're drawn, and again each time
 //! `Covers.rev` moves), so the queue serves the newest asks first and forgets
 //! the ones that stopped asking: a page left behind doesn't hold up the next.
+//! Each image is downloaded once for all the sizes that want it.
 
 use crate::api::Api;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const BUDGET: usize = 48 * 1024 * 1024;
@@ -24,6 +26,13 @@ const STALE: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// A cover that failed is tried again after this, if it's still on screen.
 const RETRY: Duration = Duration::from_secs(60);
+/// Downloaded images kept to make other sizes from.
+const ORIGINALS: usize = 24;
+/// YT Music art bigger than 544 px is made on request, and a burst of those
+/// gets a 429 from Google; only the now-playing view wants it. After one
+/// fails, the 544 for this long.
+const BIG: u32 = 768;
+const BIG_REST: Duration = Duration::from_secs(600);
 
 type Key = (String, u32);
 
@@ -40,6 +49,10 @@ struct Inner {
     /// downloading: tick it was last asked for
     running: RefCell<HashMap<Key, u64>>,
     failed: RefCell<HashMap<Key, Instant>>,
+    /// Downloads on their way by source URL, with the sizes waiting for each.
+    fetching: RefCell<HashMap<String, Vec<(Key, bool)>>>,
+    originals: RefCell<VecDeque<(String, Arc<Vec<u8>>)>>,
+    big_rest: Cell<Option<Instant>>,
     bytes: Cell<usize>,
     clock: Cell<u64>,
     start: Instant,
@@ -47,10 +60,34 @@ struct Inner {
     on_rev: RefCell<Option<Box<dyn Fn()>>>,
 }
 
+/// The same YT Music art at `size` px (`=w1080-h1080` in its URL).
+fn sized(url: &str, size: u32) -> Option<String> {
+    if !url.contains("googleusercontent.com/") {
+        return None;
+    }
+    let at = url.find("=w")?;
+    let rest = &url[at + 2..];
+    let w = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let rest = rest[w..].strip_prefix("-h").filter(|_| w > 0)?;
+    let h = rest.bytes().take_while(u8::is_ascii_digit).count();
+    (h > 0).then(|| format!("{}=w{size}-h{size}{}", &url[..at], &rest[h..]))
+}
+
+/// YT Music art at the size Google keeps ready; other URLs as they are.
+pub fn small(url: &str) -> String {
+    sized(url, 544).unwrap_or_else(|| url.to_string())
+}
+
 /// i.ytimg.com frames are 16:9; slots are square. Small ones take the
 /// bar-free 320×180 frame, big ones the 480×360 one (letterboxed: its 16:9
-/// picture is the middle 270 rows). Anything else passes through.
-fn source(url: &str, px: u32) -> (String, bool) {
+/// picture is the middle 270 rows). YT Music art comes at 544 px but where
+/// it's drawn bigger. Anything else passes through.
+fn source(url: &str, px: u32, big: bool) -> (String, bool) {
+    if !(big && px >= BIG) {
+        if let Some(s) = sized(url, 544) {
+            return (s, false);
+        }
+    }
     let rest = url.split_once("i.ytimg.com/vi/").or_else(|| url.split_once("i.ytimg.com/vi_webp/")).map(|(_, r)| r);
     if let Some(rest) = rest {
         if let Some(id) = rest.split('/').next() {
@@ -107,6 +144,9 @@ impl Covers {
             queue: RefCell::default(),
             running: RefCell::default(),
             failed: RefCell::default(),
+            fetching: RefCell::default(),
+            originals: RefCell::default(),
+            big_rest: Cell::new(None),
             bytes: Cell::new(0),
             clock: Cell::new(0),
             start: Instant::now(),
@@ -169,18 +209,71 @@ impl Covers {
         }
     }
 
+    fn big_ok(&self) -> bool {
+        self.0.big_rest.get().is_none_or(|at| at.elapsed() >= BIG_REST)
+    }
+
     fn fetch(&self, key: Key) {
+        let (src, letterboxed) = source(&key.0, key.1, self.big_ok());
+        let kept = self.0.originals.borrow().iter().find(|(u, _)| *u == src).map(|(_, b)| b.clone());
+        if let Some(bytes) = kept {
+            return self.make(key, bytes, letterboxed);
+        }
+        if let Some(waiting) = self.0.fetching.borrow_mut().get_mut(&src) {
+            waiting.push((key, letterboxed));
+            return;
+        }
+        self.0.fetching.borrow_mut().insert(src.clone(), vec![(key, letterboxed)]);
         let api = self.0.api.borrow().clone();
-        let (src, letterboxed) = source(&key.0, key.1);
-        let px = key.1;
+        let url = src.clone();
         let job = crate::rt().spawn(async move {
-            let res = api.http.get(api.url(&src)).timeout(TIMEOUT).send().await.ok()?;
+            let res = api.http.get(api.url(&url)).timeout(TIMEOUT).send().await.ok()?;
             if !res.status().is_success() {
                 return None;
             }
-            let bytes = res.bytes().await.ok()?;
-            tokio::task::spawn_blocking(move || decode(&bytes, px, letterboxed)).await.ok()?
+            Some(Arc::new(res.bytes().await.ok()?.to_vec()))
         });
+        let this = self.clone();
+        let _ = slint::spawn_local(async move {
+            let bytes = job.await.ok().flatten();
+            let waiting = this.0.fetching.borrow_mut().remove(&src).unwrap_or_default();
+            match bytes {
+                Some(bytes) => {
+                    {
+                        let mut kept = this.0.originals.borrow_mut();
+                        kept.push_back((src, bytes.clone()));
+                        while kept.len() > ORIGINALS {
+                            kept.pop_front();
+                        }
+                    }
+                    for (key, letterboxed) in waiting {
+                        this.make(key, bytes.clone(), letterboxed);
+                    }
+                }
+                None => {
+                    // the big YT Music art refused: the 544 at once, and for a while
+                    let big = waiting.first().is_some_and(|(k, _)| sized(&k.0, 544).is_some_and(|s| s != src));
+                    if big {
+                        this.0.big_rest.set(Some(Instant::now()));
+                    }
+                    for (key, _) in waiting {
+                        let tick = this.0.running.borrow_mut().remove(&key).unwrap_or_default();
+                        if big {
+                            this.0.queue.borrow_mut().insert(key, (Instant::now(), tick));
+                        } else {
+                            this.0.failed.borrow_mut().insert(key, Instant::now());
+                        }
+                    }
+                    this.pump();
+                }
+            }
+        });
+    }
+
+    /// One size of an image that's here.
+    fn make(&self, key: Key, bytes: Arc<Vec<u8>>, letterboxed: bool) {
+        let px = key.1;
+        let job = crate::rt().spawn_blocking(move || decode(&bytes, px, letterboxed));
         let this = self.clone();
         let _ = slint::spawn_local(async move {
             let buf = job.await.ok().flatten();
@@ -192,7 +285,9 @@ impl Covers {
                     let img = Image::from_rgba8(buf);
                     // Aged by when it was asked for, not when it came: what
                     // scrolled away while loading is the first to go.
-                    this.0.map.borrow_mut().insert(key, (img, size, tick));
+                    if let Some((_, old, _)) = this.0.map.borrow_mut().insert(key, (img, size, tick)) {
+                        this.0.bytes.set(this.0.bytes.get() - old);
+                    }
                     this.0.bytes.set(this.0.bytes.get() + size);
                     this.evict();
                     this.bump();
@@ -208,7 +303,7 @@ impl Covers {
     fn evict(&self) {
         let mut map = self.0.map.borrow_mut();
         while self.0.bytes.get() > BUDGET && !map.is_empty() {
-            let oldest = map.iter().min_by_key(|(_, v)| v.2).map(|(k, _)| k.clone()).unwrap();
+            let Some(oldest) = map.iter().min_by_key(|(_, v)| v.2).map(|(k, _)| k.clone()) else { break };
             if let Some((_, size, _)) = map.remove(&oldest) {
                 self.0.bytes.set(self.0.bytes.get() - size);
             }
@@ -238,6 +333,7 @@ impl Covers {
 
     /// Forget an uploaded cover so its new version loads.
     pub fn forget(&self, url: &str) {
+        self.0.originals.borrow_mut().retain(|(u, _)| u != url);
         let mut map = self.0.map.borrow_mut();
         let keys: Vec<_> = map.keys().filter(|k| k.0 == url).cloned().collect();
         for k in keys {
@@ -251,13 +347,28 @@ impl Covers {
 
 #[cfg(test)]
 mod tests {
-    use super::source;
+    use super::{small, source};
 
     #[test]
     fn video_frames_take_the_small_stills() {
-        assert_eq!(source("https://i.ytimg.com/vi_webp/abc/maxresdefault.webp", 96), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
-        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 384), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
+        assert_eq!(source("https://i.ytimg.com/vi_webp/abc/maxresdefault.webp", 96, true), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
+        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 384, true), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
         let art = "https://yt3.googleusercontent.com/x=w544-h544-l90-rj";
-        assert_eq!(source(art, 96), (art.into(), false));
+        assert_eq!(source(art, 96, true), (art.into(), false));
+    }
+
+    #[test]
+    fn music_art_is_big_only_where_drawn_big() {
+        let big = "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj";
+        let at544 = "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj";
+        assert_eq!(source(big, 96, true).0, at544);
+        assert_eq!(source(big, 0, true).0, at544);
+        assert_eq!(source(big, 768, true).0, big);
+        // after Google said no to a big one
+        assert_eq!(source(big, 768, false).0, at544);
+        assert_eq!(small(big), at544);
+        assert_eq!(small("https://lh3.googleusercontent.com/abc=s120"), "https://lh3.googleusercontent.com/abc=s120");
+        assert_eq!(small("https://example.com/a=w1080-h1080"), "https://example.com/a=w1080-h1080");
+        assert_eq!(small(""), "");
     }
 }

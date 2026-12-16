@@ -196,6 +196,29 @@ impl App {
         }
     }
 
+    /// Every ♥ on every list again from `liked`, in one pass (after the
+    /// library loads).
+    pub fn refresh_all_liked(&self) {
+        let liked = self.liked.borrow();
+        for list in self.lists.borrow_mut().values_mut() {
+            if let Some(all) = list.all.as_mut() {
+                for r in all.iter_mut() {
+                    r.liked = !r.remote && liked.contains(r.key.as_str());
+                }
+            }
+            if let Some(rows) = &list.rows {
+                for i in 0..rows.row_count() {
+                    let Some(mut r) = rows.row_data(i) else { continue };
+                    let on = !r.remote && liked.contains(r.key.as_str());
+                    if r.liked != on {
+                        r.liked = on;
+                        rows.set_row_data(i, r);
+                    }
+                }
+            }
+        }
+    }
+
     /// Download progress of a remote song on every row and card showing it.
     pub fn refresh_download(&self, video_id: &str, dl: i32, pct: i32, error: &str) {
         for list in self.lists.borrow_mut().values_mut() {

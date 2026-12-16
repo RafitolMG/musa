@@ -97,6 +97,30 @@ test('jobs tab retries and deletes any job', async ({ page }) => {
   await expect(cancelled).toHaveCount(0)
 })
 
+test("retrying someone else's job puts the song in their library, not the admin's", async ({ page }) => {
+  const marta = crew.find((u) => u.username === 'marta')!
+  const song = 'Lighthouse Keeper'
+  await openAdmin(page, 'Users')
+  await expect(listRow(page, 'marta')).toContainText(`${marta.owns.length} in library`)
+
+  await tab(page, 'Jobs').click()
+  const failed = jobRow(page, song)
+  await expect(failed).toContainText(marta.id)
+  await failed.getByRole('button', { name: 'Retry' }).click()
+  const done = jobRow(page, song).filter({ has: page.getByText('Done', { exact: true }) })
+  await expect(done).toHaveCount(1, { timeout: 20_000 })
+  await expect(done).toContainText(marta.id)
+
+  await openAdmin(page, 'Users')
+  await expect(listRow(page, 'marta')).toContainText(`${marta.owns.length + 1} in library`)
+  await page.goto('/playlists/liked')
+  const box = page.getByRole('textbox', { name: 'Search in playlist' })
+  await box.fill('Satellite Heart')
+  await expect(catalogRow(page, 'Satellite Heart')).toBeVisible()
+  await box.fill(song)
+  await expect(catalogRow(page, song)).toHaveCount(0)
+})
+
 test('jobs tab cancels a running job', async ({ page, request, apiURL }) => {
   const slow = world.videos.find((v) => v.slow)!
   const res = await request.post(`${apiURL}/api/download`, {
@@ -156,7 +180,10 @@ test('every maintenance action reports what it touched', async ({ page }) => {
   const reports = main(page).getByRole('status').filter({ hasText: /^\d+ of \d+ updated$/ })
   await expect(run).toHaveCount(3)
   for (let i = 0; i < 3; i++) {
+    // The first tap only asks.
     await run.nth(i).click()
+    await expect(reports).toHaveCount(i)
+    await main(page).getByRole('button', { name: /^Confirm: / }).click()
     await expect(reports).toHaveCount(i + 1, { timeout: 20_000 })
   }
   // Refetching artists asks YouTube Music about every downloaded song.
@@ -168,6 +195,7 @@ test('each maintenance action names what it runs', async ({ page }) => {
   for (const action of ['Backfill metadata', 'Tidy artists', 'Refetch artists']) {
     const run = main(page).getByRole('button', { name: `Run: ${action}` })
     await run.click()
+    await main(page).getByRole('button', { name: `Confirm: ${action}` }).click()
     await expect(run).toBeEnabled({ timeout: 20_000 })
   }
 })

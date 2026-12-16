@@ -14,8 +14,8 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
 
 from src import auth, config, db, homeauth, media_token as media_token_mod, rate_limit
 from src.auth import CurrentUser, current_user
@@ -61,6 +61,9 @@ def _remember_account(ident: str) -> None:
 class LoginRequest(BaseModel):
     usernameOrEmail: str
     password: str
+    # Second factor for accounts with it on: a 6-digit TOTP or a recovery code
+    # XXXX-XXXX-XXXX. Forwarded to HomeAuth as is; same cap as HomeAuth's.
+    mfaCode: str | None = Field(default=None, max_length=32)
 
 
 class WhoAmIResponse(BaseModel):
@@ -88,27 +91,11 @@ def _expires_at(seconds_ahead: int) -> str:
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds_ahead)).isoformat(timespec="seconds")
 
 
-def _set_session_cookie(response: Response, session_id: str) -> None:
-    response.set_cookie(
-        key=config.SESSION_COOKIE_NAME,
-        value=session_id,
-        max_age=config.SESSION_TTL_DAYS * 86400,
-        path="/",
-        httponly=True,
-        secure=config.SESSION_COOKIE_SECURE,
-        samesite=config.SESSION_COOKIE_SAMESITE,
-    )
-
-
-def _clear_session_cookie(response: Response) -> None:
-    response.set_cookie(
-        key=config.SESSION_COOKIE_NAME,
-        value="",
-        max_age=0,
-        path="/",
-        httponly=True,
-        secure=config.SESSION_COOKIE_SECURE,
-        samesite=config.SESSION_COOKIE_SAMESITE,
+def _too_many(retry_after: int | str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="too many login attempts — try again in a moment",
+        headers={"Retry-After": str(retry_after)},
     )
 
 
@@ -129,20 +116,12 @@ def login(body: LoginRequest, response: Response):
     if not _is_known_account(ident):
         ok_global, retry_g = _login_global_limiter.check("*")
         if not ok_global:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="too many login attempts — try again in a moment",
-                headers={"Retry-After": str(retry_g)},
-            )
+            raise _too_many(retry_g)
     ok_account, retry_a = _login_limiter.check(ident)
     if not ok_account:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="too many login attempts — try again in a moment",
-            headers={"Retry-After": str(retry_a)},
-        )
+        raise _too_many(retry_a)
     try:
-        result = homeauth.login(body.usernameOrEmail, body.password)
+        result = homeauth.login(body.usernameOrEmail, body.password, body.mfaCode or None)
     except homeauth.HomeAuthError as e:
         if e.unreachable:
             raise HTTPException(
@@ -150,11 +129,19 @@ def login(body: LoginRequest, response: Response):
                 detail="auth service unreachable",
             ) from e
         if e.status_code == 401:
+            # The password was right: the client asks for the code and sends
+            # everything again.
+            if e.reason == homeauth.MFA_REQUIRED:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="mfa_required") from e
             # Add a small delay on a bad credential to slow guessing that stays
             # under the rate cap (runs in the threadpool, off the event loop).
             if config.LOGIN_FAIL_DELAY_SEC > 0:
                 time.sleep(config.LOGIN_FAIL_DELAY_SEC)
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials") from e
+            detail = "mfa_invalid" if e.reason == homeauth.MFA_INVALID else "invalid credentials"
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail) from e
+        if e.status_code == 429:
+            # HomeAuth locked the account or throttled us: same answer as ours.
+            raise _too_many(e.retry_after or config.LOGIN_RATELIMIT_WINDOW_SEC) from e
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
 
     session_id = _new_session_id()
@@ -168,7 +155,7 @@ def login(body: LoginRequest, response: Response):
         access_expires_at=_expires_at(result.expires_in),
     )
     auth.remember_profile(result.user_id, result.profile)
-    _set_session_cookie(response, session_id)
+    auth.set_session_cookie(response, session_id)
     _remember_account(ident)
     log.info("login user=%s role=%s", result.user_id, result.role)
     return WhoAmIResponse(
@@ -178,17 +165,26 @@ def login(body: LoginRequest, response: Response):
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response, user: CurrentUser = Depends(current_user)):
-    """Revoke the refresh upstream (best effort), then drop the local session."""
-    session = db.get_session(user.session_id)
+def logout(ytdl_session: str | None = Cookie(default=None, alias=config.SESSION_COOKIE_NAME)):
+    """Revoke the refresh upstream (best effort), drop the local session and
+    the cookie. No live session needed: an expired one still loses its cookie,
+    and there's nothing to refresh first. But the cookie has to come with the
+    request: SameSite keeps it off a form another site posts here, the same
+    as for every other POST, and that post mustn't clear it either."""
+    if not ytdl_session:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    session = db.get_session(ytdl_session)
     if session is not None:
         homeauth.logout(session.get("refresh_cookie"))
-        db.delete_session(user.session_id)
+        db.delete_session(ytdl_session)
     # Forget the per-session refresh lock too — delete_session drops the row but
     # the in-memory lock map would otherwise keep an entry per logged-out session.
-    auth._drop_refresh_lock(user.session_id)
-    _clear_session_cookie(response)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    auth._drop_refresh_lock(ytdl_session)
+    # The response returned here is the one sent: a cookie set on an injected
+    # Response would be dropped.
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    auth.clear_session_cookie(response)
+    return response
 
 
 @router.get("/whoami", response_model=WhoAmIResponse)
@@ -236,6 +232,7 @@ def auth_config():
         "homeauth_base_url": config.HOMEAUTH_PUBLIC_URL,
         "register_url": f"{config.HOMEAUTH_PUBLIC_URL}/register",
         "account_url": f"{config.HOMEAUTH_PUBLIC_URL}/account",
+        "forgot_url": f"{config.HOMEAUTH_PUBLIC_URL}/forgot-password",
     }
 
 

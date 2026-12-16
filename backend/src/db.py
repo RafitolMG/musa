@@ -315,6 +315,17 @@ def _migrate_jobs_retry_inputs(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE jobs ADD COLUMN import_source TEXT")
 
 
+def _migrate_jobs_retry_links(conn: sqlite3.Connection) -> None:
+    # `playlist_id`: the playlist a download goes into, or the one a track-list
+    # import made, so a retry fills the same one instead of a copy. `retried_as`:
+    # the job a retry started, so the failed one can't be retried twice.
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+    if "playlist_id" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN playlist_id TEXT")
+    if "retried_as" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN retried_as TEXT")
+
+
 def _migrate_engine_tables(conn: sqlite3.Connection) -> None:
     # `plays` only holds listens that passed the ~20s gate, so the engine never
     # saw a skip. listen_events records how each track ended (complete / skip /
@@ -473,6 +484,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (10, _migrate_playlist_source_url),
     (11, _migrate_user_profiles),
     (12, _migrate_session_client),
+    (13, _migrate_jobs_retry_links),
 ]
 
 
@@ -528,18 +540,20 @@ def create_job(
     owner_id: str | None = None,
     own: bool = True,
     import_source: str | None = None,
+    playlist_id: str | None = None,
 ) -> None:
-    """`own` and `import_source` exist so retry can replay the job exactly —
-    see `_migrate_jobs_retry_inputs`. `import_source` is the caller's pasted
-    track list and must not be served back out; the job routes strip it."""
+    """`own`, `import_source` and `playlist_id` exist so retry can replay the
+    job exactly — see `_migrate_jobs_retry_inputs`. `import_source` is the
+    caller's pasted track list and must not be served back out; the job routes
+    strip it."""
     with _write() as conn:
         conn.execute(
             """
             INSERT INTO jobs (
                 id, url, format_code, status, progress_pct,
                 is_playlist, as_file, resolution, ext, owner_id, own,
-                import_source, created_at
-            ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+                import_source, playlist_id, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -553,9 +567,44 @@ def create_job(
                 owner_id,
                 1 if own else 0,
                 import_source,
+                playlist_id,
                 _now(),
             ),
         )
+
+
+def set_job_playlist(job_id: str, playlist_id: str) -> None:
+    with _write() as conn:
+        conn.execute("UPDATE jobs SET playlist_id = ? WHERE id = ?", (playlist_id, job_id))
+
+
+# `retried_as` while the retry is being started, before its job has an id.
+RETRY_STARTING = "starting"
+
+
+def claim_retry(job_id: str) -> bool:
+    """Take the job's one retry. False if another request already has: two taps
+    at once, from two tabs or devices, mustn't both run it."""
+    with _write() as conn:
+        cur = conn.execute(
+            "UPDATE jobs SET retried_as = ? WHERE id = ? AND retried_as IS NULL",
+            (RETRY_STARTING, job_id),
+        )
+        return cur.rowcount == 1
+
+
+def release_retry(job_id: str) -> None:
+    """The retry couldn't start: the job can be retried again."""
+    with _write() as conn:
+        conn.execute(
+            "UPDATE jobs SET retried_as = NULL WHERE id = ? AND retried_as = ?",
+            (job_id, RETRY_STARTING),
+        )
+
+
+def mark_retried(job_id: str, new_job_id: str) -> None:
+    with _write() as conn:
+        conn.execute("UPDATE jobs SET retried_as = ? WHERE id = ?", (new_job_id, job_id))
 
 
 def set_metadata(
@@ -646,6 +695,8 @@ def cancel(job_id: str) -> None:
 def delete(job_id: str) -> None:
     with _write() as conn:
         conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        # A deleted retry gives the job it retried its retry back.
+        conn.execute("UPDATE jobs SET retried_as = NULL WHERE retried_as = ?", (job_id,))
 
 
 def get(job_id: str) -> dict[str, Any] | None:
@@ -746,6 +797,15 @@ def get_session(session_id: str) -> dict[str, Any] | None:
     return _row_to_dict(row)
 
 
+def user_identity(user_id: str) -> tuple[str, str] | None:
+    """(username, role) as of the user's latest session, if they ever had one."""
+    row = _get_conn().execute(
+        "SELECT username, role FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    return (row["username"], row["role"]) if row else None
+
+
 def touch_session(session_id: str) -> None:
     with _write() as conn:
         conn.execute(
@@ -791,14 +851,15 @@ def delete_session(session_id: str) -> None:
 
 
 def delete_expired_sessions(max_age_days: int) -> int:
-    """Delete session rows past their absolute lifetime (by created_at) and
-    return how many were removed. Timestamps are UTC ISO-8601 at seconds
-    precision, so a lexicographic `<` against the cutoff is monotonic in time.
-    Keeps the sessions table (which holds live refresh credentials) from growing
-    without bound and stops an expired cookie leaving a usable session behind."""
+    """Delete session rows unused for `max_age_days` (by last_seen_at, as the
+    lifetime slides with use) and return how many were removed. Timestamps are
+    UTC ISO-8601 at seconds precision, so a lexicographic `<` against the cutoff
+    is monotonic in time. Keeps the sessions table (which holds live refresh
+    credentials) from growing without bound and stops an expired cookie leaving
+    a usable session behind."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat(timespec="seconds")
     with _write() as conn:
-        cur = conn.execute("DELETE FROM sessions WHERE created_at < ?", (cutoff,))
+        cur = conn.execute("DELETE FROM sessions WHERE last_seen_at < ?", (cutoff,))
         return cur.rowcount
 
 
@@ -821,12 +882,11 @@ def set_session_client(
 def admin_list_devices(*, seen_within_days: int, max_age_days: int) -> list[dict[str, Any]]:
     """One row per live session seen in the last `seen_within_days`, most
     recently seen first. Logout and a rejected refresh delete the row, so what's
-    left to rule out is a session past its lifetime (`max_age_days`, the
+    left to rule out is a session past its lifetime (`max_age_days` unused, the
     cookie's) and one whose access token ran out with no refresh cookie to
     renew it. Never exposes the session id: it's the cookie."""
     now = datetime.now(timezone.utc)
-    seen_cutoff = (now - timedelta(days=seen_within_days)).isoformat(timespec="seconds")
-    created_cutoff = (now - timedelta(days=max_age_days)).isoformat(timespec="seconds")
+    seen_cutoff = (now - timedelta(days=min(seen_within_days, max_age_days))).isoformat(timespec="seconds")
     rows = _get_conn().execute(
         """
         SELECT username,
@@ -838,11 +898,10 @@ def admin_list_devices(*, seen_within_days: int, max_age_days: int) -> list[dict
                created_at
           FROM sessions
          WHERE last_seen_at >= ?
-           AND created_at >= ?
            AND (refresh_cookie IS NOT NULL OR access_expires_at > ?)
          ORDER BY last_seen_at DESC
         """,
-        (seen_cutoff, created_cutoff, now.isoformat(timespec="seconds")),
+        (seen_cutoff, now.isoformat(timespec="seconds")),
     ).fetchall()
     return [dict(r) for r in rows]
 
@@ -970,7 +1029,7 @@ def list_tracks_for_backfill(only_missing_album: bool = False) -> list[dict[str,
     conn = _get_conn()
     where = "WHERE album IS NULL OR album = ''" if only_missing_album else ""
     rows = conn.execute(
-        f"SELECT video_id, codec, bitrate, file_path, artist, album FROM tracks {where}"
+        f"SELECT video_id, codec, bitrate, file_path, title, artist, album FROM tracks {where}"
     ).fetchall()
     return [dict(r) for r in rows]
 
@@ -1947,13 +2006,14 @@ LISTEN_OUTCOMES = ("complete", "skip", "partial")
 def record_listen(
     user_id: str, video_id: str, *, listened_sec: float | None,
     listened_frac: float | None, outcome: str, context: str | None,
-    session_id: str | None,
+    session_id: str | None, at: str | None = None,
 ) -> None:
+    """`at` is when the listen ended, for one reported late; now by default."""
     with _write() as conn:
         conn.execute(
             "INSERT INTO listen_events (user_id, video_id, at, listened_sec,"
             " listened_frac, outcome, context, session_id) VALUES (?,?,?,?,?,?,?,?)",
-            (user_id, video_id, _now(), listened_sec, listened_frac, outcome,
+            (user_id, video_id, at or _now(), listened_sec, listened_frac, outcome,
              context, session_id),
         )
 

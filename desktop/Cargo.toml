@@ -46,7 +46,9 @@ winresource = "0.1"
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+# A panic in a library's own thread (the media controls', the audio
+# device's) ends that thread, not the app; main.rs writes it to crash.log.
+panic = "unwind"
 strip = true
 
 [target.'cfg(windows)'.dependencies]

@@ -111,7 +111,7 @@ impl App {
         self.artist_render();
     }
 
-    fn artist_render(self: &Rc<Self>) {
+    pub fn artist_render(self: &Rc<Self>) {
         let Some(st) = self.coll.borrow().artist.clone() else { return };
         let key = fold(&st.name).trim().to_string();
         let credits = |artist: &str| split_artists(artist).iter().any(|a| fold(a).trim() == key);

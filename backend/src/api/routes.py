@@ -13,7 +13,7 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Callable, Literal
 from urllib.parse import parse_qs, urlparse
 
@@ -44,7 +44,7 @@ from src import (
 from src.api.admin_routes import router as admin_router
 from src.api.app_routes import router as app_router
 from src.api.auth_routes import router as auth_router
-from src.auth import CurrentUser, current_user, media_user, media_user_for, require_admin
+from src.auth import CurrentUser, SessionCookieSent, current_user, media_user, media_user_for, require_admin
 from src.extraction_pool import run_extraction
 from src.discovery import record_roll, roll_exclusions
 from src.engine import model as engine_model
@@ -191,6 +191,7 @@ class _BodySizeLimit:
 
 
 app.add_middleware(_BodySizeLimit, max_bytes=config.MAX_REQUEST_BYTES)
+app.add_middleware(SessionCookieSent)
 
 if config.FRONTEND_ORIGIN:
     app.add_middleware(
@@ -570,6 +571,16 @@ def _mirrors_by_list(owner_id: str) -> dict[str, str]:
     return out
 
 
+def _mirror_of(owner_id: str, source_url: str | None) -> str | None:
+    """The user's playlist copied from this source (a Spotify playlist), if any."""
+    if not source_url:
+        return None
+    for p in db.list_playlists(owner_id, owner_id=owner_id, limit=10_000):
+        if p.get("source_url") == source_url:
+            return p["id"]
+    return None
+
+
 def _cap_import_tracks(tracks: list) -> tuple[list, bool]:
     """Bound a playlist download / tracklist import to MAX_IMPORT_TRACKS so a
     single request can't fill the library volume or run for hours. Returns the
@@ -710,6 +721,7 @@ def start_download(
         ext=body.ext,
         owner_id=user.user_id,
         own=body.own,
+        playlist_id=body.playlist_id,
     )
 
     def run_audio_import():
@@ -1338,6 +1350,9 @@ class TrackImportRequest(BaseModel):
     # The playlist's name. Optional: a Spotify link brings its own, and a CSV
     # gets its file name from the client.
     name: str | None = Field(default=None, max_length=200)
+    # One of the caller's playlists to fill instead of making a new one (a
+    # retry fills the one the failed attempt made).
+    playlist_id: str | None = Field(default=None, max_length=64)
 
 
 def _imported_description(text: str | None) -> str | None:
@@ -1358,6 +1373,11 @@ def start_tracklist_import(
     library, dedup, a private mirror playlist) and adds a `no_match` tally.
     Returns a job_id to follow over the same /ws/progress channel."""
     codec, bitrate, ext = ytDownloaderFunctions.parse_audio_quality('mp3-320')
+    if body.playlist_id is not None:
+        into = db.get_playlist(body.playlist_id)
+        if into is None:
+            raise HTTPException(status_code=404, detail="playlist not found")
+        _ensure_playlist_owner(into, user)
 
     job_id = str(uuid.uuid4())
     progress_queue: _ProgressHub = _ProgressHub(job_id)
@@ -1370,6 +1390,7 @@ def start_tracklist_import(
         is_playlist=True,
         owner_id=user.user_id,
         import_source=source if len(source) <= _RETRYABLE_SOURCE_MAX else None,
+        playlist_id=body.playlist_id,
     )
 
     def run():
@@ -1394,7 +1415,11 @@ def start_tracklist_import(
             db.mark_started(job_id)
             imported = reused = skipped = no_match = 0
 
-            mirrored_playlist_id: str | None = None
+            # Importing the same Spotify playlist again, like a YouTube one,
+            # adds what's new to its copy.
+            mirrored_playlist_id: str | None = body.playlist_id or _mirror_of(user.user_id, wl.source_url)
+            if mirrored_playlist_id and not body.playlist_id:
+                db.set_job_playlist(job_id, mirrored_playlist_id)
 
             def ensure_mirrored_playlist() -> str:
                 nonlocal mirrored_playlist_id
@@ -1408,6 +1433,7 @@ def start_tracklist_import(
                         visibility="private",
                         source_url=wl.source_url,
                     )
+                    db.set_job_playlist(job_id, pid)
                     mirrored_playlist_id = pid
                 return mirrored_playlist_id
 
@@ -1425,7 +1451,7 @@ def start_tracklist_import(
                     no_match += 1
                     progress_queue.put({
                         "type": "track_skipped", "index": idx, "total": total,
-                        "title": label, "message": "no match on YouTube Music",
+                        "title": label, "message": "no match on YouTube Music", "reason": "no_match",
                     })
                     db.update_progress(job_id, idx / total * 100)
                     continue
@@ -1759,10 +1785,14 @@ def _external_item(entry: dict) -> dict:
     }
 
 
+def _external_fetch_limit(limit: int) -> int:
+    return min(40, limit * 2 + 10)
+
+
 def _external_search(user_id: str, q: str, limit: int) -> tuple[list[dict], list[dict]]:
     """YouTube Music songs for `q` (plain YouTube as fallback) split into
     (catalog rows already on the server, ranked downloadable candidates)."""
-    raw = ytmusic.search_songs(q, limit=min(40, limit * 2 + 10))
+    raw = ytmusic.search_songs(q, limit=_external_fetch_limit(limit))
     if not raw:
         try:
             raw = search_mod.search(q, limit=min(50, limit * 2 + 10))
@@ -1809,7 +1839,9 @@ async def catalog_discover(
     if scope == "local" or external_limit == 0:
         return {"db": local, "external": []}
 
-    _enforce_extraction_budget(user)
+    # A cached answer costs YouTube nothing, so it costs the budget nothing.
+    if not ytmusic.songs_cached(q_norm, _external_fetch_limit(external_limit)):
+        _enforce_extraction_budget(user)
     try:
         known, external = await run_extraction(
             lambda: _external_search(user.user_id, q_norm, external_limit),
@@ -1875,6 +1907,8 @@ class ListenEvent(BaseModel):
     outcome: Literal["complete", "skip", "partial"]
     context: str | None = Field(default=None, max_length=80)
     session_id: str | None = Field(default=None, max_length=64)
+    # Sent late: the app was closed mid-song and reports it once it opens again.
+    ago_sec: float | None = Field(default=None, ge=0, le=30 * 86400)
 
 
 @app.post("/api/track/listen")
@@ -1886,11 +1920,14 @@ def track_listen(body: ListenEvent, user: CurrentUser = Depends(current_user)):
     frac = None
     if body.duration_sec:
         frac = max(0.0, min(1.0, body.listened_sec / body.duration_sec))
+    at = None
+    if body.ago_sec:
+        at = (datetime.now(timezone.utc) - timedelta(seconds=body.ago_sec)).isoformat(timespec="seconds")
     try:
         db.record_listen(
             user.user_id, body.video_id, listened_sec=body.listened_sec,
             listened_frac=frac, outcome=body.outcome, context=body.context,
-            session_id=body.session_id,
+            session_id=body.session_id, at=at,
         )
     except Exception:
         traceback.print_exc()
@@ -2075,15 +2112,17 @@ async def albums_search(
     q: str = "",
     limit: int = 12,
     user: CurrentUser = Depends(current_user),
-    _rl: CurrentUser = Depends(rate_limit_extraction),
 ):
     """Search YouTube Music for albums. Each result carries enough to render a
     cover card (title/artist/cover/track count) and to open the album or fire a
-    whole-album download via the playlist flow. Slow + heavily cached upstream."""
+    whole-album download via the playlist flow. Slow + heavily cached upstream,
+    so only a cache miss counts against the extraction budget."""
     q_norm = (q or "").strip()
     if not q_norm:
         return {"albums": []}
     limit = max(1, min(limit, 16))
+    if not search_mod.albums_cached(q_norm, limit):
+        _enforce_extraction_budget(user)
     try:
         albums = await run_extraction(
             lambda: search_mod.search_albums(q_norm, limit=limit),
@@ -2626,11 +2665,7 @@ def _cover_cache_put(video_id: str, url: str | None) -> None:
 
 
 @app.get("/api/track/{video_id}/cover")
-async def track_cover(
-    video_id: str,
-    user: CurrentUser = Depends(current_user),
-    _rl: CurrentUser = Depends(rate_limit_extraction),
-):
+async def track_cover(video_id: str, user: CurrentUser = Depends(current_user)):
     """Square album-cover URL for a track (YT Music), for the now-playing screen
     and the media notification — the stored thumbnail is a 16:9 video frame that
     crops badly into a square slot. Cached per process (the art URL is stable);
@@ -2638,6 +2673,9 @@ async def track_cover(
     if not _VIDEO_ID_RE.match(video_id):
         raise HTTPException(status_code=422, detail="invalid video id")
     if video_id not in _cover_cache:
+        # Only a lookup costs from the extraction budget: the player asks for
+        # the covers around every song, and previews share that budget.
+        _enforce_extraction_budget(user)
         # square_cover hits YT Music over the network — keep it off the event loop.
         try:
             cover = await run_extraction(
@@ -2866,6 +2904,40 @@ def _pick_preview(res: _Resolved, fmt: str | None) -> tuple[str, str] | None:
     return f["url"], _PREVIEW_CONTENT_TYPES.get((f.get("ext") or "").lower(), "audio/webm")
 
 
+# The format each listener's preview started on. A request that picks up
+# mid-file (a seek, a resume) must get the same file: bytes from another format
+# break the decoder, and the player skipped the song.
+_preview_served: dict[tuple[str, str], str] = {}
+_PREVIEW_SERVED_MAX = 1024
+
+
+def _format_id(url: str) -> str:
+    """Which format a direct URL is: its itag, which a fresh resolution keeps."""
+    return parse_qs(urlparse(url).query).get("itag", [url])[0]
+
+
+def _pick_format(res: _Resolved, format_id: str) -> tuple[str, str] | None:
+    """That same format from this resolution, unless refused."""
+    for f in [*res.formats, *([res.fallback] if res.fallback else [])]:
+        if f["url"] not in res.refused and _format_id(f["url"]) == format_id:
+            return f["url"], _PREVIEW_CONTENT_TYPES.get((f.get("ext") or "").lower(), "audio/webm")
+    return None
+
+
+def _range_start(range_header: str | None) -> int:
+    m = re.match(r"\s*bytes\s*=\s*(\d+)-", range_header or "")
+    return int(m.group(1)) if m else 0
+
+
+def _preview_served_put(key: tuple[str, str], format_id: str) -> None:
+    with _preview_lock:
+        _preview_served.pop(key, None)
+        if len(_preview_served) >= _PREVIEW_SERVED_MAX:
+            for k in list(_preview_served)[: _PREVIEW_SERVED_MAX // 8]:
+                _preview_served.pop(k, None)
+        _preview_served[key] = format_id
+
+
 def _open_preview_upstream(direct: str, range_header: str | None):
     """Open a streaming GET to the direct YouTube URL, forwarding Range."""
     headers = {"User-Agent": "Mozilla/5.0"}
@@ -2928,11 +3000,18 @@ async def preview_track(
             traceback.print_exc()
             raise HTTPException(status_code=502, detail="upstream fetch failed")
 
+    served_key = (user.user_id, video_id)
+    mid_file = _range_start(range_header) > 0
+    # Mid-file, only the format it started with will do.
+    want = _preview_served.get(served_key) if mid_file else None
     res = await resolve()
     renewed = False
     tries = 0
     while True:
-        picked = _pick_preview(res, fmt) if tries < _PREVIEW_FORMAT_TRIES else None
+        if want is not None:
+            picked = _pick_format(res, want)
+        else:
+            picked = _pick_preview(res, fmt) if tries < _PREVIEW_FORMAT_TRIES else None
         if picked is None:
             # Every format tried (or refused): the URLs went stale — resolve once more.
             if renewed:
@@ -2951,6 +3030,10 @@ async def preview_track(
         client.close()
         res.refused.add(direct)
         tries += 1
+        if mid_file and want is None:
+            want = _format_id(direct)
+    if not mid_file:
+        _preview_served_put(served_key, _format_id(direct))
 
     headers = {"Accept-Ranges": "bytes"}
     for h in ("Content-Range", "Content-Length"):
@@ -3022,8 +3105,21 @@ def warm_previews(body: PreviewWarmRequest, user: CurrentUser = Depends(current_
 
 @app.get("/api/jobs")
 def list_jobs(user: CurrentUser = Depends(current_user)):
-    """Return all jobs ordered by creation time desc. USER scoped to own jobs; ADMIN sees all."""
-    return {"jobs": [_public_job(r) for r in db.list_jobs(owner_id=user.owner_filter)]}
+    """The caller's own jobs, newest first — admins included. Everyone's jobs
+    are on /api/admin/jobs; here a "clear finished" or a retry must only ever
+    touch what's yours."""
+    return {"jobs": [_listed_job(r) for r in db.list_jobs(owner_id=user.user_id)]}
+
+
+def _listed_job(row: dict) -> dict:
+    """`file_name` is set while a finished file / zip job still has its file
+    waiting, so the job list can offer it again: the page that started it may
+    have closed before the end, and the file is gone after one fetch."""
+    out = _public_job(row)
+    path = (_jobs.get(row["id"]) or {}).get("file_path")
+    ready = row["status"] == db.DONE and path and os.path.isfile(path)
+    out["file_name"] = os.path.basename(path) if ready else None
+    return out
 
 
 @app.get("/api/jobs/{job_id}")
@@ -3063,8 +3159,36 @@ def retry_job(
     _ensure_owner(row, user)
     if row["status"] in db.ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="Job is still active.")
+    # A second tap, or another device, would run it again: retry the new one.
+    # Taken in one write, so two at once can't both pass.
+    if not db.claim_retry(job_id):
+        raise HTTPException(status_code=409, detail="Job was already retried.")
+    try:
+        started = _replay_job(row, _job_owner(row, user))
+    except BaseException:
+        db.release_retry(job_id)
+        raise
+    db.mark_retried(job_id, started["job_id"])
+    return started
 
+
+def _job_owner(row: dict, caller: CurrentUser) -> CurrentUser:
+    """Who a retry runs as: the job's owner, even when an admin retries it from
+    the admin page, so the song lands in the owner's library and playlist. The
+    extraction budget was the caller's to spend (none, for an admin)."""
+    owner_id = row.get("owner_id")
+    if not owner_id or owner_id == caller.user_id:
+        return caller
+    username, role = db.user_identity(owner_id) or (owner_id, db.ROLE_USER)
+    return CurrentUser(session_id="retry", user_id=owner_id, username=username, role=role)
+
+
+def _replay_job(row: dict, user: CurrentUser) -> dict:
     as_file = bool(row["as_file"])
+    # The playlist it went into, while it's still there and still the owner's:
+    # a retry doesn't make another copy.
+    into = db.get_playlist(row["playlist_id"]) if row.get("playlist_id") else None
+    playlist_id = into["id"] if into and into["owner_id"] == user.user_id else None
 
     # A track-list import is flagged is_playlist but has no url of its own, so
     # dispatching on is_playlist alone sent it to the playlist handler and it
@@ -3078,12 +3202,16 @@ def retry_job(
             )
         # A pasted list's name came from the client; a Spotify link reads its own again.
         name = None if spotify.looks_like_playlist_link(source) else row.get("playlist_title")
-        return start_tracklist_import(TrackImportRequest(source=source, name=name), user=user)
+        return start_tracklist_import(
+            TrackImportRequest(source=source, name=name, playlist_id=playlist_id), user=user,
+        )
 
     if row["is_playlist"]:
         return start_playlist_download(
             PlaylistDownloadRequest(
                 url=row["url"], quality=row["format_code"], as_file=as_file,
+                # The name it was given, if it got that far.
+                name=row.get("playlist_title"),
             ),
             user=user,
         )
@@ -3097,6 +3225,7 @@ def retry_job(
             # Defaults to True on the model, so omitting it turned a catalog-only
             # fetch into a favourite on every retry.
             own=bool(row["own"]),
+            playlist_id=playlist_id,
         ),
         user=user,
     )
@@ -3116,18 +3245,32 @@ def delete_job(job_id: str, user: CurrentUser = Depends(current_user)):
 
 # ── Search ────────────────────────────────────────────────────────────────────
 
+# Suggestions block on Google for up to 5 s: on a pool of their own, a burst
+# of them can't hold up the searches, previews and covers on the extraction one.
+_SUGGEST_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="suggest")
+_suggest_limiter = rate_limit.SlidingWindowLimiter(config.SUGGEST_PER_MIN, 60)
+
+
 @app.get("/api/search/suggest")
 async def search_suggest(
     q: str = "",
     hl: str = "es",
     user: CurrentUser = Depends(current_user),
-    _rl: CurrentUser = Depends(rate_limit_extraction),
 ):
-    """Autocomplete strings for the search bar dropdown. Cached 60s. The cache
-    miss does a blocking httpx call, so resolve it on the extraction pool."""
+    """Autocomplete strings for the search bar dropdown. Cached 60s. Not on the
+    extraction budget: it's Google's typeahead, not YouTube, and it goes with
+    every search the user types. It has a limit of its own instead."""
+    ok, retry_after = (True, 0) if user.is_admin else _suggest_limiter.check(user.user_id)
+    if not ok:
+        raise HTTPException(
+            status_code=429,
+            detail="too many requests — slow down a moment",
+            headers={"Retry-After": str(retry_after)},
+        )
+    loop = asyncio.get_running_loop()
     try:
-        suggestions = await run_extraction(
-            lambda: search_mod.suggest(q, hl=hl),
+        suggestions = await asyncio.wait_for(
+            loop.run_in_executor(_SUGGEST_POOL, lambda: search_mod.suggest(q, hl=hl)),
             timeout=config.EXTRACTION_TIMEOUT_SEC,
         )
         return {"suggestions": suggestions}

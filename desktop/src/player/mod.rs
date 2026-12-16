@@ -3,6 +3,7 @@
 
 pub mod control;
 pub mod media;
+pub mod output;
 pub mod stream;
 pub mod view;
 

@@ -1,6 +1,7 @@
 import type { ExploreCard, ExploreOverview } from '@/shared/api/types'
 import { GenreCard, QuickTile } from '@/features/tracks/cards'
 import { useT } from '@/shared/i18n'
+import { LoadError } from '@/shared/ui/LoadError'
 import { Section, Shelf, Skeleton } from '@/shared/ui/Section'
 import { explorePath, exploreTitle } from './lib'
 
@@ -39,7 +40,12 @@ function TileGrid({ title, items }: { title: string; items: ExploreCard[] }) {
 }
 
 /** Search's idle page: the user's genres, then every other genre and mood. */
-export function ExploreBrowse({ data, loading }: { data: ExploreOverview | undefined; loading: boolean }) {
+export function ExploreBrowse({ data, loading, onRetry }: {
+  data: ExploreOverview | undefined
+  loading: boolean
+  /** Set when the genres couldn't load. */
+  onRetry?: () => void
+}) {
   const t = useT()
   if (loading)
     return (
@@ -49,7 +55,7 @@ export function ExploreBrowse({ data, loading }: { data: ExploreOverview | undef
         ))}
       </div>
     )
-  if (!data) return null
+  if (!data) return onRetry ? <Section title={t('explore.genres')}><LoadError onRetry={onRetry} /></Section> : null
   const yours = new Set(data.yours)
   return (
     <>

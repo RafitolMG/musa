@@ -23,6 +23,9 @@ pub struct CollState {
     /// What the big play key plays, when it isn't the rows (an album).
     pub queue: Option<Vec<Track>>,
     pub artist: Option<crate::pages::artist::ArtistState>,
+    /// The album as YouTube Music answered (by id?, title, artist), to
+    /// draw it again when the library changes.
+    pub album: Option<(bool, String, String, crate::model::AlbumDetail)>,
     pub explore: Option<crate::pages::explore::ExploreState>,
     /// A radio's re-rolls.
     pub roll: u32,
@@ -447,7 +450,7 @@ impl App {
         }
     }
 
-    fn liked_loaded(self: &Rc<Self>, gen: u64, items: Vec<Track>) {
+    pub fn liked_loaded(self: &Rc<Self>, gen: u64, items: Vec<Track>) {
         if !self.coll_current(gen) {
             return;
         }
@@ -458,6 +461,18 @@ impl App {
         g.set_filterable(true);
         g.set_loading(false);
         self.coll_render();
+    }
+
+    /// Songs landed (downloads finished): the page on screen shows them
+    /// without going back to its skeletons. Liked songs, the library, an
+    /// album and an artist follow `refresh_library` (`library_changed`).
+    pub fn refresh_page(self: &Rc<Self>) {
+        let route = self.current();
+        match route.page.as_str() {
+            "playlist" if self.playlist_shown(&route.arg) => self.playlist_refresh(&route.arg),
+            "home" => self.load_home(false, false),
+            _ => {}
+        }
     }
 
     /// The page didn't load: the web's error notice, with the server's

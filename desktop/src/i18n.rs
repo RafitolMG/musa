@@ -25,14 +25,16 @@ pub fn detect() -> &'static str {
 
 #[cfg(target_os = "windows")]
 fn system_locale() -> Option<String> {
-    // GetUserDefaultLocaleName without a windows-sys dependency: the shell
-    // reports it, and its absence only means Spanish.
-    std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", "(Get-Culture).Name"])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultLocaleName(name: *mut u16, len: i32) -> i32;
+    }
+    // LOCALE_NAME_MAX_LENGTH
+    let mut buf = [0u16; 85];
+    // SAFETY: the buffer is as long as it's said to be.
+    let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+    // the count includes the closing NUL; 0 is a failure
+    (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
 }
 
 #[cfg(target_os = "macos")]

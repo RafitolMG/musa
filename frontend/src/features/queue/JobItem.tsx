@@ -1,9 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ListMusic, Play, RotateCcw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Download, ListMusic, Play, RotateCcw, Trash2, X } from 'lucide-react'
 import { api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import { ACTIVE_STATUSES, type JobRow, type JobStatus } from '@/shared/api/types'
 import { useLibrary } from '@/features/tracks/likes'
 import { usePlayFrom } from '@/features/tracks/play'
+import { SAVE_LOCATION, saveUrlToDevice, savesNatively } from '@/shared/lib/fileSaver'
 import { fmtPercent, fmtRelative, useT } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
@@ -11,6 +13,9 @@ import { useToast } from '@/shared/ui/ToastProvider'
 import { useLiveJobProgress } from './useLiveJobProgress'
 
 export const isActive = (s: JobStatus) => ACTIVE_STATUSES.includes(s)
+
+/** The url the server gives a track-list import, which has none of its own. */
+const TRACKLIST_IMPORT_URL = 'tracklist-import'
 
 function videoIdOf(url: string): string | null {
   try {
@@ -40,14 +45,26 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
       void qc.invalidateQueries({ queryKey: ['jobs'] })
       void qc.invalidateQueries({ queryKey: ['admin'] })
     },
-    onError: (e: Error) => toast({ message: e.message, variant: 'err' as const }) }
+    onError: (e: Error) => toast({ message: errorText(e), variant: 'err' as const }) }
   const cancel = useMutation({ mutationFn: () => api.cancel(job.id), ...after })
   const retry = useMutation({ mutationFn: () => api.retry(job.id), ...after })
   const del = useMutation({ mutationFn: () => api.delete(job.id), ...after })
+  // The page that started it may have closed before the end; the file waits
+  // here until fetched once.
+  const fileName = job.file_name
+  const save = useMutation({
+    mutationFn: async (name: string) => saveUrlToDevice(await api.fileUrl(job.id), name),
+    onSuccess: () => {
+      if (savesNatively()) toast({ message: t('downloads.saved', { where: t(SAVE_LOCATION) }), variant: 'success' })
+    },
+    ...after,
+  })
 
   const statusKey =
     status === 'downloading' || status === 'merging' || status === 'transcoding' ? 'running' : (status as 'queued' | 'done' | 'error' | 'cancelled' | 'interrupted')
-  const title = job.title ?? job.playlist_title ?? job.url
+  // A track-list import that failed before reading its list has no title, and
+  // its url is only a marker.
+  const title = job.title ?? job.playlist_title ?? (job.url === TRACKLIST_IMPORT_URL ? t('import.defaultName') : job.url)
   const meta = [
     job.is_playlist ? t('downloads.playlistOf', { n: job.playlist_count ?? 0 }) : job.uploader,
     job.resolution || job.format_code,
@@ -97,13 +114,18 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
           </IconButton>
         ) : (
           <>
+            {fileName && !save.isSuccess && (
+              <IconButton label={t('downloads.save')} onClick={() => save.mutate(fileName)} disabled={save.isPending}>
+                <Download className="size-5" />
+              </IconButton>
+            )}
             {landed && (
               <IconButton label={t('common.play')} onClick={() => playFrom([landed], 0, null)}>
                 <Play className="size-5 fill-current" />
               </IconButton>
             )}
-            {status !== 'done' && (
-              <IconButton label={t('downloads.retry')} onClick={() => retry.mutate()} disabled={retry.isPending}>
+            {status !== 'done' && !job.retried_as && (
+              <IconButton label={t('downloads.retry')} onClick={() => retry.mutate()} disabled={retry.isPending || retry.isSuccess}>
                 <RotateCcw className="size-5" />
               </IconButton>
             )}

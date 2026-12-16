@@ -3,8 +3,9 @@ Auth middleware. `current_user` is the canonical FastAPI dependency that
 protected routes must declare. Handles three states:
 
   - cookie missing / session unknown          → 401
+  - session unused for SESSION_TTL_DAYS        → 401
   - access about to expire → try refresh, OK   → continue (DB updated)
-  - HomeAuth unreachable                      → 503 (fail-closed)
+  - HomeAuth unreachable or failing           → 503 (fail-closed, session kept)
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import Cookie, Depends, HTTPException, Query, status
+from fastapi import Cookie, Depends, HTTPException, Query, Response, status
 
 from src import config, db, homeauth, media_token
 
@@ -93,8 +94,14 @@ def _refresh_session(session: dict) -> dict:
     try:
         result = homeauth.refresh(refresh_cookie)
     except homeauth.HomeAuthError as e:
-        if e.unreachable:
-            log.warning("HomeAuth unreachable while refreshing user=%s", session["user_id"])
+        if e.unreachable or e.status_code not in (401, 403):
+            # A 5xx or a 429 (HomeAuth rate-limits refresh per IP, and every
+            # MUSA user shares ours) says nothing about this session: keep it
+            # and let the next request try again.
+            log.warning(
+                "HomeAuth %s while refreshing user=%s",
+                "unreachable" if e.unreachable else e.status_code, session["user_id"],
+            )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="auth service unreachable",
@@ -137,16 +144,17 @@ def _refresh_session(session: dict) -> dict:
 
 
 def _get_live_session(session_id: str) -> dict | None:
-    """Fetch a session, treating one past its absolute lifetime as gone (and
-    deleting it + its refresh lock). SESSION_TTL_DAYS mirrors the cookie max-age,
-    so a server-side session — which stores live access/refresh credentials —
-    never outlives the cookie that references it. A periodic sweep
-    (db.delete_expired_sessions) reaps the rest in bulk."""
+    """Fetch a session, treating one unused for SESSION_TTL_DAYS as gone (and
+    deleting it + its refresh lock). The lifetime slides with use, like
+    HomeAuth's refresh token, which comes back with a fresh validity on every
+    refresh; the cookie's max-age is renewed along with it (see
+    _renew_cookie_if_due). A periodic sweep (db.delete_expired_sessions) reaps
+    the rest in bulk."""
     session = db.get_session(session_id)
     if session is None:
         return None
-    created = _parse_iso(session["created_at"])
-    if datetime.now(timezone.utc) - created > timedelta(days=config.SESSION_TTL_DAYS):
+    last_seen = _parse_iso(session["last_seen_at"])
+    if datetime.now(timezone.utc) - last_seen > timedelta(days=config.SESSION_TTL_DAYS):
         db.delete_session(session_id)
         _drop_refresh_lock(session_id)
         return None
@@ -179,6 +187,12 @@ _TOUCH_THROTTLE_SEC = 60.0
 _last_touch: dict[str, float] = {}
 _last_touch_guard = threading.Lock()
 
+# When this process last sent each session's cookie. Its max-age has to follow
+# the sliding lifetime, but once a day is plenty: the cookie then never has
+# less than SESSION_TTL_DAYS - 1 left while the session is in use.
+_COOKIE_RENEW_SEC = 86400.0
+_cookie_sent: dict[str, float] = {}
+
 
 def _refresh_lock_for(session_id: str) -> threading.Lock:
     with _refresh_locks_guard:
@@ -192,6 +206,75 @@ def _drop_refresh_lock(session_id: str) -> None:
         _refresh_locks.pop(session_id, None)
     with _last_touch_guard:
         _last_touch.pop(session_id, None)
+        _cookie_sent.pop(session_id, None)
+
+
+def set_session_cookie(response: Response, session_id: str) -> None:
+    response.set_cookie(
+        key=config.SESSION_COOKIE_NAME,
+        value=session_id,
+        max_age=config.SESSION_TTL_DAYS * 86400,
+        path="/",
+        httponly=True,
+        secure=config.SESSION_COOKIE_SECURE,
+        samesite=config.SESSION_COOKIE_SAMESITE,
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.set_cookie(
+        key=config.SESSION_COOKIE_NAME,
+        value="",
+        max_age=0,
+        path="/",
+        httponly=True,
+        secure=config.SESSION_COOKIE_SECURE,
+        samesite=config.SESSION_COOKIE_SAMESITE,
+    )
+
+
+class SessionCookieSent:
+    """Notes when a response carrying the session cookie actually goes out.
+
+    `current_user` renews the cookie on the Response FastAPI injects, and that
+    one is dropped when the route returns its own Response or raises: noting
+    it as sent there skipped the renewal for a day. Pure ASGI, like the body
+    limit, so streamed responses pass untouched."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def noting_send(message) -> None:
+            if message["type"] == "http.response.start":
+                for key, value in message.get("headers") or ():
+                    if key.lower() == b"set-cookie":
+                        _note_cookie_sent(value.decode("latin-1"))
+            await send(message)
+
+        await self.app(scope, receive, noting_send)
+
+
+def _note_cookie_sent(header: str) -> None:
+    name, _, rest = header.partition("=")
+    if name.strip() != config.SESSION_COOKIE_NAME:
+        return
+    session_id = rest.split(";", 1)[0].strip().strip('"')
+    if session_id:  # empty: the cookie being cleared
+        with _last_touch_guard:
+            _cookie_sent[session_id] = time.monotonic()
+
+
+def _renew_cookie_if_due(response: Response, session_id: str) -> None:
+    with _last_touch_guard:
+        sent = _cookie_sent.get(session_id)
+        if sent is not None and time.monotonic() - sent < _COOKIE_RENEW_SEC:
+            return
+    set_session_cookie(response, session_id)
 
 
 def _touch_session_throttled(session_id: str) -> None:
@@ -236,13 +319,21 @@ _DEV_USER = CurrentUser(
 )
 
 
-def current_user(ytdl_session: str | None = Cookie(default=None, alias=config.SESSION_COOKIE_NAME)) -> CurrentUser:
+def current_user(
+    response: Response = None,  # type: ignore[assignment]  # FastAPI injects it
+    ytdl_session: str | None = Cookie(default=None, alias=config.SESSION_COOKIE_NAME),
+) -> CurrentUser:
     """
     FastAPI dependency. Use as:
 
         @app.get("/api/whoami")
         def whoami(user: CurrentUser = Depends(current_user)):
             return user
+
+    As a dependency it also renews the cookie's max-age now and then, since the
+    session lives on while it's used. Routes that return their own Response
+    object, or raise, drop that header; it counts as sent only once a response
+    carries it (SessionCookieSent), so the next one sends it.
     """
     if config.DEV_AUTH_BYPASS:
         return _DEV_USER
@@ -258,6 +349,8 @@ def current_user(ytdl_session: str | None = Cookie(default=None, alias=config.SE
         session = _refresh_if_needed(session)
 
     _touch_session_throttled(session["id"])
+    if response is not None:
+        _renew_cookie_if_due(response, session["id"])
 
     return CurrentUser(
         session_id=session["id"],

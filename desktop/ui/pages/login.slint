@@ -48,13 +48,17 @@ component LoginField inherits VerticalLayout {
 }
 
 // `.login-screen`: at least as tall as the window with the form centred in
-// it, and scrolling once the window is shorter than the form.
+// it, and scrolling once the window is shorter than the form. An account
+// with two-step verification gets a second step, the code, with what was
+// typed in the first kept for the retry.
 export component LoginPage inherits Rectangle {
-    property <bool> ready: user.text != "" && pass.text != "";
+    property <string> user-text;
+    property <string> pass-text;
+    property <string> code-text;
+    property <bool> ready: Session.mfa ? code-text != "" : user-text != "" && pass-text != "";
     function submit() {
-        if ready && !Session.busy { Session.login(user.text, pass.text); }
+        if ready && !Session.busy { Session.login(user-text, pass-text, Session.mfa ? code-text : ""); }
     }
-    init => { user.grab(); }
     property <length> debug-scroll: Nav.debug-scroll;
     changed debug-scroll => { flick.content-y = -min(self.debug-scroll, max(0px, flick.content-height - flick.height)); }
     flick := Flickable {
@@ -71,14 +75,25 @@ export component LoginPage inherits Rectangle {
                     width: min(384px, root.width - 40px);
                     spacing: 0px;
                     HorizontalLayout { alignment: center; padding-bottom: 48px; Logo { hero: true; } }
-                    user := LoginField {
-                        label: T.tr("login.user");
-                        accepted => { pass.grab(); }
+                    if !Session.mfa: VerticalLayout {
+                        spacing: 20px;
+                        user := LoginField {
+                            label: T.tr("login.user");
+                            text <=> root.user-text;
+                            init => { self.grab(); }
+                            accepted => { pass.grab(); }
+                        }
+                        pass := LoginField {
+                            label: T.tr("login.password");
+                            password: true;
+                            text <=> root.pass-text;
+                            accepted => { root.submit(); }
+                        }
                     }
-                    Rectangle { height: 20px; }
-                    pass := LoginField {
-                        label: T.tr("login.password");
-                        password: true;
+                    if Session.mfa: LoginField {
+                        label: T.tr("login.code");
+                        text <=> root.code-text;
+                        init => { self.grab(); }
                         accepted => { root.submit(); }
                     }
                     Rectangle { height: 20px; }
@@ -106,7 +121,20 @@ export component LoginPage inherits Rectangle {
                         enabled: root.ready;
                         clicked => { root.submit(); }
                     }
-                    if Session.register-url != "": HorizontalLayout {
+                    if Session.mfa: HorizontalLayout {
+                        alignment: center;
+                        padding-top: 20px;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                Session.mfa = false;
+                                Session.error = "";
+                                root.code-text = "";
+                            }
+                            Text { text: T.tr("nav.back"); color: Theme.cool; font-size: 14px; font-weight: 600; }
+                        }
+                    }
+                    if !Session.mfa && Session.register-url != "": HorizontalLayout {
                         alignment: center;
                         padding-top: 20px;
                         reg := TouchArea {

@@ -299,7 +299,19 @@ impl App {
                 Ok(r.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string())
             },
             move |app, r| match r {
-                Ok(id) if !id.is_empty() => app.add_to_playlist(id, name),
+                // Made: from now on it's one of the list, so if adding fails
+                // trying again adds to it instead of making another.
+                Ok(id) if !id.is_empty() => {
+                    let made = crate::model::PlaylistSummary { id: id.clone(), name: name.clone(), visibility: "private".into(), is_owner: true, ..Default::default() };
+                    app.playlists.borrow_mut().insert(0, made);
+                    let ui = app.ui();
+                    let a = ui.global::<AddTo>();
+                    a.set_creating(false);
+                    a.set_name("".into());
+                    a.set_lists(app.own_playlist_cards());
+                    a.set_loading(false);
+                    app.add_to_playlist(id, name);
+                }
                 Ok(_) => app.ui().global::<AddTo>().set_busy(false),
                 Err(e) => {
                     app.ui().global::<AddTo>().set_busy(false);

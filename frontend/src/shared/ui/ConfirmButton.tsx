@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Trash2, X } from 'lucide-react'
 import { useT } from '@/shared/i18n'
 import { Button, IconButton } from './Button'
@@ -18,35 +18,51 @@ export function ConfirmButton({
 }) {
   const t = useT()
   const [armed, setArmed] = useState(false)
+  const trash = useRef<HTMLButtonElement>(null)
+  const wrap = useRef<HTMLSpanElement>(null)
+  // If the armed pair had the focus, it goes back to the trash button rather
+  // than falling to the top of the page.
+  const refocus = useRef(false)
+
+  const disarm = () => {
+    refocus.current = !!wrap.current?.contains(document.activeElement)
+    setArmed(false)
+  }
 
   useEffect(() => {
     if (!armed) return
-    const id = setTimeout(() => setArmed(false), 4000)
+    const id = setTimeout(disarm, 4000)
     return () => clearTimeout(id)
+  }, [armed])
+
+  useEffect(() => {
+    if (armed || !refocus.current) return
+    refocus.current = false
+    trash.current?.focus()
   }, [armed])
 
   if (!armed) {
     return (
-      <IconButton label={label} onClick={() => setArmed(true)} disabled={disabled} className="hover:!text-crit">
+      <IconButton ref={trash} label={label} onClick={() => setArmed(true)} disabled={disabled} className="hover:!text-crit">
         <Trash2 className="size-[18px]" />
       </IconButton>
     )
   }
   return (
-    <span className="flex items-center gap-1 animate-[pop-in_.15s_ease-out]">
+    <span ref={wrap} className="flex items-center gap-1 animate-[pop-in_.15s_ease-out]">
       <Button
         size="sm"
         variant="danger"
         disabled={disabled}
         autoFocus
         onClick={() => {
-          setArmed(false)
+          disarm()
           onConfirm()
         }}
       >
         {confirmLabel ?? t('common.delete')}
       </Button>
-      <IconButton label={t('common.cancel')} size="sm" onClick={() => setArmed(false)}>
+      <IconButton label={t('common.cancel')} size="sm" onClick={disarm}>
         <X className="size-4" />
       </IconButton>
     </span>

@@ -1,14 +1,17 @@
 import { Capacitor } from '@capacitor/core'
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { UpdateNotice } from '@/features/appUpdate/UpdateNotice'
 import { updatesSupported } from '@/features/appUpdate/appUpdate'
-import { AuthProvider } from '@/features/auth/AuthProvider'
+import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
 import { AudioPlayerProvider } from '@/features/player/AudioPlayerProvider'
 import { AndroidAuto } from '@/features/player/AndroidAuto'
 import { OfflineProvider } from '@/features/offline/OfflineProvider'
+import { holdDownloads, resetDownloads, scheduleRefresh } from '@/features/tracks/downloads'
 import { setJobsChangedHandler } from '@/shared/api/client'
+import { finishedJobs } from '@/shared/api/jobWatch'
+import type { JobRow } from '@/shared/api/types'
 import { ToastProvider } from '@/shared/ui/ToastProvider'
 
 const queryClient = new QueryClient({
@@ -43,11 +46,48 @@ focusManager.subscribe((focused) => {
 
 setJobsChangedHandler(() => void queryClient.invalidateQueries({ queryKey: ['jobs'] }))
 
+// The page that started an import or a download may be long gone when it ends,
+// and the library never goes stale on its own. The job list, which the shell
+// always watches and polls while anything runs, tells when one has finished.
+let seenJobs: JobRow[] | undefined
+queryClient.getQueryCache().subscribe((e) => {
+  if (e.query.queryKey.length !== 1 || e.query.queryKey[0] !== 'jobs') return
+  if (e.type === 'removed') {
+    seenJobs = undefined
+    return
+  }
+  if (e.type !== 'updated' || e.action.type !== 'success') return
+  const jobs = e.query.state.data as JobRow[] | undefined
+  if (!jobs) return
+  if (finishedJobs(seenJobs, jobs).length > 0) scheduleRefresh(queryClient)
+  seenJobs = jobs
+})
+
+/** Downloads are tracked outside the query cache, which the sign-in and
+ *  sign-out already clear: drop them when another account signs in. Signed
+ *  out (an expired session too), they wait for the same one, as the player's
+ *  queue does. */
+function ForgetOnAccountChange() {
+  const id = useAuth().user?.user_id ?? null
+  const last = useRef(id)
+  useEffect(() => {
+    if (!id) {
+      holdDownloads(true)
+      return
+    }
+    if (last.current && last.current !== id) resetDownloads()
+    last.current = id
+    holdDownloads(false)
+  }, [id])
+  return null
+}
+
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AuthProvider>
+          <ForgetOnAccountChange />
           <OfflineProvider>
             {/* ToastProvider wraps the player so the player can surface toasts
                 (e.g. a track that fails to load). Children get both contexts. */}
