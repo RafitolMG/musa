@@ -49,6 +49,7 @@ fn prepare_cover(bytes: &[u8]) -> Result<(String, slint::SharedPixelBuffer<slint
 
 impl App {
     pub fn wire_playlist(self: &Rc<Self>, ui: &AppWindow) {
+        ui.global::<TextLimit>().on_clip(|text, n| text.chars().take(n.max(0) as usize).collect::<String>().into());
         let g = ui.global::<PlEdit>();
         macro_rules! on {
             ($set:ident, |$app:ident| $body:expr) => {{

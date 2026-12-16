@@ -486,6 +486,12 @@ export component Chip inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// A field's limit, as the web's maxLength: what's typed or pasted past it
+// is cut, by characters.
+export global TextLimit {
+    pure callback clip(string, int) -> string;
+}
+
 // `.input`: a text field. Focus lights its border cyan and rings it with a
 // 3px cyan haze, like the web's box-shadow.
 export component Field inherits Rectangle {
@@ -493,6 +499,8 @@ export component Field inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
     in property <bool> autofocus;
+    // characters at most; 0 for no limit
+    in property <int> max-length;
     in property <length> font-size: 16px;
     out property <bool> has-focus: input.has-focus;
     callback accepted();
@@ -529,6 +537,7 @@ export component Field inherits Rectangle {
             wrap: root.multi ? word-wrap : no-wrap;
             vertical-alignment: root.multi ? top : center;
             init => { if root.autofocus { self.focus(); } }
+            edited => { if root.max-length > 0 && self.text.character-count > root.max-length { self.text = TextLimit.clip(self.text, root.max-length); } }
             accepted => { root.accepted(); }
         }
     }

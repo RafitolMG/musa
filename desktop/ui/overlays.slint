@@ -200,6 +200,7 @@ export component AddToSheet inherits Sheet {
                 text <=> AddTo.name;
                 placeholder: T.tr("track.playlistName");
                 autofocus: true;
+                max-length: 120;
                 accepted => { if AddTo.name != "" && !AddTo.busy { AddTo.create(AddTo.name); } }
             }
             Button {

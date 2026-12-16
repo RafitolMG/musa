@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Player, QueueState, QueueRow, Nav } from "state.slint";
-import { Icon, Button } from "widgets/base.slint";
+import { Icon, Button, TextLimit } from "widgets/base.slint";
 import { Cover } from "widgets/cover.slint";
 import { NowPlayingTick } from "widgets/lyre.slint";
 import { ScrollBar } from "widgets/page.slint";
@@ -115,6 +115,7 @@ export component QueueList inherits VerticalLayout {
                     single-line: true;
                     text <=> root.draft;
                     init => { self.focus(); }
+                    edited => { if self.text.character-count > 120 { self.text = TextLimit.clip(self.text, 120); } }
                     accepted => { QueueState.save(root.draft); root.naming = false; root.draft = ""; Nav.refocus += 1; }
                 }
                 if root.draft == "": Text { x: 14px; text: T.tr("track.playlistName"); font-size: 14px; color: Theme.ink-lo; vertical-alignment: center; }

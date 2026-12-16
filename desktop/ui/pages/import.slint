@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Nav, Session } from "../state.slint";
-import { Button, Variant, Icon } from "../widgets/base.slint";
+import { Button, Variant, Icon, TextLimit } from "../widgets/base.slint";
 import { Page, PageTitle, ScrollBar } from "../widgets/page.slint";
 import { Notice, Section } from "../widgets/cards.slint";
 import { Cover } from "../widgets/cover.slint";
@@ -133,6 +133,7 @@ component Input inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
     in property <bool> enabled: true;
+    in property <int> max-length;
     height: 44px;
     border-radius: 4px;
     border-width: 1px;
@@ -153,6 +154,7 @@ component Input inherits Rectangle {
         font-size: 16px;
         color: Theme.ink-hi;
         selection-background-color: Theme.cool.with-alpha(0.3);
+        edited => { if root.max-length > 0 && self.text.character-count > root.max-length { self.text = TextLimit.clip(self.text, root.max-length); } }
     }
     if root.text == "": Text {
         x: 14px;
@@ -250,7 +252,7 @@ export component ImportPage inherits Page {
                 Small { text: T.tr("import.limits"); color: Theme.ink-lo; wrap: word-wrap; height: self.preferred-height < 25px ? 20px : self.preferred-height; }
                 Rectangle { height: 16px; }
                 Label { text: T.tr("import.nameLabel"); }
-                Input { text <=> Imp.name; placeholder: T.tr("import.namePlaceholder"); enabled: !root.running; }
+                Input { text <=> Imp.name; placeholder: T.tr("import.namePlaceholder"); enabled: !root.running; max-length: 200; }
                 Rectangle { height: 16px; }
                 FlexboxLayout {
                     alignment: end;
