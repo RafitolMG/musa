@@ -39,7 +39,7 @@ def test_a_normal_body_still_reaches_the_handler(monkeypatch):
     """The first attempt at this limiter read the body and could not put it back,
     which turned every POST in the app into a 422. /api/auth/login is the canary:
     it is unauthenticated, so a 422 here can only mean the body went missing."""
-    def reject(username, password):
+    def reject(username, password, mfa_code=None):
         raise homeauth.HomeAuthError("nope", status_code=401)
 
     monkeypatch.setattr(auth_routes.homeauth, "login", reject)

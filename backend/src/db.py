@@ -825,14 +825,15 @@ def delete_session(session_id: str) -> None:
 
 
 def delete_expired_sessions(max_age_days: int) -> int:
-    """Delete session rows past their absolute lifetime (by created_at) and
-    return how many were removed. Timestamps are UTC ISO-8601 at seconds
-    precision, so a lexicographic `<` against the cutoff is monotonic in time.
-    Keeps the sessions table (which holds live refresh credentials) from growing
-    without bound and stops an expired cookie leaving a usable session behind."""
+    """Delete session rows unused for `max_age_days` (by last_seen_at, as the
+    lifetime slides with use) and return how many were removed. Timestamps are
+    UTC ISO-8601 at seconds precision, so a lexicographic `<` against the cutoff
+    is monotonic in time. Keeps the sessions table (which holds live refresh
+    credentials) from growing without bound and stops an expired cookie leaving
+    a usable session behind."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat(timespec="seconds")
     with _write() as conn:
-        cur = conn.execute("DELETE FROM sessions WHERE created_at < ?", (cutoff,))
+        cur = conn.execute("DELETE FROM sessions WHERE last_seen_at < ?", (cutoff,))
         return cur.rowcount
 
 
@@ -855,12 +856,11 @@ def set_session_client(
 def admin_list_devices(*, seen_within_days: int, max_age_days: int) -> list[dict[str, Any]]:
     """One row per live session seen in the last `seen_within_days`, most
     recently seen first. Logout and a rejected refresh delete the row, so what's
-    left to rule out is a session past its lifetime (`max_age_days`, the
+    left to rule out is a session past its lifetime (`max_age_days` unused, the
     cookie's) and one whose access token ran out with no refresh cookie to
     renew it. Never exposes the session id: it's the cookie."""
     now = datetime.now(timezone.utc)
-    seen_cutoff = (now - timedelta(days=seen_within_days)).isoformat(timespec="seconds")
-    created_cutoff = (now - timedelta(days=max_age_days)).isoformat(timespec="seconds")
+    seen_cutoff = (now - timedelta(days=min(seen_within_days, max_age_days))).isoformat(timespec="seconds")
     rows = _get_conn().execute(
         """
         SELECT username,
@@ -872,11 +872,10 @@ def admin_list_devices(*, seen_within_days: int, max_age_days: int) -> list[dict
                created_at
           FROM sessions
          WHERE last_seen_at >= ?
-           AND created_at >= ?
            AND (refresh_cookie IS NOT NULL OR access_expires_at > ?)
          ORDER BY last_seen_at DESC
         """,
-        (seen_cutoff, created_cutoff, now.isoformat(timespec="seconds")),
+        (seen_cutoff, now.isoformat(timespec="seconds")),
     ).fetchall()
     return [dict(r) for r in rows]
 
@@ -1004,7 +1003,7 @@ def list_tracks_for_backfill(only_missing_album: bool = False) -> list[dict[str,
     conn = _get_conn()
     where = "WHERE album IS NULL OR album = ''" if only_missing_album else ""
     rows = conn.execute(
-        f"SELECT video_id, codec, bitrate, file_path, artist, album FROM tracks {where}"
+        f"SELECT video_id, codec, bitrate, file_path, title, artist, album FROM tracks {where}"
     ).fetchall()
     return [dict(r) for r in rows]
 

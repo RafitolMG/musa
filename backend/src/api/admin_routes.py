@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import threading
+from contextlib import contextmanager
 
 import yt_dlp
 
@@ -22,6 +24,20 @@ from src import app_releases, auth, config, db, ytDownloaderFunctions, ytmusic
 from src.auth import CurrentUser, require_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+# The track maintenance passes rewrite the same columns for minutes: one at a
+# time, so a second tap (or a second tab) can't race the first.
+_maintenance_lock = threading.Lock()
+
+
+@contextmanager
+def _one_maintenance():
+    if not _maintenance_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="another maintenance task is running")
+    try:
+        yield
+    finally:
+        _maintenance_lock.release()
 
 # Mirrors routes.py:1759 — a YouTube video id is 11 url-safe base64 chars.
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -154,15 +170,22 @@ def delete_track(
 @router.post("/tracks/backfill-metadata")
 def backfill_metadata(
     only_missing: bool = True,
-    overwrite_artist: bool = True,
+    overwrite_artist: bool = False,
     user: CurrentUser = Depends(require_admin),
 ) -> dict:
     """Recover album / multi-artist / year for existing tracks by reading the
     metadata yt-dlp already embedded in each file (ffprobe, fully offline — no
     YouTube call). `only_missing` scans just tracks with no album (the ones
-    downloaded before the album columns existed); `overwrite_artist` upgrades a
-    single-name artist to the file's joined multi-artist string. Idempotent and
-    re-runnable."""
+    downloaded before the album columns existed). Title and artist are only
+    filled when empty: a track without an album stays in the scan on every run,
+    and the file's tags would undo what tidy/refetch-artists left there.
+    `overwrite_artist` still forces the file's joined multi-artist string.
+    Idempotent and re-runnable."""
+    with _one_maintenance():
+        return _backfill_metadata(only_missing, overwrite_artist)
+
+
+def _backfill_metadata(only_missing: bool, overwrite_artist: bool) -> dict:
     scanned = updated = no_file = no_new = 0
     for t in db.list_tracks_for_backfill(only_missing_album=only_missing):
         scanned += 1
@@ -175,7 +198,7 @@ def backfill_metadata(
             "album_artist": tags["album_artist"],
             "release_year": tags["release_year"],
         }
-        if tags["title"]:
+        if tags["title"] and not (t.get("title") or "").strip():
             fields["title"] = tags["title"]
         # Artist: fill when missing, or upgrade to the file's (joined, multi-
         # artist) value when overwrite is on — the embedded tag is yt-dlp's.
@@ -205,6 +228,11 @@ def normalize_artists(
     normalize_artist_names). Cleans up the over-stuffed credit lists the backfill
     wrote (YT Music dumps writers/producers alongside performers). Offline,
     idempotent, re-runnable; only rows whose artist actually changes are touched."""
+    with _one_maintenance():
+        return _normalize_artists()
+
+
+def _normalize_artists() -> dict:
     scanned = updated = 0
     samples: list[dict] = []
     for t in db.list_tracks_for_backfill(only_missing_album=False):
@@ -237,6 +265,11 @@ def refetch_artists(
     Online and slower (network per track); needs YTMUSIC_ENABLED and, on a
     datacenter IP, possibly cookies. Falls through silently for tracks not in
     the YT Music catalog (no_clean), leaving their value untouched. Idempotent."""
+    with _one_maintenance():
+        return _refetch_artists()
+
+
+def _refetch_artists() -> dict:
     scanned = updated = no_clean = 0
     samples: list[dict] = []
     # Many rows share a video id (codec/bitrate variants) — resolve each id once.

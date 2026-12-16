@@ -294,10 +294,10 @@ export const api = {
   },
 
   // ── auth ──
-  login: (usernameOrEmail: string, password: string) =>
+  login: (usernameOrEmail: string, password: string, mfaCode?: string) =>
     json(
       '/api/auth/login',
-      { method: 'POST', body: JSON.stringify({ usernameOrEmail, password }) },
+      { method: 'POST', body: JSON.stringify({ usernameOrEmail, password, mfaCode }) },
       whoamiSchema,
     ),
 
@@ -317,7 +317,9 @@ export const api = {
     }),
 
   authConfig: () =>
-    json<{ homeauth_base_url: string; register_url: string; account_url?: string }>('/api/auth/config'),
+    json<{ homeauth_base_url: string; register_url: string; account_url?: string; forgot_url?: string }>(
+      '/api/auth/config',
+    ),
 
   // ── search ──
   suggest: (q: string, hl = 'es') =>

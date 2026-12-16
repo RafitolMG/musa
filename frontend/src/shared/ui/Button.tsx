@@ -1,6 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Link, type LinkProps } from 'react-router-dom'
 import { LoaderCircle, Pause, Play } from 'lucide-react'
+import { useT } from '@/shared/i18n'
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'cool'
 type Size = 'sm' | 'md' | 'lg'
@@ -115,19 +116,22 @@ export function PlayFab({
 }: {
   playing?: boolean
   onClick: (e: React.MouseEvent) => void
+  /** What it does when nothing of its own plays; while it plays, it pauses. */
   label: string
   size?: 'md' | 'lg' | 'xl'
   className?: string
   busy?: boolean
 }) {
+  const t = useT()
+  const name = playing && !busy ? t('common.pause') : label
   const dims = size === 'xl' ? 'size-16' : size === 'lg' ? 'size-14' : 'size-11'
   const icon = size === 'md' ? 'size-5' : 'size-6'
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={label}
-      title={label}
+      aria-label={name}
+      title={name}
       className={`focus-vis play-fab ${dims} shrink-0 rounded-full inline-flex items-center justify-center text-page transition active:scale-95 ${className}`}
     >
       {busy ? (

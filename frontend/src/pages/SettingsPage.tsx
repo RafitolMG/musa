@@ -17,6 +17,7 @@ import { Identity } from '@/app/shell/ProfileMenu'
 import { Button, buttonClass } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useIsDesktop } from '@/shared/ui/Overlay'
+import { LoadError } from '@/shared/ui/LoadError'
 
 export default function SettingsPage() {
   const t = useT()
@@ -195,7 +196,15 @@ function YtmSyncSection() {
   const run = useMutation({ mutationFn: () => api.runYtmSync(), onSuccess: report, onError: failed })
 
   const s = q.data
-  if (!s) return null
+  if (!s) {
+    if (!q.isError) return null
+    return (
+      <section className="settings-card">
+        <h2 className="settings-heading">{t('settings.ytm')}</h2>
+        <LoadError onRetry={() => void q.refetch()} />
+      </section>
+    )
+  }
   const enabled = wanted ?? s.enabled
   const busy = wanted !== null || toggle.isPending || run.isPending
   const locked = !s.available || busy

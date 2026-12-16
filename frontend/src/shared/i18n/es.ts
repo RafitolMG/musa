@@ -32,6 +32,12 @@ export const es = {
   'common.delete': 'Eliminar',
   'common.edit': 'Editar',
   'common.retry': 'Reintentar',
+  'common.tooMany': 'Demasiadas peticiones. Espera un momento.',
+  'common.ytmDown': 'YouTube Music no responde. Prueba otra vez en un momento.',
+  'common.searchFor': '«{q}»',
+  'common.scrollBack': 'Desplazar atrás',
+  'common.scrollOn': 'Desplazar adelante',
+  'auth.checking': 'Comprobando la sesión…',
   'common.refresh': 'Actualizar',
   'common.more': 'Más opciones',
   'common.seeAll': 'Ver todo',
@@ -432,6 +438,7 @@ export const es = {
   'keys.search': 'Buscar',
   'keys.like': 'Me gusta de la que suena',
   'keys.help': 'Mostrar esta ayuda',
+  'keys.space': 'Espacio',
 
   // ── login ──
   'login.title': 'Inicia sesión',
@@ -441,6 +448,13 @@ export const es = {
   'login.submitting': 'Entrando…',
   'login.failed': 'Usuario o contraseña incorrectos',
   'login.error': 'No se ha podido iniciar sesión',
+  'login.mfaCode': 'Código de verificación',
+  'login.mfaHint': 'También vale un código de recuperación.',
+  'login.mfaInvalid': 'Código incorrecto',
+  'login.mfaSubmit': 'Verificar',
+  'login.otherAccount': 'Usar otra cuenta',
+  'login.forgot': '¿Has olvidado la contraseña?',
+  'login.tooMany': 'Demasiados intentos. Espera un momento.',
 
   // — added with the redesign —
   'capture.importPlaylist': 'Añadir a la biblioteca',
@@ -477,6 +491,7 @@ export const es = {
   'explore.showLess': 'Ver menos',
   'explore.import': 'Importar playlist',
   'explore.importing': 'Importando «{title}»',
+  'explore.importFailed': 'No se ha podido importar esta playlist',
   'explore.empty': 'YouTube Music no tiene nada aquí ahora mismo.',
   'mix.toDiscover': { one: '{n} por descubrir', other: '{n} por descubrir' },
   'library.imported': '«{name}» importada: {n} añadidas, {missing} sin descargar',
@@ -588,6 +603,7 @@ export const es = {
   'admin.refetchArtists': 'Recuperar artistas',
   'admin.refetchArtistsHint': 'Pide a YouTube Music los intérpretes reales de cada canción. Una llamada por canción.',
   'admin.run': 'Ejecutar',
+  'admin.confirmRun': 'Confirmar',
   'admin.updatedOf': '{n} de {total} actualizadas',
   'admin.sort.largest': 'Más grandes',
   'admin.sort.smallest': 'Más pequeñas',
@@ -627,6 +643,7 @@ export const es = {
   'error.title': 'Algo ha fallado',
   'error.hint': 'Un componente se ha roto. Recarga para seguir; tu música y tu cola siguen ahí.',
   'error.reload': 'Recargar',
+  'error.pageHint': 'Esta página ha fallado. Ve a otra o recárgala.',
   'capture.saveFailed': 'No se ha podido guardar el archivo',
 
   'desktopApp.title': 'Instalar la app',

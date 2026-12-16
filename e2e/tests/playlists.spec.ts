@@ -120,7 +120,9 @@ test.describe('the playlists tab', () => {
     await page.goto('/')
     await sidebar(page).getByRole('button', { name: 'New playlist' }).click()
     const dialog = page.getByRole('dialog', { name: 'New playlist' })
-    await dialog.getByRole('textbox', { name: 'Name' }).fill('Garage Nights')
+    // Ready to type the name, not on the close button.
+    await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused()
+    await page.keyboard.type('Garage Nights')
     await dialog.getByRole('textbox', { name: 'Name' }).press('Enter')
     await expect(toast(page, 'Playlist created')).toBeVisible()
     await expect(heading(page, 'Garage Nights')).toBeVisible()
@@ -232,6 +234,7 @@ test.describe('a playlist page', () => {
     await menu.getByRole('menuitem', { name: 'Edit playlist' }).click()
     const dialog = page.getByRole('dialog', { name: 'Edit playlist' })
     await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Sunday Chill')
+    await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused()
     await expect(dialog.getByRole('radio', { name: /^Private/ })).toBeChecked()
     await dialog.getByRole('textbox', { name: 'Name' }).fill('Sunday Reset')
     await dialog.getByRole('textbox', { name: 'Description' }).fill('coffee, plants, no notifications')

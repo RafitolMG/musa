@@ -411,6 +411,26 @@ test('now playing mirrors the queue, skips, and links back to where it plays fro
   await expect(np.root).toBeHidden()
 })
 
+test('Escape closes the menu over now playing, also after the song changes', async ({ page }) => {
+  await playLateNight(page)
+  await playerBar(page).open.click()
+  const np = nowPlaying(page)
+  const menu = page.getByRole('menu', { name: 'Sleep timer' })
+  await np.root.getByRole('button', { name: 'Sleep timer' }).click()
+  await expect(menu).toBeVisible()
+
+  // The player redraws under the open menu.
+  await seekNearEnd(page)
+  await expect(np.root.getByRole('heading', { name: lateNightTitles[1] })).toBeVisible()
+  await expect(menu).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(np.root).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(np.root).toBeHidden()
+})
+
 test('the sleep timer menu sets, shows and clears a timer', async ({ page }) => {
   await playLateNight(page)
   await playerBar(page).open.click()

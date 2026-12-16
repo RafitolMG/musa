@@ -1,5 +1,6 @@
 import {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -26,7 +27,7 @@ export type AuthedUser = Whoami
 type AuthState = {
   user: AuthedUser | null
   loading: boolean
-  login: (usernameOrEmail: string, password: string) => Promise<void>
+  login: (usernameOrEmail: string, password: string, mfaCode?: string) => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -111,8 +112,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user])
 
   const login = useCallback(
-    async (usernameOrEmail: string, password: string) => {
-      const u = await api.login(usernameOrEmail, password)
+    async (usernameOrEmail: string, password: string, mfaCode?: string) => {
+      const u = await api.login(usernameOrEmail, password, mfaCode)
       // Drop any cached queries from a previous account before showing this one —
       // React Query keys aren't user-scoped, so without this a second user on a
       // shared device would briefly see the first user's library/playlists/etc.
@@ -132,10 +133,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // ignore — we drop local state regardless
     }
     clearMediaToken()
-    setUser(null)
-    queryClient.clear()
     forgetCarLists()
     navigate('/login', { replace: true })
+    // The router moves in a transition. Dropping the user outside it would
+    // draw the old page signed out first, and RequireAuth would hand that
+    // page to the login as where to go back: the next account landed there.
+    startTransition(() => {
+      setUser(null)
+      queryClient.clear()
+    })
   }, [navigate, setUser, queryClient])
 
   // Wire the global 401 handler — when any API call gets a 401, redirect to

@@ -5,6 +5,7 @@ import { SIDESTORE_SOURCE, sideStoreAddSource } from '@/features/appUpdate/sideS
 import { useT, type MsgKey } from '@/shared/i18n'
 import { buttonClass } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
+import { LoadError } from '@/shared/ui/LoadError'
 
 type Platform = 'windows' | 'macos' | 'linux'
 type Phone = 'android' | 'ios'
@@ -86,6 +87,14 @@ export default function DesktopAppPage() {
   )
 }
 
+/** Why there's no file to offer: still asking, the server didn't answer, or
+ *  nothing published yet. */
+function NoFile({ q }: { q: { isPending: boolean; isError: boolean; refetch: () => unknown } }) {
+  const t = useT()
+  if (q.isError) return <LoadError onRetry={() => void q.refetch()} />
+  return <p className="text-sm text-ink-lo">{t(q.isPending ? 'common.loading' : 'mobileApp.notYet')}</p>
+}
+
 /** Mobile releases aren't the repo's Latest (desktop's is), so their files
  *  come from the server's view of the releases instead of a fixed link. */
 function PhoneSections({ first }: { first: Phone | null }) {
@@ -115,7 +124,7 @@ function PhoneSections({ first }: { first: Phone | null }) {
             {t('desktopApp.download', { format: 'APK' })}
           </a>
         ) : (
-          <p className="text-sm text-ink-lo">{t(q.isPending ? 'common.loading' : 'mobileApp.notYet')}</p>
+          <NoFile q={q} />
         )
       ) : ipa ? (
         <div className="flex flex-wrap gap-2">
@@ -129,7 +138,7 @@ function PhoneSections({ first }: { first: Phone | null }) {
           </button>
         </div>
       ) : (
-        <p className="text-sm text-ink-lo">{t(q.isPending ? 'common.loading' : 'mobileApp.notYet')}</p>
+        <NoFile q={q} />
       )}
       <p className="mt-4 text-sm leading-relaxed text-ink-lo">{t(p === 'android' ? 'mobileApp.androidHint' : 'mobileApp.iosHint')}</p>
     </section>

@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { History, Search, SlidersHorizontal, X } from 'lucide-react'
 import { api } from '@/shared/api/client'
+import { useAuth } from '@/features/auth/AuthProvider'
 import type { ExternalCatalogItem, LibraryItem, SearchResultItem } from '@/shared/api/types'
 import { LinkPanel, isLink } from '@/features/capture/LinkPanel'
 import { exploreQuery } from '@/features/catalog/queries'
@@ -24,22 +25,36 @@ import { PlayFab } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { CardGrid, MediaCard } from '@/shared/ui/MediaCard'
 import { NowPlayingTick } from '@/shared/ui/NowPlayingTick'
+import { LoadError, RetryButton } from '@/shared/ui/LoadError'
 import { useArtistImage } from '@/features/tracks/artistImages'
 import { CardSkeletons, Chips, Notice, RowSkeletons, Section, Shelf } from '@/shared/ui/Section'
 
 type Tab = 'all' | 'songs' | 'albums' | 'artists' | 'videos'
 
+// The library answers from memory on every pause between keys. YouTube Music
+// costs the user's extraction budget and takes seconds, so it waits this much
+// longer for the typing to settle.
+const REMOTE_SETTLE_MS = 450
+
+// One list per account: on a shared device the next one to sign in mustn't
+// see them. The old list, shared by everyone, is dropped.
 const RECENT_KEY = 'ytdl.search.recent'
-function loadRecent(): string[] {
+try {
+  localStorage.removeItem(RECENT_KEY)
+} catch {
+  /* private mode */
+}
+const recentKey = (userId: string | undefined) => `${RECENT_KEY}.${userId ?? ''}`
+function loadRecent(key: string): string[] {
   try {
-    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') as string[]
+    return JSON.parse(localStorage.getItem(key) ?? '[]') as string[]
   } catch {
     return []
   }
 }
-function saveRecent(list: string[]) {
+function saveRecent(key: string, list: string[]) {
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12)))
+    localStorage.setItem(key, JSON.stringify(list.slice(0, 12)))
   } catch {
     /* private mode */
   }
@@ -59,7 +74,8 @@ export default function SearchPage() {
   const urlQ = params.get('q') ?? ''
   const tab = (params.get('type') as Tab) || 'all'
   const [text, setText] = useState(urlQ)
-  const [recent, setRecent] = useState(loadRecent)
+  const storeKey = recentKey(useAuth().user?.user_id)
+  const [recent, setRecent] = useState(() => loadRecent(storeKey))
   const input = useRef<HTMLInputElement>(null)
   const q = useDebounced(text.trim(), 280)
   const link = isLink(text) ? text.trim() : null
@@ -96,7 +112,7 @@ export default function SearchPage() {
     if (v.length < 2 || isLink(v)) return
     const next = [v, ...recent.filter((r) => norm(r) !== norm(v))]
     setRecent(next)
-    saveRecent(next)
+    saveRecent(storeKey, next)
   }
 
   const setTab = (v: Tab) => {
@@ -160,12 +176,12 @@ export default function SearchPage() {
           }}
           onClear={() => {
             setRecent([])
-            saveRecent([])
+            saveRecent(storeKey, [])
           }}
           onRemove={(r) => {
             const next = recent.filter((x) => x !== r)
             setRecent(next)
-            saveRecent(next)
+            saveRecent(storeKey, next)
           }}
         />
       )}
@@ -231,7 +247,7 @@ function Idle({
           </ul>
         </Section>
       )}
-      <ExploreBrowse data={explore.data} loading={explore.isLoading} />
+      <ExploreBrowse data={explore.data} loading={explore.isLoading} onRetry={explore.isError ? () => void explore.refetch() : undefined} />
     </div>
   )
 }
@@ -253,6 +269,7 @@ function Results({
 }) {
   const t = useT()
   const playFrom = usePlayFrom()
+  const settled = useDebounced(q, REMOTE_SETTLE_MS) === q
 
   const local = useQuery({
     queryKey: ['discover', 'local', q],
@@ -264,25 +281,25 @@ function Results({
     queryKey: ['discover', 'external', q],
     queryFn: () => api.discover({ q, scope: 'external', external_limit: 20 }),
     staleTime: 5 * 60_000,
-    enabled: tab !== 'videos',
+    enabled: settled && tab !== 'videos',
   })
   const albums = useQuery({
     queryKey: ['album-search', q],
     queryFn: () => api.albumSearch(q, 12),
     staleTime: 5 * 60_000,
-    enabled: tab === 'all' || tab === 'albums',
+    enabled: settled && (tab === 'all' || tab === 'albums'),
   })
   const videos = useQuery({
     queryKey: ['video-search', q],
     queryFn: () => api.search(q, 20),
     staleTime: 5 * 60_000,
-    enabled: tab === 'videos',
+    enabled: settled && tab === 'videos',
   })
   const suggest = useQuery({
     queryKey: ['suggest', q],
     queryFn: () => api.suggest(q, getLang()),
     staleTime: 5 * 60_000,
-    enabled: tab === 'all',
+    enabled: settled && tab === 'all',
   })
 
   // The in-memory library index trails a fresh download by a moment; the
@@ -316,15 +333,26 @@ function Results({
     })
   }, [songs, remote, q])
 
-  const ctx = { label: `«${q}»`, to: `/search?q=${encodeURIComponent(q)}` }
+  const ctx = { label: t('common.searchFor', { q }), to: `/search?q=${encodeURIComponent(q)}` }
   const playSong = (i: number) => {
     onCommit()
     playFrom(songs, i, ctx)
   }
 
-  const loading = local.isLoading && external.isLoading
+  // Pending, not loading: a query still waiting for the typing to settle has
+  // no answer yet either.
+  const loading = local.isLoading && external.isPending
+  // Only an answer from everyone can say nothing matches: a failed YouTube
+  // Music is said as such, further down.
   const empty =
-    !local.isLoading && !external.isLoading && songs.length === 0 && remote.length === 0 && (albums.data?.albums.length ?? 0) === 0
+    !local.isLoading &&
+    !external.isPending &&
+    !albums.isPending &&
+    !external.isError &&
+    !albums.isError &&
+    songs.length === 0 &&
+    remote.length === 0 &&
+    (albums.data?.albums.length ?? 0) === 0
   const altSuggestions = (suggest.data?.suggestions ?? []).filter((s) => norm(s) !== norm(q)).slice(0, 6)
 
   if (tab === 'videos') return <VideoResults q={q} query={videos} />
@@ -343,7 +371,7 @@ function Results({
   const noResults = <Notice icon={<Search className="size-6" />} title={t('search.noResults', { q })} />
 
   if (tab === 'songs')
-    return songs.length === 0 && remote.length === 0 && !local.isLoading && !external.isLoading && !external.isError ? (
+    return songs.length === 0 && remote.length === 0 && !local.isLoading && !external.isPending && !external.isError ? (
       noResults
     ) : (
       <>
@@ -356,15 +384,19 @@ function Results({
             </TrackList>
           </Section>
         )}
-        <RemoteSection items={remote} loading={external.isLoading} failed={external.isError} />
+        <RemoteSection items={remote} loading={external.isPending} failed={external.isError} />
       </>
     )
 
   if (tab === 'albums')
-    return albums.isLoading ? (
+    return albums.isPending ? (
       <CardGrid>
         <CardSkeletons count={8} />
       </CardGrid>
+    ) : albums.isError ? (
+      <Notice tone="error" title={t('common.loadError')} hint={t('search.ytmFailed')}>
+        <RetryButton onRetry={() => void albums.refetch()} />
+      </Notice>
     ) : (albums.data?.albums.length ?? 0) === 0 ? (
       noResults
     ) : (
@@ -442,10 +474,14 @@ function Results({
         </Section>
       )}
 
-      {(albums.isLoading || (albums.data?.albums.length ?? 0) > 0) && (
+      {albums.isError ? (
+        <Section title={t('search.albums')}>
+          <LoadError onRetry={() => void albums.refetch()} />
+        </Section>
+      ) : (albums.isPending || (albums.data?.albums.length ?? 0) > 0) && (
         <Section title={t('search.albums')} action={<SeeAll onClick={() => goTab('albums')} />}>
           <Shelf>
-            {albums.isLoading ? (
+            {albums.isPending ? (
               <CardSkeletons />
             ) : (
               albums.data!.albums.map((a) => (
@@ -462,7 +498,7 @@ function Results({
         </Section>
       )}
 
-      <RemoteSection items={remote.slice(topSongs.filter((s) => s.kind === 'remote').length)} loading={external.isLoading} failed={external.isError} limit={8} />
+      <RemoteSection items={remote.slice(topSongs.filter((s) => s.kind === 'remote').length)} loading={external.isPending} failed={external.isError} limit={8} />
 
       <Section title={t('search.videos')}>
         <button type="button" onClick={() => goTab('videos')} className="chip chip-text">
@@ -563,10 +599,10 @@ function TopResult({
   )
 }
 
-function VideoResults({ q, query }: { q: string; query: { data?: { results: SearchResultItem[] }; isLoading: boolean; isError: boolean } }) {
+function VideoResults({ q, query }: { q: string; query: { data?: { results: SearchResultItem[] }; isPending: boolean; isError: boolean } }) {
   const t = useT()
   const [open, setOpen] = useState<string | null>(null)
-  if (query.isLoading) return <RowSkeletons count={8} />
+  if (query.isPending) return <RowSkeletons count={8} />
   if (query.isError) return <Notice tone="error" title={t('common.loadError')} />
   const rows = query.data?.results ?? []
   if (rows.length === 0) return <Notice icon={<Search className="size-6" />} title={t('search.noResults', { q })} />

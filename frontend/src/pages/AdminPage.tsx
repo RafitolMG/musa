@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, Cookie, Database, HardDrive, Inbox, MonitorSmartphone, Sparkles, Tags, UserRound, Wand2 } from 'lucide-react'
 import { api } from '@/shared/api/client'
@@ -278,7 +278,7 @@ function StorageView() {
             icon={<Tags className="size-5" />}
             title={t('admin.backfill')}
             hint={t('admin.backfillHint')}
-            run={() => api.adminBackfillMetadata({ onlyMissing: true, overwriteArtist: true })}
+            run={() => api.adminBackfillMetadata({ onlyMissing: true, overwriteArtist: false })}
             onDone={refresh}
           />
           <MaintenanceAction
@@ -350,6 +350,14 @@ function MaintenanceAction({
   const t = useT()
   const onError = useErrorToast()
   const m = useMutation({ mutationFn: run, onSuccess: onDone, onError })
+  // They rewrite the whole catalog: the first tap asks, the second runs.
+  const [armed, setArmed] = useState(false)
+  useEffect(() => {
+    if (!armed) return
+    const id = setTimeout(() => setArmed(false), 4000)
+    return () => clearTimeout(id)
+  }, [armed])
+  const action = armed ? t('admin.confirmRun') : t('admin.run')
   return (
     <div className="flex items-start gap-3">
       <span className="mt-0.5 text-violet">{icon}</span>
@@ -363,8 +371,18 @@ function MaintenanceAction({
           </p>
         )}
       </div>
-      <Button size="sm" busy={m.isPending} onClick={() => m.mutate()} aria-label={`${t('admin.run')}: ${title}`}>
-        {t('admin.run')}
+      <Button
+        size="sm"
+        variant={armed ? 'danger' : 'secondary'}
+        busy={m.isPending}
+        onClick={() => {
+          if (!armed) return setArmed(true)
+          setArmed(false)
+          m.mutate()
+        }}
+        aria-label={`${action}: ${title}`}
+      >
+        {action}
       </Button>
     </div>
   )
