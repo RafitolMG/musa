@@ -75,9 +75,9 @@ impl App {
                 let api = app.api();
                 let path = format!("/api/jobs/{}{suffix}", api::enc(&id));
                 let method = method.clone();
-                app.fetch(async move { api.call(method, &path, None).await }, |app, r| {
+                app.fetch(async move { api.call(method, &path, None).await }, move |app, r| {
                     if let Err(e) = r {
-                        app.toast_error(&e.message);
+                        app.job_failed(kind, &e);
                     }
                     app.jobs_fetch();
                     app.poll_jobs();
@@ -252,6 +252,16 @@ impl App {
         end
     }
 
+    /// A cancel, retry or delete that didn't go. Retrying what was already
+    /// retried (a second tap, another device) is no error: the refetch just
+    /// takes its Retry away.
+    pub fn job_failed(self: &Rc<Self>, kind: &str, e: &api::ApiError) {
+        if kind == "retry" && e.status == 409 && e.message.contains("already retried") {
+            return;
+        }
+        self.toast_error(&e.message);
+    }
+
     /// The live state of a job, for the admin's rows.
     pub fn job_row(&self, j: &Job, lang: &str) -> JobItem {
         let s = self.jobs.borrow();
@@ -312,7 +322,7 @@ impl App {
             track: live.and_then(|l| l.track.as_ref()).map(|(i, n, t)| format!("{i}/{n} · {t}")).unwrap_or_default().into(),
             error: if status == "error" { j.error_message.clone() } else { String::new() }.into(),
             can_play: landed.is_some(),
-            can_retry: status != "done",
+            can_retry: status != "done" && j.retried_as.is_none(),
         }
     }
 
