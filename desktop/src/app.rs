@@ -27,7 +27,7 @@ fn voice_colors(voice: &str) -> [u32; 4] {
     }
 }
 
-#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Route {
     pub page: String,
     pub arg: String,
@@ -102,6 +102,8 @@ pub struct App {
     pub settings: RefCell<Settings>,
     pub covers: CoverCache,
     history: RefCell<History>,
+    /// How far down each page was left (pages/scroll.rs).
+    pub scrolls: RefCell<HashMap<Route, f32>>,
     pub toasts: Rc<VecModel<Toast>>,
     toast_id: Cell<i32>,
     lang: RefCell<String>,
@@ -160,6 +162,7 @@ impl App {
             api: RefCell::new(api),
             settings: RefCell::new(settings),
             history: RefCell::new(History::new()),
+            scrolls: RefCell::default(),
             toasts: Rc::new(VecModel::default()),
             toast_id: Cell::new(0),
             lang: RefCell::new(lang.clone()),
@@ -607,8 +610,10 @@ impl App {
         // artist") shows the page.
         self.ui().global::<Player>().set_now_open(false);
         let route = Route { page: page.into(), arg: arg.into() };
+        self.keep_scroll();
         if self.history.borrow_mut().push(route) {
             self.sync_nav();
+            self.show_scroll(false);
         }
     }
 
@@ -616,16 +621,21 @@ impl App {
     pub fn replace_route(self: &Rc<Self>, route: Route) {
         self.history.borrow_mut().replace(route);
         self.sync_nav();
+        self.show_scroll(false);
     }
 
     pub fn back(self: &Rc<Self>) {
+        self.keep_scroll();
         self.history.borrow_mut().back();
         self.sync_nav();
+        self.show_scroll(true);
     }
 
     pub fn forward(self: &Rc<Self>) {
+        self.keep_scroll();
         if self.history.borrow_mut().forward() {
             self.sync_nav();
+            self.show_scroll(true);
         }
     }
 
