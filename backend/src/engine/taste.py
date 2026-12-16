@@ -16,6 +16,9 @@ from src.engine.model import Snapshot
 
 PLAY_HALF_LIFE_DAYS = 30.0
 SKIP_HALF_LIFE_DAYS = 14.0
+# Plays at which a listener's own history is about two thirds of the way to
+# speaking for itself (see Taste.depth).
+DEPTH_PLAYS = 200.0
 _DAY = 86400.0
 
 
@@ -29,6 +32,19 @@ class Taste:
     last_played: dict[str, float] = field(default_factory=dict)
     skipped_recently: dict[str, float] = field(default_factory=dict)
     owned: frozenset[str] = frozenset()
+    chosen: frozenset[str] = frozenset()   # owned, in their playlists or played through
+    n_plays: int = 0
+    memo: dict = field(default_factory=dict, repr=False, compare=False)
+
+    @property
+    def depth(self) -> float:
+        """0 with no plays of their own, ~0.4 at a hundred, ~1 past a thousand:
+        how far their history can speak for itself over the shared graph."""
+        return 1.0 - math.exp(-self.n_plays / DEPTH_PLAYS)
+
+    @property
+    def cold(self) -> float:
+        return 1.0 - self.depth
 
     def track_score(self, vid: str) -> float:
         """Affinity squashed to (-1, 1)."""
@@ -75,6 +91,7 @@ def build(snap: Snapshot, user_id: str, now: float | None = None,
                     w = 0.4 * w
                 t.track[e.video_id] = t.track.get(e.video_id, 0.0) + w
                 t.plays[e.video_id] = t.plays.get(e.video_id, 0) + 1
+                t.n_plays += 1
                 if e.ts > t.last_played.get(e.video_id, 0.0):
                     t.last_played[e.video_id] = e.ts
 
@@ -95,6 +112,10 @@ def build(snap: Snapshot, user_id: str, now: float | None = None,
         t.track[v] = t.track.get(v, 0.0) + 0.35
     for v in sorted(in_playlist):
         t.track[v] = t.track.get(v, 0.0) + 0.35
+    t.chosen = frozenset(
+        v for v in t.owned | in_playlist | t.plays.keys()
+        if v in snap.tracks and t.track.get(v, 0.0) > 0
+    )
 
     raw: dict[str, float] = {}
     for vid, aff in t.track.items():

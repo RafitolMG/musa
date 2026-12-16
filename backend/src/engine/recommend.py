@@ -10,10 +10,12 @@ import copy
 import hashlib
 import math
 import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from src.engine import graph as graph_mod
 from src.engine import queue as queue_mod
+from src.engine import reach as reach_mod
 from src.engine import related as related_mod
 from src.engine import taste as taste_mod
 from src.engine import text
@@ -55,12 +57,13 @@ def taste_seeds(snap: Snapshot, t: taste_mod.Taste, *, count: int, nonce: int,
 
 
 def suggestions(user_id: str, *, limit: int = 18, nonce: int = 0,
-                exclude: set[str] | None = None) -> list[dict]:
+                exclude: set[str] | None = None, snap: Snapshot | None = None,
+                taste: taste_mod.Taste | None = None) -> list[dict]:
     """Songs NOT on the server yet, ranked by how many of the listener's seeds
     point at them (consensus), their rank in each radio, and artist affinity,
     with a slice reserved for artists the listener has never heard."""
-    snap = snapshot()
-    t = taste_mod.taste(snap, user_id)
+    snap = snap or snapshot()
+    t = taste or taste_mod.taste(snap, user_id)
     seeds = taste_seeds(snap, t, count=8, nonce=nonce)
     if not seeds:
         return []
@@ -231,16 +234,9 @@ def _communities(snap: Snapshot, g, t: taste_mod.Taste, seed: int, k: int) -> li
     liked = sorted((a for a, s in t.artist.items() if s > 0), key=lambda a: -t.artist[a])
     if not liked:
         return []
-    credit: dict[str, dict[str, float]] = {}
-    for tr in snap.tracks.values():
-        ms = tr.members
-        for i in range(len(ms)):
-            for j in range(i + 1, len(ms)):
-                credit.setdefault(ms[i], {})[ms[j]] = 1.0
-                credit.setdefault(ms[j], {})[ms[i]] = 1.0
-
     def rel(a: str, b: str) -> float:
-        return min(1.0, 2 * g.artist_colisten.get(a, {}).get(b, 0.0)) + 0.5 * credit.get(a, {}).get(b, 0.0)
+        credit = 0.5 if b in g.credited.get(a, ()) else 0.0
+        return min(1.0, 2 * g.artist_colisten.get(a, {}).get(b, 0.0)) + credit
 
     head = liked[: max(k * 6, 30)]
     rot = int(_unit(seed, "rot") * min(len(head), k * 2))
@@ -276,10 +272,27 @@ def _label(snap: Snapshot, members: list[str], t: taste_mod.Taste) -> str:
     return " · ".join(names) + (f" +{extra}" if extra > 0 else "")
 
 
-def _build_mixes(user_id: str, count: int, size: int, seed: int) -> dict:
-    snap = snapshot()
-    g = graph_mod.graph(snap)
-    t = taste_mod.taste(snap, user_id)
+@dataclass(frozen=True)
+class MixParams:
+    """Cold start in the mixes, scaled by Taste.cold. All zeros gives the
+    mixes as they were before the engine went per-user."""
+    w_reach: float = 0.4
+    w_foreign: float = 0.6
+    foreign_min: float = 0.25
+
+
+MIXES = MixParams()
+LEGACY_MIXES = MixParams(0.0, 0.0, 0.0)
+
+
+def _build_mixes(user_id: str, count: int, size: int, seed: int, *, snap: Snapshot | None = None,
+                 mp: MixParams = MIXES, graph_weights: graph_mod.Weights = graph_mod.DEFAULT,
+                 taste: taste_mod.Taste | None = None) -> dict:
+    snap = snap or snapshot()
+    g = graph_mod.graph(snap, graph_weights)
+    t = taste or taste_mod.taste(snap, user_id)
+    rc = reach_mod.reach(snap, g, t)
+    cold = t.cold
     personalized = bool(t.plays)
     used: set[str] = set()
     mixes: list[dict] = []
@@ -351,10 +364,13 @@ def _build_mixes(user_id: str, count: int, size: int, seed: int) -> dict:
             cands: set[str] = set(core)
             for v in core:
                 cands |= g.neighbors(v)
+            lead = max(mp.foreign_min, cold)
             scored = [
                 (0.6 * relevance(v, core) + 0.3 * t.track_score(v)
                  + 0.15 * (snap.tracks[v].primary in members) + 0.08 * _unit(day_seed, v)
-                 - 0.3 * t.fatigue(v), v)
+                 - 0.3 * t.fatigue(v)
+                 + mp.w_reach * cold * rc.of(snap.tracks[v])
+                 - mp.w_foreign * lead * rc.foreign(snap.tracks[v]), v)
                 for v in cands if v in snap.tracks
             ]
             vids = pick(scored, size)
@@ -379,7 +395,7 @@ def _build_mixes(user_id: str, count: int, size: int, seed: int) -> dict:
             emit("rediscover", "Rediscover", "favourites you haven't played in a while",
                  _sequence(snap, g, vids, {v: s for s, v in old}, day_seed))
         elif kind == "discovery":
-            ext = suggestions(user_id, limit=min(size, 25), nonce=seed % 1000)
+            ext = suggestions(user_id, limit=min(size, 25), nonce=seed % 1000, snap=snap, taste=t)
             lead = [v for v, _ in sorted(t.track.items(), key=lambda kv: kv[1], reverse=True)
                     if v in snap.tracks and v not in used][:3]
             emit("discovery", "Fresh Finds", "new to you", lead, ext)

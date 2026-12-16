@@ -8,11 +8,17 @@ only the current track:
           + taste (track and artist affinity)
           - resemblance to what was skipped this session
           - fatigue (heard in the last hours) and recent skips
+          + reach (leads back to the listener's own picks), by coldness
+          - foreign (nothing of theirs leads to it)
 
 then picks greedily with a diversity penalty (no artist back-to-back, capped
 artist share, redundancy against already-picked tracks) and reserves a slice
 for tracks the listener has never played, so the queue explores instead of
 looping the same favourites.
+
+A listener with little history of their own (`Taste.cold` near 1) would
+otherwise get the graph's idea of a track, which is whoever listens the most:
+their own picks and artists lead instead.
 """
 from __future__ import annotations
 
@@ -21,6 +27,7 @@ import math
 from dataclasses import dataclass, field
 
 from src.engine import graph as graph_mod
+from src.engine import reach as reach_mod
 from src.engine import related as related_mod
 from src.engine import taste as taste_mod
 from src.engine.model import Snapshot, snapshot
@@ -45,6 +52,13 @@ class Params:
     diversity_redundancy: float = 0.3
     artist_share: float = 0.45
     explore_every: int = 4
+    # Own picks over the shared graph, scaled by Taste.cold. Everyone gets
+    # `foreign_min` of the foreign penalty however long their history.
+    w_reach: float = 0.5
+    w_foreign: float = 0.6
+    foreign_min: float = 0.25
+    cold_artists: int = 12      # their nearest artists' tracks join the candidates
+    cold_seeds: int = 3         # more positives whose cached upstream radio counts
 
 
 DEFAULT = Params()
@@ -114,6 +128,8 @@ def continue_queue(
     g = graph_mod.graph(snap, graph_weights)
     t = taste or taste_mod.taste(snap, user_id)
     p = params
+    rc = reach_mod.reach(snap, g, t)
+    cold = t.cold
 
     positives: list[tuple[str, float]] = []
     skipped: list[str] = []
@@ -130,8 +146,17 @@ def continue_queue(
     wsum = sum(x for _, x in positives) or 1.0
 
     seeds = [v for v, _ in positives[: p.radio_seeds]]
+    # Cached radio only for these: they must not add a wait to the request.
+    extra = [v for v, _ in positives[len(seeds): len(seeds) + round(p.cold_seeds * cold)]]
     if radio_lists is None:
         radio_lists = related_mod.related_many(seeds) if seeds else {}
+        for v in extra:
+            hit = related_mod.peek(v)
+            if hit is None:
+                related_mod.prime([v])
+            else:
+                radio_lists[v] = hit
+    seeds += extra
     rel, ext = _radio_rel(snap, {s: radio_lists.get(s, []) for s in seeds})
 
     banned = set(exclude) | seen_ctx
@@ -142,6 +167,8 @@ def continue_queue(
         cands.update(m)
     favourites = sorted(t.track, key=t.track.get, reverse=True)[:40]
     cands.update(favourites)
+    for a in rc.top_artists(round(p.cold_artists * cold)):
+        cands.update(snap.by_artist.get(a, ())[:10])
     cands = {c for c in cands if c in snap.tracks and c not in banned}
     if len(cands) < count * 3:
         # A niche seed with no neighbours must not end the queue.
@@ -165,7 +192,7 @@ def continue_queue(
         local /= wsum
         radio = 0.0
         if seeds:
-            radio = sum(rel.get(s, {}).get(c, 0.0) * wi for s, wi in positives[: p.radio_seeds]) / wsum
+            radio = sum(rel.get(s, {}).get(c, 0.0) * wi for s, wi in positives[: len(seeds)]) / wsum
         neg = max((g.sim(s, c) for s in skipped[:5]), default=0.0)
         taste_s = 0.5 * t.track_score(c) + 0.5 * t.artist_score(tr.members)
         score = (
@@ -173,6 +200,8 @@ def continue_queue(
             - p.w_skip_sim * neg - p.w_fatigue * t.fatigue(c)
             - p.w_recent_skip * t.skipped_recently.get(c, 0.0)
             + p.w_jitter * _unit(nonce, user_id, c)
+            + p.w_reach * cold * rc.of(tr)
+            - p.w_foreign * max(p.foreign_min, cold) * rc.foreign(tr)
         )
         if radio > local and radio > 0:
             reason = "radio"
@@ -189,13 +218,13 @@ def continue_queue(
 
     externals: list[dict] = []
     if external > 0 and ext:
-        ranked = sorted(
-            ext.values(),
-            key=lambda e: (e["rel"] * (1 + 0.5 * (e["votes"] - 1))
-                           + 0.3 * t.artist_score(tuple(_keys(e["item"].get("artist"))))
-                           + p.w_jitter * _unit(nonce, e["item"]["video_id"])),
-            reverse=True,
-        )
+        def up_score(e):
+            keys = tuple(_keys(e["item"].get("artist")))
+            return (e["rel"] * (1 + 0.5 * (e["votes"] - 1))
+                    + 0.3 * t.artist_score(keys) + 0.3 * cold * rc.of_artists(keys)
+                    + p.w_jitter * _unit(nonce, e["item"]["video_id"]))
+
+        ranked = sorted(ext.values(), key=up_score, reverse=True)
         externals = _dedup_external(snap, [e["item"] for e in ranked], banned)[:external]
     return Result(picks=picks, external=externals)
 
