@@ -45,7 +45,8 @@ impl App {
     }
 
     fn media_event(self: &Rc<Self>, event: MediaControlEvent) {
-        let playing = self.player.borrow().is_playing();
+        // what was asked for, also while a track loads
+        let playing = self.player.borrow().wants_play();
         match event {
             MediaControlEvent::Play if !playing => self.toggle_play(),
             MediaControlEvent::Pause if playing => self.toggle_play(),
