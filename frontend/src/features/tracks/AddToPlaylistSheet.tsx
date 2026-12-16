@@ -7,6 +7,7 @@ import { useT } from '@/shared/i18n'
 import { Sheet } from '@/shared/ui/Overlay'
 import { Button } from '@/shared/ui/Button'
 import { PlaylistArt } from '@/features/playlists/PlaylistArt'
+import { PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { useToast } from '@/shared/ui/ToastProvider'
 
 type Key = { video_id: string; codec: string; bitrate: string }
@@ -76,7 +77,7 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
               onChange={(e) => setName(e.target.value)}
               placeholder={t('track.playlistName')}
               aria-label={t('track.playlistName')}
-              maxLength={120}
+              maxLength={PLAYLIST_NAME_MAX}
               className="input flex-1"
             />
             <Button type="submit" variant="primary" busy={create.isPending || add.isPending} disabled={!name.trim()}>

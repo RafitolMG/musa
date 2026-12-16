@@ -9,6 +9,7 @@ import { Button } from '@/shared/ui/Button'
 import { Sheet } from '@/shared/ui/Overlay'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { playlistPath } from '@/features/tracks/links'
+import { PLAYLIST_DESCRIPTION_MAX, PLAYLIST_NAME_MAX } from './limits'
 
 export function CreatePlaylistSheet({ onClose }: { onClose: () => void }) {
   const t = useT()
@@ -42,11 +43,11 @@ export function CreatePlaylistSheet({ onClose }: { onClose: () => void }) {
       >
         <label className="flex flex-col gap-1.5">
           <span className="field-label">{t('playlist.name')}</span>
-          <input data-autofocus className="input" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+          <input data-autofocus className="input" value={name} maxLength={PLAYLIST_NAME_MAX} onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className="field-label">{t('playlist.description')}</span>
-          <textarea className="input min-h-20 py-2" value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} />
+          <textarea className="input min-h-20 py-2" value={description} maxLength={PLAYLIST_DESCRIPTION_MAX} onChange={(e) => setDescription(e.target.value)} />
         </label>
         <VisibilityPicker value={visibility} onChange={setVisibility} />
         <div className="flex justify-end gap-2">

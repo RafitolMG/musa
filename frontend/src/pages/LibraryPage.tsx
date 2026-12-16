@@ -7,6 +7,7 @@ import type { CatalogSort, PlaylistSummary } from '@/shared/api/types'
 import { groupLibraryAlbums, groupLibraryArtists } from '@/features/albums/libraryAlbums'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { CreatePlaylistSheet } from '@/features/playlists/CreatePlaylistSheet'
+import { PLAYLIST_DESCRIPTION_MAX, PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { ArtistCard } from '@/features/tracks/cards'
 import { useLibrary } from '@/features/tracks/likes'
 import { albumPath, playlistPath, splitArtists } from '@/features/tracks/links'
@@ -395,11 +396,11 @@ function ImportJsonButton() {
     let added = 0
     try {
       const data = JSON.parse(await file.text())
-      const name = String(data?.name || file.name.replace(/\.json$/i, '') || 'Playlist').slice(0, 100)
+      const name = String(data?.name || file.name.replace(/\.json$/i, '') || 'Playlist').slice(0, PLAYLIST_NAME_MAX)
       const tracks: Array<{ video_id?: string; codec?: string; bitrate?: string }> = Array.isArray(data?.tracks) ? data.tracks : []
       const { id } = await api.createPlaylist({
         name,
-        description: typeof data?.description === 'string' ? data.description : null,
+        description: typeof data?.description === 'string' ? data.description.slice(0, PLAYLIST_DESCRIPTION_MAX) : null,
         visibility: 'private',
       })
       made = id

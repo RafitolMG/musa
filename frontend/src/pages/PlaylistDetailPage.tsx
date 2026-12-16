@@ -10,6 +10,7 @@ import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { VisibilityPicker } from '@/features/playlists/CreatePlaylistSheet'
 import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
+import { PLAYLIST_DESCRIPTION_MAX, PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { PlaylistRecommendations } from '@/features/playlists/PlaylistRecommendations'
 import { prepareCover } from '@/features/playlists/prepareCover'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
@@ -359,12 +360,15 @@ function EditSheet({ playlist, covers, onClose }: { playlist: PlaylistDetail; co
       await api.updatePlaylist(playlist.id, { name: name.trim(), description: description.trim() || null, visibility })
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['playlist', playlist.id] })
-      qc.invalidateQueries({ queryKey: ['playlists'] })
       toast({ message: t('playlist.saved'), variant: 'success' })
       onClose()
     },
-    onError: () => toast({ message: t('common.error'), variant: 'err' }),
+    onError: (e) => toast({ message: errorText(e), variant: 'err' }),
+    // A failure after the cover went up still changed it.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['playlist', playlist.id] })
+      qc.invalidateQueries({ queryKey: ['playlists'] })
+    },
   })
   return (
     <Sheet title={t('playlist.edit')} onClose={onClose}>
@@ -378,11 +382,11 @@ function EditSheet({ playlist, covers, onClose }: { playlist: PlaylistDetail; co
         <CoverPicker current={playlist.cover_url} covers={covers} draft={cover} onChange={setCover} />
         <label className="flex flex-col gap-1.5">
           <span className="field-label">{t('playlist.name')}</span>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus />
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={PLAYLIST_NAME_MAX} autoFocus />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className="field-label">{t('playlist.description')}</span>
-          <textarea className="input !h-24 py-2 resize-none" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
+          <textarea className="input !h-24 py-2 resize-none" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={PLAYLIST_DESCRIPTION_MAX} />
         </label>
         <VisibilityPicker value={visibility} onChange={setVisibility} />
         <div className="flex justify-end gap-2">
