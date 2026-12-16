@@ -13,7 +13,7 @@ const WHY: Record<SaveFailure, 'offline.noSpace' | 'offline.noConnection'> = {
 
 const withReason = (t: TFn, message: string, reason: SaveFailure | null) => (reason ? `${message} — ${t(WHY[reason])}` : message)
 
-/** Save a playlist or album on the device (Android app only). Removing asks
+/** Save a playlist or album on the device (phone apps only). Removing asks
  *  through an undo-style toast rather than a second button. Done means saved
  *  for this one: the same songs saved for another playlist don't count. */
 export function OfflineDownloadButton({

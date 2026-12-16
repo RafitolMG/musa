@@ -231,7 +231,7 @@ export const es = {
   'library.emptyAlbumsHint': 'Las canciones que guardas se agrupan aquí por álbum.',
   'library.emptyArtists': 'Aún no hay artistas',
   'library.emptyOffline': 'Nada guardado sin conexión',
-  'library.emptyOfflineHint': 'En la app de Android, guarda una playlist o un álbum para oírlo sin red.',
+  'library.emptyOfflineHint': 'Guarda una playlist o un álbum para oírlo sin red.',
   'library.publicPlaylists': 'Playlists públicas',
   'library.mine': 'Mías',
   'library.public': 'Públicas',

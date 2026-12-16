@@ -224,7 +224,7 @@ export const en: Dict = {
   'library.emptyAlbumsHint': 'The songs you save are grouped here by album.',
   'library.emptyArtists': 'No artists yet',
   'library.emptyOffline': 'Nothing saved offline',
-  'library.emptyOfflineHint': 'In the Android app, save a playlist or album to play it without a connection.',
+  'library.emptyOfflineHint': 'Save a playlist or album to play it without a connection.',
   'library.publicPlaylists': 'Public playlists',
   'library.mine': 'Mine',
   'library.public': 'Public',
