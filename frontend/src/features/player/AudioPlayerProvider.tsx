@@ -52,6 +52,8 @@ const PLAYER_VOLUME_KEY = 'ytdl.player.volume'
 // later it's sent on its own, dated when it was left.
 const LISTEN_CARRY_MS = 30 * 60_000
 const LATE_LISTEN_MAX_SEC = 30 * 86400
+// How long another tab has to answer that the player is theirs.
+const TAB_ANSWER_MS = 1_500
 // What the continuation resolves to when the session turned out to be gone.
 const SIGNED_OUT = -2
 // A song a dropped connection paused goes on by itself only this long after;
@@ -238,6 +240,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const tabsRef = useRef<BroadcastChannel | null>(null)
   // Bumped when this tab takes over: it saves its queue again.
   const [claims, setClaims] = useState(0)
+  // Another tab answered for the player since this one last asked.
+  const answeredRef = useRef(false)
+  // The late listen a start found, sent once no other tab says it's theirs.
+  const lateListenRef = useRef(0)
   // The track (key) already reloaded once with a fresh media token.
   const tokenRetryRef = useRef<string | null>(null)
   // The track whose src the <audio> holds. Its load can wait for the media
@@ -752,6 +758,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore */
     }
+    // A tab left waiting for another that's closed since: the stopped queue
+    // must not come back on a reload.
+    if (!tabRef.current.active) takeOverIfAlone()
     loadedKeyRef.current = null
     playOnLoadRef.current = false
     prevTrackRef.current = null
@@ -820,6 +829,25 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     ownerRef.current = userId
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId])
+
+  /** No other tab answering for the player: this one takes over, and what's
+   *  saved goes with the queue it just stopped. */
+  function takeOverIfAlone() {
+    const me = tabRef.current
+    answeredRef.current = false
+    tabsRef.current?.postMessage({ type: 'who', id: me.id })
+    window.setTimeout(() => {
+      if (answeredRef.current || me.active || currentRef.current) return
+      me.active = true
+      try {
+        localStorage.removeItem(PLAYER_SNAPSHOT_KEY)
+        localStorage.removeItem(PLAYER_POSITION_KEY)
+        localStorage.removeItem(PLAYER_QUEUE_POS_KEY)
+      } catch {
+        /* ignore */
+      }
+    }, TAB_ANSWER_MS)
+  }
 
   /** Drop the last account's queue without reporting its listen as this one's. */
   function forgetQueue() {
@@ -989,15 +1017,20 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       carriedListenRef.current = { key, sec: rec.heard, played: rec.played === true }
       return
     }
-    const dur = typeof rec.dur === 'number' ? rec.dur : null
-    if (typeof rec.vid === 'string' && ago / 1000 <= LATE_LISTEN_MAX_SEC) {
-      sendListen(rec.vid, rec.heard, dur, classifyListen(rec.heard, dur, false, true), Math.round(ago / 1000))
-    }
-    try {
-      localStorage.setItem(PLAYER_POSITION_KEY, JSON.stringify({ ...rec, heard: 0, played: false }))
-    } catch {
-      /* ignore */
-    }
+    // Unless another tab still has it open: it answers within a moment.
+    window.clearTimeout(lateListenRef.current)
+    lateListenRef.current = window.setTimeout(() => {
+      const dur = typeof rec.dur === 'number' ? rec.dur : null
+      const heard = rec.heard as number
+      if (typeof rec.vid === 'string' && ago / 1000 <= LATE_LISTEN_MAX_SEC) {
+        sendListen(rec.vid, heard, dur, classifyListen(heard, dur, false, true), Math.round(ago / 1000))
+      }
+      try {
+        localStorage.setItem(PLAYER_POSITION_KEY, JSON.stringify({ ...rec, heard: 0, played: false }))
+      } catch {
+        /* ignore */
+      }
+    }, TAB_ANSWER_MS)
   }
 
   // Resume point: saved when playback pauses, when the app goes to the
@@ -1328,8 +1361,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         if (me.active && currentRef.current) tabs.postMessage({ type: 'here', id: me.id })
       } else if (e.data?.type === 'here') {
         // The song it restored is that tab's, and so is its listen.
+        answeredRef.current = true
         me.active = false
         carriedListenRef.current = null
+        window.clearTimeout(lateListenRef.current)
         startListen()
       } else if (e.data?.type === 'playing') {
         if (me.active) {
