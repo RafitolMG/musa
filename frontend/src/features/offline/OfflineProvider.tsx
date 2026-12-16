@@ -37,6 +37,7 @@ import {
   leftovers,
   misnamed,
   pruneMissing,
+  serverRefused,
   trackKey,
   userCollections,
   userKeys,
@@ -292,7 +293,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         let done = 0
         let failed = 0
         let reason: SaveFailure | null = null
-        let full = false
+        let stop = false
+        // Failed transfers since the last track saved.
+        let streak = 0
         let unsaved = 0
         let saving: Promise<void> = Promise.resolve()
         let nextIdx = 0
@@ -341,20 +344,24 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
           }
         }
         const worker = async () => {
-          while (nextIdx < real.length && !full) {
+          while (nextIdx < real.length && !stop) {
             const t = real[nextIdx++]
             try {
               await downloadOne(t)
+              streak = 0
             } catch (e) {
               // skip this track, keep going through the rest of the playlist
               failed++
-              const why = failureOf(e) ?? (navigator.onLine ? null : 'network')
+              const why = failureOf(e) ?? (navigator.onLine === false ? 'network' : null)
               if (why === 'space') {
                 // The rest would fail the same way, each after filling the disk again.
-                full = true
+                stop = true
                 reason = 'space'
               } else {
                 reason ??= why
+                // The connection went, or something else breaks every transfer:
+                // the rest would only spend data before failing too.
+                if (!serverRefused(e) && ++streak >= 3) stop = true
               }
             }
             done++
@@ -369,7 +376,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
 
         if (collectionTracks(manifestRef.current, key).length === 0) delete manifestRef.current.playlists[key]
         await storage.writeManifest(manifestRef.current)
-        // Not tried once the disk was full: not saved either.
+        // Not tried once stopped: not saved either.
         return { failed: failed + real.length - done, reason }
       } finally {
         recomputeBytes()

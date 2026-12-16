@@ -20,7 +20,9 @@ import {
   basename,
   coverRel,
   emptyManifest,
+  failureOf,
   parseManifest,
+  serverRefused,
   type FileStat,
   type Manifest,
 } from './manifest'
@@ -82,10 +84,12 @@ export async function downloadTrackFiles(
   try {
     await FileTransfer.downloadFile({ url: streamUrl, path: aUri })
   } catch (e) {
+    // Asked before the partial file goes, while the disk is still full.
+    const full = !failureOf(e) && !serverRefused(e) && !(await canWrite())
     // A transfer cut short leaves what it got; with the disk full that's the
     // space the manifest needs to be saved.
     await deleteFiles([aRel])
-    throw e
+    throw full ? new Error('ENOSPC: no space left on the device') : e
   }
 
   let cRel: string | null = null
@@ -108,6 +112,23 @@ export async function downloadTrackFiles(
     // stat is informational only
   }
   return { audioFile: aRel, coverFile: cRel, bytes }
+}
+
+const PROBE = `${ROOT}/space.probe`
+// 48 KB of zeros, base64: more than f2fs or ext4 keep inside the inode, so it
+// needs a free block like any download.
+const PROBE_DATA = 'A'.repeat(64 * 1024)
+
+/** Whether there is room left to write a file. */
+async function canWrite(): Promise<boolean> {
+  try {
+    await Filesystem.writeFile({ path: PROBE, directory: DIR, data: PROBE_DATA })
+    return true
+  } catch {
+    return false
+  } finally {
+    await deleteFiles([PROBE])
+  }
 }
 
 export async function deleteFiles(paths: string[]): Promise<void> {

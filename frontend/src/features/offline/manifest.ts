@@ -254,13 +254,22 @@ export function leftovers(files: FileStat[], m: Manifest, savedAt: number): stri
 
 export type SaveFailure = 'space' | 'network'
 
+const codeOf = (e: unknown) => String((e && typeof e === 'object' && (e as { code?: unknown }).code) || '')
+
 /** Why a file couldn't be written or fetched, when it's something the user
- *  can act on. */
+ *  can act on. file-transfer reports a full disk like any other failed
+ *  transfer: storage checks for it and throws an ENOSPC error of its own. */
 export function failureOf(e: unknown): SaveFailure | null {
-  const o = e && typeof e === 'object' ? (e as { code?: unknown; message?: unknown }) : null
-  const message = String(o?.message ?? e ?? '')
-  if (/ENOSPC|no space|not enough (free )?space|out of space|disk (is )?full/i.test(message)) return 'space'
+  const message = String((e && typeof e === 'object' ? (e as { message?: unknown }).message : e) ?? '')
+  // "not enough space", and iOS's "there isn’t enough space".
+  if (/ENOSPC|no space|enough (free )?space|out of space|disk (is )?full/i.test(message)) return 'space'
   // file-transfer's "Failed to connect to server", on Android and iOS alike.
-  if (/FLTR-0*8$/.test(String(o?.code ?? ''))) return 'network'
+  if (/FLTR-0*8$/.test(codeOf(e))) return 'network'
   return null
+}
+
+/** The server answered, and refused that one file: the next ones can still
+ *  work, unlike after a transfer that broke. */
+export function serverRefused(e: unknown): boolean {
+  return /FLTR-0*(9|10)$/.test(codeOf(e))
 }

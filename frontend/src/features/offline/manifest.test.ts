@@ -12,6 +12,7 @@ import {
   misnamed,
   parseManifest,
   pruneMissing,
+  serverRefused,
   userCollections,
   userKeys,
   userTracks,
@@ -158,4 +159,14 @@ test('a full disk and a lost connection are told apart from other failures', () 
   assert.equal(failureOf({ code: 'OS-PLUG-FLTR-0008', message: 'Failed to connect to server.' }), 'network')
   assert.equal(failureOf({ code: 'OS-PLUG-FLTR-0010', message: 'HTTP 500' }), null)
   assert.equal(failureOf(undefined), null)
+  // iOS, writing the file.
+  assert.equal(failureOf(new Error('The file “x.m4a” couldn’t be saved because there isn’t enough space.')), 'space')
+})
+
+test('a file the server refused does not stop the rest of the download', () => {
+  assert.equal(serverRefused({ code: 'OS-PLUG-FLTR-0010', message: 'HTTP 404' }), true)
+  // Android reports a full disk, a dropped connection or an unknown host as this.
+  assert.equal(serverRefused({ code: 'OS-PLUG-FLTR-0011', message: 'The operation failed with an error - Error during file transfer' }), false)
+  assert.equal(serverRefused({ code: 'OS-PLUG-FLTR-0008' }), false)
+  assert.equal(serverRefused(new Error('x')), false)
 })
