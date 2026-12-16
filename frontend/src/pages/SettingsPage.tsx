@@ -301,28 +301,49 @@ function CarSection() {
 }
 
 /** Offline copies: what they take, and a way to drop them all. */
+const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(0)} MB`
+
 function StorageSection() {
   const t = useT()
   const toast = useToast()
   const off = useOffline()
-  const confirm = () =>
+  const confirm = (message: string, run: () => Promise<void>) => () =>
     toast({
-      message: t('offline.removeAllConfirm'),
+      message,
       variant: 'info',
       durationMs: 6000,
       action: {
         label: t('common.delete'),
-        onClick: () => void off.removeAll().catch(() => toast({ message: t('common.error'), variant: 'err' })),
+        onClick: () => void run().catch(() => toast({ message: t('common.error'), variant: 'err' })),
       },
     })
+  const mine = off.ready && off.downloadedCollections().length > 0
+  const others = off.otherBytes > 0
+  const unused = off.unusedBytes > 0
   return (
     <section className="settings-card">
       <h2 className="settings-heading">{t('settings.storage')}</h2>
-      <Row label={t('library.offline')} value={`${(off.totalBytes / 1024 / 1024).toFixed(0)} MB`} />
-      {off.ready && off.downloadedCollections().length > 0 && (
-        <Button className="mt-4" icon={<Trash2 className="size-4" />} onClick={confirm}>
-          {t('offline.removeAll')}
-        </Button>
+      <Row label={t('offline.mine')} value={mb(off.totalBytes)} />
+      {others && <Row label={t('offline.others')} value={mb(off.otherBytes)} />}
+      {unused && <Row label={t('offline.unused')} value={mb(off.unusedBytes)} />}
+      {(mine || others || unused) && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {mine && (
+            <Button icon={<Trash2 className="size-4" />} onClick={confirm(t('offline.removeAllConfirm'), off.removeAll)}>
+              {t('offline.removeAll')}
+            </Button>
+          )}
+          {others && (
+            <Button icon={<Trash2 className="size-4" />} onClick={confirm(t('offline.removeOthersConfirm'), off.removeOthers)}>
+              {t('offline.removeOthers')}
+            </Button>
+          )}
+          {unused && (
+            <Button icon={<Trash2 className="size-4" />} onClick={confirm(t('offline.removeUnusedConfirm'), off.removeUnused)}>
+              {t('offline.removeUnused')}
+            </Button>
+          )}
+        </div>
       )}
     </section>
   )

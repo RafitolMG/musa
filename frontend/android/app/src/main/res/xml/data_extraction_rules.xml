@@ -4,9 +4,15 @@
     <cloud-backup>
         <exclude domain="file" path="offline/" />
         <exclude domain="root" path="app_webview/" />
+        <exclude domain="file" path="android_auto/" />
+        <exclude domain="file" path="now_playing.jpg" />
+        <exclude domain="sharedpref" path="now_playing.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="offline/" />
         <exclude domain="root" path="app_webview/" />
+        <exclude domain="file" path="android_auto/" />
+        <exclude domain="file" path="now_playing.jpg" />
+        <exclude domain="sharedpref" path="now_playing.xml" />
     </device-transfer>
 </data-extraction-rules>

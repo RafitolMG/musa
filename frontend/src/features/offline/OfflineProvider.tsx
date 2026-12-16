@@ -25,6 +25,7 @@ import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { offlineIndex } from './offlineIndex'
 import {
+  adoptRenamed,
   basename,
   claimUnowned,
   collectionKey,
@@ -32,10 +33,15 @@ import {
   dropCollections,
   emptyManifest,
   failureOf,
+  isMisnamed,
   leftovers,
   misnamed,
+  otherBytes as othersSize,
+  otherKeys,
   pruneMissing,
+  serverRefused,
   trackKey,
+  unusedFiles,
   userCollections,
   userKeys,
   userTracks,
@@ -60,6 +66,12 @@ type OfflineCtx = {
   whenReady: () => Promise<void>
   /** What the signed-in account's downloads take on disk. */
   totalBytes: number
+  /** What other accounts' downloads take, which this one doesn't see. */
+  otherBytes: number
+  removeOthers: () => Promise<void>
+  /** What files no download refers to take: see unusedFiles. */
+  unusedBytes: number
+  removeUnused: () => Promise<void>
   /** Truthy when a copy of this exact track is on disk. */
   isDownloaded: (videoId: string, codec: string, bitrate: string) => boolean
   /** Active download progress for a playlist, or null when idle. */
@@ -119,22 +131,19 @@ const toRow = (e: ManifestEntry, i: number): PlaylistTrackRow => ({
 })
 
 /** Give the entries stored under an old file name the right one. Returns the
- *  listing as it is afterwards and whether the manifest changed. */
-async function renameMisnamed(m: Manifest, files: FileStat[]): Promise<{ files: FileStat[]; changed: boolean }> {
+ *  listing as it is afterwards, or null when nothing was renamed. */
+async function renameMisnamed(m: Manifest, files: FileStat[]): Promise<FileStat[] | null> {
   const byName = new Map(files.map((f) => [f.name, f]))
   let changed = false
   for (const { entry, to } of misnamed(m)) {
-    const from = basename(entry.audioFile)
-    const toName = basename(to)
-    // Already moved by a start that was stopped before saving the manifest.
-    const moved = byName.has(toName) || (byName.has(from) && (await storage.renameFile(entry.audioFile, to)))
-    if (!moved) continue
-    if (!byName.has(toName)) byName.set(toName, { name: toName, mtime: byName.get(from)?.mtime ?? null })
-    byName.delete(from)
+    const from = byName.get(basename(entry.audioFile))
+    if (!from || !(await storage.renameFile(entry.audioFile, to))) continue
+    byName.delete(from.name)
+    byName.set(basename(to), { ...from, name: basename(to) })
     entry.audioFile = to
     changed = true
   }
-  return { files: [...byName.values()], changed }
+  return changed ? [...byName.values()] : null
 }
 
 export function OfflineProvider({ children }: { children: ReactNode }) {
@@ -153,6 +162,11 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   })
   const whenReady = useCallback(() => hydrated.promise, [hydrated])
   const [totalBytes, setTotalBytes] = useState(0)
+  const [otherBytes, setOtherBytes] = useState(0)
+  const [unusedBytes, setUnusedBytes] = useState(0)
+  // A manifest copy couldn't be read this session: whatever it lists may be on
+  // disk, so no file is taken for unused.
+  const unreadableRef = useRef(false)
   const [active, setActive] = useState<Record<string, Progress>>({})
   // Bumped on every index mutation so consumers calling isDownloaded re-render.
   const [version, setVersion] = useState(0)
@@ -162,13 +176,16 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   const recomputeBytes = useCallback(() => {
     const u = uidRef.current
     setTotalBytes(u ? userTracks(manifestRef.current, u).reduce((n, e) => n + (e.bytes || 0), 0) : 0)
+    setOtherBytes(u ? othersSize(manifestRef.current, u) : 0)
   }, [])
 
   /** Index and size for what the signed-in account downloaded. */
   const publish = useCallback(() => {
     const u = uidRef.current
     const urlOf = urlOfRef.current
-    const mine = u && urlOf ? userTracks(manifestRef.current, u) : []
+    // Until renamed, a file under its old name only plays where the player
+    // looks at what's inside rather than at the name.
+    const mine = u && urlOf ? userTracks(manifestRef.current, u).filter((e) => !storage.playsByName || !isMisnamed(e)) : []
     offlineIndex.reset(
       mine.map((e) => ({
         videoId: e.video_id,
@@ -205,11 +222,12 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       if (cancelled) return
       const m = read.manifest
       let files = read.files
-      let changed = false
+      unreadableRef.current = read.unreadable
+      let changed = read.recovered.length > 0
       if (files) {
-        const renamed = await renameMisnamed(m, files)
-        files = renamed.files
-        changed = pruneMissing(m, files) || renamed.changed
+        const adopted = adoptRenamed(m, files)
+        const pruned = pruneMissing(m, files)
+        changed ||= adopted || pruned
       }
       manifestRef.current = m
       try {
@@ -219,16 +237,37 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       }
       if (cancelled) return
       setLoaded(true)
-      if (changed) await storage.writeManifest(m).catch(() => undefined)
+      // After ready: one bridge call per file, and a library from before the
+      // names followed the codec can have hundreds.
+      const renamed = files && (await renameMisnamed(m, files))
+      if (renamed) {
+        files = renamed
+        changed = true
+        publish()
+      }
+      let gone: string[] = []
+      if (changed) {
+        const saved = await storage.writeManifest(m).then(
+          () => true,
+          () => false,
+        )
+        // Only once what they listed is in the manifest.
+        if (saved) gone = read.recovered
+      }
       // Reclaim files left behind by a download the app was killed mid-way
       // through (written to disk but never recorded in the manifest). Inside the
       // mutex so it can't race a download started the instant we're ready.
-      if (files && read.savedAt !== null) await storage.deleteFiles(leftovers(files, m, read.savedAt))
+      if (files && read.savedAt !== null) gone = [...gone, ...leftovers(files, m, read.savedAt)]
+      await storage.deleteFiles(gone)
+      if (files && !read.unreadable) {
+        const deleted = new Set(gone.map(basename))
+        setUnusedBytes(unusedFiles(files.filter((f) => !deleted.has(f.name)), m).bytes)
+      }
     })
     return () => {
       cancelled = true
     }
-  }, [supported, runExclusive])
+  }, [supported, runExclusive, publish])
 
   // Once loaded, and again whenever the account changes: show that account's
   // downloads only. The ones from before downloads were per account go to the
@@ -284,7 +323,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         let done = 0
         let failed = 0
         let reason: SaveFailure | null = null
-        let full = false
+        let stop = false
+        // Failed transfers since the last track saved.
+        let streak = 0
         let unsaved = 0
         let saving: Promise<void> = Promise.resolve()
         let nextIdx = 0
@@ -333,20 +374,24 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
           }
         }
         const worker = async () => {
-          while (nextIdx < real.length && !full) {
+          while (nextIdx < real.length && !stop) {
             const t = real[nextIdx++]
             try {
               await downloadOne(t)
+              streak = 0
             } catch (e) {
               // skip this track, keep going through the rest of the playlist
               failed++
-              const why = failureOf(e) ?? (navigator.onLine ? null : 'network')
+              const why = failureOf(e) ?? (navigator.onLine === false ? 'network' : null)
               if (why === 'space') {
                 // The rest would fail the same way, each after filling the disk again.
-                full = true
+                stop = true
                 reason = 'space'
               } else {
                 reason ??= why
+                // The connection went, or something else breaks every transfer:
+                // the rest would only spend data before failing too.
+                if (!serverRefused(e) && ++streak >= 3) stop = true
               }
             }
             done++
@@ -361,7 +406,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
 
         if (collectionTracks(manifestRef.current, key).length === 0) delete manifestRef.current.playlists[key]
         await storage.writeManifest(manifestRef.current)
-        // Not tried once the disk was full: not saved either.
+        // Not tried once stopped: not saved either.
         return { failed: failed + real.length - done, reason }
       } finally {
         recomputeBytes()
@@ -404,6 +449,32 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       await removeKeys(userKeys(manifestRef.current, user))
     }),
     [supported, removeKeys, runExclusive],
+  )
+
+  const removeOthers = useCallback(
+    () => runExclusive(async () => {
+      const user = uidRef.current
+      if (!supported || !user) return
+      await removeKeys(otherKeys(manifestRef.current, user))
+    }),
+    [supported, removeKeys, runExclusive],
+  )
+
+  const removeUnused = useCallback(
+    () => runExclusive(async () => {
+      if (!supported || unreadableRef.current) return
+      const files = await storage.listFiles()
+      if (!files) return
+      const { paths } = unusedFiles(files, manifestRef.current)
+      // What was read back from a set-aside copy has to be saved before the
+      // copy goes.
+      if (paths.length > 0) {
+        await storage.writeManifest(manifestRef.current)
+        await storage.deleteFiles(paths)
+      }
+      setUnusedBytes(0)
+    }),
+    [supported, runExclusive],
   )
 
   const savedTracks = useCallback(
@@ -452,6 +523,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       ready,
       whenReady,
       totalBytes,
+      otherBytes,
+      removeOthers,
+      unusedBytes,
+      removeUnused,
       isDownloaded,
       progressFor,
       downloadPlaylist,
@@ -469,6 +544,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       ready,
       whenReady,
       totalBytes,
+      otherBytes,
+      removeOthers,
+      unusedBytes,
+      removeUnused,
       isDownloaded,
       progressFor,
       downloadPlaylist,

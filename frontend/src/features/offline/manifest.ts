@@ -8,8 +8,13 @@ export const MANIFEST = `${ROOT}/manifest.json`
 /** Written first and then renamed over MANIFEST, so a write cut short never
  *  leaves the only copy half-written. */
 export const MANIFEST_NEXT = `${ROOT}/manifest.json.next`
-/** Where an unreadable manifest is moved aside instead of being overwritten. */
-export const MANIFEST_BROKEN = `${ROOT}/manifest.json.broken`
+/** Where an unreadable manifest is moved aside instead of being overwritten,
+ *  one per time it happened so a second one doesn't replace the first. */
+export function brokenCopy(at: number): string {
+  return `${ROOT}/manifest.json.${at}.broken`
+}
+
+export const isBrokenCopy = (name: string) => /^manifest\.json\.(\d+\.)?broken$/.test(name)
 
 /** One downloaded track, with everything needed to rebuild a queue item offline
  *  and to reference-count it across the collections that pulled it in. */
@@ -64,6 +69,22 @@ export function parseManifest(text: string): Manifest | null {
   return {
     tracks: Array.isArray(tracks) ? tracks.filter(isEntry) : [],
     playlists: playlists && typeof playlists === 'object' && !Array.isArray(playlists) ? (playlists as Manifest['playlists']) : {},
+  }
+}
+
+/** Add what a copy set aside lists to `into`. Adding the same copy twice
+ *  changes nothing. */
+export function mergeManifest(into: Manifest, from: Manifest): void {
+  for (const [key, meta] of Object.entries(from.playlists)) into.playlists[key] ??= meta
+  const have = new Map(into.tracks.map((e) => [trackKey(e.video_id, e.codec, e.bitrate), e]))
+  for (const e of from.tracks) {
+    const same = have.get(trackKey(e.video_id, e.codec, e.bitrate))
+    if (same) {
+      same.playlistIds = [...new Set([...same.playlistIds, ...e.playlistIds])]
+    } else {
+      into.tracks.push(e)
+      have.set(trackKey(e.video_id, e.codec, e.bitrate), e)
+    }
   }
 }
 
@@ -153,6 +174,21 @@ export function userKeys(m: Manifest, user: string): string[] {
   return [...ownedKeys(m, user)]
 }
 
+/** The keys that aren't `user`'s, including ones a track still refers to
+ *  with no collection saved under them. */
+export function otherKeys(m: Manifest, user: string): string[] {
+  const mine = ownedKeys(m, user)
+  const all = new Set([...Object.keys(m.playlists), ...m.tracks.flatMap((e) => e.playlistIds)])
+  return [...all].filter((k) => !mine.has(k))
+}
+
+/** What the tracks none of `user`'s collections hold take on disk: what
+ *  dropping otherKeys frees. */
+export function otherBytes(m: Manifest, user: string): number {
+  const mine = ownedKeys(m, user)
+  return m.tracks.filter((e) => !e.playlistIds.some((p) => mine.has(p))).reduce((n, e) => n + (e.bytes || 0), 0)
+}
+
 export const trackKey = (videoId: string, codec: string, bitrate: string) => `${videoId}|${codec}|${bitrate}`
 
 // ── Removing ─────────────────────────────────────────────────────────────────
@@ -180,15 +216,34 @@ export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: Ma
 
 // ── Reconciling with the disk ────────────────────────────────────────────────
 
-export type FileStat = { name: string; mtime: number | null }
+export type FileStat = { name: string; mtime: number | null; size?: number | null }
 
-/** Paths of the entries whose audio is stored under an old name and the name
- *  it should have (`.mp3` was used for every codec). */
+/** Whether this entry's audio is stored under an old name (`.mp3` was used
+ *  for every codec). */
+export function isMisnamed(e: ManifestEntry): boolean {
+  return e.audioFile !== audioRel(e.video_id, e.codec, e.bitrate)
+}
+
+/** The entries whose audio is stored under an old name and the name it should
+ *  have. */
 export function misnamed(m: Manifest): { entry: ManifestEntry; to: string }[] {
-  return m.tracks.flatMap((entry) => {
-    const to = audioRel(entry.video_id, entry.codec, entry.bitrate)
-    return entry.audioFile === to ? [] : [{ entry, to }]
-  })
+  return m.tracks.flatMap((entry) =>
+    isMisnamed(entry) ? [{ entry, to: audioRel(entry.video_id, entry.codec, entry.bitrate) }] : [],
+  )
+}
+
+/** Point the entries whose file already has its new name (a start stopped
+ *  between renaming it and saving the manifest) at that name. Returns whether
+ *  anything changed. */
+export function adoptRenamed(m: Manifest, files: FileStat[]): boolean {
+  const names = new Set(files.map((f) => f.name))
+  let changed = false
+  for (const { entry, to } of misnamed(m)) {
+    if (!names.has(basename(to))) continue
+    entry.audioFile = to
+    changed = true
+  }
+  return changed
 }
 
 /** Drop the entries whose audio isn't on disk (the app was stopped between
@@ -221,27 +276,50 @@ const SAVE_SLACK_MS = 60_000
  *  manifest that was lost, so it is kept: a missing, empty or unreadable
  *  manifest must never cost the downloads. */
 export function leftovers(files: FileStat[], m: Manifest, savedAt: number): string[] {
-  const keep = new Set<string>()
-  for (const e of m.tracks) {
-    keep.add(basename(e.audioFile))
-    if (e.coverFile) keep.add(basename(e.coverFile))
-  }
+  const keep = referenced(m)
   return files
     .filter((f) => OWN_FILE.test(f.name) && !keep.has(f.name) && f.mtime !== null && f.mtime >= savedAt - SAVE_SLACK_MS)
     .map((f) => `${ROOT}/${f.name}`)
+}
+
+function referenced(m: Manifest): Set<string> {
+  const names = new Set<string>()
+  for (const e of m.tracks) {
+    names.add(basename(e.audioFile))
+    if (e.coverFile) names.add(basename(e.coverFile))
+  }
+  return names
+}
+
+/** Our files no download refers to, however old, and the copies of the
+ *  manifest that couldn't be read back: what a lost manifest listed. Only
+ *  removed when the user asks, since nothing tells them from a download. */
+export function unusedFiles(files: FileStat[], m: Manifest): { paths: string[]; bytes: number } {
+  const keep = referenced(m)
+  const unused = files.filter((f) => (OWN_FILE.test(f.name) && !keep.has(f.name)) || isBrokenCopy(f.name))
+  return { paths: unused.map((f) => `${ROOT}/${f.name}`), bytes: unused.reduce((n, f) => n + (f.size ?? 0), 0) }
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 
 export type SaveFailure = 'space' | 'network'
 
+const codeOf = (e: unknown) => String((e && typeof e === 'object' && (e as { code?: unknown }).code) || '')
+
 /** Why a file couldn't be written or fetched, when it's something the user
- *  can act on. */
+ *  can act on. file-transfer reports a full disk like any other failed
+ *  transfer: storage checks for it and throws an ENOSPC error of its own. */
 export function failureOf(e: unknown): SaveFailure | null {
-  const o = e && typeof e === 'object' ? (e as { code?: unknown; message?: unknown }) : null
-  const message = String(o?.message ?? e ?? '')
-  if (/ENOSPC|no space|not enough (free )?space|out of space|disk (is )?full/i.test(message)) return 'space'
+  const message = String((e && typeof e === 'object' ? (e as { message?: unknown }).message : e) ?? '')
+  // "not enough space", and iOS's "there isn’t enough space".
+  if (/ENOSPC|no space|enough (free )?space|out of space|disk (is )?full/i.test(message)) return 'space'
   // file-transfer's "Failed to connect to server", on Android and iOS alike.
-  if (/FLTR-0*8$/.test(String(o?.code ?? ''))) return 'network'
+  if (/FLTR-0*8$/.test(codeOf(e))) return 'network'
   return null
+}
+
+/** The server answered, and refused that one file: the next ones can still
+ *  work, unlike after a transfer that broke. */
+export function serverRefused(e: unknown): boolean {
+  return /FLTR-0*(9|10)$/.test(codeOf(e))
 }

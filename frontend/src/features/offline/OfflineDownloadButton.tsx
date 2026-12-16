@@ -76,7 +76,7 @@ export function OfflineDownloadButton({
       const { failed, reason } = await off.downloadPlaylist(id, name, tracks)
       if (failed > 0) toast({ message: withReason(t, t('offline.notSaved', { n: failed }), reason), variant: 'err' })
     } catch (e) {
-      const why = failureOf(e)
+      const why = failureOf(e) ?? (navigator.onLine === false ? 'network' : null)
       toast({
         message: why ? withReason(t, t('offline.failed'), why) : `${t('offline.failed')}${e instanceof Error ? ` — ${e.message}` : ''}`,
         variant: 'err',

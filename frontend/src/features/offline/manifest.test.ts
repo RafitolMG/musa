@@ -1,16 +1,24 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  adoptRenamed,
   audioRel,
+  brokenCopy,
   claimUnowned,
   collectionKey,
   dropCollections,
   failureOf,
   hasUnowned,
+  isBrokenCopy,
   leftovers,
+  mergeManifest,
+  otherBytes,
+  otherKeys,
   misnamed,
   parseManifest,
   pruneMissing,
+  serverRefused,
+  unusedFiles,
   userCollections,
   userKeys,
   userTracks,
@@ -101,6 +109,25 @@ test('the audio file is named after its container', () => {
   assert.deepEqual(misnamed(m).map((r) => r.to), ['offline/b__flac__lossless.flac'])
 })
 
+test('a file renamed by a start that was stopped before saving is taken under its new name', () => {
+  const m: Manifest = {
+    tracks: [
+      entry('a', ['k'], { codec: 'm4a', bitrate: '256', audioFile: 'offline/a__m4a__256.mp3' }),
+      entry('b', ['k'], { codec: 'flac', bitrate: 'lossless', audioFile: 'offline/b__flac__lossless.mp3' }),
+    ],
+    playlists: {},
+  }
+  const files = [
+    { name: 'a__m4a__256.m4a', mtime: 1 },
+    { name: 'b__flac__lossless.mp3', mtime: 1 },
+  ]
+  assert.equal(adoptRenamed(m, files), true)
+  assert.deepEqual(m.tracks.map((e) => e.audioFile), ['offline/a__m4a__256.m4a', 'offline/b__flac__lossless.mp3'])
+  assert.equal(pruneMissing(m, files), true) // only the covers, which aren't listed
+  assert.equal(m.tracks.length, 2)
+  assert.equal(adoptRenamed(m, files), false)
+})
+
 test('entries whose audio is gone are dropped, a missing cover just cleared', () => {
   const m: Manifest = { tracks: [entry('a', ['k']), entry('b', ['k'])], playlists: {} }
   const changed = pruneMissing(m, [
@@ -132,10 +159,83 @@ test('only files written after the last save count as leftovers', () => {
   assert.deepEqual(leftovers(files, { tracks: [], playlists: {} }, saved).includes('offline/old__mp3__320.mp3'), false)
 })
 
+test("another account's downloads can be freed without touching the ones it shares", () => {
+  const m: Manifest = {
+    tracks: [
+      entry('mine', [collectionKey('a', 'p')], { bytes: 1 }),
+      entry('shared', [collectionKey('a', 'p'), collectionKey('b', 'q')], { bytes: 2 }),
+      entry('theirs', [collectionKey('b', 'q')], { bytes: 4 }),
+      entry('stray', ['gone'], { bytes: 8 }),
+    ],
+    playlists: {
+      [collectionKey('a', 'p')]: { name: 'P', user: 'a', id: 'p' },
+      [collectionKey('b', 'q')]: { name: 'Q', user: 'b', id: 'q' },
+    },
+  }
+  assert.equal(otherBytes(m, 'a'), 12)
+  assert.deepEqual(otherKeys(m, 'a').sort(), [collectionKey('b', 'q'), 'gone'].sort())
+  const { gone } = dropCollections(m, otherKeys(m, 'a'))
+  assert.deepEqual(gone.map((e) => e.video_id), ['theirs', 'stray'])
+  assert.deepEqual(m.tracks.map((e) => [e.video_id, e.playlistIds]), [
+    ['mine', [collectionKey('a', 'p')]],
+    ['shared', [collectionKey('a', 'p')]],
+  ])
+  assert.equal(otherBytes(m, 'a'), 0)
+})
+
+test('a copy set aside is read back without doubling what the manifest already has', () => {
+  const into: Manifest = { tracks: [entry('a', ['u/k'])], playlists: { 'u/k': { name: 'K', user: 'u', id: 'k' } } }
+  const from: Manifest = {
+    tracks: [entry('a', ['u/old']), entry('b', ['u/old'])],
+    playlists: { 'u/old': { name: 'Old', user: 'u', id: 'old' }, 'u/k': { name: 'Renamed', user: 'u', id: 'k' } },
+  }
+  mergeManifest(into, from)
+  mergeManifest(into, from)
+  assert.deepEqual(into.tracks.map((e) => [e.video_id, e.playlistIds]), [['a', ['u/k', 'u/old']], ['b', ['u/old']]])
+  assert.equal(into.playlists['u/k'].name, 'K')
+  assert.equal(into.playlists['u/old'].name, 'Old')
+})
+
+test('a second copy set aside does not take the name of the first', () => {
+  assert.notEqual(brokenCopy(1), brokenCopy(2))
+  assert.equal(isBrokenCopy(brokenCopy(1_700_000_000_000).split('/').pop()!), true)
+  assert.equal(isBrokenCopy('manifest.json.broken'), true)
+  assert.equal(isBrokenCopy('manifest.json'), false)
+  assert.equal(isBrokenCopy('manifest.json.next'), false)
+})
+
+test('files no download refers to count as unused whatever their age', () => {
+  const m: Manifest = { tracks: [entry('kept', ['k'])], playlists: {} }
+  const files = [
+    { name: 'kept__mp3__320.mp3', mtime: 1, size: 100 },
+    { name: 'kept.jpg', mtime: 1, size: 10 },
+    { name: 'lost__m4a__256.m4a', mtime: 1, size: 200 },
+    { name: 'lost.jpg', mtime: null, size: 20 },
+    { name: 'manifest.json', mtime: 1, size: 5 },
+    { name: 'manifest.json.next', mtime: 1, size: 5 },
+    { name: 'manifest.json.1700000000000.broken', mtime: 1, size: 3 },
+    { name: 'space.probe', mtime: 1, size: 1 },
+  ]
+  assert.deepEqual(unusedFiles(files, m), {
+    paths: ['offline/lost__m4a__256.m4a', 'offline/lost.jpg', 'offline/manifest.json.1700000000000.broken'],
+    bytes: 223,
+  })
+})
+
 test('a full disk and a lost connection are told apart from other failures', () => {
   assert.equal(failureOf(new Error('write failed: ENOSPC (No space left on device)')), 'space')
   assert.equal(failureOf({ code: 'OS-PLUG-FLTR-0011', message: 'The operation failed with an error - No space left on device' }), 'space')
   assert.equal(failureOf({ code: 'OS-PLUG-FLTR-0008', message: 'Failed to connect to server.' }), 'network')
   assert.equal(failureOf({ code: 'OS-PLUG-FLTR-0010', message: 'HTTP 500' }), null)
   assert.equal(failureOf(undefined), null)
+  // iOS, writing the file.
+  assert.equal(failureOf(new Error('The file “x.m4a” couldn’t be saved because there isn’t enough space.')), 'space')
+})
+
+test('a file the server refused does not stop the rest of the download', () => {
+  assert.equal(serverRefused({ code: 'OS-PLUG-FLTR-0010', message: 'HTTP 404' }), true)
+  // Android reports a full disk, a dropped connection or an unknown host as this.
+  assert.equal(serverRefused({ code: 'OS-PLUG-FLTR-0011', message: 'The operation failed with an error - Error during file transfer' }), false)
+  assert.equal(serverRefused({ code: 'OS-PLUG-FLTR-0008' }), false)
+  assert.equal(serverRefused(new Error('x')), false)
 })

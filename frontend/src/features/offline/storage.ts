@@ -13,14 +13,18 @@ import { FileTransfer } from '@capacitor/file-transfer'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import {
   MANIFEST,
-  MANIFEST_BROKEN,
   MANIFEST_NEXT,
   ROOT,
   audioRel,
   basename,
+  brokenCopy,
   coverRel,
   emptyManifest,
+  failureOf,
+  isBrokenCopy,
+  mergeManifest,
   parseManifest,
+  serverRefused,
   type FileStat,
   type Manifest,
 } from './manifest'
@@ -30,6 +34,9 @@ export type { Manifest, ManifestEntry } from './manifest'
 // On iOS Data is Documents, which the Files app shows (that's where saved files
 // go); there the offline copies stay in Library, out of Files and iCloud backups.
 const DIR = Capacitor.getPlatform() === 'ios' ? Directory.LibraryNoCloud : Directory.Data
+
+/** iOS plays a local file by what its name says it is; Android looks inside. */
+export const playsByName = Capacitor.getPlatform() === 'ios'
 
 export function isOfflineSupported(): boolean {
   return Capacitor.isNativePlatform()
@@ -79,10 +86,12 @@ export async function downloadTrackFiles(
   try {
     await FileTransfer.downloadFile({ url: streamUrl, path: aUri })
   } catch (e) {
+    // Asked before the partial file goes, while the disk is still full.
+    const full = !failureOf(e) && !serverRefused(e) && !(await canWrite())
     // A transfer cut short leaves what it got; with the disk full that's the
     // space the manifest needs to be saved.
     await deleteFiles([aRel])
-    throw e
+    throw full ? new Error('ENOSPC: no space left on the device') : e
   }
 
   let cRel: string | null = null
@@ -105,6 +114,23 @@ export async function downloadTrackFiles(
     // stat is informational only
   }
   return { audioFile: aRel, coverFile: cRel, bytes }
+}
+
+const PROBE = `${ROOT}/space.probe`
+// 48 KB of zeros, base64: more than f2fs or ext4 keep inside the inode, so it
+// needs a free block like any download.
+const PROBE_DATA = 'A'.repeat(64 * 1024)
+
+/** Whether there is room left to write a file. */
+async function canWrite(): Promise<boolean> {
+  try {
+    await Filesystem.writeFile({ path: PROBE, directory: DIR, data: PROBE_DATA })
+    return true
+  } catch {
+    return false
+  } finally {
+    await deleteFiles([PROBE])
+  }
 }
 
 export async function deleteFiles(paths: string[]): Promise<void> {
@@ -134,7 +160,13 @@ export async function listFiles(): Promise<FileStat[] | null> {
     const { files } = await Filesystem.readdir({ path: ROOT, directory: DIR })
     // capacitor returns FileInfo objects; tolerate a plain-string shape too.
     return files.map((f) =>
-      typeof f === 'string' ? { name: f, mtime: null } : { name: f.name, mtime: typeof f.mtime === 'number' ? f.mtime : null },
+      typeof f === 'string'
+        ? { name: f, mtime: null }
+        : {
+            name: f.name,
+            mtime: typeof f.mtime === 'number' ? f.mtime : null,
+            size: typeof f.size === 'number' ? f.size : null,
+          },
     )
   } catch {
     return null
@@ -156,24 +188,59 @@ export type ManifestRead = {
    *  it couldn't be read, and then nothing on disk may be taken for a leftover. */
   savedAt: number | null
   files: FileStat[] | null
+  /** Copies set aside earlier and read back into `manifest`: to delete once
+   *  it's saved. */
+  recovered: string[]
+  /** A copy on disk couldn't be read at all, as opposed to read and found
+   *  broken: what it lists may still be there, so nothing counts as unused. */
+  unreadable: boolean
+}
+
+/** One copy of the manifest; null when it isn't a whole one. */
+async function readCopy(path: string): Promise<Manifest | null | 'unreadable'> {
+  // A failed read can be the bridge having a moment: once more before giving up.
+  const text = (await readText(path)) ?? (await readText(path))
+  return text === null ? 'unreadable' : parseManifest(text)
 }
 
 export async function readManifest(): Promise<ManifestRead> {
   const files = await listFiles()
   const stat = (path: string) => files?.find((f) => f.name === basename(path))
+  let manifest: Manifest | null = null
+  let savedAt: number | null = null
+  let unreadable = false
   // A whole MANIFEST_NEXT is newer than MANIFEST: the rename after it didn't
   // happen, or MANIFEST was already deleted to make room for it.
   for (const path of [MANIFEST_NEXT, MANIFEST]) {
     if (files && !stat(path)) continue
-    const text = await readText(path)
-    const manifest = text === null ? null : parseManifest(text)
-    if (manifest) return { manifest, savedAt: stat(path)?.mtime ?? null, files }
+    const copy = await readCopy(path)
+    if (copy === 'unreadable') {
+      // Without a listing it may just not be there.
+      if (files) unreadable = true
+    } else if (copy) {
+      manifest = copy
+      savedAt = stat(path)?.mtime ?? null
+      break
+    }
   }
-  if (stat(MANIFEST)) {
-    // Unreadable: keep it for a look rather than overwrite it with the next save.
-    await renameFile(MANIFEST, MANIFEST_BROKEN)
+  if (!manifest && stat(MANIFEST)) {
+    // Kept rather than overwritten by the next save: a later start reads it
+    // back if it can.
+    await renameFile(MANIFEST, brokenCopy(Date.now()))
   }
-  return { manifest: emptyManifest(), savedAt: null, files }
+  const recovered: string[] = []
+  for (const f of files ?? []) {
+    if (!isBrokenCopy(f.name)) continue
+    const path = `${ROOT}/${f.name}`
+    const copy = await readCopy(path)
+    if (copy === 'unreadable') unreadable = true
+    else if (copy) {
+      manifest ??= emptyManifest()
+      mergeManifest(manifest, copy)
+      recovered.push(path)
+    }
+  }
+  return { manifest: manifest ?? emptyManifest(), savedAt, files, recovered, unreadable }
 }
 
 export async function writeManifest(manifest: Manifest): Promise<void> {
