@@ -94,6 +94,9 @@ fn main() {
             app.media_init();
         }
     });
+    // Windows asks PowerShell for the time zone: once, and not on the way to a page.
+    #[cfg(windows)]
+    drop(rt().spawn_blocking(|| fmt::timezone()));
     ui.run().expect("event loop");
     instance::release();
 }
