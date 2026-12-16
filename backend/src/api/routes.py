@@ -290,8 +290,10 @@ class _ProgressHub:
         self._job_id = job_id
         self._metadata: dict | None = None
         self._terminal: dict | None = None
+        self._on_end: list[Callable[[dict], None]] = []
 
     def put(self, event: dict) -> None:
+        ended: list[Callable[[dict], None]] = []
         with self._lock:
             items = list(self._subs.items())
             kind = event.get("type")
@@ -299,8 +301,14 @@ class _ProgressHub:
                 self._metadata = event
             elif kind in _TERMINAL_EVENTS:
                 self._terminal = event
+                ended, self._on_end = self._on_end, []
                 if self._job_id:
                     _remember_end(self._job_id, self._metadata, event)
+        for fn in ended:
+            try:
+                fn(event)
+            except Exception:
+                traceback.print_exc()
         for q, loop in items:
             try:
                 loop.call_soon_threadsafe(q.put_nowait, event)
@@ -320,6 +328,16 @@ class _ProgressHub:
     def replay(self) -> tuple[dict | None, dict | None]:
         with self._lock:
             return self._metadata, self._terminal
+
+    def on_end(self, fn: Callable[[dict], None]) -> None:
+        """Call `fn` with the terminal event once the job ends (right away if it
+        has), before any subscriber hears of it."""
+        with self._lock:
+            terminal = self._terminal
+            if terminal is None:
+                self._on_end.append(fn)
+                return
+        fn(terminal)
 
 
 _TERMINAL_EVENTS = ("done", "error", "cancelled")
@@ -693,6 +711,13 @@ def start_download(
       - Anything else: standard single-video download → tmp_dir → file served
         via /api/file/{job_id}.
     """
+    return _queue_download(body, user, job_owner=user.user_id)
+
+
+def _queue_download(body: DownloadRequest, user: CurrentUser, *, job_owner: str | None) -> dict:
+    """The body of /api/download, for `user`. `job_owner` is whose job list the
+    job shows in: None for one the server starts on its own (a kept preview),
+    which only an admin sees."""
     _validate_youtube_url(body.url)
     is_audio_preset = ytDownloaderFunctions.is_audio_quality(body.format_code)
     is_audio_import = is_audio_preset and not body.as_file
@@ -719,7 +744,7 @@ def start_download(
         as_file=body.as_file,
         resolution=body.resolution,
         ext=body.ext,
-        owner_id=user.user_id,
+        owner_id=job_owner,
         own=body.own,
         playlist_id=body.playlist_id,
     )
@@ -1578,8 +1603,9 @@ async def progress_ws(websocket: WebSocket, job_id: str):
     try:
         _ensure_owner(row, user)
     except HTTPException:
-        await websocket.close(code=4403)  # not the caller's job
-        return
+        if not _keep_followed_by(job_id, user.user_id):
+            await websocket.close(code=4403)  # not the caller's job
+            return
 
     await websocket.accept()
 
@@ -1923,12 +1949,16 @@ def track_listen(body: ListenEvent, user: CurrentUser = Depends(current_user)):
     at = None
     if body.ago_sec:
         at = (datetime.now(timezone.utc) - timedelta(seconds=body.ago_sec)).isoformat(timespec="seconds")
+    listen = dict(
+        user_id=user.user_id, video_id=body.video_id, listened_sec=body.listened_sec,
+        listened_frac=frac, outcome=body.outcome, context=body.context,
+        session_id=body.session_id, at=at,
+    )
+    # A preview being kept: logged once it's in the catalog.
+    if _hold_listen_for_keep(body.video_id, {**listen, "at": at or _utc_now()}):
+        return {"ok": True}
     try:
-        db.record_listen(
-            user.user_id, body.video_id, listened_sec=body.listened_sec,
-            listened_frac=frac, outcome=body.outcome, context=body.context,
-            session_id=body.session_id, at=at,
-        )
+        db.record_listen(**listen)
     except Exception:
         traceback.print_exc()
     return {"ok": True}
@@ -3099,6 +3129,187 @@ def warm_previews(body: PreviewWarmRequest, user: CurrentUser = Depends(current_
         _warm_pool.submit(_warm_one, video_id)
         queued += 1
     return {"queued": queued}
+
+
+# ── Keeping a preview ─────────────────────────────────────────────────────────
+# A preview heard for as long as a play takes to count (the client's 20 s) is
+# downloaded into the shared catalog, in nobody's library, so its next play is
+# a catalog track. One download per video however many listeners or tabs ask;
+# the play of each (and the listen, if the song ends first) is logged when the
+# track lands. A download that failed isn't tried again for a while.
+
+_KEEP_FORMAT = "mp3-320"
+_KEEP_RETRY_AFTER_SEC = 3600
+_KEEP_MAX_FAILED = 1000
+# Events one download holds at most; more is a client gone wrong.
+_KEEP_MAX_EVENTS = 200
+
+
+class _Keep:
+    """A video on its way into the catalog, or whose download failed at
+    `failed_at`."""
+
+    def __init__(self, job_id: str) -> None:
+        self.job_id = job_id
+        self.failed_at: float | None = None
+        # Who asked for it: they may follow its job, which is nobody's.
+        self.asked_by: set[str] = set()
+        # (user_id, when it was heard), and record_listen's arguments.
+        self.plays: list[tuple[str, str]] = []
+        self.listens: list[dict] = []
+
+
+# video_id -> its keep
+_keep_cache: dict[str, _Keep] = {}
+# Reentrant: a job over before its end hook is set runs the hook right away,
+# inside the request that sets it.
+_keep_lock = threading.RLock()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _catalog_track(video_id: str, viewer_id: str) -> dict | None:
+    return db.catalog_items([video_id], viewer_id).get(video_id)
+
+
+def _live_keep(video_id: str) -> _Keep | None:
+    """The video's keep, unless it failed long enough ago to be tried again.
+    Under _keep_lock."""
+    keep = _keep_cache.get(video_id)
+    if keep is not None and keep.failed_at is not None and time.monotonic() - keep.failed_at > _KEEP_RETRY_AFTER_SEC:
+        del _keep_cache[video_id]
+        return None
+    return keep
+
+
+def _keep_state(keep: _Keep) -> dict:
+    if keep.failed_at is not None:
+        return {"status": "failed"}
+    return {"status": "pending", "job_id": keep.job_id}
+
+
+def _keep_ended(video_id: str, job_id: str, kind: str) -> None:
+    """The download ended. Done, the plays and listens waiting for it are
+    logged; failed, it's remembered; cancelled, forgotten (a later play asks
+    again)."""
+    with _keep_lock:
+        keep = _keep_cache.get(video_id)
+        if keep is None or keep.job_id != job_id:
+            return
+        plays, listens = keep.plays, keep.listens
+        keep.plays, keep.listens = [], []
+        if kind == "error":
+            keep.failed_at = time.monotonic()
+            failed = [k for k, v in _keep_cache.items() if v.failed_at is not None]
+            for k in failed[: max(0, len(failed) - _KEEP_MAX_FAILED)]:
+                del _keep_cache[k]
+        else:
+            del _keep_cache[video_id]
+    if kind != "done":
+        return
+    codec, bitrate, _ext = ytDownloaderFunctions.parse_audio_quality(_KEEP_FORMAT)
+    for user_id, at in plays:
+        try:
+            db.record_play(user_id, video_id, codec, bitrate, at=at)
+        except Exception:
+            traceback.print_exc()
+    for listen in listens:
+        try:
+            db.record_listen(**listen)
+        except Exception:
+            traceback.print_exc()
+
+
+def _start_keep(video_id: str, user: CurrentUser, at: str) -> _Keep:
+    """Queue the download, with the caller's play on it. Under _keep_lock."""
+    job_id = _queue_download(
+        DownloadRequest(url=f"https://music.youtube.com/watch?v={video_id}", format_code=_KEEP_FORMAT, own=False),
+        user,
+        job_owner=None,
+    )["job_id"]
+    keep = _Keep(job_id)
+    keep.asked_by.add(user.user_id)
+    keep.plays.append((user.user_id, at))
+    _keep_cache[video_id] = keep
+    runtime = _jobs.get(job_id)
+    if runtime is not None:
+        runtime["queue"].on_end(lambda event: _keep_ended(video_id, job_id, event["type"]))
+    else:
+        # A job that failed or was cancelled drops its runtime: it's over.
+        row = db.get(job_id)
+        status = row["status"] if row else db.ERROR
+        _keep_ended(video_id, job_id, {db.DONE: "done", db.CANCELLED: "cancelled"}.get(status, "error"))
+    return keep
+
+
+def _keep_followed_by(job_id: str, user_id: str) -> bool:
+    with _keep_lock:
+        return any(k.job_id == job_id and user_id in k.asked_by for k in _keep_cache.values())
+
+
+def _hold_listen_for_keep(video_id: str, listen: dict) -> bool:
+    """A listen of a song still on its way into the catalog waits for it, and
+    goes if it never lands. False when the song isn't on its way."""
+    with _keep_lock:
+        keep = _keep_cache.get(video_id)
+        if keep is None or keep.failed_at is not None:
+            return False
+        if len(keep.listens) < _KEEP_MAX_EVENTS:
+            keep.listens.append(listen)
+        return True
+
+
+@app.post("/api/preview/{video_id}/keep")
+def keep_preview(video_id: str, user: CurrentUser = Depends(current_user)):
+    """The caller has heard this preview for as long as a play takes to count:
+    download it into the catalog (not their library) and count the play once
+    it's there. Asked again while it downloads, or for a while after it
+    failed, nothing new starts. Answers `ready` with the catalog track, the
+    play counted; `pending` with the job to follow on /ws/progress; `failed`;
+    or `busy`, as many on their way as there are download slots. Only starting
+    a download spends the extraction budget."""
+    if not _VIDEO_ID_RE.match(video_id):
+        raise HTTPException(status_code=400, detail="invalid video id")
+    at = _utc_now()
+    with _keep_lock:
+        track = _catalog_track(video_id, user.user_id)
+        if track is None:
+            keep = _live_keep(video_id)
+            if keep is None:
+                if sum(k.failed_at is None for k in _keep_cache.values()) >= config.MAX_CONCURRENT_DOWNLOADS:
+                    return {"status": "busy"}
+                _enforce_extraction_budget(user)
+                keep = _start_keep(video_id, user, at)
+            elif keep.failed_at is None:
+                keep.asked_by.add(user.user_id)
+                if len(keep.plays) < _KEEP_MAX_EVENTS:
+                    keep.plays.append((user.user_id, at))
+            if _keep_cache.get(video_id) is keep:
+                return _keep_state(keep)
+            # Over before this answer, with the play logged.
+            track = _catalog_track(video_id, user.user_id)
+            return {"status": "ready", "track": track} if track else {"status": "none"}
+    try:
+        db.record_play(user.user_id, video_id, track["codec"], track["bitrate"], at=at)
+    except Exception:
+        traceback.print_exc()
+    return {"status": "ready", "track": track}
+
+
+@app.get("/api/preview/{video_id}/keep")
+def preview_keep_state(video_id: str, user: CurrentUser = Depends(current_user)):
+    """How keeping this preview goes, without asking for it or counting a
+    play: `ready` with the catalog track, `pending`, `failed` or `none`."""
+    if not _VIDEO_ID_RE.match(video_id):
+        raise HTTPException(status_code=400, detail="invalid video id")
+    track = _catalog_track(video_id, user.user_id)
+    if track is not None:
+        return {"status": "ready", "track": track}
+    with _keep_lock:
+        keep = _live_keep(video_id)
+        return _keep_state(keep) if keep is not None else {"status": "none"}
 
 
 # ── Job history / queue management ────────────────────────────────────────────

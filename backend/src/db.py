@@ -1349,14 +1349,15 @@ _TRACK_COLS = """
 """
 
 
-def record_play(user_id: str, video_id: str, codec: str, bitrate: str) -> None:
+def record_play(user_id: str, video_id: str, codec: str, bitrate: str, at: str | None = None) -> None:
     """Append a playback to the listening log. No-op safety: the FK to `tracks`
-    means a play for a track that no longer exists raises — callers swallow it."""
+    means a play for a track that no longer exists raises — callers swallow it.
+    `at` is when it was heard, for one logged later; now by default."""
     with _write() as conn:
         conn.execute(
             "INSERT INTO plays (user_id, video_id, codec, bitrate, played_at)"
             " VALUES (?, ?, ?, ?, ?)",
-            (user_id, video_id, codec, bitrate, _now()),
+            (user_id, video_id, codec, bitrate, at or _now()),
         )
 
 
