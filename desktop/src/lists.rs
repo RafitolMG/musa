@@ -37,6 +37,20 @@ pub struct List {
     pub cards: Option<Rc<VecModel<CardItem>>>,
     /// Track-menu extras for this list.
     pub menu: MenuOpts,
+    /// What a click on a row plays, when it isn't this list's songs.
+    pub plays: Option<Plays>,
+}
+
+/// A queue that several lists on a page share, previews and all (an
+/// artist's popular songs, then the rest of their catalog): a row plays it
+/// from its own place, `offset` plus its index.
+#[derive(Clone, Default)]
+pub struct Plays {
+    pub queue: Vec<Track>,
+    pub offset: usize,
+    /// The artist the queue keeps to once it runs out (their YouTube Music
+    /// channel, when known).
+    pub artist_id: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -161,6 +175,12 @@ impl App {
     pub fn set_menu(&self, name: &str, menu: MenuOpts) {
         if let Some(l) = self.lists.borrow_mut().get_mut(name) {
             l.menu = menu;
+        }
+    }
+
+    pub fn set_plays(&self, name: &str, plays: Plays) {
+        if let Some(l) = self.lists.borrow_mut().get_mut(name) {
+            l.plays = Some(plays);
         }
     }
 

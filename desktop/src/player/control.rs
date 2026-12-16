@@ -68,7 +68,7 @@ pub struct PlayerState {
     duration: f64,
     listened_ms: u64,
     play_recorded: bool,
-    prev: Option<(Track, f64, f64)>,
+    pub(super) prev: Option<(Track, f64, f64)>,
     ended_naturally: bool,
     failures: u32,
     /// Times the playing track was opened again after its download broke.
@@ -88,11 +88,18 @@ pub struct PlayerState {
     seen: HashSet<String>,
     pub label: String,
     pub from: Option<Route>,
+    /// The YouTube Music channel of the artist the queue came from.
+    pub artist_id: Option<String>,
     volume: f32,
     muted: bool,
     /// The volume to go back to when unmuting from 0.
     loud: f32,
     since_save: u64,
+    /// The play of a preview that asked to be kept (keep.rs): its video,
+    /// and whether the server took it, once it says.
+    pub(super) kept: Option<(String, tokio::sync::watch::Receiver<Option<bool>>)>,
+    /// The download followed for each preview being kept.
+    pub(super) keeps: std::collections::HashMap<String, String>,
     timer: Option<slint::Timer>,
     save_timer: Option<slint::Timer>,
     pub sleep: super::view::Sleep,
@@ -129,6 +136,7 @@ struct Snapshot {
     // "Playing from" and where it links
     label: String,
     from: Option<Route>,
+    artist_id: Option<String>,
     order: Vec<usize>,
     pos: usize,
     shuffle: bool,
@@ -315,6 +323,7 @@ impl App {
                 self.ui().global::<Player>().set_now_open(true);
                 self.sync_queue();
             }
+            "queue" => self.ui().global::<Player>().invoke_open_queue(true),
             "pick" => self.ui().global::<Menu>().invoke_pick(arg.into()),
             "edit" => {
                 let p = self.coll.borrow().playlist.clone();
@@ -401,6 +410,13 @@ impl App {
                 w.dispatch_event(slint::platform::WindowEvent::PointerPressed { position: at, button: slint::platform::PointerEventButton::Left });
                 w.dispatch_event(slint::platform::WindowEvent::PointerReleased { position: at, button: slint::platform::PointerEventButton::Left });
             }
+            // the big play key of a collection or an artist
+            "playall" => self.ui().global::<Coll>().invoke_play(),
+            // an artist's page: artkind:N picks a discography tab, artall
+            // is its "See all", artmore the popular songs' "See more"
+            "artkind" => self.ui().global::<Art>().invoke_pick_kind(arg.parse::<i32>().unwrap_or(0)),
+            "artall" => self.ui().global::<Art>().invoke_see_all(),
+            "artmore" => self.ui().global::<Art>().invoke_more_popular(),
             "admtab" => self.ui().global::<Adm>().invoke_pick_tab(arg.into()),
             "admrun" => self.ui().global::<Adm>().invoke_run(arg.parse::<i32>().unwrap_or(0)),
             "period" => self.ui().global::<St>().invoke_pick_period(arg.into()),
@@ -518,6 +534,12 @@ impl App {
 
     /// Replace the queue and play from `i`; the playing track toggles instead.
     pub fn play_tracks(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>) {
+        self.play_tracks_from(tracks, i, label, from, None);
+    }
+
+    /// `play_tracks`, for a queue from an artist whose YouTube Music
+    /// channel is known: their page asks for more of them by it.
+    pub fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>) {
         let tracks: Vec<Track> = tracks.iter().map(crate::lists::resolved).collect();
         if tracks.is_empty() {
             return;
@@ -534,6 +556,7 @@ impl App {
             p.queue.play(tracks, i);
             p.label = label;
             p.from = from;
+            p.artist_id = artist_id;
         }
         if same && self.player.borrow().loaded {
             if !self.player.borrow().playing {
@@ -592,18 +615,33 @@ impl App {
             s.record(&t.video_id, outcome);
             s.id.clone()
         };
+        let api = self.api();
+        let mut body = json!({
+            "video_id": t.video_id,
+            "listened_sec": listened.round() as i64,
+            "duration_sec": if dur > 0.0 { Some(dur) } else { t.duration_sec },
+            "outcome": outcome,
+            "session_id": session_id,
+        });
         if t.playable() {
-            let api = self.api();
-            let body = json!({
-                "video_id": t.video_id,
-                "listened_sec": listened.round() as i64,
-                "duration_sec": if dur > 0.0 { Some(dur) } else { t.duration_sec },
-                "outcome": outcome,
-                "session_id": session_id,
-            });
             return Some(rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await }));
         }
-        None
+        // A preview's only once the server keeps the song: it logs it when
+        // the song is in the catalog.
+        let kept = self.player.borrow().kept.clone().filter(|(v, _)| *v == t.video_id);
+        let (_, mut taken) = kept?;
+        let ended = std::time::Instant::now();
+        Some(rt().spawn(async move {
+            let ok = taken.wait_for(Option::is_some).await.map(|v| *v == Some(true)).unwrap_or(false);
+            if !ok {
+                return Ok(serde_json::Value::Null);
+            }
+            let ago = ended.elapsed().as_secs_f64();
+            if ago >= 1.0 {
+                body["ago_sec"] = json!(ago.round() as i64);
+            }
+            api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await
+        }))
     }
 
     /// Load the queue's current track; `autoplay` false resumes paused.
@@ -622,6 +660,7 @@ impl App {
             p.duration = track.duration_sec.unwrap_or(0.0);
             p.listened_ms = 0;
             p.play_recorded = false;
+            p.kept = None;
             p.ended_naturally = false;
             p.resumes = 0;
             p.reopens = 0;
@@ -1151,10 +1190,14 @@ impl App {
         s.save();
     }
 
-    /// Ask the engine to continue from this session; appends what it picks.
+    /// Ask the engine to continue from this session; appends what it picks:
+    /// catalog songs; for a queue played from an artist, more of theirs
+    /// before the radio, those not downloaded as previews; and for someone
+    /// with little history of their own, YouTube Music songs as previews
+    /// where the catalog has nothing of theirs.
     /// `then_play`: the queue has run out, so what comes plays.
     fn auto_radio(self: &Rc<Self>, then_play: bool) {
-        let (exclude, context, queue_id) = {
+        let (exclude, context, queue_id, artist) = {
             let mut p = self.player.borrow_mut();
             if then_play {
                 p.radio_play = true;
@@ -1169,10 +1212,20 @@ impl App {
             let mut ex: HashSet<String> = p.queue.tracks.iter().map(|t| t.video_id.clone()).collect();
             ex.extend(p.seen.iter().cloned());
             let ctx = p.session.get_or_insert_with(Session::new).context(&cur.video_id);
-            (ex.into_iter().collect::<Vec<_>>(), ctx, p.queue_id)
+            let artist = p.from.as_ref().filter(|r| r.page == "artist").map(|r| {
+                let name = if p.label.is_empty() { r.arg.split('\n').next().unwrap_or_default().to_string() } else { p.label.clone() };
+                (name, p.artist_id.clone())
+            });
+            (ex.into_iter().collect::<Vec<_>>(), ctx, p.queue_id, artist)
         };
         let api = self.api();
-        let body = json!({ "context": context, "exclude": exclude, "count": 15 });
+        let mut body = json!({ "context": context, "exclude": exclude, "count": 15, "previews": 15 });
+        if let Some((name, id)) = artist {
+            body["artist"] = json!(name);
+            if let Some(id) = id {
+                body["artist_id"] = json!(id);
+            }
+        }
         self.fetch(
             async move {
                 let v = api.call(reqwest::Method::POST, "/api/queue/next", Some(body)).await?;
@@ -1213,12 +1266,15 @@ impl App {
                     let play = std::mem::take(&mut p.radio_play) && p.queue.pos == p.radio_from && !p.loaded;
                     let existing: HashSet<String> = p.queue.tracks.iter().map(crate::lists::key).collect();
                     let fresh: Vec<Track> = match &r {
-                        Ok(feed) => feed
-                            .items
-                            .iter()
-                            .filter(|t| t.playable() && !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id))
-                            .cloned()
-                            .collect(),
+                        Ok(feed) => {
+                            let catalog: Vec<Track> = feed.items.iter().filter(|t| t.playable()).cloned().collect();
+                            let previews: Vec<Track> = feed.external.iter().filter(|t| !t.video_id.is_empty() && !t.playable()).cloned().collect();
+                            // more of an artist comes in order, the catalog's
+                            // first; the radio's previews spread among its picks
+                            let of_artist = feed.items.first().is_some_and(|t| t.reason == "artist");
+                            let all = if of_artist { catalog.into_iter().chain(previews).collect() } else { super::spread_previews(catalog, previews) };
+                            all.into_iter().filter(|t| !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id)).collect()
+                        }
                         Err(_) => vec![],
                     };
                     if fresh.is_empty() {
@@ -1339,7 +1395,7 @@ impl App {
             p.listened_ms += TICK_MS;
             p.since_save += TICK_MS;
             let cur = p.queue.current().cloned();
-            let record = !p.play_recorded && p.listened_ms >= 20_000 && cur.as_ref().map(|t| t.playable()).unwrap_or(false);
+            let record = !p.play_recorded && p.listened_ms >= 20_000 && cur.is_some();
             if record {
                 p.play_recorded = true;
             }
@@ -1351,10 +1407,16 @@ impl App {
             }
             (record, cur, radio, save)
         };
-        if let (true, Some(t)) = (record, cur) {
-            let api = self.api();
-            let body = json!({ "video_id": t.video_id, "codec": t.codec, "bitrate": t.bitrate });
-            rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/play", Some(body)).await });
+        match (record, cur) {
+            (true, Some(t)) if t.playable() => {
+                let api = self.api();
+                let body = json!({ "video_id": t.video_id, "codec": t.codec, "bitrate": t.bitrate });
+                rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/play", Some(body)).await });
+            }
+            // a preview isn't in the catalog, where a play has to point:
+            // the server keeps the song and counts the play once it's in
+            (true, Some(t)) => self.keep_preview(&t.video_id),
+            _ => {}
         }
         if radio {
             self.auto_radio(false);
@@ -1385,6 +1447,7 @@ impl App {
             Some(t) => {
                 g.set_active(true);
                 g.set_key(crate::lists::key(t).into());
+                g.set_vid(t.video_id.clone().into());
                 g.set_title(if t.title.is_empty() { t.video_id.clone() } else { t.title.clone() }.into());
                 // the names as the links read them: "A, B"
                 let artists = artist_links(&t.artist);
@@ -1399,6 +1462,7 @@ impl App {
             None => {
                 g.set_active(false);
                 g.set_key(SharedString::default());
+                g.set_vid(SharedString::default());
             }
         }
         g.set_playing(p.playing);
@@ -1461,6 +1525,7 @@ impl App {
         let snap = Snapshot {
             label: p.label.clone(),
             from: p.from.clone(),
+            artist_id: p.artist_id.clone(),
             queue: keep.iter().map(|i| p.queue.tracks[*i].clone()).collect(),
             order,
             pos,
@@ -1509,6 +1574,7 @@ impl App {
             p.pending_seek = (snap.position > 1.0).then_some(snap.position);
             p.label = snap.label;
             p.from = snap.from;
+            p.artist_id = snap.artist_id;
             p.duration = p.queue.current().and_then(|t| t.duration_sec).unwrap_or(0.0);
         }
         if let Some(t) = self.player.borrow().queue.current().cloned() {
