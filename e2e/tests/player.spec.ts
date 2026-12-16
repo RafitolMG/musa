@@ -568,3 +568,22 @@ test('a restored song that fails to load stays paused instead of starting the ne
   await expectAudible(page)
   await expectNowPlaying(page, lateNightTitles[1])
 })
+
+test('repeat-all over a single song plays it again', async ({ page }) => {
+  // A one-song queue: nothing from the engine tops it up.
+  await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+  await page.goto('/playlists/liked')
+  await page.getByRole('textbox', { name: 'Search in playlist' }).fill('Fuego')
+  await expect(page.getByRole('button', { name: /^Play: / })).toHaveCount(1)
+  await page.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click()
+  await expectNowPlaying(page, 'Fuego Lento')
+  const bar = playerBar(page)
+  await bar.repeat.click()
+  await expect(bar.repeat).toHaveAccessibleName('Repeat: all')
+  await expectAudible(page)
+
+  await seekNearEnd(page)
+  await expect.poll(async () => (await audioState(page)).time).toBeLessThan(5)
+  await expectAudible(page)
+  await expectNowPlaying(page, 'Fuego Lento')
+})
