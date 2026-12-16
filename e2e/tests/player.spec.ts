@@ -587,3 +587,28 @@ test('repeat-all over a single song plays it again', async ({ page }) => {
   await expectAudible(page)
   await expectNowPlaying(page, 'Fuego Lento')
 })
+
+test('starting a song in another tab pauses this one, and a reload brings back the last to play', async ({ page, context }) => {
+  await playLateNight(page)
+  const other = await context.newPage()
+  await other.goto('/playlists/liked')
+  await other.getByRole('textbox', { name: 'Search in playlist' }).fill('Fuego')
+  await expect(other.getByRole('button', { name: /^Play: / })).toHaveCount(1)
+  await other.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click()
+  await expectNowPlaying(other, 'Fuego Lento')
+  await expectAudible(other)
+  await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+
+  // The paused tab saves nothing over it.
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await other.reload()
+  await expectNowPlaying(other, 'Fuego Lento')
+
+  // Playing again takes it back, queue included, and closing the other tab
+  // doesn't save over it.
+  await playerBar(page).play.click()
+  await expectAudible(page)
+  await other.close()
+  await page.reload()
+  await expectNowPlaying(page, lateNightTitles[0])
+})

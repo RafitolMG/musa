@@ -222,6 +222,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const consecutiveFailuresRef = useRef(0)
   // The song paused where a failed load left it, to pick up on reconnecting.
   const heldRef = useRef<string | null>(null)
+  // One tab plays at a time: starting in one pauses the others, and only the
+  // one that played last saves the player, so a reload brings back its queue.
+  const tabRef = useRef({ id: Math.random().toString(36).slice(2), active: true })
+  const tabsRef = useRef<BroadcastChannel | null>(null)
+  // Bumped when this tab takes over: it saves its queue again.
+  const [claims, setClaims] = useState(0)
   // The track (key) already reloaded once with a fresh media token.
   const tokenRetryRef = useRef<string | null>(null)
   // The track whose src the <audio> holds. Its load can wait for the media
@@ -344,7 +350,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   function savePosition() {
     const cur = currentRef.current
     // Until the restored resume point is applied the store still reads 0.
-    if (!hydratedRef.current || pendingSeekRef.current != null || !listeningTo(cur)) return
+    if (!hydratedRef.current || !tabRef.current.active || pendingSeekRef.current != null || !listeningTo(cur)) return
     try {
       localStorage.setItem(
         PLAYER_POSITION_KEY,
@@ -708,7 +714,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (prevTrackRef.current) endListen(prevTrackRef.current)
     startListen()
     try {
-      localStorage.removeItem(PLAYER_POSITION_KEY)
+      if (tabRef.current.active) localStorage.removeItem(PLAYER_POSITION_KEY)
     } catch {
       /* ignore */
     }
@@ -887,10 +893,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // The queue (up to ~700 KB serialized) is rewritten only when it changes;
   // the queue position has its own tiny key, written on every track change.
   useEffect(() => {
-    if (!hydratedRef.current) return
+    if (!hydratedRef.current || !tabRef.current.active) return
     let written = false
     const write = () => {
-      if (written) return
+      if (written || !tabRef.current.active) return
       written = true
       try {
         if (queue.length === 0) {
@@ -920,19 +926,19 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('pagehide', write)
       document.removeEventListener('visibilitychange', onHidden)
     }
-  }, [queue, order, shuffle, repeat])
+  }, [queue, order, shuffle, repeat, claims])
 
   // With the song's key, so a queue saved at another moment can't put the
   // position on another song.
   const currentKey = current ? trackKey(current) : null
   useEffect(() => {
-    if (!hydratedRef.current || pos < 0 || !currentKey) return
+    if (!hydratedRef.current || !tabRef.current.active || pos < 0 || !currentKey) return
     try {
       localStorage.setItem(PLAYER_QUEUE_POS_KEY, JSON.stringify({ pos, key: currentKey }))
     } catch {
       /* ignore */
     }
-  }, [pos, currentKey])
+  }, [pos, currentKey, claims])
 
   /** The listen a reload or a kill left open: it goes on if it's the restored
    *  song and recent; otherwise it's sent now, dated when it was left. */
@@ -1270,6 +1276,42 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     msSetQueue(items, pos)
   }, [queue, order, pos])
 
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return
+    const tabs = new BroadcastChannel('musa-player')
+    tabsRef.current = tabs
+    const me = tabRef.current
+    tabs.onmessage = (e: MessageEvent<{ type?: string; id?: string }>) => {
+      if (e.data?.id === me.id) return
+      const el = audioRef.current
+      if (e.data?.type === 'who') {
+        // A tab just opened: it mustn't save over this one.
+        if (me.active && currentRef.current) tabs.postMessage({ type: 'here', id: me.id })
+      } else if (e.data?.type === 'here') {
+        // The song it restored is that tab's, and so is its listen.
+        me.active = false
+        carriedListenRef.current = null
+        startListen()
+      } else if (e.data?.type === 'playing') {
+        if (me.active) {
+          me.active = false
+          // That tab plays now: what this one heard is a listen of its own.
+          const open = prevTrackRef.current
+          if (open) endListen(open, { interrupted: true })
+          carriedListenRef.current = null
+          startListen()
+        }
+        if (el && !el.paused) actions.pause()
+      }
+    }
+    tabs.postMessage({ type: 'who', id: me.id })
+    return () => {
+      tabsRef.current = null
+      tabs.close()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Back online: the song a dropped connection paused goes on.
   useEffect(() => {
     const onOnline = () => {
@@ -1398,6 +1440,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         ref={audioRef}
         onPlay={() => {
           releasedRef.current = false
+          if (!tabRef.current.active) {
+            tabRef.current.active = true
+            setClaims((n) => n + 1)
+          }
+          tabsRef.current?.postMessage({ type: 'playing', id: tabRef.current.id })
           if (listeningTo(currentRef.current)) heardRef.current.started = true
           setIsPlaying(true)
         }}
