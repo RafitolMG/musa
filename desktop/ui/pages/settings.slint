@@ -26,8 +26,6 @@ export global Prefs {
     in property <string> ytm-error;
     callback set-ytm(bool);
     callback run-ytm();
-    // "12 de marzo de 2024" in the language given
-    pure callback long-date(/* lang */ string, /* iso */ string) -> string;
 }
 
 // .settings-card with its .settings-heading
@@ -149,8 +147,8 @@ export component SettingsPage inherits Page {
                 if Session.email != "" || Session.two-step != "" || Session.member-since != "": VerticalLayout {
                     padding-top: 16px;
                     if Session.email != "": Row { label: T.tr("settings.email"); value: Session.email; last: Session.two-step == "" && Session.member-since == ""; }
-                    if Session.two-step != "": Row { label: T.tr("settings.twoStep"); value: T.tr(Session.two-step); last: Session.member-since == ""; }
-                    if Session.member-since != "": Row { label: T.tr("settings.memberSince"); value: Prefs.long-date(T.lang, Session.member-since); last: true; }
+                    if Session.two-step != "": Row { label: T.tr("settings.twoStep"); value: Session.two-step; last: Session.member-since == ""; }
+                    if Session.member-since != "": Row { label: T.tr("settings.memberSince"); value: Session.member-since; last: true; }
                 }
                 if Session.account-url != "": FlexboxLayout {
                     padding-top: 16px;
