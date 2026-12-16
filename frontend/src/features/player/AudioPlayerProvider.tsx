@@ -171,6 +171,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   radioLoadingRef.current = radioLoading
   // Bumped to load the current track again from the start.
   const [reloads, setReloads] = useState(0)
+  // That reload is a new play of the same song (repeat-all over one track, a
+  // copy queued right after it), not a retry.
+  const restartRef = useRef(false)
   // Bumped to report the session state again when nothing in it changed: a
   // request from the car shows as loading until it hears one.
   const [republish, setRepublish] = useState(0)
@@ -257,7 +260,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // The element still holds the previous track here: its position says how
     // far that one got before this change.
     const prevTrack = prevTrackRef.current
-    if (prevTrack && trackKey(prevTrack) !== trackKey(current)) {
+    const restarted = restartRef.current
+    restartRef.current = false
+    if (prevTrack && (restarted || trackKey(prevTrack) !== trackKey(current))) {
       const dur = Number.isFinite(el.duration) ? el.duration : prevTrack.duration_sec
       const listened = el.currentTime || 0
       const outcome = classifyListen(listened, dur, endedNaturallyRef.current)
@@ -484,14 +489,26 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     else resume()
   }, [pause, resume])
 
+  /** Go to a position in the play order. One holding the same song changes no
+   * track key, so the load effect wouldn't run: load it again from the start. */
+  const moveTo = useCallback((target: number, ord: number[] = orderRef.current) => {
+    const next = queueRef.current[ord[target]]
+    const cur = currentRef.current
+    if (next && cur && trackKey(next) === trackKey(cur)) {
+      restartRef.current = true
+      setReloads((n) => n + 1)
+    }
+    setPos(target)
+  }, [])
+
   const jumpTo = useCallback(
     (orderPos: number) => {
       if (orderPos < 0 || orderPos >= order.length) return
       // The song that's already there (paused, maybe still loading) plays.
       if (orderPos === posRef.current) resume()
-      else setPos(orderPos)
+      else moveTo(orderPos)
     },
-    [order.length, resume],
+    [order.length, resume, moveTo],
   )
 
   // Only the app's own stop button empties the queue.
@@ -511,7 +528,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const advanceOrReshuffle = useCallback(() => {
     if (pos < 0) return
     if (pos + 1 < order.length) {
-      setPos(pos + 1)
+      moveTo(pos + 1)
       return
     }
     if (repeat !== 'all') {
@@ -525,12 +542,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       const reshuffled = shuffleArray(candidates)
       // Park the just-played at the end of the new rotation so the cycle stays
       // complete on subsequent wraps.
-      setOrder([...reshuffled, lastQueueIdx])
-      setPos(0)
+      const reordered = [...reshuffled, lastQueueIdx]
+      setOrder(reordered)
+      moveTo(0, reordered)
       return
     }
-    setPos(0)
-  }, [order, pos, queue.length, repeat, shuffle])
+    moveTo(0)
+  }, [order, pos, queue.length, repeat, shuffle, moveTo])
 
   const next = useCallback(() => {
     advanceOrReshuffle()
@@ -562,8 +580,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       seek(0)
       return
     }
-    setPos((q) => (q > 0 ? q - 1 : repeat === 'all' ? order.length - 1 : q))
-  }, [order.length, repeat, seek])
+    moveTo(p > 0 ? p - 1 : order.length - 1)
+  }, [order.length, repeat, seek, moveTo])
 
   const stop = useCallback(() => {
     const el = audioRef.current
