@@ -544,3 +544,27 @@ test('closing the player stops playback and hides the bar', async ({ page }) => 
   await expect(playerBar(page).root).toBeHidden()
   await expect.poll(async () => (await audioState(page)).paused).toBe(true)
 })
+
+test('a restored song that fails to load stays paused instead of starting the next', async ({ page }) => {
+  await page.goto('/playlists/pl-late_night')
+  await catalogRow(page, lateNightTitles[1]).click()
+  await expectAudible(page)
+  const bar = playerBar(page)
+  await bar.pause.click()
+
+  let gone = true
+  await page.route(`**/api/track/${lateNight.track_ids[1]}/stream**`, (route) =>
+    gone ? route.fulfill({ status: 502, body: 'deploying' }) : route.fallback())
+  await page.reload()
+  await expectNowPlaying(page, lateNightTitles[1])
+  await expect.poll(async () => (await audioState(page)).src).toContain(lateNight.track_ids[1])
+  await page.waitForTimeout(1_500)
+  await expectNowPlaying(page, lateNightTitles[1])
+  expect((await audioState(page)).paused).toBe(true)
+  await expect(bar.play).toBeVisible()
+
+  gone = false
+  await bar.play.click()
+  await expectAudible(page)
+  await expectNowPlaying(page, lateNightTitles[1])
+})

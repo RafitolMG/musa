@@ -23,8 +23,9 @@ import {
   msSetQueue,
 } from './mediaSession'
 import { knownTrackArt, trackArt, type TrackArt } from './trackArt'
-import { cancelCarRequest } from './carLogic'
+import { cancelCarRequest, withTimeout } from './carLogic'
 import { offlineIndex } from '@/features/offline/offlineIndex'
+import { useOffline } from '@/features/offline/OfflineProvider'
 import { getPlaybackTime, setPlaybackTime } from './playbackStore'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useToast } from '@/shared/ui/ToastProvider'
@@ -50,6 +51,8 @@ const PLAYER_VOLUME_KEY = 'ytdl.player.volume'
 // later it's sent on its own, dated when it was left.
 const LISTEN_CARRY_MS = 30 * 60_000
 const LATE_LISTEN_MAX_SEC = 30 * 86400
+// Right after launch, how long a song waits for the downloads to be read.
+const OFFLINE_WAIT_MS = 3_000
 
 export type RepeatMode = 'off' | 'one' | 'all'
 
@@ -157,6 +160,9 @@ function buildOrder(length: number, startAt: number, shuffle: boolean): number[]
 export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const showToast = useToast()
+  const offline = useOffline()
+  const offlineRef = useRef(offline)
+  offlineRef.current = offline
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const [queue, setQueue] = useState<LibraryItem[]>([])
   /** Permutation of queue indices. `order[pos]` is the queue index playing. */
@@ -214,6 +220,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // Counts back-to-back track load failures; reset once any track loads. Bounds
   // the auto-skip so a systemic failure stops rather than skip-storming.
   const consecutiveFailuresRef = useRef(0)
+  // The song paused where a failed load left it, to pick up on reconnecting.
+  const heldRef = useRef<string | null>(null)
   // The track (key) already reloaded once with a fresh media token.
   const tokenRetryRef = useRef<string | null>(null)
   // The track whose src the <audio> holds. Its load can wait for the media
@@ -376,13 +384,14 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }
     prevTrackRef.current = current
     tokenRetryRef.current = null
+    if (newPlay) heldRef.current = null
     // codec 'preview' = a not-yet-downloaded track proxy-streamed from YouTube.
     // Offline-first: if this track has been downloaded to the device, play the
     // local file (faster, no data, works with no connection) regardless of net.
-    const localUrl =
-      current.codec === 'preview'
-        ? null
-        : offlineIndex.get(current.video_id, current.codec, current.bitrate)
+    const track = current
+    const localFor = () =>
+      track.codec === 'preview' ? null : offlineIndex.get(track.video_id, track.codec, track.bitrate)
+    const localUrl = localFor()
     // autoplayRef is false only for the track restored from localStorage on
     // mount — we resume paused, then re-enable autoplay for later track changes.
     const autoplay = autoplayRef.current
@@ -393,14 +402,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     setPlaybackTime({ position: 0, duration: NaN })
     // The saved listen is this one's now: a kill must not send the last again.
     if (newPlay) savePosition()
-    const track = current
-    const load = () => {
+    const load = (local: string | null) => {
       if (track.codec === 'preview') notePreviewLoading(track.video_id)
-      el.src =
-        localUrl ??
-        (track.codec === 'preview'
-          ? api.previewUrl(track.video_id)
-          : api.trackStreamUrl(track.video_id, track.codec, track.bitrate))
+      el.src = local ?? remoteUrl(track)
       loadedKeyRef.current = trackKey(track)
       el.currentTime = 0
       // Ignore the AbortError from a play() that a rapid track switch interrupts:
@@ -416,12 +420,25 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // On the app the stream URL carries the media token, and right after launch
     // the restored track gets here before the first token does: without it the
     // stream fails, the player skipped ahead and the next track started on its own.
-    if (IS_REMOTE && !localUrl) {
-      void ensureMediaToken().then(() => {
-        if (!cancelled) load()
-      })
+    const start = (local: string | null) => {
+      if (IS_REMOTE && !local) {
+        void ensureMediaToken().then(() => {
+          if (!cancelled) load(null)
+        })
+      } else {
+        load(local)
+      }
+    }
+    if (!localUrl && track.codec !== 'preview' && !offlineRef.current.ready) {
+      // Right after launch the downloads may not be read yet: a downloaded song
+      // would go to the network, and with none it failed and was skipped.
+      void withTimeout(offlineRef.current.whenReady(), OFFLINE_WAIT_MS)
+        .catch(() => undefined)
+        .then(() => {
+          if (!cancelled) start(localFor())
+        })
     } else {
-      load()
+      start(localUrl)
     }
     return () => {
       cancelled = true
@@ -472,6 +489,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       // Fresh queue → let auto-radio seed from scratch again.
       dropContinuation()
       ownerRef.current = userIdRef.current
+      consecutiveFailuresRef.current = 0
       const clamped = Math.max(0, Math.min(startAt, nextQueue.length - 1))
       const newOrder = buildOrder(nextQueue.length, clamped, shuffle)
       autoplayRef.current = true
@@ -558,6 +576,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const el = audioRef.current
     const cur = currentRef.current
     if (!el || !cur || radioLoadingRef.current) return
+    heldRef.current = null
     if (el.error) {
       // A failed load rejects play() at once, without a play event: load it
       // again, from where it was.
@@ -696,6 +715,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     loadedKeyRef.current = null
     playOnLoadRef.current = false
     prevTrackRef.current = null
+    consecutiveFailuresRef.current = 0
+    heldRef.current = null
     dropContinuation()
     // A timer set for this queue would pause the next one.
     setSleepTimer(null, () => {})
@@ -1249,6 +1270,16 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     msSetQueue(items, pos)
   }, [queue, order, pos])
 
+  // Back online: the song a dropped connection paused goes on.
+  useEffect(() => {
+    const onOnline = () => {
+      const cur = currentRef.current
+      if (cur && heldRef.current === trackKey(cur)) resume()
+    }
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [resume])
+
   useLayoutEffect(() => {
     setNowPlaying(
       current ? nowPlayingKey(current.video_id, current.codec, current.bitrate) : null,
@@ -1297,6 +1328,41 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, orderedQueue,
     ],
   )
+
+  /** Load `url` again where the song was. */
+  const reloadAt = (url: string, at: number, play: boolean) => {
+    const el = audioRef.current
+    if (!el) return
+    el.src = url
+    el.currentTime = at
+    if (play) void el.play().catch(() => setIsPlaying(false))
+  }
+
+  /** A load that failed for good. */
+  const failed = (cur: LibraryItem, playing: boolean, at: number) => {
+    // Not asked to play (restored on launch, paused): it stays, paused, and
+    // pressing play loads it again. Skipping started the next song on its own.
+    if (!playing) {
+      setIsPlaying(false)
+      return
+    }
+    // Cut off mid-song, or no connection on the web: pause there instead of
+    // skipping through songs that can't load either. Reconnecting, or play,
+    // picks it up.
+    if (at > 0 || (navigator.onLine === false && !IS_REMOTE)) {
+      heldRef.current = trackKey(cur)
+      pendingSeekRef.current = at > 1 ? at : null
+      setIsPlaying(false)
+      const message =
+        navigator.onLine === false
+          ? tr('player.offlineStopped')
+          : tr('player.stoppedLoad', { title: cur.title || tr('player.thisTrack') })
+      showToast({ message, variant: 'err' })
+      msPlayFailed(message, 'network')
+      return
+    }
+    giveUp(cur)
+  }
 
   // A load that failed for good: count it, then skip, or stop if the whole
   // queue looks unplayable.
@@ -1400,28 +1466,34 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           // Signed out (the stream answers 401): resume() loads it again once
           // signed back in.
           if (!userIdRef.current) return
-          // An expired or voided media token (a deploy, a long pause) fails
-          // like a missing file. Fetch a new one and retry the same track once
-          // before counting it as unplayable.
           const failedSrc = el.currentSrc
-          if (IS_REMOTE && failedSrc.startsWith(API_BASE) && tokenRetryRef.current !== trackKey(cur)) {
+          const at = el.currentTime
+          // A failed load doesn't pause the element: not paused = asked to play.
+          const playing = !el.paused
+          // Downloaded, but the downloads were read after this load went out.
+          const local = cur.codec === 'preview' ? null : offlineIndex.get(cur.video_id, cur.codec, cur.bitrate)
+          if (local && failedSrc !== local) {
+            reloadAt(local, at, playing)
+            return
+          }
+          // Once per song, load it again where it was: an expired or voided
+          // media token on the app (a deploy, a long pause) fails like a
+          // missing file, and so does the connection dropping mid-song.
+          const fromApi = IS_REMOTE && failedSrc.startsWith(API_BASE)
+          if (
+            navigator.onLine !== false &&
+            tokenRetryRef.current !== trackKey(cur) &&
+            (fromApi || (playing && at > 0))
+          ) {
             tokenRetryRef.current = trackKey(cur)
-            const at = el.currentTime
-            // A track restored paused stays paused; only a playing one resumes.
-            const resume = isPlaying
-            void ensureMediaToken(true).then((token) => {
+            void (fromApi ? ensureMediaToken(true) : Promise.resolve('')).then((token) => {
               if (el.currentSrc !== failedSrc) return
-              if (!token) return giveUp(cur)
-              el.src =
-                cur.codec === 'preview'
-                  ? api.previewUrl(cur.video_id)
-                  : api.trackStreamUrl(cur.video_id, cur.codec, cur.bitrate)
-              el.currentTime = at
-              if (resume) void el.play().catch(() => setIsPlaying(false))
+              if (token === null) return failed(cur, playing, at)
+              reloadAt(remoteUrl(cur), at, playing)
             })
             return
           }
-          giveUp(cur)
+          failed(cur, playing, at)
         }}
         preload="metadata"
         className="hidden"
@@ -1430,6 +1502,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     </Ctx.Provider>
   )
 
+}
+
+/** Where the server streams a song from. */
+function remoteUrl(t: LibraryItem): string {
+  return t.codec === 'preview' ? api.previewUrl(t.video_id) : api.trackStreamUrl(t.video_id, t.codec, t.bitrate)
 }
 
 /** The saved queue position: `{pos, key}`, or a bare number from older versions. */
