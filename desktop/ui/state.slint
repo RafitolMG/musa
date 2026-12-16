@@ -23,11 +23,12 @@ export global Session {
     in property <string> two-step;
     in property <string> member-since;
     in property <string> account-url;
-    // Login form
+    // Login form; `mfa` is its second step, the code.
     in property <bool> busy;
-    in property <string> error;
+    in-out property <bool> mfa;
+    in-out property <string> error;
     in property <string> register-url;
-    callback login(/* user */ string, /* password */ string);
+    callback login(/* user */ string, /* password */ string, /* code */ string);
     callback logout();
     callback set-lang(string);
     callback open-url(string);

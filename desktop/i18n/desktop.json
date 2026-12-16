@@ -4,13 +4,21 @@
   "update.readyMac": "La versión {version} está descargada: ábrela y arrástrala a Aplicaciones",
   "update.open": "Abrir",
   "update.swapped": "Actualizada a la versión {version}; se aplica al reiniciar",
-  "update.restartNow": "Reiniciar ahora"
+  "update.restartNow": "Reiniciar ahora",
+  "login.code": "Código de verificación",
+  "login.codeInvalid": "El código no es válido",
+  "update.unverified": "La versión {version} no trae con qué comprobarla: descárgala desde la web",
+  "login.tooMany": "Demasiados intentos: prueba de nuevo en un momento"
  },
  "en": {
   "player.noOutput": "There's no audio output on this computer",
   "update.readyMac": "Version {version} is downloaded: open it and drag it into Applications",
   "update.open": "Open",
   "update.swapped": "Updated to version {version}; it takes effect when you restart",
-  "update.restartNow": "Restart now"
+  "update.restartNow": "Restart now",
+  "login.code": "Verification code",
+  "login.codeInvalid": "That code isn't valid",
+  "update.unverified": "Version {version} comes with nothing to check it against: download it from the website",
+  "login.tooMany": "Too many attempts: try again in a moment"
  }
 }

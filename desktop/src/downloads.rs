@@ -45,6 +45,12 @@ pub struct Downloads {
     polling: bool,
 }
 
+impl Downloads {
+    pub fn stop_polling(&mut self) {
+        self.timer = None;
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct JobsResponse {
@@ -164,7 +170,13 @@ impl App {
         let api = self.api();
         self.fetch(async move { api.get::<JobsResponse>("/api/jobs").await }, |app, r| {
             app.downloads.borrow_mut().polling = false;
-            let Ok(r) = r else { return };
+            let r = match r {
+                Ok(r) => r,
+                // signed out: the login takes over and the polling stops there
+                Err(e) if e.status == 401 => return app.api_error(&e),
+                // offline: tried again on the next round
+                Err(_) => return,
+            };
             app.jobs_feed(&r.jobs);
             let active = r.jobs.iter().filter(|j| j.active()).count();
             app.ui().global::<Lists>().set_active_jobs(active as i32);
