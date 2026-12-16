@@ -237,6 +237,24 @@ impl App {
         });
     }
 
+    /// A preview of theirs was kept: its row plays it from the catalog now.
+    pub fn artist_landed(self: &Rc<Self>, video_id: &str, track: &Track) {
+        let shown = {
+            let mut c = self.coll.borrow_mut();
+            let here = c.route.as_ref() == Some(&self.current());
+            let Some(page) = c.artist.as_mut().and_then(|a| a.page.as_mut()) else { return };
+            let mut hit = false;
+            for s in page.top.iter_mut().filter(|s| s.db.is_none() && s.song.video_id == video_id) {
+                s.db = Some(track.clone());
+                hit = true;
+            }
+            hit && here
+        };
+        if shown {
+            self.artist_render();
+        }
+    }
+
     fn release_card(&self, r: &ArtistRelease) -> (CardItem, Target) {
         let sub: Vec<String> = [r.year.clone(), if r.kind == "ep" { self.t("artist.ep") } else { String::new() }].into_iter().filter(|s| !s.is_empty()).collect();
         (

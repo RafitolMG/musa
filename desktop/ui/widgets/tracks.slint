@@ -107,7 +107,7 @@ export component TrackRow inherits Rectangle {
     // the ✓'s tooltip once added ("Añadida a …")
     in property <string> added-tip;
     callback add();
-    property <bool> current: item.key != "" && item.key == Player.key;
+    property <bool> current: item.key != "" && (item.key == Player.key || (item.remote && item.id == Player.vid));
     property <bool> hovered: touch.has-hover;
     // the download key: a "+" that adds to a playlist with `adds`
     property <bool> dl-key: root.item.remote || root.adds;

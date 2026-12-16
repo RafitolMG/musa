@@ -513,6 +513,18 @@ pub struct ArtistView {
     pub catalog: Vec<Track>,
 }
 
+/// `/api/preview/{id}/keep`: in the catalog (`ready`, with its row),
+/// downloading (`pending`, its job), `failed` lately, refused for now
+/// (`busy`) or never asked for (`none`).
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct PreviewKeep {
+    pub status: String,
+    pub track: Option<Track>,
+    #[serde(deserialize_with = "null_default")]
+    pub job_id: String,
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct ArtistImages {
@@ -561,6 +573,17 @@ mod tests {
         assert!(v.more.singles && !v.more.albums);
         assert_eq!(v.related[0].name, "Other");
         assert_eq!(v.catalog[0].title, "Old one");
+    }
+
+    #[test]
+    fn keeping_a_preview_reads_each_answer() {
+        let k = |v| serde_json::from_value::<super::PreviewKeep>(v).unwrap();
+        let ready = k(serde_json::json!({ "status": "ready", "track": { "video_id": "a1", "codec": "mp3", "bitrate": "320" } }));
+        assert!(ready.status == "ready" && ready.track.is_some_and(|t| t.playable()));
+        let pending = k(serde_json::json!({ "status": "pending", "job_id": "j1" }));
+        assert_eq!((pending.status.as_str(), pending.job_id.as_str()), ("pending", "j1"));
+        let busy = k(serde_json::json!({ "status": "busy" }));
+        assert!(busy.track.is_none() && busy.job_id.is_empty());
     }
 
     #[test]

@@ -68,7 +68,7 @@ pub struct PlayerState {
     duration: f64,
     listened_ms: u64,
     play_recorded: bool,
-    prev: Option<(Track, f64, f64)>,
+    pub(super) prev: Option<(Track, f64, f64)>,
     ended_naturally: bool,
     failures: u32,
     /// Times the playing track was opened again after its download broke.
@@ -95,6 +95,11 @@ pub struct PlayerState {
     /// The volume to go back to when unmuting from 0.
     loud: f32,
     since_save: u64,
+    /// The play of a preview that asked to be kept (keep.rs): its video,
+    /// and whether the server took it, once it says.
+    pub(super) kept: Option<(String, tokio::sync::watch::Receiver<Option<bool>>)>,
+    /// The download followed for each preview being kept.
+    pub(super) keeps: std::collections::HashMap<String, String>,
     timer: Option<slint::Timer>,
     save_timer: Option<slint::Timer>,
     pub sleep: super::view::Sleep,
@@ -610,18 +615,33 @@ impl App {
             s.record(&t.video_id, outcome);
             s.id.clone()
         };
+        let api = self.api();
+        let mut body = json!({
+            "video_id": t.video_id,
+            "listened_sec": listened.round() as i64,
+            "duration_sec": if dur > 0.0 { Some(dur) } else { t.duration_sec },
+            "outcome": outcome,
+            "session_id": session_id,
+        });
         if t.playable() {
-            let api = self.api();
-            let body = json!({
-                "video_id": t.video_id,
-                "listened_sec": listened.round() as i64,
-                "duration_sec": if dur > 0.0 { Some(dur) } else { t.duration_sec },
-                "outcome": outcome,
-                "session_id": session_id,
-            });
             return Some(rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await }));
         }
-        None
+        // A preview's only once the server keeps the song: it logs it when
+        // the song is in the catalog.
+        let kept = self.player.borrow().kept.clone().filter(|(v, _)| *v == t.video_id);
+        let (_, mut taken) = kept?;
+        let ended = std::time::Instant::now();
+        Some(rt().spawn(async move {
+            let ok = taken.wait_for(Option::is_some).await.map(|v| *v == Some(true)).unwrap_or(false);
+            if !ok {
+                return Ok(serde_json::Value::Null);
+            }
+            let ago = ended.elapsed().as_secs_f64();
+            if ago >= 1.0 {
+                body["ago_sec"] = json!(ago.round() as i64);
+            }
+            api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await
+        }))
     }
 
     /// Load the queue's current track; `autoplay` false resumes paused.
@@ -640,6 +660,7 @@ impl App {
             p.duration = track.duration_sec.unwrap_or(0.0);
             p.listened_ms = 0;
             p.play_recorded = false;
+            p.kept = None;
             p.ended_naturally = false;
             p.resumes = 0;
             p.reopens = 0;
@@ -1374,7 +1395,7 @@ impl App {
             p.listened_ms += TICK_MS;
             p.since_save += TICK_MS;
             let cur = p.queue.current().cloned();
-            let record = !p.play_recorded && p.listened_ms >= 20_000 && cur.as_ref().map(|t| t.playable()).unwrap_or(false);
+            let record = !p.play_recorded && p.listened_ms >= 20_000 && cur.is_some();
             if record {
                 p.play_recorded = true;
             }
@@ -1386,10 +1407,16 @@ impl App {
             }
             (record, cur, radio, save)
         };
-        if let (true, Some(t)) = (record, cur) {
-            let api = self.api();
-            let body = json!({ "video_id": t.video_id, "codec": t.codec, "bitrate": t.bitrate });
-            rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/play", Some(body)).await });
+        match (record, cur) {
+            (true, Some(t)) if t.playable() => {
+                let api = self.api();
+                let body = json!({ "video_id": t.video_id, "codec": t.codec, "bitrate": t.bitrate });
+                rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/play", Some(body)).await });
+            }
+            // a preview isn't in the catalog, where a play has to point:
+            // the server keeps the song and counts the play once it's in
+            (true, Some(t)) => self.keep_preview(&t.video_id),
+            _ => {}
         }
         if radio {
             self.auto_radio(false);
@@ -1420,6 +1447,7 @@ impl App {
             Some(t) => {
                 g.set_active(true);
                 g.set_key(crate::lists::key(t).into());
+                g.set_vid(t.video_id.clone().into());
                 g.set_title(if t.title.is_empty() { t.video_id.clone() } else { t.title.clone() }.into());
                 // the names as the links read them: "A, B"
                 let artists = artist_links(&t.artist);
@@ -1434,6 +1462,7 @@ impl App {
             None => {
                 g.set_active(false);
                 g.set_key(SharedString::default());
+                g.set_vid(SharedString::default());
             }
         }
         g.set_playing(p.playing);

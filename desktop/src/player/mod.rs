@@ -2,6 +2,7 @@
 //! audio output, and the listening session the engine continues from.
 
 pub mod control;
+pub mod keep;
 pub mod media;
 pub mod output;
 pub mod stream;
