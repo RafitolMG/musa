@@ -28,13 +28,34 @@ function useScrollLock() {
   }, [])
 }
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** What Tab can reach inside `root`, in order; hidden ones (the sheet's close
+ *  button on phones) left out. */
+function focusables(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0)
+}
+
 function useInitialFocus(ref: React.RefObject<HTMLElement | null>) {
+  // Read while rendering: by the time an effect runs, an autoFocus inside the
+  // panel has already moved it.
+  const [prev] = useState(() => document.activeElement as HTMLElement | null)
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null
-    const first = ref.current?.querySelector<HTMLElement>('[data-autofocus], input, button:not([disabled]), [href]')
-    first?.focus({ preventScroll: true })
-    return () => prev?.focus?.({ preventScroll: true })
-  }, [ref])
+    const panel = ref.current
+    // A field with autoFocus already has it; otherwise the one marked for it,
+    // or the first thing that can take it.
+    if (panel && !panel.contains(document.activeElement)) {
+      const first = panel.querySelector<HTMLElement>('[data-autofocus]') ?? focusables(panel)[0]
+      first?.focus({ preventScroll: true })
+    }
+    return () => {
+      // Hand it back only if nothing else took it meanwhile, like the field
+      // of a sheet opened from this menu.
+      const now = document.activeElement
+      if (!now || now === document.body || panel?.contains(now)) prev?.focus?.({ preventScroll: true })
+    }
+  }, [ref, prev])
 }
 
 /** Modal panel: a bottom sheet on phones (drag down to dismiss), a centred
