@@ -28,7 +28,8 @@ export global Imp {
     in property <string> phase: "idle";
     in property <string> error;
     in property <string> playlist;
-    in property <bool> capped;
+    // "(first 500 only)" when the list was cut
+    in property <string> capped;
     in property <string> total;
     in property <float> pct;
     in property <string> current;
@@ -282,7 +283,7 @@ export component ImportPage inherits Page {
                             spacing: 8px;
                             alignment: start;
                             Text { height: 24px; vertical-alignment: center; text: Imp.playlist != "" ? Imp.playlist : T.tr("import.importing"); font-size: 16px; font-weight: 600; color: Theme.ink-hi; overflow: elide; }
-                            if Imp.capped: Small { height: 24px; text: T.tr("import.capped"); color: Theme.sun; }
+                            if Imp.capped != "": Small { height: 24px; text: Imp.capped; color: Theme.sun; }
                         }
                         if Imp.total != "": Small { height: 24px; text: Imp.total; color: Theme.ink-lo; }
                     }
