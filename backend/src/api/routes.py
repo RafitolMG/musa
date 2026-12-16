@@ -47,6 +47,7 @@ from src.api.auth_routes import router as auth_router
 from src.auth import CurrentUser, SessionCookieSent, current_user, media_user, media_user_for, require_admin
 from src.extraction_pool import run_extraction
 from src.discovery import record_roll, roll_exclusions
+from src.engine import artist as engine_artist
 from src.engine import model as engine_model
 from src.engine import queue as engine_queue
 from src.engine import recommend as engine_recommend
@@ -3404,6 +3405,38 @@ def _run_extraction_probe() -> dict:
         return dict(_health_probe)
     finally:
         _health_probe_lock.release()
+
+
+# YouTube Music channel ids. Checked before one reaches a browse request.
+_ARTIST_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{1,40}$")
+
+
+@app.get("/api/artists/page")
+async def artist_page(
+    name: str = Query(default="", max_length=200),
+    id: str | None = Query(default=None, max_length=64),
+    user: CurrentUser = Depends(current_user),
+):
+    """An artist's view: their most played songs on YouTube Music (marked with
+    the catalog copy when there is one), releases, related artists, and the
+    rest of the catalog by them. YouTube Music failing or not knowing them is
+    an answer (`ytm`), not an error: the catalog part comes back regardless.
+    Answers from the cache don't count against the extraction budget."""
+    name = name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="name required")
+    if id is not None and not _ARTIST_ID_RE.match(id):
+        raise HTTPException(status_code=400, detail="invalid artist id")
+
+    def work():
+        if artists.needs_network(name, id):
+            _enforce_extraction_budget(user)
+        return engine_artist.page(user.user_id, name, id)
+
+    try:
+        return await run_extraction(work, timeout=config.EXTRACTION_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="artist page timed out")
 
 
 @app.get("/api/artists/images")
