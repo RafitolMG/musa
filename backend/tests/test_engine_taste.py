@@ -2,6 +2,7 @@
 taste. Runs on the synthetic world of engine_synth (one heavy listener owning
 nearly everything, one light one with an import and 42 plays), with the engine
 as it was before ("legacy") and as it is."""
+import dataclasses
 import math
 import time
 
@@ -11,7 +12,7 @@ import pytest
 from src.engine import graph, queue, reach, recommend, related, taste
 
 LEGACY_QUEUE = queue.Params(w_reach=0.0, w_foreign=0.0, foreign_min=0.0, cold_artists=0, cold_seeds=0,
-                            preview_share=0.0, fill_from=1.1)
+                            session_reach=False, preview_share=0.0, fill_from=1.1)
 LEGACY_GRAPH = graph.Weights(per_user=False)
 
 
@@ -128,6 +129,22 @@ def test_reach_tells_her_picks_from_someone_elses(upstream):
     # a reggaeton artist she never played is related through the radio of her songs
     unplayed = upstream.by_artist["Reggaeton Diez"][0]
     assert rc.of(tracks[unplayed]) >= reach.FLOOR
+
+
+def test_the_session_she_is_playing_counts_as_hers(upstream):
+    # a song of a genre she never played, from someone else's catalog: the
+    # queue keeps to it instead of trading it for her library and previews
+    t = taste.build(upstream.snap, es.LIGHT, now=upstream.now)
+    vid = next(v for v in upstream.catalog_by_genre["metal"] if v not in t.chosen)
+    lists = upstream.radio_many([vid])
+
+    def metal(params):
+        res = queue.continue_queue(es.LIGHT, [(vid, False)], count=15, previews=15, params=params,
+                                   snap=upstream.snap, taste=t, radio_lists=lists)
+        return sum(1 for p in res.picks if upstream.genre_of(p.video_id) == "metal")
+
+    assert metal(queue.DEFAULT) >= 8
+    assert metal(dataclasses.replace(queue.DEFAULT, session_reach=False)) == 0
 
 
 # ── graph ─────────────────────────────────────────────────────────────────────

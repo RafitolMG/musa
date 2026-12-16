@@ -35,7 +35,7 @@ from src import config, db  # noqa: E402
 from src.engine import graph, model, queue, reach, recommend, related, taste  # noqa: E402
 
 LEGACY_QUEUE = queue.Params(w_reach=0.0, w_foreign=0.0, foreign_min=0.0, cold_artists=0, cold_seeds=0,
-                            preview_share=0.0, fill_from=1.1)
+                            session_reach=False, preview_share=0.0, fill_from=1.1)
 LEGACY_GRAPH = graph.Weights(per_user=False)
 CONFIGS = {
     "before": (LEGACY_QUEUE, LEGACY_GRAPH, recommend.LEGACY_MIXES),

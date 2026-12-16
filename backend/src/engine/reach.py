@@ -59,6 +59,40 @@ class Reach:
         ranked = sorted(self.artists.items(), key=lambda kv: kv[1], reverse=True)
         return [a for a, s in ranked[:n] if s >= 2 * FLOOR]
 
+    def with_session(self, snap: Snapshot, g: Graph, played: list[str],
+                     radio: dict[str, dict[str, float]]) -> Reach:
+        """What they are listening to now is theirs too, whatever the history
+        says yet: its songs and artists, artists related to those, and what the
+        session's upstream radio proposes. A first session has no history at
+        all, and plays reach the profile only once they are recorded."""
+        artists = dict(self.artists)
+
+        def lift(b: str, v: float) -> None:
+            if v > artists.get(b, 0.0):
+                artists[b] = v
+
+        for vid in played:
+            tr = snap.tracks.get(vid)
+            for m in tr.members if tr else ():
+                lift(m, 1.0)
+                _related(g, m, 1.0, lift)
+        tracks = dict(self.tracks)
+        for m in radio.values():
+            for vid, r in m.items():
+                if _UPSTREAM * r > tracks.get(vid, 0.0):
+                    tracks[vid] = _UPSTREAM * r
+        return Reach(own=self.own | frozenset(played), artists=artists, tracks=tracks)
+
+
+def _related(g: Graph, a: str, s: float, lift) -> None:
+    """Artists a shared credit or co-listening ties to `a`, scored from its `s`."""
+    for b in g.credited.get(a, ()):
+        lift(b, s * _CREDIT)
+    nb = g.artist_colisten.get(a)
+    if nb:
+        for b, x in sorted(nb.items(), key=lambda kv: kv[1], reverse=True)[:_COLISTEN_TOP]:
+            lift(b, s * _COLISTEN * min(1.0, 2 * x))
+
 
 def build(snap: Snapshot, g: Graph, t: Taste) -> Reach:
     base = {a: s for a, s in t.artist.items() if s > 0}
@@ -69,12 +103,7 @@ def build(snap: Snapshot, g: Graph, t: Taste) -> Reach:
             near[b] = v
 
     for a, s in base.items():
-        for b in g.credited.get(a, ()):
-            lift(b, s * _CREDIT)
-        nb = g.artist_colisten.get(a)
-        if nb:
-            for b, x in sorted(nb.items(), key=lambda kv: kv[1], reverse=True)[:_COLISTEN_TOP]:
-                lift(b, s * _COLISTEN * min(1.0, 2 * x))
+        _related(g, a, s, lift)
 
     tracks: dict[str, float] = {}
     seeds = sorted(t.chosen, key=lambda v: (-t.track.get(v, 0.0), v))[:_SEEDS]

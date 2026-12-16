@@ -61,6 +61,7 @@ class Params:
     foreign_min: float = 0.25
     cold_artists: int = 12      # their nearest artists' tracks join the candidates
     cold_seeds: int = 3         # more positives whose cached upstream radio counts
+    session_reach: bool = True  # the session's songs and artists count as theirs
     preview_share: float = 0.3  # of a cold listener's queue, previews when asked for
     fill_from: float = 0.25     # coldness from which previews replace foreign picks
 
@@ -165,6 +166,8 @@ def continue_queue(
                 radio_lists[v] = hit
     seeds += extra
     rel, ext = _radio_rel(snap, {s: radio_lists.get(s, []) for s in seeds})
+    if p.session_reach and positives:
+        rc = rc.with_session(snap, g, [v for v, _ in positives], rel)
 
     banned = set(exclude) | seen_ctx
     cands: set[str] = set()
