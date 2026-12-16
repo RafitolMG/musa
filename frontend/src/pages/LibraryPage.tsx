@@ -27,6 +27,16 @@ import { useToast } from '@/shared/ui/ToastProvider'
 type Tab = 'playlists' | 'albums' | 'artists' | 'catalog' | 'offline'
 type Sort = 'recent' | 'name' | 'count'
 
+// What each tab shows comes from these: opening the tab asks again for any of
+// them that failed.
+const TAB_QUERIES: Record<Tab, readonly (readonly string[])[]> = {
+  playlists: [['playlists']],
+  albums: [['library']],
+  artists: [['library']],
+  catalog: [['catalog', 'browse']],
+  offline: [],
+}
+
 const fold = (s: string | null | undefined) =>
   (s ?? '')
     .toLocaleLowerCase()
@@ -43,11 +53,18 @@ export default function LibraryPage() {
   const [creating, setCreating] = useState(false)
   const f = fold(useDebounced(filter.trim(), 150))
 
+  const qc = useQueryClient()
   const setTab = (v: Tab) => {
     const next = new URLSearchParams(params)
     next.set('tab', v)
     setParams(next, { replace: true })
     setFilter('')
+    // The tab's remount would retry them, but the router switches tabs in a
+    // transition: two quick switches land in one render and the tab that
+    // failed stays mounted, still failed.
+    for (const queryKey of TAB_QUERIES[v]) {
+      void qc.refetchQueries({ queryKey, type: 'active', predicate: (q) => q.state.status === 'error' }, { cancelRefetch: false })
+    }
   }
   const pickSort = (s: Sort) => {
     setSort(s)

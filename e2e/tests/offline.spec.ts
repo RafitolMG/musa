@@ -61,6 +61,23 @@ test('playlists that cannot load recover when the tab is opened again', async ({
   await expect(loadError(page)).toHaveCount(0)
 })
 
+test('two quick tab switches still ask again for the playlists that failed', async ({ page }) => {
+  await page.route(/\/api\/playlists(\?|$)/, (route) => route.abort('internetdisconnected'))
+  await page.goto('/library')
+  await expect(loadError(page)).toBeVisible()
+
+  await page.unroute(/\/api\/playlists(\?|$)/)
+  // Both clicks in one go: the router's transitions merge and the Playlists
+  // tab never leaves the screen, so no remount asks again.
+  await page.getByRole('tablist', { name: 'Your library' }).evaluate((list) => {
+    for (const name of ['Albums', 'Playlists']) {
+      ;[...list.querySelectorAll<HTMLElement>('[role="tab"]')].find((b) => b.textContent === name)!.click()
+    }
+  })
+  await expect(main(page).getByRole('link', { name: /Late Night Drive/ })).toBeVisible()
+  await expect(loadError(page)).toHaveCount(0)
+})
+
 test('a playlist that cannot load links back to the library', async ({ page }) => {
   await page.route(/\/api\/playlists\/pl-gym$/, (route) => route.abort('internetdisconnected'))
   await page.goto('/playlists/pl-gym')
