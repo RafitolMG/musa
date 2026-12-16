@@ -214,7 +214,7 @@ export function VolumeControl({ className = '' }: { className?: string }) {
     <div className={`flex items-center gap-2 ${className}`}>
       <button
         type="button"
-        onClick={() => p.setVolume(p.volume > 0 ? 0 : 1)}
+        onClick={p.toggleMute}
         aria-label={p.volume > 0 ? t('player.mute') : t('player.unmute')}
         title={p.volume > 0 ? t('player.mute') : t('player.unmute')}
         className={`focus-vis transport-btn ${p.volume === 0 ? '!text-crit' : ''}`}

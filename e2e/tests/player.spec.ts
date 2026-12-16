@@ -115,9 +115,10 @@ test('volume slider and mute', async ({ page }) => {
   await expect(bar.mute).toHaveAccessibleName('Unmute')
   await expect.poll(async () => (await audioState(page)).volume).toBe(0)
 
+  // Back to where it was, not to full volume.
   await bar.mute.click()
   await expect(bar.mute).toHaveAccessibleName('Mute')
-  await expect.poll(async () => (await audioState(page)).volume).toBe(1)
+  await expect.poll(async () => (await audioState(page)).volume).toBeCloseTo(0.3, 2)
 })
 
 test('shuffle keeps the current track and every queued one', async ({ page }) => {

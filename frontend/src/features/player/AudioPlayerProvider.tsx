@@ -78,6 +78,8 @@ type PlayerCtx = {
   /** Output volume, 0..1. */
   volume: number
   setVolume: (v: number) => void
+  /** Mute, or go back to the level it had before muting. */
+  toggleMute: () => void
   /**
    * Replace the queue and start playback at `startAt` (queue index, default 0).
    * If shuffle is on, the surrounding tracks are randomized but `startAt`
@@ -117,7 +119,7 @@ const Ctx = createContext<PlayerCtx | null>(null)
 const ACTION_KEYS = [
   'play', 'togglePlay', 'resume', 'pause', 'next', 'prev', 'stop', 'seek', 'toggleShuffle',
   'cycleRepeat', 'playNext', 'enqueue', 'removeFromQueueAt', 'dropTrack',
-  'jumpTo', 'setVolume',
+  'jumpTo', 'setVolume', 'toggleMute',
 ] as const
 export type PlayerActions = Pick<PlayerCtx, (typeof ACTION_KEYS)[number]>
 const ActionsCtx = createContext<PlayerActions | null>(null)
@@ -172,6 +174,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const [shuffle, setShuffle] = useState(false)
   const [repeat, setRepeat] = useState<RepeatMode>('off')
   const [volume, setVolumeState] = useState(1)
+  // What unmuting goes back to: muted from 20 %, it mustn't come back at 100 %.
+  const unmuteToRef = useRef(1)
   // Persistence + auto-radio.
   const hydratedRef = useRef(false)
   const pendingSeekRef = useRef<number | null>(null)
@@ -620,8 +624,19 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const clamped = Math.max(0, Math.min(1, v))
     const el = audioRef.current
     if (el) el.volume = clamped
+    // Dragging the slider down to 0 passes through levels too low to hear.
+    if (clamped >= 0.05) unmuteToRef.current = clamped
     setVolumeState(clamped)
   }, [])
+
+  const toggleMute = useCallback(() => {
+    if (volume > 0) {
+      unmuteToRef.current = volume
+      setVolume(0)
+    } else {
+      setVolume(unmuteToRef.current)
+    }
+  }, [volume, setVolume])
 
   // Re-apply volume whenever a new src loads (the element resets to 1 on some
   // browsers) so the user's chosen level sticks across tracks.
@@ -638,6 +653,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (v != null) {
         const n = Number(v)
         if (n >= 0 && n <= 1) setVolumeState(n)
+        // Muted when the page closed: unmuting can't know the old level.
+        unmuteToRef.current = n > 0 ? n : 0.5
       }
     } catch {
       /* ignore storage errors */
@@ -847,7 +864,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const actionsRef = useRef<PlayerActions | null>(null)
   actionsRef.current = {
     play, togglePlay, resume, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
-    playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, setVolume,
+    playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, setVolume, toggleMute,
   }
   // Identity never changes, so components that only trigger playback don't
   // re-render with the player.
@@ -1049,6 +1066,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       repeat,
       volume,
       setVolume,
+      toggleMute,
       play,
       togglePlay,
       resume,
@@ -1068,7 +1086,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }),
     [
       current, coverUrl, queue, index, pos, canGoNext, canGoPrev, isPlaying, isBuffering,
-      radioLoading, shuffle, repeat, volume, setVolume,
+      radioLoading, shuffle, repeat, volume, setVolume, toggleMute,
       play, togglePlay, resume, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
       playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, orderedQueue,
     ],

@@ -68,7 +68,7 @@ export function useGlobalPlayerHotkeys() {
           break
         case 'm':
         case 'M':
-          p.setVolume(p.volume > 0 ? 0 : 1)
+          p.toggleMute()
           break
         case 's':
         case 'S':
