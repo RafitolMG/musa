@@ -79,7 +79,8 @@ impl App {
             return;
         };
         let key = crate::lists::key(t);
-        let cover = self.media_cover.borrow().clone();
+        // the size Google keeps cached: the shell shows it small
+        let cover = crate::covers::small(&self.media_cover.borrow());
         let stamp = format!("{key}|{cover}");
         if *self.media_key.borrow() != stamp {
             let dur = p.duration();
