@@ -105,6 +105,16 @@ export component AppWindow inherits Window {
 
     // Player shortcuts (useGlobalPlayerHotkeys). Keys reach this only when no
     // text field took them, so typing a search never seeks.
+    // A press anywhere calls this first, as a click outside a field blurs it
+    // in a browser; a field under the pointer takes the focus back.
+    public function refocus() { keys.focus(); }
+    // A field that had the keys can go with its page or sheet, and nothing
+    // gets them then: they come back here.
+    property <bool> signed-in: Session.signed-in;
+    changed signed-in => { if self.signed-in { keys.focus(); } }
+    property <int> refocus-asked: Nav.refocus;
+    changed refocus-asked => { keys.focus(); }
+
     keys := FocusScope {
     init => { self.focus(); }
     key-pressed(e) => {
@@ -236,9 +246,10 @@ export component AppWindow inherits Window {
     // A tooltip left by a control that's gone (a page changed, a sheet
     // opened) goes with it.
     property <string> route: Nav.page + Nav.arg;
-    changed route => { Tip.clear(); }
+    // the search box takes them itself
+    changed route => { Tip.clear(); if Nav.page != "search" { keys.focus(); } }
     property <bool> covered: Menu.open || AddTo.open || PlEdit.open || PlEdit.deleting || Nav.shortcuts-open || Player.now-open;
-    changed covered => { Tip.clear(); }
+    changed covered => { Tip.clear(); if !self.covered { keys.focus(); } }
     TipLayer { }
 
     Scanlines { }

@@ -46,6 +46,8 @@ export global Nav {
     in-out property <bool> shortcuts-open;
     // bumped to put the caret in the search box
     in-out property <int> search-focus;
+    // bumped to give the keys back to the player shortcuts
+    in-out property <int> refocus;
     callback go(/* page */ string, /* arg */ string);
     callback back();
 }

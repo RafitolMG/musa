@@ -584,7 +584,15 @@ impl App {
             let forward = match button {
                 MouseButton::Back => false,
                 MouseButton::Forward => true,
-                _ => return EventResult::Propagate,
+                _ => {
+                    // before Slint sees the press (see `refocus`)
+                    if state.is_pressed() {
+                        if let Some(ui) = app.upgrade().and_then(|a| a.ui.upgrade()) {
+                            ui.invoke_refocus();
+                        }
+                    }
+                    return EventResult::Propagate;
+                }
             };
             // on release, as Windows does
             if !state.is_pressed() {
