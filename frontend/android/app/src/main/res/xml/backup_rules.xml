@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Offline audio can be gigabytes: far over the 25 MB backup quota, and it
-     re-downloads anyway. Android < 12. -->
+     re-downloads anyway. The WebView's data holds the session cookie: restored
+     on another phone it would sign that one in as this one. Android < 12. -->
 <full-backup-content>
     <exclude domain="file" path="offline/" />
+    <exclude domain="root" path="app_webview/" />
 </full-backup-content>
