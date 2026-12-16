@@ -28,6 +28,10 @@ async function playLateNight(page: Page) {
   await expectAudible(page)
 }
 
+/** The queue is saved for other tabs a moment after it changes. */
+const queueSaved = (page: Page) =>
+  expect.poll(() => page.evaluate(() => localStorage.getItem('ytdl.player.v1') !== null)).toBe(true)
+
 /** Global player keys ignore presses aimed at a focused button. */
 const releaseFocus = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
 
@@ -698,6 +702,7 @@ test('with no connection the next song waits, and plays once the connection is b
 test('a tab opened beside one with a song open does not log that song as its own', async ({ page, context }) => {
   await playLateNight(page)
   await playerBar(page).pause.click()
+  await queueSaved(page)
   // Left a while ago: a start alone would log it as a late listen.
   await page.evaluate(() => {
     const rec = JSON.parse(localStorage.getItem('ytdl.player.position') ?? '{}')
@@ -716,6 +721,7 @@ test('a tab opened beside one with a song open does not log that song as its own
 
 test('stopping in a tab whose companion has closed clears the saved queue', async ({ page, context }) => {
   await playLateNight(page)
+  await queueSaved(page)
   const other = await context.newPage()
   await other.goto('/')
   await expectNowPlaying(other, lateNightTitles[0])
