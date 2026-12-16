@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { api, wsUrl } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import { ACTIVE_STATUSES, type ExternalCatalogItem, type WsEvent } from '@/shared/api/types'
 
 /** Library imports of YouTube Music results, tracked app-wide by video id so a
@@ -86,6 +87,14 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
       void qc.invalidateQueries({ queryKey: ['playlists'] })
     }
   }
+  // Cancelled (from Downloads, say) isn't a failure: the row offers it again.
+  const cancelled = () => {
+    if (ended) return
+    ended = true
+    states.delete(id)
+    listeners.forEach((l) => l())
+    void qc.invalidateQueries({ queryKey: ['jobs'] })
+  }
   const running = (pct: number) => set(id, { phase: 'running', pct, jobId, playlistId })
   ws.onmessage = (ev) => {
     const data = JSON.parse(ev.data) as WsEvent
@@ -95,7 +104,7 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
       else running(data.job.progress_pct ?? 0)
     } else if (data.type === 'done') finish(true)
     else if (data.type === 'error') finish(false, data.message)
-    else if (data.type === 'cancelled') finish(false)
+    else if (data.type === 'cancelled') cancelled()
   }
   ws.onclose = async () => {
     if (ended) return
@@ -105,6 +114,7 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
       const { jobs } = await api.jobs()
       const job = jobs.find((j) => j.id === jobId)
       if (job?.status === 'done') finish(true)
+      else if (job?.status === 'cancelled') cancelled()
       else if (job && ACTIVE_STATUSES.includes(job.status)) setTimeout(() => follow(id, jobId, qc, playlistId), 2000)
       else finish(false, job?.error_message ?? undefined)
     } catch {
@@ -138,7 +148,7 @@ export async function startDownload(
     follow(item.video_id, job_id, qc, playlistId)
     return true
   } catch (e) {
-    set(item.video_id, { phase: 'error', pct: 0, error: e instanceof Error ? e.message : undefined, playlistId })
+    set(item.video_id, { phase: 'error', pct: 0, error: errorText(e), playlistId })
     return false
   }
 }

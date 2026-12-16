@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheck, Download, FileUp, ListMusic, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { YtmPlaylist } from '@/shared/api/types'
 import { useT } from '@/shared/i18n'
 import { Button, ButtonLink } from '@/shared/ui/Button'
@@ -107,8 +108,9 @@ export default function ImportPage() {
           setPct((d.value as number) ?? 0)
           break
         case 'track_skipped': {
-          const message = (d.message as string) ?? ''
-          const noMatch = message.includes('no match')
+          // A server from before `reason` only said so in English.
+          const noMatch = d.reason === 'no_match' || String(d.message ?? '').includes('no match')
+          const message = noMatch ? t('import.noMatchOne') : ((d.message as string) ?? '')
           setCounts((c) => ({
             ...c,
             no_match: c.no_match + (noMatch ? 1 : 0),
@@ -192,7 +194,7 @@ export default function ImportPage() {
         : await api.importTracklist(source.trim(), name.trim() || unnamed)
       subscribe(job_id)
     } catch (e) {
-      setErrorMsg(e instanceof ApiError ? e.message : String(e))
+      setErrorMsg(errorText(e))
       setPhase('error')
     }
   }, [source, name, phase, subscribe, t])
@@ -209,7 +211,7 @@ export default function ImportPage() {
         const { job_id } = await api.downloadPlaylist(p.url, { name: title })
         subscribe(job_id)
       } catch (e) {
-        setErrorMsg(e instanceof ApiError ? e.message : String(e))
+        setErrorMsg(errorText(e))
         setPhase('error')
       }
     },
@@ -345,7 +347,7 @@ function YtmAccountPlaylists({ busy, onImport }: { busy: boolean; onImport: (p: 
   if (q.error) {
     // 409: the server has no cookies. 404: a server from before this list.
     if (q.error instanceof ApiError && (q.error.status === 409 || q.error.status === 404)) return null
-    return <Notice tone="error" icon={<TriangleAlert className="size-6" />} title={t('import.ytmFailed')} hint={q.error.message} />
+    return <Notice tone="error" icon={<TriangleAlert className="size-6" />} title={t('import.ytmFailed')} hint={errorText(q.error)} />
   }
   if (!q.data?.length) return null
   return (

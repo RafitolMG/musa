@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ListMusic, Plus } from 'lucide-react'
 import { api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import { useT } from '@/shared/i18n'
 import { Sheet } from '@/shared/ui/Overlay'
 import { Button } from '@/shared/ui/Button'
@@ -42,7 +43,7 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
       })
       onClose()
     },
-    onError: (e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }),
+    onError: (e) => toast({ message: errorText(e), variant: 'err' }),
   })
 
   const create = useMutation({
@@ -51,7 +52,7 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
       return id
     },
     onSuccess: (id, n) => add.mutate({ id, name: n }),
-    onError: (e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }),
+    onError: (e) => toast({ message: errorText(e), variant: 'err' }),
   })
 
   return (

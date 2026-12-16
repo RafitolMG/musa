@@ -567,6 +567,8 @@ export type WsEvent =
       total: number
       title: string
       message: string
+      /** 'no_match': a track-list import found nothing on YouTube Music. */
+      reason?: string
     }
   | {
       type: 'done'

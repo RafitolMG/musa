@@ -3,6 +3,7 @@ import { useLocation, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { PickReason } from '@/shared/api/types'
 import { CollectionActions, CollectionBody } from '@/features/tracks/CollectionBody'
 import { useLibrary } from '@/features/tracks/likes'
@@ -38,7 +39,7 @@ export default function RadioPage() {
   const title = seed?.title ?? t('entity.radio')
 
   if (feed.isLoading) return <RowSkeletons count={10} />
-  if (feed.isError) return <Notice tone="error" title={t('common.loadError')} hint={feed.error.message} />
+  if (feed.isError) return <Notice tone="error" title={t('common.loadError')} hint={errorText(feed.error)} />
 
   const ctx = { label: t('radio.title', { title }), kind: 'radio' }
   return (

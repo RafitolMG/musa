@@ -1425,7 +1425,7 @@ def start_tracklist_import(
                     no_match += 1
                     progress_queue.put({
                         "type": "track_skipped", "index": idx, "total": total,
-                        "title": label, "message": "no match on YouTube Music",
+                        "title": label, "message": "no match on YouTube Music", "reason": "no_match",
                     })
                     db.update_progress(job_id, idx / total * 100)
                     continue

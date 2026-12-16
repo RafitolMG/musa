@@ -253,6 +253,18 @@ export const en: Dict = {
   'downloads.playlistOf': { one: 'Playlist · {n}', other: 'Playlist · {n}' },
   'downloads.clearFinished': 'Clear finished',
 
+  // ── failed requests ──
+  'apiError.tooMany': 'Too many requests in a row. Wait a moment.',
+  'apiError.forbidden': "You don't have access to this",
+  'apiError.notFound': "It's no longer there",
+  'apiError.playlistLimit': 'You already have the maximum of {n} playlists',
+  'apiError.cantRetry': "This import can't be repeated: paste the list again",
+  'apiError.conflict': "That can't be done right now",
+  'apiError.tooLarge': "It's too large",
+  'apiError.invalid': 'Some of the data is not valid',
+  'apiError.server': 'The server failed. Try again.',
+  'apiError.network': "Can't reach the server",
+
   'entity.album': 'Album',
   'entity.playlist': 'Playlist',
   'entity.artist': 'Artist',
@@ -511,6 +523,7 @@ export const en: Dict = {
   'import.new': { one: '{n} new', other: '{n} new' },
   'import.reused': { one: '{n} already had', other: '{n} already had' },
   'import.noMatch': { one: '{n} no match', other: '{n} no match' },
+  'import.noMatchOne': 'No match on YouTube Music',
   'import.skipped': { one: '{n} failed', other: '{n} failed' },
   'import.complete': 'Import complete',
   'import.openLiked': 'Open Liked',

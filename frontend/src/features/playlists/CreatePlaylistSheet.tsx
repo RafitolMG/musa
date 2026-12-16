@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { PlaylistVisibility } from '@/shared/api/types'
 import { useT } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
@@ -27,7 +28,7 @@ export function CreatePlaylistSheet({ onClose }: { onClose: () => void }) {
       onClose()
       navigate(playlistPath(id))
     },
-    onError: (e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }),
+    onError: (e) => toast({ message: errorText(e), variant: 'err' }),
   })
 
   return (

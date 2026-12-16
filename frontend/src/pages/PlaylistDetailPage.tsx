@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Ellipsis, FileDown, GripVertical, ImageOff, ImagePlus, ListMusic, Pencil, Search, Share2, Trash2 } from 'lucide-react'
 import { API_BASE, api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { PlaylistDetail, PlaylistTrackRow, PlaylistVisibility } from '@/shared/api/types'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
@@ -52,7 +53,7 @@ function PlaylistView({ id }: { id: string }) {
     const tracks = off.offlineTracksFor(id)
     if (tracks.length > 0) return <OfflinePlaylist name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />
     return (
-      <Notice tone="error" icon={<ListMusic className="size-6" />} title={t('common.loadError')} hint={q.error?.message}>
+      <Notice tone="error" icon={<ListMusic className="size-6" />} title={t('common.loadError')} hint={q.error ? errorText(q.error) : undefined}>
         <ButtonLink to="/library">{t('nav.library')}</ButtonLink>
       </Notice>
     )

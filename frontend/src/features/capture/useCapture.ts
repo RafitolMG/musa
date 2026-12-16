@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, wsUrl } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import { saveUrlToDevice } from '@/shared/lib/fileSaver'
 import { getLang, translate } from '@/shared/i18n'
 import {
@@ -152,7 +153,7 @@ export function useCapture() {
         throw new Error('Unexpected /api/resolutions response.')
       }
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e))
+      setErrorMsg(errorText(e))
       setPhase('error')
     }
   }, [url])
@@ -338,7 +339,7 @@ export function useCapture() {
         subscribeWs(job_id)
         queryClient.invalidateQueries({ queryKey: ['jobs'] })
       } catch (e) {
-        setErrorMsg(e instanceof Error ? e.message : String(e))
+        setErrorMsg(errorText(e))
         setPhase('error')
       }
       return
@@ -368,7 +369,7 @@ export function useCapture() {
       subscribeWs(job_id)
       queryClient.invalidateQueries({ queryKey: ['jobs'] })
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e))
+      setErrorMsg(errorText(e))
       setPhase('error')
     }
   }, [audioMode, meta.is_playlist, playlistMode, playlistQuality, queryClient, selectedAudio, selectedFormat, subscribeWs, url])
@@ -378,7 +379,7 @@ export function useCapture() {
     try {
       await api.cancel(jobId)
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e))
+      setErrorMsg(errorText(e))
     }
   }, [jobId])
 

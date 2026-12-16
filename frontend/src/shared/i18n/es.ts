@@ -261,6 +261,18 @@ export const es = {
   'downloads.playlistOf': { one: 'Playlist · {n}', other: 'Playlist · {n}' },
   'downloads.clearFinished': 'Limpiar terminadas',
 
+  // ── failed requests ──
+  'apiError.tooMany': 'Demasiadas peticiones seguidas. Espera un momento.',
+  'apiError.forbidden': 'No tienes permiso para esto',
+  'apiError.notFound': 'Ya no existe',
+  'apiError.playlistLimit': 'Ya tienes el máximo de {n} playlists',
+  'apiError.cantRetry': 'Esta importación no se puede repetir: pega la lista otra vez',
+  'apiError.conflict': 'Ahora mismo no se puede',
+  'apiError.tooLarge': 'Es demasiado grande',
+  'apiError.invalid': 'Hay datos que no son válidos',
+  'apiError.server': 'El servidor ha fallado. Prueba otra vez.',
+  'apiError.network': 'No hay conexión con el servidor',
+
   // ── entity pages ──
   'entity.album': 'Álbum',
   'entity.playlist': 'Playlist',
@@ -523,6 +535,7 @@ export const es = {
   'import.new': { one: '{n} nueva', other: '{n} nuevas' },
   'import.reused': { one: '{n} ya la tenías', other: '{n} ya las tenías' },
   'import.noMatch': { one: '{n} sin coincidencia', other: '{n} sin coincidencia' },
+  'import.noMatchOne': 'Sin coincidencia en YouTube Music',
   'import.skipped': { one: '{n} fallida', other: '{n} fallidas' },
   'import.complete': 'Importación terminada',
   'import.openLiked': 'Ver Me gusta',
