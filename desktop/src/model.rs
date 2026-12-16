@@ -217,6 +217,14 @@ pub struct DailyMix {
     pub cover_urls: Vec<String>,
 }
 
+impl DailyMix {
+    /// What playing it plays: its songs here, then the ones still on
+    /// YouTube Music as previews, as its page lists them.
+    pub fn queue(&self) -> Vec<Track> {
+        self.tracks.iter().chain(self.external.iter().filter(|t| !t.playable())).cloned().collect()
+    }
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct DailyMixes {
@@ -573,6 +581,16 @@ mod tests {
         assert!(v.more.singles && !v.more.albums);
         assert_eq!(v.related[0].name, "Other");
         assert_eq!(v.catalog[0].title, "Old one");
+    }
+
+    #[test]
+    fn a_mix_plays_its_songs_then_its_previews() {
+        let t = |id: &str, codec: &str| super::Track { video_id: id.into(), codec: codec.into(), ..Default::default() };
+        let mix = super::DailyMix { tracks: vec![t("a", "mp3"), t("b", "opus")], external: vec![t("x", ""), t("y", "")], ..Default::default() };
+        let ids: Vec<String> = mix.queue().into_iter().map(|t| t.video_id).collect();
+        assert_eq!(ids, ["a", "b", "x", "y"]);
+        let only = super::DailyMix { external: vec![t("x", "")], ..Default::default() };
+        assert_eq!(only.queue().len(), 1);
     }
 
     #[test]

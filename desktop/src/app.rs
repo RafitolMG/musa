@@ -966,9 +966,8 @@ impl App {
     }
 
     pub fn play_mix(self: &Rc<Self>, m: &DailyMix) {
-        let tracks = if m.tracks.is_empty() { m.external.clone() } else { m.tracks.clone() };
         let (label, _) = self.mix_text(m);
-        self.play_tracks(tracks, 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() }));
+        self.play_tracks(m.queue(), 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() }));
     }
 
     /// A row clicked: a song that's here plays along with the others here
