@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Offline audio can be gigabytes: far over the 25 MB backup quota, and it
      re-downloads anyway. The WebView's data holds the session cookie: restored
-     on another phone it would sign that one in as this one. Android < 12. -->
+     on another phone it would sign that one in as this one. What the car keeps
+     (its lists and the last song) belongs to that session too. Android < 12. -->
 <full-backup-content>
     <exclude domain="file" path="offline/" />
     <exclude domain="root" path="app_webview/" />
+    <exclude domain="file" path="android_auto/" />
+    <exclude domain="file" path="now_playing.jpg" />
+    <exclude domain="sharedpref" path="now_playing.xml" />
 </full-backup-content>
