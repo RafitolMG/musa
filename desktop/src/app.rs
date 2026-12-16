@@ -424,23 +424,7 @@ impl App {
             if let Ok(lib) = r {
                 *app.liked.borrow_mut() = lib.items.iter().map(crate::lists::key).collect();
                 *app.library.borrow_mut() = Some(lib.items);
-                let keys: Vec<(String, bool)> = app
-                    .lists
-                    .borrow()
-                    .values()
-                    .flat_map(|l| match (&l.all, &l.rows) {
-                        (Some(all), _) => all.iter().map(|r| r.key.to_string()).collect::<Vec<_>>(),
-                        (None, Some(rows)) => rows.iter().map(|r| r.key.to_string()).collect(),
-                        _ => vec![],
-                    })
-                    .map(|k| {
-                        let liked = app.liked.borrow().contains(&k);
-                        (k, liked)
-                    })
-                    .collect();
-                for (k, liked) in keys {
-                    app.refresh_liked(&k, liked);
-                }
+                app.refresh_all_liked();
                 app.library_changed();
                 // a link just downloaded can be played now
                 if app.ui().global::<Cap>().get_open() {

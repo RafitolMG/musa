@@ -329,15 +329,22 @@ impl App {
 
     fn lib_filter(self: &Rc<Self>, text: String) {
         self.lib.borrow_mut().filter = text;
-        if self.lib_tab() != "catalog" {
-            return self.lib_render();
-        }
-        // The catalog filters on the server: wait for a pause in typing.
+        let wait = match self.lib_tab().as_str() {
+            "playlists" => return self.lib_render(),
+            // The catalog filters on the server: wait for a pause in typing.
+            "catalog" => 250,
+            // albums and artists rebuild every card: not on every key
+            _ => 120,
+        };
         let timer = slint::Timer::default();
         let weak = Rc::downgrade(self);
-        timer.start(slint::TimerMode::SingleShot, Duration::from_millis(250), move || {
+        timer.start(slint::TimerMode::SingleShot, Duration::from_millis(wait), move || {
             if let Some(app) = weak.upgrade() {
-                app.lib_catalog(false);
+                if app.lib_tab() == "catalog" {
+                    app.lib_catalog(false);
+                } else {
+                    app.lib_render();
+                }
             }
         });
         self.lib.borrow_mut().debounce = Some(timer);
