@@ -71,3 +71,53 @@ test('another account signing in on the device gets none of the last queue', asy
   await expect(page.getByRole('heading', { level: 1, name: /Lola$/ })).toBeVisible()
   await expect(playerBar(page).root).toBeHidden()
 })
+
+test('signed out, the media keys play nothing and leave the queue where it was', async ({ page }) => {
+  // The handlers the page gives the browser's media session, to press its keys.
+  await page.addInitScript(() => {
+    const keys: Record<string, (d: object) => void> = {}
+    ;(window as unknown as { mediaKeys: typeof keys }).mediaKeys = keys
+    const set = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession)
+    navigator.mediaSession.setActionHandler = (action, handler) => {
+      if (handler) keys[action] = handler
+      else delete keys[action]
+      set(action, handler)
+    }
+  })
+  await login(page, 'rafa')
+  await playLateNight(page)
+  const src = (await audioState(page)).src
+  await page.getByRole('button', { name: 'Profile' }).click()
+  await page.getByRole('menu', { name: 'Profile' }).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+
+  const press = (key: string) =>
+    page.evaluate((k) => (window as unknown as { mediaKeys: Record<string, (d: object) => void> }).mediaKeys[k]({ action: k }), key)
+  await press('play')
+  await page.waitForTimeout(1_500)
+  expect((await audioState(page)).paused).toBe(true)
+  await press('nexttrack')
+  await page.waitForTimeout(1_500)
+  expect((await audioState(page)).src).toBe(src)
+
+  await login(page, 'rafa')
+  await expectNowPlaying(page, first)
+})
+
+test('a song refused because the session ended goes to the login instead of skipping on', async ({ page, context }) => {
+  await login(page, 'rafa')
+  await playLateNight(page)
+  // Nothing else finds the session gone first: only the next song's stream.
+  for (const url of ['**/api/artists/images**', '**/api/track/*/cover', '**/api/track/listen', '**/api/track/play', '**/api/queue/next']) {
+    await page.route(url, (route) => route.abort())
+  }
+  await context.clearCookies()
+  await playerBar(page).next.click()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+  expect((await audioState(page)).src).toContain(lateNight.track_ids[1])
+
+  await login(page, 'rafa')
+  await expectNowPlaying(page, byId(lateNight.track_ids[1]).title)
+})

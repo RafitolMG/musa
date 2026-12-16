@@ -219,8 +219,6 @@ def set_session_cookie(response: Response, session_id: str) -> None:
         secure=config.SESSION_COOKIE_SECURE,
         samesite=config.SESSION_COOKIE_SAMESITE,
     )
-    with _last_touch_guard:
-        _cookie_sent[session_id] = time.monotonic()
 
 
 def clear_session_cookie(response: Response) -> None:
@@ -233,6 +231,42 @@ def clear_session_cookie(response: Response) -> None:
         secure=config.SESSION_COOKIE_SECURE,
         samesite=config.SESSION_COOKIE_SAMESITE,
     )
+
+
+class SessionCookieSent:
+    """Notes when a response carrying the session cookie actually goes out.
+
+    `current_user` renews the cookie on the Response FastAPI injects, and that
+    one is dropped when the route returns its own Response or raises: noting
+    it as sent there skipped the renewal for a day. Pure ASGI, like the body
+    limit, so streamed responses pass untouched."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def noting_send(message) -> None:
+            if message["type"] == "http.response.start":
+                for key, value in message.get("headers") or ():
+                    if key.lower() == b"set-cookie":
+                        _note_cookie_sent(value.decode("latin-1"))
+            await send(message)
+
+        await self.app(scope, receive, noting_send)
+
+
+def _note_cookie_sent(header: str) -> None:
+    name, _, rest = header.partition("=")
+    if name.strip() != config.SESSION_COOKIE_NAME:
+        return
+    session_id = rest.split(";", 1)[0].strip().strip('"')
+    if session_id:  # empty: the cookie being cleared
+        with _last_touch_guard:
+            _cookie_sent[session_id] = time.monotonic()
 
 
 def _renew_cookie_if_due(response: Response, session_id: str) -> None:
@@ -298,7 +332,8 @@ def current_user(
 
     As a dependency it also renews the cookie's max-age now and then, since the
     session lives on while it's used. Routes that return their own Response
-    object drop that header; the next JSON request sends it.
+    object, or raise, drop that header; it counts as sent only once a response
+    carries it (SessionCookieSent), so the next one sends it.
     """
     if config.DEV_AUTH_BYPASS:
         return _DEV_USER

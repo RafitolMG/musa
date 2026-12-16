@@ -578,6 +578,30 @@ def set_job_playlist(job_id: str, playlist_id: str) -> None:
         conn.execute("UPDATE jobs SET playlist_id = ? WHERE id = ?", (playlist_id, job_id))
 
 
+# `retried_as` while the retry is being started, before its job has an id.
+RETRY_STARTING = "starting"
+
+
+def claim_retry(job_id: str) -> bool:
+    """Take the job's one retry. False if another request already has: two taps
+    at once, from two tabs or devices, mustn't both run it."""
+    with _write() as conn:
+        cur = conn.execute(
+            "UPDATE jobs SET retried_as = ? WHERE id = ? AND retried_as IS NULL",
+            (RETRY_STARTING, job_id),
+        )
+        return cur.rowcount == 1
+
+
+def release_retry(job_id: str) -> None:
+    """The retry couldn't start: the job can be retried again."""
+    with _write() as conn:
+        conn.execute(
+            "UPDATE jobs SET retried_as = NULL WHERE id = ? AND retried_as = ?",
+            (job_id, RETRY_STARTING),
+        )
+
+
 def mark_retried(job_id: str, new_job_id: str) -> None:
     with _write() as conn:
         conn.execute("UPDATE jobs SET retried_as = ? WHERE id = ?", (new_job_id, job_id))
@@ -671,6 +695,8 @@ def cancel(job_id: str) -> None:
 def delete(job_id: str) -> None:
     with _write() as conn:
         conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        # A deleted retry gives the job it retried its retry back.
+        conn.execute("UPDATE jobs SET retried_as = NULL WHERE retried_as = ?", (job_id,))
 
 
 def get(job_id: str) -> dict[str, Any] | None:

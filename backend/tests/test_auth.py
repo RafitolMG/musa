@@ -133,6 +133,17 @@ def test_cookie_is_renewed_about_once_a_day(new_session):
     assert _session_cookie(cli.get("/api/auth/whoami")) is not None
 
 
+def test_a_renewal_lost_with_an_error_goes_out_with_the_next_response(new_session):
+    sid, _ = new_session()
+    cli = _client(sid)
+    assert _session_cookie(cli.get("/api/auth/whoami"))
+    auth._cookie_sent[sid] -= auth._COOKIE_RENEW_SEC + 1
+    # Due, but this one raises after the session check: its cookie is dropped.
+    r = cli.get("/api/track/not-an-id/cover")
+    assert r.status_code == 422 and _session_cookie(r) is None
+    assert _session_cookie(cli.get("/api/auth/whoami")) is not None
+
+
 def test_logout_drops_session_and_cookie(new_session, monkeypatch):
     revoked = []
     monkeypatch.setattr(homeauth, "logout", lambda rc: revoked.append(rc))
@@ -147,7 +158,15 @@ def test_logout_drops_session_and_cookie(new_session, monkeypatch):
 
 def test_logout_clears_a_dead_cookie_too(new_session):
     sid, _ = new_session(last_seen_at=_old_iso(config.SESSION_TTL_DAYS + 1))
-    for cli in (_client(sid), _client("never-existed"), _client()):
+    for cli in (_client(sid), _client("never-existed")):
         r = cli.post("/api/auth/logout")
         assert r.status_code == 204
         assert "Max-Age=0" in (_session_cookie(r) or "")
+
+
+def test_a_logout_without_the_cookie_clears_nothing():
+    # What a form posted from another site looks like: SameSite kept the cookie
+    # off, and the answer must not sign the browser out either.
+    r = _client().post("/api/auth/logout")
+    assert r.status_code == 204
+    assert _session_cookie(r) is None

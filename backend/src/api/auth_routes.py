@@ -168,15 +168,18 @@ def login(body: LoginRequest, response: Response):
 def logout(ytdl_session: str | None = Cookie(default=None, alias=config.SESSION_COOKIE_NAME)):
     """Revoke the refresh upstream (best effort), drop the local session and
     the cookie. No live session needed: an expired one still loses its cookie,
-    and there's nothing to refresh first."""
-    if ytdl_session:
-        session = db.get_session(ytdl_session)
-        if session is not None:
-            homeauth.logout(session.get("refresh_cookie"))
-            db.delete_session(ytdl_session)
-        # Forget the per-session refresh lock too — delete_session drops the row but
-        # the in-memory lock map would otherwise keep an entry per logged-out session.
-        auth._drop_refresh_lock(ytdl_session)
+    and there's nothing to refresh first. But the cookie has to come with the
+    request: SameSite keeps it off a form another site posts here, the same
+    as for every other POST, and that post mustn't clear it either."""
+    if not ytdl_session:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    session = db.get_session(ytdl_session)
+    if session is not None:
+        homeauth.logout(session.get("refresh_cookie"))
+        db.delete_session(ytdl_session)
+    # Forget the per-session refresh lock too — delete_session drops the row but
+    # the in-memory lock map would otherwise keep an entry per logged-out session.
+    auth._drop_refresh_lock(ytdl_session)
     # The response returned here is the one sent: a cookie set on an injected
     # Response would be dropped.
     response = Response(status_code=status.HTTP_204_NO_CONTENT)

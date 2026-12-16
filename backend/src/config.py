@@ -163,6 +163,10 @@ EXPLORE_LANGUAGE: str = _env("YTDL_EXPLORE_LANGUAGE", "es")
 # threadpool or hammer YouTube against the shared cookies. ADMINs are exempt.
 RATELIMIT_PER_MIN: int = int(_env("YTDL_RATELIMIT_PER_MIN", "40"))
 RATELIMIT_WINDOW_SEC: int = int(_env("YTDL_RATELIMIT_WINDOW_SEC", "60"))
+# Search suggestions per user per minute. Not on the extraction budget (it's
+# Google's typeahead, not YouTube), but bounded so a script can't keep their
+# pool busy for everyone.
+SUGGEST_PER_MIN: int = int(_env("YTDL_SUGGEST_PER_MIN", "60"))
 
 # Login throttle. /api/auth/login has no client identity yet, so it can't use
 # the per-user extraction limiter, and behind a reverse proxy every request

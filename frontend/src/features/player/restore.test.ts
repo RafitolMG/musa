@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { restoreQueue, resumePoint, trackKey } from './restore.ts'
+import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore.ts'
 
 const song = (id: string) => ({ video_id: id, codec: 'mp3', bitrate: '320' })
 const preview = (id: string) => ({ video_id: id, codec: 'preview', bitrate: '' })
@@ -48,4 +48,12 @@ test('the resume point is only for the song it was saved for', () => {
   assert.equal(resumePoint('42', k, false), null)
   assert.equal(resumePoint(JSON.stringify({ key: k, at: 0.5 }), k, true), null)
   assert.equal(resumePoint('{', k, true), null)
+})
+
+test('the queue position reads every saved shape, the oldest from the snapshot', () => {
+  assert.deepEqual(readQueuePos('{"pos":3,"key":"a/m4a/128"}', 1), { pos: 3, key: 'a/m4a/128' })
+  assert.deepEqual(readQueuePos('2', 1), { pos: 2, key: null })
+  assert.deepEqual(readQueuePos(null, 4), { pos: 4, key: null })
+  assert.deepEqual(readQueuePos(null), { pos: -1, key: null })
+  assert.deepEqual(readQueuePos('not json', 4), { pos: 4, key: null })
 })

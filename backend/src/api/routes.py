@@ -44,7 +44,7 @@ from src import (
 from src.api.admin_routes import router as admin_router
 from src.api.app_routes import router as app_router
 from src.api.auth_routes import router as auth_router
-from src.auth import CurrentUser, current_user, media_user, media_user_for, require_admin
+from src.auth import CurrentUser, SessionCookieSent, current_user, media_user, media_user_for, require_admin
 from src.extraction_pool import run_extraction
 from src.discovery import record_roll, roll_exclusions
 from src.engine import model as engine_model
@@ -191,6 +191,7 @@ class _BodySizeLimit:
 
 
 app.add_middleware(_BodySizeLimit, max_bytes=config.MAX_REQUEST_BYTES)
+app.add_middleware(SessionCookieSent)
 
 if config.FRONTEND_ORIGIN:
     app.add_middleware(
@@ -3159,10 +3160,14 @@ def retry_job(
     if row["status"] in db.ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="Job is still active.")
     # A second tap, or another device, would run it again: retry the new one.
-    if row.get("retried_as"):
+    # Taken in one write, so two at once can't both pass.
+    if not db.claim_retry(job_id):
         raise HTTPException(status_code=409, detail="Job was already retried.")
-
-    started = _replay_job(row, _job_owner(row, user))
+    try:
+        started = _replay_job(row, _job_owner(row, user))
+    except BaseException:
+        db.release_retry(job_id)
+        raise
     db.mark_retried(job_id, started["job_id"])
     return started
 
@@ -3240,19 +3245,32 @@ def delete_job(job_id: str, user: CurrentUser = Depends(current_user)):
 
 # ── Search ────────────────────────────────────────────────────────────────────
 
+# Suggestions block on Google for up to 5 s: on a pool of their own, a burst
+# of them can't hold up the searches, previews and covers on the extraction one.
+_SUGGEST_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="suggest")
+_suggest_limiter = rate_limit.SlidingWindowLimiter(config.SUGGEST_PER_MIN, 60)
+
+
 @app.get("/api/search/suggest")
 async def search_suggest(
     q: str = "",
     hl: str = "es",
     user: CurrentUser = Depends(current_user),
 ):
-    """Autocomplete strings for the search bar dropdown. Cached 60s. The cache
-    miss does a blocking httpx call, so resolve it on the extraction pool. Not
-    on the extraction budget: it's Google's typeahead, not YouTube, and it
-    goes with every search the user types."""
+    """Autocomplete strings for the search bar dropdown. Cached 60s. Not on the
+    extraction budget: it's Google's typeahead, not YouTube, and it goes with
+    every search the user types. It has a limit of its own instead."""
+    ok, retry_after = (True, 0) if user.is_admin else _suggest_limiter.check(user.user_id)
+    if not ok:
+        raise HTTPException(
+            status_code=429,
+            detail="too many requests — slow down a moment",
+            headers={"Retry-After": str(retry_after)},
+        )
+    loop = asyncio.get_running_loop()
     try:
-        suggestions = await run_extraction(
-            lambda: search_mod.suggest(q, hl=hl),
+        suggestions = await asyncio.wait_for(
+            loop.run_in_executor(_SUGGEST_POOL, lambda: search_mod.suggest(q, hl=hl)),
             timeout=config.EXTRACTION_TIMEOUT_SEC,
         )
         return {"suggestions": suggestions}

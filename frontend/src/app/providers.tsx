@@ -8,7 +8,7 @@ import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
 import { AudioPlayerProvider } from '@/features/player/AudioPlayerProvider'
 import { AndroidAuto } from '@/features/player/AndroidAuto'
 import { OfflineProvider } from '@/features/offline/OfflineProvider'
-import { resetDownloads, scheduleRefresh } from '@/features/tracks/downloads'
+import { holdDownloads, resetDownloads, scheduleRefresh } from '@/features/tracks/downloads'
 import { setJobsChangedHandler } from '@/shared/api/client'
 import { finishedJobs } from '@/shared/api/jobWatch'
 import type { JobRow } from '@/shared/api/types'
@@ -64,14 +64,20 @@ queryClient.getQueryCache().subscribe((e) => {
 })
 
 /** Downloads are tracked outside the query cache, which the sign-in and
- *  sign-out already clear: drop them too when the account changes. */
+ *  sign-out already clear: drop them when another account signs in. Signed
+ *  out (an expired session too), they wait for the same one, as the player's
+ *  queue does. */
 function ForgetOnAccountChange() {
   const id = useAuth().user?.user_id ?? null
-  const seen = useRef(id)
+  const last = useRef(id)
   useEffect(() => {
-    if (seen.current === id) return
-    seen.current = id
-    resetDownloads()
+    if (!id) {
+      holdDownloads(true)
+      return
+    }
+    if (last.current && last.current !== id) resetDownloads()
+    last.current = id
+    holdDownloads(false)
   }, [id])
   return null
 }

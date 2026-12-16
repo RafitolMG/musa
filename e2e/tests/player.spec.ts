@@ -657,3 +657,50 @@ test('naming the saved queue can be called off, and a failed save leaves no empt
   await expect(name).toBeVisible()
   await expect.poll(listed).toBe(0)
 })
+
+test('with no connection the next song waits, and plays once the connection is back', async ({ page, context }) => {
+  await playLateNight(page)
+  await context.setOffline(true)
+  await playerBar(page).next.click()
+  await expectNowPlaying(page, lateNightTitles[1])
+  await expect(toast(page, 'No connection: playback stopped')).toBeVisible()
+  await expect.poll(async () => (await audioState(page)).src).toContain(lateNight.track_ids[1])
+  expect((await audioState(page)).paused).toBe(true)
+
+  await context.setOffline(false)
+  await expectAudible(page)
+  await expectNowPlaying(page, lateNightTitles[1])
+})
+
+test('a tab opened beside one with a song open does not log that song as its own', async ({ page, context }) => {
+  await playLateNight(page)
+  await playerBar(page).pause.click()
+  // Left a while ago: a start alone would log it as a late listen.
+  await page.evaluate(() => {
+    const rec = JSON.parse(localStorage.getItem('ytdl.player.position') ?? '{}')
+    localStorage.setItem('ytdl.player.position', JSON.stringify({ ...rec, heard: 5, ts: Date.now() - 40 * 60_000 }))
+  })
+  const other = await context.newPage()
+  const listens: string[] = []
+  other.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/track/listen') listens.push(r.postData() ?? '')
+  })
+  await other.goto('/')
+  await expectNowPlaying(other, lateNightTitles[0])
+  await other.waitForTimeout(2_500)
+  expect(listens).toEqual([])
+})
+
+test('stopping in a tab whose companion has closed clears the saved queue', async ({ page, context }) => {
+  await playLateNight(page)
+  const other = await context.newPage()
+  await other.goto('/')
+  await expectNowPlaying(other, lateNightTitles[0])
+  await page.close()
+  await other.getByRole('button', { name: 'Stop and close' }).click()
+  await expect(playerBar(other).root).toBeHidden()
+  await other.waitForTimeout(2_000)
+  await other.reload()
+  await expect(other.getByRole('heading', { level: 1 }).first()).toBeVisible()
+  await expect(playerBar(other).root).toBeHidden()
+})
