@@ -2631,11 +2631,7 @@ def _cover_cache_put(video_id: str, url: str | None) -> None:
 
 
 @app.get("/api/track/{video_id}/cover")
-async def track_cover(
-    video_id: str,
-    user: CurrentUser = Depends(current_user),
-    _rl: CurrentUser = Depends(rate_limit_extraction),
-):
+async def track_cover(video_id: str, user: CurrentUser = Depends(current_user)):
     """Square album-cover URL for a track (YT Music), for the now-playing screen
     and the media notification — the stored thumbnail is a 16:9 video frame that
     crops badly into a square slot. Cached per process (the art URL is stable);
@@ -2643,6 +2639,9 @@ async def track_cover(
     if not _VIDEO_ID_RE.match(video_id):
         raise HTTPException(status_code=422, detail="invalid video id")
     if video_id not in _cover_cache:
+        # Only a lookup costs from the extraction budget: the player asks for
+        # the covers around every song, and previews share that budget.
+        _enforce_extraction_budget(user)
         # square_cover hits YT Music over the network — keep it off the event loop.
         try:
             cover = await run_extraction(
