@@ -318,17 +318,24 @@ function StorageSection() {
       },
     })
   const mine = off.ready && off.downloadedCollections().length > 0
+  const others = off.otherBytes > 0
   const unused = off.unusedBytes > 0
   return (
     <section className="settings-card">
       <h2 className="settings-heading">{t('settings.storage')}</h2>
-      <Row label={t('library.offline')} value={mb(off.totalBytes)} />
+      <Row label={t('offline.mine')} value={mb(off.totalBytes)} />
+      {others && <Row label={t('offline.others')} value={mb(off.otherBytes)} />}
       {unused && <Row label={t('offline.unused')} value={mb(off.unusedBytes)} />}
-      {(mine || unused) && (
+      {(mine || others || unused) && (
         <div className="mt-4 flex flex-wrap gap-2">
           {mine && (
             <Button icon={<Trash2 className="size-4" />} onClick={confirm(t('offline.removeAllConfirm'), off.removeAll)}>
               {t('offline.removeAll')}
+            </Button>
+          )}
+          {others && (
+            <Button icon={<Trash2 className="size-4" />} onClick={confirm(t('offline.removeOthersConfirm'), off.removeOthers)}>
+              {t('offline.removeOthers')}
             </Button>
           )}
           {unused && (

@@ -174,6 +174,21 @@ export function userKeys(m: Manifest, user: string): string[] {
   return [...ownedKeys(m, user)]
 }
 
+/** The keys that aren't `user`'s, including ones a track still refers to
+ *  with no collection saved under them. */
+export function otherKeys(m: Manifest, user: string): string[] {
+  const mine = ownedKeys(m, user)
+  const all = new Set([...Object.keys(m.playlists), ...m.tracks.flatMap((e) => e.playlistIds)])
+  return [...all].filter((k) => !mine.has(k))
+}
+
+/** What the tracks none of `user`'s collections hold take on disk: what
+ *  dropping otherKeys frees. */
+export function otherBytes(m: Manifest, user: string): number {
+  const mine = ownedKeys(m, user)
+  return m.tracks.filter((e) => !e.playlistIds.some((p) => mine.has(p))).reduce((n, e) => n + (e.bytes || 0), 0)
+}
+
 export const trackKey = (videoId: string, codec: string, bitrate: string) => `${videoId}|${codec}|${bitrate}`
 
 // ── Removing ─────────────────────────────────────────────────────────────────

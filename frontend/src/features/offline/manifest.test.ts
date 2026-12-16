@@ -12,6 +12,8 @@ import {
   isBrokenCopy,
   leftovers,
   mergeManifest,
+  otherBytes,
+  otherKeys,
   misnamed,
   parseManifest,
   pruneMissing,
@@ -155,6 +157,30 @@ test('only files written after the last save count as leftovers', () => {
   assert.deepEqual(leftovers(files, m, saved), ['offline/new__mp3__320.mp3', 'offline/new.jpg'])
   // An empty manifest frees no older file either.
   assert.deepEqual(leftovers(files, { tracks: [], playlists: {} }, saved).includes('offline/old__mp3__320.mp3'), false)
+})
+
+test("another account's downloads can be freed without touching the ones it shares", () => {
+  const m: Manifest = {
+    tracks: [
+      entry('mine', [collectionKey('a', 'p')], { bytes: 1 }),
+      entry('shared', [collectionKey('a', 'p'), collectionKey('b', 'q')], { bytes: 2 }),
+      entry('theirs', [collectionKey('b', 'q')], { bytes: 4 }),
+      entry('stray', ['gone'], { bytes: 8 }),
+    ],
+    playlists: {
+      [collectionKey('a', 'p')]: { name: 'P', user: 'a', id: 'p' },
+      [collectionKey('b', 'q')]: { name: 'Q', user: 'b', id: 'q' },
+    },
+  }
+  assert.equal(otherBytes(m, 'a'), 12)
+  assert.deepEqual(otherKeys(m, 'a').sort(), [collectionKey('b', 'q'), 'gone'].sort())
+  const { gone } = dropCollections(m, otherKeys(m, 'a'))
+  assert.deepEqual(gone.map((e) => e.video_id), ['theirs', 'stray'])
+  assert.deepEqual(m.tracks.map((e) => [e.video_id, e.playlistIds]), [
+    ['mine', [collectionKey('a', 'p')]],
+    ['shared', [collectionKey('a', 'p')]],
+  ])
+  assert.equal(otherBytes(m, 'a'), 0)
 })
 
 test('a copy set aside is read back without doubling what the manifest already has', () => {

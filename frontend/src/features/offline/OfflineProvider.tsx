@@ -36,6 +36,8 @@ import {
   isMisnamed,
   leftovers,
   misnamed,
+  otherBytes as othersSize,
+  otherKeys,
   pruneMissing,
   serverRefused,
   trackKey,
@@ -64,6 +66,9 @@ type OfflineCtx = {
   whenReady: () => Promise<void>
   /** What the signed-in account's downloads take on disk. */
   totalBytes: number
+  /** What other accounts' downloads take, which this one doesn't see. */
+  otherBytes: number
+  removeOthers: () => Promise<void>
   /** What files no download refers to take: see unusedFiles. */
   unusedBytes: number
   removeUnused: () => Promise<void>
@@ -157,6 +162,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   })
   const whenReady = useCallback(() => hydrated.promise, [hydrated])
   const [totalBytes, setTotalBytes] = useState(0)
+  const [otherBytes, setOtherBytes] = useState(0)
   const [unusedBytes, setUnusedBytes] = useState(0)
   // A manifest copy couldn't be read this session: whatever it lists may be on
   // disk, so no file is taken for unused.
@@ -170,6 +176,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   const recomputeBytes = useCallback(() => {
     const u = uidRef.current
     setTotalBytes(u ? userTracks(manifestRef.current, u).reduce((n, e) => n + (e.bytes || 0), 0) : 0)
+    setOtherBytes(u ? othersSize(manifestRef.current, u) : 0)
   }, [])
 
   /** Index and size for what the signed-in account downloaded. */
@@ -444,6 +451,15 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [supported, removeKeys, runExclusive],
   )
 
+  const removeOthers = useCallback(
+    () => runExclusive(async () => {
+      const user = uidRef.current
+      if (!supported || !user) return
+      await removeKeys(otherKeys(manifestRef.current, user))
+    }),
+    [supported, removeKeys, runExclusive],
+  )
+
   const removeUnused = useCallback(
     () => runExclusive(async () => {
       if (!supported || unreadableRef.current) return
@@ -507,6 +523,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       ready,
       whenReady,
       totalBytes,
+      otherBytes,
+      removeOthers,
       unusedBytes,
       removeUnused,
       isDownloaded,
@@ -526,6 +544,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       ready,
       whenReady,
       totalBytes,
+      otherBytes,
+      removeOthers,
       unusedBytes,
       removeUnused,
       isDownloaded,
