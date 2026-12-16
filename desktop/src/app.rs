@@ -496,6 +496,8 @@ impl App {
         // someone else on this computer: nothing of the last one's stays
         let last = self.settings.borrow().account.as_ref().map(|a| a.username.clone());
         if last.is_some_and(|u| u != me.username) {
+            // what the last one was hearing isn't this one's to count
+            self.forget_listen();
             self.reset_account();
         }
         self.signed_in_blind.set(false);
@@ -638,8 +640,15 @@ impl App {
     }
 
     fn logout(self: &Rc<Self>) {
+        // the song playing counts, with the session it was heard in
+        let listen = self.send_listen();
         let api = self.api();
-        rt().spawn(async move { api.logout().await });
+        rt().spawn(async move {
+            if let Some(listen) = listen {
+                let _ = listen.await;
+            }
+            api.logout().await
+        });
         self.reset_account();
         {
             let mut s = self.settings.borrow_mut();

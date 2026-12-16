@@ -519,8 +519,34 @@ impl App {
     }
 
     fn report_previous(self: &Rc<Self>) {
+        drop(self.send_previous());
+    }
+
+    /// The playing song's listen, sent now, up to where it is: its request.
+    pub fn send_listen(self: &Rc<Self>) -> Option<tokio::task::JoinHandle<crate::api::Result<serde_json::Value>>> {
+        self.close_listen();
+        self.send_previous()
+    }
+
+    /// The listen in course goes uncounted: it was someone else's.
+    pub fn forget_listen(&self) {
+        self.player.borrow_mut().prev = None;
+    }
+
+    /// The listen of the loaded song ends where it is now.
+    fn close_listen(&self) {
+        if !self.player.borrow().loaded {
+            return;
+        }
+        let at = self.position();
+        if let Some(prev) = self.player.borrow_mut().prev.as_mut() {
+            prev.1 = at;
+        }
+    }
+
+    fn send_previous(self: &Rc<Self>) -> Option<tokio::task::JoinHandle<crate::api::Result<serde_json::Value>>> {
         let prev = self.player.borrow_mut().prev.take();
-        let Some((t, listened, dur)) = prev else { return };
+        let (t, listened, dur) = prev?;
         let ended = self.player.borrow().ended_naturally;
         let outcome = classify(listened, if dur > 0.0 { Some(dur) } else { t.duration_sec }, ended);
         let session_id = {
@@ -538,21 +564,15 @@ impl App {
                 "outcome": outcome,
                 "session_id": session_id,
             });
-            rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await });
+            return Some(rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await }));
         }
+        None
     }
 
     /// Load the queue's current track; `autoplay` false resumes paused.
     pub fn load_current(self: &Rc<Self>, autoplay: bool) {
         // How far the outgoing track got, before its source is dropped.
-        let outgoing = {
-            let p = self.player.borrow();
-            if p.loaded { p.prev.as_ref().map(|(t, _, d)| (t.clone(), *d)) } else { None }
-        };
-        if let Some((t, d)) = outgoing {
-            let pos = self.position();
-            self.player.borrow_mut().prev = Some((t, pos, d));
-        }
+        self.close_listen();
         self.report_previous();
         let Some(track) = self.player.borrow().queue.current().cloned() else {
             self.stop_player();
@@ -718,6 +738,7 @@ impl App {
     /// The session ran out under the player: it stops where it was, the
     /// queue stays for when you're back, and the login comes up.
     fn session_lost(self: &Rc<Self>) {
+        self.close_listen();
         let at = self.position();
         {
             let mut p = self.player.borrow_mut();
@@ -763,9 +784,18 @@ impl App {
 
     fn give_up(self: &Rc<Self>, t: &Track) {
         let title = if t.title.is_empty() { self.t("player.thisTrack") } else { t.title.clone() };
+        // a song that broke on reopening: what was heard of it counts
+        {
+            let mut p = self.player.borrow_mut();
+            let at = p.pending_seek.unwrap_or(0.0);
+            match p.prev.as_mut() {
+                Some(prev) if prev.0.video_id == t.video_id => prev.1 = prev.1.max(at),
+                _ => p.prev = None,
+            }
+        }
+        self.report_previous();
         let stop = {
             let mut p = self.player.borrow_mut();
-            p.prev = None;
             p.loading = false;
             p.failures += 1;
             if p.failures >= MAX_FAILURES {
@@ -905,10 +935,20 @@ impl App {
             return;
         }
         if !loaded {
-            // Restored or ended: (re)load it, keeping the resume point.
-            let seek = self.player.borrow().pending_seek;
-            self.load_current(true);
-            self.player.borrow_mut().pending_seek = seek;
+            // Unloaded with its listen open (the session or the output went):
+            // the same listen goes on. Restored or ended: a new one, keeping
+            // the resume point.
+            let (same, seek) = {
+                let p = self.player.borrow();
+                let same = !p.ended_naturally && p.prev.as_ref().zip(p.queue.current()).is_some_and(|(prev, cur)| prev.0.video_id == cur.video_id);
+                (same, p.pending_seek)
+            };
+            if same {
+                self.reload(seek.unwrap_or(0.0), true);
+            } else {
+                self.load_current(true);
+                self.player.borrow_mut().pending_seek = seek;
+            }
             return;
         }
         if !playing {
@@ -978,6 +1018,7 @@ impl App {
     }
 
     pub fn stop_player(self: &Rc<Self>) {
+        self.close_listen();
         self.report_previous();
         {
             let mut p = self.player.borrow_mut();
