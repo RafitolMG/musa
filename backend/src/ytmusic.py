@@ -242,6 +242,15 @@ def radio_many(video_ids: list[str], limit: int = 25) -> dict[str, list[dict]]:
     return out
 
 
+def songs_cached(q: str, limit: int) -> bool:
+    """Whether search_songs(q, limit) would answer from its cache with songs,
+    i.e. without asking YouTube Music (or falling back to YouTube)."""
+    key = f"{max(1, min(limit, 40))}:{(q or '').strip().lower()}"
+    with _song_search_lock:
+        hit = _song_search_cache.get(key)
+    return hit is not None and bool(hit[0]) and time.time() - hit[1] <= _SONG_SEARCH_TTL_SEC
+
+
 def search_songs(q: str, limit: int = 12) -> list[dict]:
     """YouTube Music song search → raw candidate dicts in the *same shape as
     `search.search()`* (i.e. `search._shape_entry` output), so the discover feed

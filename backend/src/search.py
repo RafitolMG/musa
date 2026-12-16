@@ -462,6 +462,12 @@ def _search_album_ids(q: str, limit: int) -> list[str]:
     return album_ids
 
 
+def albums_cached(q: str, limit: int = 12) -> bool:
+    """Whether search_albums(q, limit) would answer from its cache."""
+    limit = max(1, min(limit, 16))
+    return _ALBUM_SEARCH_CACHE.get(f"{limit}:{q.strip().lower()}") is not None
+
+
 def search_albums(q: str, limit: int = 12) -> list[dict]:
     """Search YouTube Music for albums matching `q`.
 

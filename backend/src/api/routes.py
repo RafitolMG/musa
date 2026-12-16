@@ -1759,10 +1759,14 @@ def _external_item(entry: dict) -> dict:
     }
 
 
+def _external_fetch_limit(limit: int) -> int:
+    return min(40, limit * 2 + 10)
+
+
 def _external_search(user_id: str, q: str, limit: int) -> tuple[list[dict], list[dict]]:
     """YouTube Music songs for `q` (plain YouTube as fallback) split into
     (catalog rows already on the server, ranked downloadable candidates)."""
-    raw = ytmusic.search_songs(q, limit=min(40, limit * 2 + 10))
+    raw = ytmusic.search_songs(q, limit=_external_fetch_limit(limit))
     if not raw:
         try:
             raw = search_mod.search(q, limit=min(50, limit * 2 + 10))
@@ -1809,7 +1813,9 @@ async def catalog_discover(
     if scope == "local" or external_limit == 0:
         return {"db": local, "external": []}
 
-    _enforce_extraction_budget(user)
+    # A cached answer costs YouTube nothing, so it costs the budget nothing.
+    if not ytmusic.songs_cached(q_norm, _external_fetch_limit(external_limit)):
+        _enforce_extraction_budget(user)
     try:
         known, external = await run_extraction(
             lambda: _external_search(user.user_id, q_norm, external_limit),
@@ -2075,15 +2081,17 @@ async def albums_search(
     q: str = "",
     limit: int = 12,
     user: CurrentUser = Depends(current_user),
-    _rl: CurrentUser = Depends(rate_limit_extraction),
 ):
     """Search YouTube Music for albums. Each result carries enough to render a
     cover card (title/artist/cover/track count) and to open the album or fire a
-    whole-album download via the playlist flow. Slow + heavily cached upstream."""
+    whole-album download via the playlist flow. Slow + heavily cached upstream,
+    so only a cache miss counts against the extraction budget."""
     q_norm = (q or "").strip()
     if not q_norm:
         return {"albums": []}
     limit = max(1, min(limit, 16))
+    if not search_mod.albums_cached(q_norm, limit):
+        _enforce_extraction_budget(user)
     try:
         albums = await run_extraction(
             lambda: search_mod.search_albums(q_norm, limit=limit),
@@ -3121,10 +3129,11 @@ async def search_suggest(
     q: str = "",
     hl: str = "es",
     user: CurrentUser = Depends(current_user),
-    _rl: CurrentUser = Depends(rate_limit_extraction),
 ):
     """Autocomplete strings for the search bar dropdown. Cached 60s. The cache
-    miss does a blocking httpx call, so resolve it on the extraction pool."""
+    miss does a blocking httpx call, so resolve it on the extraction pool. Not
+    on the extraction budget: it's Google's typeahead, not YouTube, and it
+    goes with every search the user types."""
     try:
         suggestions = await run_extraction(
             lambda: search_mod.suggest(q, hl=hl),

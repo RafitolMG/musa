@@ -29,6 +29,11 @@ import { CardSkeletons, Chips, Notice, RowSkeletons, Section, Shelf } from '@/sh
 
 type Tab = 'all' | 'songs' | 'albums' | 'artists' | 'videos'
 
+// The library answers from memory on every pause between keys. YouTube Music
+// costs the user's extraction budget and takes seconds, so it waits this much
+// longer for the typing to settle.
+const REMOTE_SETTLE_MS = 450
+
 const RECENT_KEY = 'ytdl.search.recent'
 function loadRecent(): string[] {
   try {
@@ -253,6 +258,7 @@ function Results({
 }) {
   const t = useT()
   const playFrom = usePlayFrom()
+  const settled = useDebounced(q, REMOTE_SETTLE_MS) === q
 
   const local = useQuery({
     queryKey: ['discover', 'local', q],
@@ -264,25 +270,25 @@ function Results({
     queryKey: ['discover', 'external', q],
     queryFn: () => api.discover({ q, scope: 'external', external_limit: 20 }),
     staleTime: 5 * 60_000,
-    enabled: tab !== 'videos',
+    enabled: settled && tab !== 'videos',
   })
   const albums = useQuery({
     queryKey: ['album-search', q],
     queryFn: () => api.albumSearch(q, 12),
     staleTime: 5 * 60_000,
-    enabled: tab === 'all' || tab === 'albums',
+    enabled: settled && (tab === 'all' || tab === 'albums'),
   })
   const videos = useQuery({
     queryKey: ['video-search', q],
     queryFn: () => api.search(q, 20),
     staleTime: 5 * 60_000,
-    enabled: tab === 'videos',
+    enabled: settled && tab === 'videos',
   })
   const suggest = useQuery({
     queryKey: ['suggest', q],
     queryFn: () => api.suggest(q, getLang()),
     staleTime: 5 * 60_000,
-    enabled: tab === 'all',
+    enabled: settled && tab === 'all',
   })
 
   // The in-memory library index trails a fresh download by a moment; the
@@ -322,9 +328,11 @@ function Results({
     playFrom(songs, i, ctx)
   }
 
-  const loading = local.isLoading && external.isLoading
+  // Pending, not loading: a query still waiting for the typing to settle has
+  // no answer yet either.
+  const loading = local.isLoading && external.isPending
   const empty =
-    !local.isLoading && !external.isLoading && songs.length === 0 && remote.length === 0 && (albums.data?.albums.length ?? 0) === 0
+    !local.isLoading && !external.isPending && songs.length === 0 && remote.length === 0 && (albums.data?.albums.length ?? 0) === 0
   const altSuggestions = (suggest.data?.suggestions ?? []).filter((s) => norm(s) !== norm(q)).slice(0, 6)
 
   if (tab === 'videos') return <VideoResults q={q} query={videos} />
@@ -343,7 +351,7 @@ function Results({
   const noResults = <Notice icon={<Search className="size-6" />} title={t('search.noResults', { q })} />
 
   if (tab === 'songs')
-    return songs.length === 0 && remote.length === 0 && !local.isLoading && !external.isLoading && !external.isError ? (
+    return songs.length === 0 && remote.length === 0 && !local.isLoading && !external.isPending && !external.isError ? (
       noResults
     ) : (
       <>
@@ -356,12 +364,12 @@ function Results({
             </TrackList>
           </Section>
         )}
-        <RemoteSection items={remote} loading={external.isLoading} failed={external.isError} />
+        <RemoteSection items={remote} loading={external.isPending} failed={external.isError} />
       </>
     )
 
   if (tab === 'albums')
-    return albums.isLoading ? (
+    return albums.isPending ? (
       <CardGrid>
         <CardSkeletons count={8} />
       </CardGrid>
@@ -442,10 +450,10 @@ function Results({
         </Section>
       )}
 
-      {(albums.isLoading || (albums.data?.albums.length ?? 0) > 0) && (
+      {(albums.isPending || (albums.data?.albums.length ?? 0) > 0) && (
         <Section title={t('search.albums')} action={<SeeAll onClick={() => goTab('albums')} />}>
           <Shelf>
-            {albums.isLoading ? (
+            {albums.isPending ? (
               <CardSkeletons />
             ) : (
               albums.data!.albums.map((a) => (
@@ -462,7 +470,7 @@ function Results({
         </Section>
       )}
 
-      <RemoteSection items={remote.slice(topSongs.filter((s) => s.kind === 'remote').length)} loading={external.isLoading} failed={external.isError} limit={8} />
+      <RemoteSection items={remote.slice(topSongs.filter((s) => s.kind === 'remote').length)} loading={external.isPending} failed={external.isError} limit={8} />
 
       <Section title={t('search.videos')}>
         <button type="button" onClick={() => goTab('videos')} className="chip chip-text">
@@ -563,10 +571,10 @@ function TopResult({
   )
 }
 
-function VideoResults({ q, query }: { q: string; query: { data?: { results: SearchResultItem[] }; isLoading: boolean; isError: boolean } }) {
+function VideoResults({ q, query }: { q: string; query: { data?: { results: SearchResultItem[] }; isPending: boolean; isError: boolean } }) {
   const t = useT()
   const [open, setOpen] = useState<string | null>(null)
-  if (query.isLoading) return <RowSkeletons count={8} />
+  if (query.isPending) return <RowSkeletons count={8} />
   if (query.isError) return <Notice tone="error" title={t('common.loadError')} />
   const rows = query.data?.results ?? []
   if (rows.length === 0) return <Notice icon={<Search className="size-6" />} title={t('search.noResults', { q })} />
