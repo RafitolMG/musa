@@ -37,7 +37,7 @@ import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
 import { setPlayContext, takePlayContext } from './playContext'
-import { restoreQueue, resumePoint, trackKey } from './restore'
+import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -870,7 +870,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           localStorage.removeItem(PLAYER_QUEUE_POS_KEY)
           return
         }
-        const at = readQueuePos(localStorage.getItem(PLAYER_QUEUE_POS_KEY))
+        const at = readQueuePos(localStorage.getItem(PLAYER_QUEUE_POS_KEY), snap.pos)
         // Previews are dropped: they proxy a live, expiring YouTube URL.
         const r = restoreQueue<LibraryItem>(snap.queue, snap.order, at.pos, at.key)
         if (r) {
@@ -1565,21 +1565,6 @@ function remoteUrl(t: LibraryItem): string {
   if (t.codec !== 'preview') return api.trackStreamUrl(t.video_id, t.codec, t.bitrate)
   const url = api.previewUrl(t.video_id)
   return PREVIEW_AAC ? `${url}${url.includes('?') ? '&' : '?'}format=m4a` : url
-}
-
-/** The saved queue position: `{pos, key}`, or a bare number from older versions. */
-function readQueuePos(raw: string | null): { pos: number; key: string | null } {
-  try {
-    const v: unknown = raw == null ? null : JSON.parse(raw)
-    if (typeof v === 'number') return { pos: v, key: null }
-    if (v && typeof v === 'object') {
-      const { pos, key } = v as { pos?: unknown; key?: unknown }
-      return { pos: typeof pos === 'number' ? pos : -1, key: typeof key === 'string' ? key : null }
-    }
-  } catch {
-    /* ignore */
-  }
-  return { pos: -1, key: null }
 }
 
 export function useAudioPlayer(): PlayerCtx {

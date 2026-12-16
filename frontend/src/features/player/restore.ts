@@ -9,6 +9,22 @@ export function trackKey(t: Track): string {
   return `${t.video_id}/${t.codec}/${t.bitrate}`
 }
 
+/** The saved queue position: `{pos, key}`, a bare number from older versions,
+ *  or, older still, `pos` inside the queue snapshot (`legacy`). */
+export function readQueuePos(raw: string | null, legacy?: unknown): { pos: number; key: string | null } {
+  try {
+    const v: unknown = raw == null ? null : JSON.parse(raw)
+    if (typeof v === 'number') return { pos: v, key: null }
+    if (v && typeof v === 'object') {
+      const { pos, key } = v as { pos?: unknown; key?: unknown }
+      return { pos: typeof pos === 'number' ? pos : -1, key: typeof key === 'string' ? key : null }
+    }
+  } catch {
+    /* ignore */
+  }
+  return { pos: typeof legacy === 'number' ? legacy : -1, key: null }
+}
+
 export type RestoredQueue<T> = {
   queue: T[]
   order: number[]
