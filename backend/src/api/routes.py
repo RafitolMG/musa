@@ -1946,6 +1946,9 @@ class QueueNextRequest(BaseModel):
     count: int = Field(default=15, ge=1, le=50)
     external: int = Field(default=0, ge=0, le=20)
     nonce: int = Field(default=0, ge=0)
+    # The queue was started from this artist's page: it keeps to them first.
+    artist: str | None = Field(default=None, max_length=200)
+    artist_id: str | None = Field(default=None, max_length=64)
 
 
 @app.post("/api/queue/next")
@@ -1955,16 +1958,26 @@ async def queue_next(
     _rl: CurrentUser = Depends(rate_limit_extraction),
 ):
     """Continue a play queue from the session so far: catalog tracks scored
-    against the recent context (skips included), with a reason per pick."""
+    against the recent context (skips included), with a reason per pick. A
+    queue started from an artist goes on with that artist first, their songs
+    not downloaded yet coming back under `external`."""
+    artist = (body.artist or "").strip() or None
+    artist_id = body.artist_id if body.artist_id and _ARTIST_ID_RE.match(body.artist_id) else None
 
     def work():
         snap = engine_model.snapshot()
-        res = engine_queue.continue_queue(
-            user.user_id,
-            [(c.video_id, c.skipped) for c in body.context],
-            exclude=set(body.exclude), count=body.count,
-            external=body.external, nonce=body.nonce, snap=snap,
-        )
+        res = None
+        if artist:
+            res = engine_artist.continue_artist(
+                user.user_id, artist, artist_id, exclude=set(body.exclude), count=body.count, snap=snap,
+            )
+        if res is None:
+            res = engine_queue.continue_queue(
+                user.user_id,
+                [(c.video_id, c.skipped) for c in body.context],
+                exclude=set(body.exclude), count=body.count,
+                external=body.external, nonce=body.nonce, snap=snap,
+            )
         return {
             "items": [
                 snap.tracks[p.video_id].row(user.user_id) | {"reason": p.reason, "seed": p.seed}

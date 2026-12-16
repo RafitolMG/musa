@@ -1,8 +1,13 @@
-"""An artist's page.
+"""An artist's page, and the queue that keeps to them.
 
-It pairs what YouTube Music says about the artist (their most played songs,
-releases, related artists; see src/artists.py) with what the catalog has by
-them, so a popular song already downloaded plays from the server.
+The page pairs what YouTube Music says about the artist (their most played
+songs, releases, related artists; see src/artists.py) with what the catalog has
+by them, so a popular song already downloaded plays from the server.
+
+A queue started from an artist continues with that artist: their catalog songs
+not queued yet, then their YouTube Music songs as previews, most played first.
+Only once both run out does `/api/queue/next` fall back to the radio
+(queue.continue_queue), which caps any one artist's share of the queue.
 """
 from __future__ import annotations
 
@@ -10,6 +15,7 @@ from src import artists, config, db
 from src.engine import related as related_mod
 from src.engine import text
 from src.engine.model import Snapshot, snapshot
+from src.engine.queue import Pick, Result, _dedup_external
 
 TOP = 10
 
@@ -112,3 +118,28 @@ def page(user_id: str, name: str, artist_id: str | None = None, *, snap: Snapsho
         "catalog": [snap.tracks[v].row(user_id) for v in order if v not in in_top],
     }
 
+
+def continue_artist(
+    user_id: str,
+    name: str,
+    artist_id: str | None = None,
+    *,
+    exclude: set[str] | frozenset[str] = frozenset(),
+    count: int = 15,
+    snap: Snapshot | None = None,
+) -> Result | None:
+    """More of the artist for a queue started from them, or None once nothing
+    of theirs is left to add (the caller then continues with the radio)."""
+    snap = snap or snapshot()
+    up = _Upstream(name, artist_id)
+    order, matched = _ranked(snap, user_id, _keys(name, up.name), up.songs)
+    banned = set(exclude)
+    picks = [Pick(v, 1.0, "artist") for v in order if v not in banned][:count]
+    externals: list[dict] = []
+    room = count - len(picks)
+    if room > 0:
+        fresh = [it for i, it in enumerate(up.songs) if i not in matched]
+        externals = _dedup_external(snap, fresh, banned)[:room]
+    if not picks and not externals:
+        return None
+    return Result(picks=picks, external=externals)

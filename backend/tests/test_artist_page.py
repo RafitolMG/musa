@@ -1,5 +1,5 @@
-"""The artist view: YouTube Music's most played songs and releases next to
-the catalog."""
+"""The artist view (YouTube Music's most played songs and releases next to the
+catalog) and the queue that keeps to an artist before falling back to radio."""
 import asyncio
 import time
 
@@ -168,6 +168,38 @@ def test_a_stale_page_beats_none_when_the_refresh_fails(ytm):
     assert p["ytm"] == "ok"
     assert [a["album_id"] for a in p["albums"]] == ["MPREb_vegadisco"]
     assert p["top"][0]["video_id"] == "avA00000001"
+
+
+def test_a_queue_from_the_artist_keeps_to_them(ytm):
+    res = engine_artist.continue_artist(USER, NAME, exclude={"avA00000001"}, count=4)
+    assert [p.video_id for p in res.picks] == ["avB00000002", "avC00000003"]
+    assert {p.reason for p in res.picks} == {"artist"}
+    # Then their songs not downloaded yet, as previews, most played first.
+    assert [e["video_id"] for e in res.external] == ["avYT0000003", "avYT0000004"]
+    assert set(res.external[0]) == {"video_id", "title", "artist", "thumbnail_url", "duration_sec", "source_url"}
+
+
+def test_an_artist_spent_hands_over_to_the_radio(ytm):
+    spent = {"avA00000001", "avB00000002", "avC00000003", *(vid for vid, _ in SONGS)}
+    assert engine_artist.continue_artist(USER, NAME, exclude=spent) is None
+
+    body = routes.QueueNextRequest(artist=NAME, exclude=sorted(spent), count=5)
+    res = asyncio.run(routes.queue_next(body, user=ME, _rl=ME))
+    assert res["items"] and all(it["reason"] != "artist" for it in res["items"])
+    assert not spent & {it["video_id"] for it in res["items"]}
+
+    body = routes.QueueNextRequest(artist=NAME, exclude=["avA00000001"], count=5)
+    res = asyncio.run(routes.queue_next(body, user=ME, _rl=ME))
+    assert [it["video_id"] for it in res["items"]] == ["avB00000002", "avC00000003"]
+    assert [e["video_id"] for e in res["external"]] == ["avYT0000003", "avYT0000004", "avYT0000005"]
+
+
+def test_without_an_artist_the_queue_is_the_radio(ytm):
+    body = routes.QueueNextRequest(exclude=["avA00000001"], count=5)
+    res = asyncio.run(routes.queue_next(body, user=ME, _rl=ME))
+    assert all(it["reason"] != "artist" for it in res["items"])
+    assert res["external"] == []
+    assert ytm.calls == []
 
 
 def test_the_view_costs_budget_only_when_it_asks_upstream(ytm, monkeypatch):
