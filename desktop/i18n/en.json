@@ -521,7 +521,7 @@
  "import.intro": "Paste a YouTube Music playlist link, a public Spotify one, or a list of songs. They are downloaded to your library.",
  "import.sourceLabel": "Link or list",
  "import.placeholder": "https://music.youtube.com/playlist?list=…\nhttps://open.spotify.com/playlist/…\n\n…or a list, one per line:\nQuevedo - Columbia\nRosalía - Despechá",
- "import.limits": "Spotify link: up to 100 songs. YouTube Music, list or Exportify CSV: no such limit.",
+ "import.limits": "Spotify link: up to 100 songs. YouTube Music, list or Exportify CSV: up to 500.",
  "import.uploadCsv": "Upload CSV",
  "import.nameLabel": "Playlist name",
  "import.namePlaceholder": "The original playlist's",
@@ -531,7 +531,7 @@
  "import.failed": "Import failed",
  "import.lostConnection": "Lost connection to the server",
  "import.maybeRunning": "Lost connection; the import may still be running. Check Downloads.",
- "import.capped": "(first 100 only)",
+ "import.capped": "(first {n} only)",
  "import.new": {
   "one": "{n} new",
   "other": "{n} new"

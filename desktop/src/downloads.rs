@@ -43,6 +43,8 @@ pub struct Downloads {
     pub by_video: HashMap<String, Dl>,
     timer: Option<slint::Timer>,
     polling: bool,
+    /// The refresh after songs land, once for a burst of them.
+    landed: Option<slint::Timer>,
 }
 
 impl Downloads {
@@ -200,13 +202,15 @@ impl App {
             if finished {
                 // The new songs show up as downloaded where they're listed.
                 let weak = Rc::downgrade(app);
-                slint::Timer::single_shot(Duration::from_millis(1200), move || {
+                let timer = slint::Timer::default();
+                timer.start(slint::TimerMode::SingleShot, Duration::from_millis(1200), move || {
                     if let Some(app) = weak.upgrade() {
                         app.refresh_library();
                         app.refresh_lists();
-                        app.reload_page();
+                        app.refresh_page();
                     }
                 });
+                app.downloads.borrow_mut().landed = Some(timer);
             }
             let running = app.downloads.borrow().by_video.values().any(|d| d.phase == 1);
             if !running && active == 0 {

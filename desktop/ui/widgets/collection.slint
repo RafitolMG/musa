@@ -379,8 +379,9 @@ export component TrackRows inherits Rectangle {
         root.drag-from = -1;
     }
     changed scroll-top => { if root.drag-on { root.follow(); } }
-    // a new list (the playlist reloaded) drops what was held
-    changed rows => { root.stop(); }
+    // a new list (the playlist reloaded) drops what was held, and its
+    // window starts at its first row: ask for the one in view
+    changed rows => { root.stop(); Rows.window(root.list, root.first); }
     changed reorder => { root.stop(); }
     Timer {
         interval: 16ms;

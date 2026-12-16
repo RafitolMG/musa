@@ -54,7 +54,30 @@ export component Page inherits Rectangle {
     out property <length> visible-height: flick.height;
     property <length> debug-scroll: Nav.debug-scroll;
     changed debug-scroll => { flick.content-y = -min(self.debug-scroll, max(0px, flick.content-height - flick.height)); }
+    changed scroll-y => { Nav.scroll-y = -self.scroll-y; }
+    // Where it opens (Nav.scroll-to). Content still loading may be too
+    // short for it: it goes on down as the content grows, until the user
+    // scrolls or a couple of seconds pass.
+    property <length> want;
+    property <bool> restoring;
+    function restore() {
+        root.want = Nav.scroll-to;
+        flick.content-y = -min(root.want, max(0px, flick.content-height - flick.height));
+        root.restoring = -flick.content-y < root.want;
+    }
+    property <int> scroll-gen: Nav.scroll-gen;
+    changed scroll-gen => { root.restore(); }
+    property <length> content-h: flick.content-height;
+    changed content-h => {
+        if root.restoring {
+            flick.content-y = -min(root.want, max(0px, flick.content-height - flick.height));
+            root.restoring = -flick.content-y < root.want;
+        }
+    }
+    Timer { interval: 2s; running: root.restoring; triggered => { root.restoring = false; } }
     flick := Flickable {
+        init => { root.restore(); }
+        flicked => { root.restoring = false; }
         content-height: body.preferred-height;
         mouse-drag-pan-enabled: root.mouse-pan;
         body := VerticalLayout {

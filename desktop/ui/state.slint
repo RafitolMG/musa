@@ -43,10 +43,18 @@ export global Nav {
     in property <bool> can-back;
     // debug builds: scroll the page this far down (YTDL_DO scroll:N)
     in property <length> debug-scroll;
+    // How far down the page on screen is (the page keeps it here), and
+    // where the next one opens: the top, or where it was left when going
+    // back. Bumping `scroll-gen` applies `scroll-to`.
+    in-out property <length> scroll-y;
+    in property <length> scroll-to;
+    in property <int> scroll-gen;
     // the keyboard shortcuts sheet
     in-out property <bool> shortcuts-open;
     // bumped to put the caret in the search box
     in-out property <int> search-focus;
+    // bumped to give the keys back to the player shortcuts
+    in-out property <int> refocus;
     callback go(/* page */ string, /* arg */ string);
     callback back();
 }

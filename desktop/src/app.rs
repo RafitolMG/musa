@@ -27,7 +27,7 @@ fn voice_colors(voice: &str) -> [u32; 4] {
     }
 }
 
-#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Route {
     pub page: String,
     pub arg: String,
@@ -102,6 +102,8 @@ pub struct App {
     pub settings: RefCell<Settings>,
     pub covers: CoverCache,
     history: RefCell<History>,
+    /// How far down each page was left (pages/scroll.rs).
+    pub scrolls: RefCell<HashMap<Route, f32>>,
     pub toasts: Rc<VecModel<Toast>>,
     toast_id: Cell<i32>,
     lang: RefCell<String>,
@@ -169,6 +171,7 @@ impl App {
             api: RefCell::new(api),
             settings: RefCell::new(settings),
             history: RefCell::new(History::new()),
+            scrolls: RefCell::default(),
             toasts: Rc::new(VecModel::default()),
             toast_id: Cell::new(0),
             lang: RefCell::new(lang.clone()),
@@ -314,7 +317,7 @@ impl App {
         });
     }
 
-    pub fn set_lang(&self, pref: &str) {
+    pub fn set_lang(self: &Rc<Self>, pref: &str) {
         let lang = if pref == "auto" { i18n::detect().to_string() } else { pref.to_string() };
         *self.lang.borrow_mut() = lang.clone();
         self.ui().global::<T>().set_lang(lang.into());
@@ -324,6 +327,10 @@ impl App {
             s.save();
         }
         self.ui().global::<Prefs>().set_lang_pref(pref.into());
+        // the YouTube Music lines are worded in Rust
+        if self.current().page == "settings" {
+            self.prefs_render();
+        }
     }
 
     /// The accent picked in Settings, saved here only.
@@ -538,23 +545,8 @@ impl App {
             if let Ok(lib) = r {
                 *app.liked.borrow_mut() = lib.items.iter().map(crate::lists::key).collect();
                 *app.library.borrow_mut() = Some(lib.items);
-                let keys: Vec<(String, bool)> = app
-                    .lists
-                    .borrow()
-                    .values()
-                    .flat_map(|l| match (&l.all, &l.rows) {
-                        (Some(all), _) => all.iter().map(|r| r.key.to_string()).collect::<Vec<_>>(),
-                        (None, Some(rows)) => rows.iter().map(|r| r.key.to_string()).collect(),
-                        _ => vec![],
-                    })
-                    .map(|k| {
-                        let liked = app.liked.borrow().contains(&k);
-                        (k, liked)
-                    })
-                    .collect();
-                for (k, liked) in keys {
-                    app.refresh_liked(&k, liked);
-                }
+                app.refresh_all_liked();
+                app.library_changed();
                 // a link just downloaded can be played now
                 if app.ui().global::<Cap>().get_open() {
                     app.cap_render();
@@ -710,7 +702,11 @@ impl App {
                         app.home_quick();
                     }
                 }
-                Err(e) => app.api_error(&e),
+                Err(e) => {
+                    // "add to playlist" with nothing cached: not loading forever
+                    app.ui().global::<AddTo>().set_loading(false);
+                    app.api_error(&e);
+                }
             }
         });
     }
@@ -755,7 +751,15 @@ impl App {
             let forward = match button {
                 MouseButton::Back => false,
                 MouseButton::Forward => true,
-                _ => return EventResult::Propagate,
+                _ => {
+                    // before Slint sees the press (see `refocus`)
+                    if state.is_pressed() {
+                        if let Some(ui) = app.upgrade().and_then(|a| a.ui.upgrade()) {
+                            ui.invoke_refocus();
+                        }
+                    }
+                    return EventResult::Propagate;
+                }
             };
             // on release, as Windows does
             if !state.is_pressed() {
@@ -785,8 +789,10 @@ impl App {
         // artist") shows the page.
         self.ui().global::<Player>().set_now_open(false);
         let route = Route { page: page.into(), arg: arg.into() };
+        self.keep_scroll();
         if self.history.borrow_mut().push(route) {
             self.sync_nav();
+            self.show_scroll(false);
         }
     }
 
@@ -794,16 +800,21 @@ impl App {
     pub fn replace_route(self: &Rc<Self>, route: Route) {
         self.history.borrow_mut().replace(route);
         self.sync_nav();
+        self.show_scroll(false);
     }
 
     pub fn back(self: &Rc<Self>) {
+        self.keep_scroll();
         self.history.borrow_mut().back();
         self.sync_nav();
+        self.show_scroll(true);
     }
 
     pub fn forward(self: &Rc<Self>) {
+        self.keep_scroll();
         if self.history.borrow_mut().forward() {
             self.sync_nav();
+            self.show_scroll(true);
         }
     }
 
@@ -960,7 +971,8 @@ impl App {
     }
 
     pub fn toggle_like(self: &Rc<Self>, t: &Track) {
-        let like = !self.liked.borrow().contains(&crate::lists::key(t));
+        // as the ♥ shows it (its own flag while the library hasn't loaded)
+        let like = !self.is_liked(t);
         self.set_like(t, like);
     }
 
@@ -974,6 +986,8 @@ impl App {
             self.liked.borrow_mut().remove(&key);
         }
         self.refresh_liked(&key, like);
+        self.player_liked(&key, like);
+        let before = self.library_like(t, like);
         let api = self.api();
         let track = t.clone();
         self.fetch(
@@ -992,6 +1006,10 @@ impl App {
                             });
                         }
                         app.refresh_lists();
+                        // without it the ♥ goes by each song's own flag
+                        if app.library.borrow().is_none() {
+                            app.refresh_library();
+                        }
                     }
                     Err(_) => {
                         if like {
@@ -1000,6 +1018,8 @@ impl App {
                             app.liked.borrow_mut().insert(key.clone());
                         }
                         app.refresh_liked(&key, !like);
+                        app.player_liked(&key, !like);
+                        app.library_restore(before);
                         app.toast_error(&app.t("track.likeFailed"));
                     }
                 }
