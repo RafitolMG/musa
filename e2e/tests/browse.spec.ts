@@ -239,6 +239,26 @@ test.describe('explore', () => {
     await expect(section(page, 'Running').getByRole('link', { name: /Dance & Electronic Essentials/ })).toBeVisible()
   })
 
+  test('a failure reads as one, in the app\'s words', async ({ page }) => {
+    await page.route(/\/api\/explore\/playlists\/RDCLAK5uy_broken$/, (route) =>
+      route.fulfill({ status: 502, json: { detail: 'youtube music unavailable: boom' } }))
+    await page.goto('/explore/playlists/RDCLAK5uy_broken')
+    await expect(main(page).getByText("Couldn't load")).toBeVisible()
+    await expect(main(page).getByText("YouTube Music isn't answering. Try again in a moment.")).toBeVisible()
+    await expect(main(page).getByRole('button', { name: 'Retry' })).toBeVisible()
+    await expect(main(page).getByText(/unavailable|boom/)).toHaveCount(0)
+
+    // A malformed id is just not there.
+    await page.goto('/explore/playlists/nope')
+    await expect(main(page).getByText('Not found')).toBeVisible()
+
+    await page.route('**/api/download-playlist', (route) =>
+      route.fulfill({ status: 429, json: { detail: 'too many requests — slow down a moment' } }))
+    await page.goto('/explore/playlists/RDCLAK5uy_e2elofi')
+    await main(page).getByRole('button', { name: 'Import playlist' }).click()
+    await expect(page.getByText('Too many requests. Wait a moment.')).toBeVisible()
+  })
+
   test('an old genre link lands on Search', async ({ page }) => {
     await page.goto('/categories/lofi')
     await expect(page).toHaveURL(/\/search$/)

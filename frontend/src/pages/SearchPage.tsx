@@ -333,7 +333,7 @@ function Results({
     })
   }, [songs, remote, q])
 
-  const ctx = { label: `«${q}»`, to: `/search?q=${encodeURIComponent(q)}` }
+  const ctx = { label: t('common.searchFor', { q }), to: `/search?q=${encodeURIComponent(q)}` }
   const playSong = (i: number) => {
     onCommit()
     playFrom(songs, i, ctx)

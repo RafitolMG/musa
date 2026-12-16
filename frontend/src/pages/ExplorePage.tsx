@@ -15,6 +15,7 @@ import { IconButton, PlayFab } from '@/shared/ui/Button'
 import { Cover, CoverCollage } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
 import { MediaCard } from '@/shared/ui/MediaCard'
+import { LoadFailed } from '@/shared/ui/LoadError'
 import { Notice, RowSkeletons, Section, Shelf, Skeleton } from '@/shared/ui/Section'
 
 const FOLDED = 8
@@ -22,7 +23,6 @@ const FOLDED = 8
 /** A YouTube Music genre or mood: the user's tracks in it, what is popular
  *  now, YT Music's playlists and albums. */
 export default function ExplorePage() {
-  const t = useT()
   const { slug = '' } = useParams()
   const q = useQuery({
     queryKey: ['explore', slug],
@@ -43,10 +43,7 @@ export default function ExplorePage() {
         <RowSkeletons count={8} />
       </>
     )
-  if (q.isError || !q.data) {
-    const missing = q.error instanceof ApiError && q.error.status === 404
-    return <Notice tone="error" icon={<Compass className="size-6" />} title={t(missing ? 'common.notFound' : 'common.loadError')} hint={missing ? undefined : q.error?.message} />
-  }
+  if (q.isError || !q.data) return <LoadFailed error={q.error} icon={<Compass className="size-6" />} onRetry={() => void q.refetch()} />
   return <ExploreView detail={q.data} />
 }
 

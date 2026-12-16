@@ -57,6 +57,7 @@ export function Section({
 /** Horizontal, snap-scrolling row of cards. Desktop gets arrow buttons that
  *  appear only when there is something to scroll to. */
 export function Shelf({ children, className = '' }: { children: ReactNode; className?: string }) {
+  const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ start: true, end: true })
 
@@ -95,7 +96,7 @@ export function Shelf({ children, className = '' }: { children: ReactNode; class
         <button
           type="button"
           onClick={() => page(-1)}
-          aria-label="‹"
+          aria-label={t('common.scrollBack')}
           tabIndex={-1}
           className="shelf-arrow left-0 -translate-x-1/2"
         >
@@ -106,7 +107,7 @@ export function Shelf({ children, className = '' }: { children: ReactNode; class
         <button
           type="button"
           onClick={() => page(1)}
-          aria-label="›"
+          aria-label={t('common.scrollOn')}
           tabIndex={-1}
           className="shelf-arrow right-0 translate-x-1/2"
         >

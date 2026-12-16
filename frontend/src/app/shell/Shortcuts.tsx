@@ -71,7 +71,7 @@ export function ShortcutsHost() {
 
   if (!isOpen) return null
   const rows: [ReactNode, MsgKey][] = [
-    ['Space', 'keys.playPause'],
+    [t('keys.space'), 'keys.playPause'],
     [<>Shift {RIGHT}</>, 'keys.next'],
     [<>Shift {LEFT}</>, 'keys.prev'],
     [<>{LEFT} {RIGHT}</>, 'keys.seek'],

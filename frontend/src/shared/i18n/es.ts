@@ -32,6 +32,12 @@ export const es = {
   'common.delete': 'Eliminar',
   'common.edit': 'Editar',
   'common.retry': 'Reintentar',
+  'common.tooMany': 'Demasiadas peticiones. Espera un momento.',
+  'common.ytmDown': 'YouTube Music no responde. Prueba otra vez en un momento.',
+  'common.searchFor': '«{q}»',
+  'common.scrollBack': 'Desplazar atrás',
+  'common.scrollOn': 'Desplazar adelante',
+  'auth.checking': 'Comprobando la sesión…',
   'common.refresh': 'Actualizar',
   'common.more': 'Más opciones',
   'common.seeAll': 'Ver todo',
@@ -418,6 +424,7 @@ export const es = {
   'keys.search': 'Buscar',
   'keys.like': 'Me gusta de la que suena',
   'keys.help': 'Mostrar esta ayuda',
+  'keys.space': 'Espacio',
 
   // ── login ──
   'login.title': 'Inicia sesión',
@@ -465,6 +472,7 @@ export const es = {
   'explore.showLess': 'Ver menos',
   'explore.import': 'Importar playlist',
   'explore.importing': 'Importando «{title}»',
+  'explore.importFailed': 'No se ha podido importar esta playlist',
   'explore.empty': 'YouTube Music no tiene nada aquí ahora mismo.',
   'mix.toDiscover': { one: '{n} por descubrir', other: '{n} por descubrir' },
   'library.imported': '«{name}» importada: {n} añadidas, {missing} sin descargar',
