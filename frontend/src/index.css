@@ -120,10 +120,13 @@ html.scroll-locked {
   overflow: hidden;
 }
 
-/* Native (Capacitor) safe areas — push content below the status bar. The
-   fixed background still fills the whole screen behind it. */
+/* Native (Capacitor) safe areas — push content below the status bar, and in
+   landscape clear of the notch and a side navigation bar. The fixed background
+   still fills the whole screen behind it. */
 #root {
   padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 /* ============================================================
@@ -507,7 +510,7 @@ body::after {
 .sidebar {
   position: fixed;
   z-index: 30;
-  left: 0;
+  left: env(safe-area-inset-left);
   top: 0;
   bottom: var(--player-h);
   width: var(--sidebar-w);
@@ -627,7 +630,7 @@ body::after {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   height: var(--nav-h);
-  padding-bottom: env(safe-area-inset-bottom);
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: linear-gradient(180deg, rgba(13, 4, 32, 0.88), rgba(13, 4, 32, 0.98) 40%);
   border-top: 1px solid rgba(181, 55, 242, 0.22);
 }
@@ -1102,7 +1105,7 @@ svg.lucide {
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
   align-items: center;
   gap: 1.5rem;
-  padding: 0 1rem;
+  padding: 0 calc(1rem + env(safe-area-inset-right)) 0 calc(1rem + env(safe-area-inset-left));
   background: linear-gradient(180deg, rgba(26, 10, 46, 0.96), rgba(13, 4, 32, 0.99));
   border-top: 1px solid rgba(181, 55, 242, 0.3);
   box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.55);
@@ -1110,8 +1113,8 @@ svg.lucide {
 .player-mini {
   position: fixed;
   z-index: 40;
-  left: 0.5rem;
-  right: 0.5rem;
+  left: calc(0.5rem + env(safe-area-inset-left));
+  right: calc(0.5rem + env(safe-area-inset-right));
   bottom: calc(var(--nav-h) + 0.375rem);
   height: 3.75rem;
   display: flex;
@@ -1230,7 +1233,7 @@ svg.lucide {
 .queue-panel {
   position: fixed;
   z-index: 35;
-  right: 0.5rem;
+  right: calc(0.5rem + env(safe-area-inset-right));
   top: 0.5rem;
   bottom: calc(var(--player-h) + 0.5rem);
   width: 24rem;
@@ -1252,6 +1255,7 @@ svg.lucide {
   position: fixed;
   z-index: 60;
   inset: 0;
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -1664,8 +1668,8 @@ svg.lucide {
 .toast-stack {
   position: fixed;
   z-index: 70;
-  left: 0.75rem;
-  right: 0.75rem;
+  left: calc(0.75rem + env(safe-area-inset-left));
+  right: calc(0.75rem + env(safe-area-inset-right));
   bottom: calc(var(--nav-h) + 0.75rem);
   display: flex;
   flex-direction: column;
@@ -1680,7 +1684,7 @@ body.player-active .toast-stack {
   .toast-stack,
   body.player-active .toast-stack {
     left: auto;
-    right: 1.25rem;
+    right: calc(1.25rem + env(safe-area-inset-right));
     bottom: calc(var(--player-h) + 1rem);
     align-items: flex-end;
   }

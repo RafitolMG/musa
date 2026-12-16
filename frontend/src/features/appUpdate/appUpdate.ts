@@ -92,8 +92,17 @@ export async function applyUpdate(): Promise<'started' | 'needs-permission' | 'f
     return (await openSideStore()) ? 'started' : 'failed'
   }
   if (s.kind === 'available' && !(await download(s.release))) return 'failed'
+  const install = () => AppUpdater.install({ version: s.release.version })
   try {
-    const { status } = await AppUpdater.install({ version: s.release.version })
+    let status
+    try {
+      status = (await install()).status
+    } catch (e) {
+      // Android can clear the downloaded APK from the cache while the app runs:
+      // fetch it again rather than fail on every tap until a restart.
+      if (s.kind !== 'ready' || !(await download(s.release))) throw e
+      status = (await install()).status
+    }
     if (status === 'started') set({ kind: 'installing', release: s.release })
     return status
   } catch {

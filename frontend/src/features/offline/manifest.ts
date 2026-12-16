@@ -1,0 +1,247 @@
+/**
+ * What the offline manifest means, apart from the filesystem and React so it
+ * can be tested on plain Node. No app imports here.
+ */
+
+export const ROOT = 'offline'
+export const MANIFEST = `${ROOT}/manifest.json`
+/** Written first and then renamed over MANIFEST, so a write cut short never
+ *  leaves the only copy half-written. */
+export const MANIFEST_NEXT = `${ROOT}/manifest.json.next`
+/** Where an unreadable manifest is moved aside instead of being overwritten. */
+export const MANIFEST_BROKEN = `${ROOT}/manifest.json.broken`
+
+/** One downloaded track, with everything needed to rebuild a queue item offline
+ *  and to reference-count it across the collections that pulled it in. */
+export type ManifestEntry = {
+  video_id: string
+  codec: string
+  bitrate: string
+  title: string | null
+  artist: string | null
+  duration_sec: number | null
+  thumbnail_url: string | null
+  source_url: string
+  /** Relative paths under the app's data directory; URLs are recomputed on load. */
+  audioFile: string
+  coverFile: string | null
+  bytes: number
+  /** Keys (see collectionKey) of the collections this track was downloaded
+   *  for; the file is removed when none is left. */
+  playlistIds: string[]
+}
+
+/** A downloaded playlist or album. `user` and `id` are missing on the ones
+ *  saved before downloads belonged to an account. */
+export type CollectionMeta = { name: string; user?: string; id?: string }
+
+export type Manifest = {
+  tracks: ManifestEntry[]
+  playlists: Record<string, CollectionMeta>
+}
+
+export function emptyManifest(): Manifest {
+  return { tracks: [], playlists: {} }
+}
+
+const isEntry = (e: unknown): e is ManifestEntry =>
+  !!e &&
+  typeof e === 'object' &&
+  typeof (e as ManifestEntry).video_id === 'string' &&
+  typeof (e as ManifestEntry).audioFile === 'string' &&
+  Array.isArray((e as ManifestEntry).playlistIds)
+
+/** The manifest in `text`, or null when it isn't a whole one. */
+export function parseManifest(text: string): Manifest | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const { tracks, playlists } = parsed as { tracks?: unknown; playlists?: unknown }
+  return {
+    tracks: Array.isArray(tracks) ? tracks.filter(isEntry) : [],
+    playlists: playlists && typeof playlists === 'object' && !Array.isArray(playlists) ? (playlists as Manifest['playlists']) : {},
+  }
+}
+
+// ── File names ───────────────────────────────────────────────────────────────
+
+function safe(s: string): string {
+  return s.replace(/[^a-zA-Z0-9_-]/g, '_')
+}
+
+// The extension has to match the container: iOS plays a local file by what its
+// name says it is.
+const AUDIO_EXT: Record<string, string> = { mp3: 'mp3', m4a: 'm4a', flac: 'flac' }
+
+export function audioRel(videoId: string, codec: string, bitrate: string): string {
+  return `${ROOT}/${safe(videoId)}__${safe(codec)}__${safe(bitrate)}.${AUDIO_EXT[codec] ?? 'mp3'}`
+}
+
+export function coverRel(videoId: string): string {
+  return `${ROOT}/${safe(videoId)}.jpg`
+}
+
+export function basename(relPath: string): string {
+  return relPath.split('/').pop() ?? relPath
+}
+
+/** Names of the audio and cover files this module writes. Anything else in the
+ *  directory (the manifest and its copies) is never treated as a leftover. */
+const OWN_FILE = /^[\w-]+\.(mp3|m4a|flac|jpg)$/
+
+// ── Accounts ─────────────────────────────────────────────────────────────────
+
+/** Manifest key of one account's copy of a collection. Two accounts can both
+ *  save `liked`, and neither sees or removes the other's. */
+export function collectionKey(user: string, id: string): string {
+  return `${encodeURIComponent(user)}/${id}`
+}
+
+export function hasUnowned(m: Manifest): boolean {
+  return Object.values(m.playlists).some((c) => !c.user)
+}
+
+/** Give the collections saved before downloads were per account to `user`,
+ *  the first account signed in since. Returns whether anything changed. */
+export function claimUnowned(m: Manifest, user: string): boolean {
+  const renamed = new Map<string, string>()
+  for (const [key, meta] of Object.entries(m.playlists)) {
+    if (meta.user) continue
+    const next = collectionKey(user, key)
+    renamed.set(key, next)
+    delete m.playlists[key]
+    m.playlists[next] = { name: meta.name, user, id: key }
+  }
+  if (renamed.size === 0) return false
+  for (const e of m.tracks) {
+    e.playlistIds = [...new Set(e.playlistIds.map((p) => renamed.get(p) ?? p))]
+  }
+  return true
+}
+
+function ownedKeys(m: Manifest, user: string): Set<string> {
+  return new Set(Object.entries(m.playlists).flatMap(([k, c]) => (c.user === user ? [k] : [])))
+}
+
+/** Every track one of `user`'s collections holds. */
+export function userTracks(m: Manifest, user: string): ManifestEntry[] {
+  const mine = ownedKeys(m, user)
+  return m.tracks.filter((e) => e.playlistIds.some((p) => mine.has(p)))
+}
+
+export function collectionTracks(m: Manifest, key: string): ManifestEntry[] {
+  return m.tracks.filter((e) => e.playlistIds.includes(key))
+}
+
+export type UserCollection = { key: string; id: string; name: string; trackCount: number }
+
+export function userCollections(m: Manifest, user: string): UserCollection[] {
+  return Object.entries(m.playlists)
+    .flatMap(([key, c]) =>
+      c.user === user ? [{ key, id: c.id ?? key, name: c.name, trackCount: collectionTracks(m, key).length }] : [],
+    )
+    .filter((c) => c.trackCount > 0)
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Every key `user` owns, for removing all of their downloads. */
+export function userKeys(m: Manifest, user: string): string[] {
+  return [...ownedKeys(m, user)]
+}
+
+export const trackKey = (videoId: string, codec: string, bitrate: string) => `${videoId}|${codec}|${bitrate}`
+
+// ── Removing ─────────────────────────────────────────────────────────────────
+
+/** Drop the collections in `keys`. Returns the tracks no collection holds any
+ *  more and the files only they used: a cover is per video, so another copy of
+ *  the same video can still need it. */
+export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: ManifestEntry[]; files: string[] } {
+  const drop = new Set(keys)
+  const kept: ManifestEntry[] = []
+  const gone: ManifestEntry[] = []
+  for (const e of m.tracks) {
+    const ids = e.playlistIds.filter((p) => !drop.has(p))
+    if (ids.length > 0) kept.push({ ...e, playlistIds: ids })
+    else gone.push(e)
+  }
+  for (const k of drop) delete m.playlists[k]
+  m.tracks = kept
+  const used = new Set(kept.flatMap((e) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])))
+  const files = new Set(
+    gone.flatMap((e) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])).filter((f) => !used.has(f)),
+  )
+  return { gone, files: [...files] }
+}
+
+// ── Reconciling with the disk ────────────────────────────────────────────────
+
+export type FileStat = { name: string; mtime: number | null }
+
+/** Paths of the entries whose audio is stored under an old name and the name
+ *  it should have (`.mp3` was used for every codec). */
+export function misnamed(m: Manifest): { entry: ManifestEntry; to: string }[] {
+  return m.tracks.flatMap((entry) => {
+    const to = audioRel(entry.video_id, entry.codec, entry.bitrate)
+    return entry.audioFile === to ? [] : [{ entry, to }]
+  })
+}
+
+/** Drop the entries whose audio isn't on disk (the app was stopped between
+ *  deleting a removed collection's files and saving the manifest), and covers
+ *  that are gone. Returns whether anything changed. */
+export function pruneMissing(m: Manifest, files: FileStat[]): boolean {
+  const names = new Set(files.map((f) => f.name))
+  let changed = false
+  m.tracks = m.tracks.filter((e) => {
+    if (names.has(basename(e.audioFile))) {
+      if (e.coverFile && !names.has(basename(e.coverFile))) {
+        e.coverFile = null
+        changed = true
+      }
+      return true
+    }
+    changed = true
+    return false
+  })
+  return changed
+}
+
+// The manifest is saved every few tracks; a track whose audio landed just
+// before a save can still be recorded after it.
+const SAVE_SLACK_MS = 60_000
+
+/** Files a download left behind without recording them: a track written after
+ *  the manifest was last saved, the app stopped before the next save. Only
+ *  those are leftovers. An older file nobody references may belong to a
+ *  manifest that was lost, so it is kept: a missing, empty or unreadable
+ *  manifest must never cost the downloads. */
+export function leftovers(files: FileStat[], m: Manifest, savedAt: number): string[] {
+  const keep = new Set<string>()
+  for (const e of m.tracks) {
+    keep.add(basename(e.audioFile))
+    if (e.coverFile) keep.add(basename(e.coverFile))
+  }
+  return files
+    .filter((f) => OWN_FILE.test(f.name) && !keep.has(f.name) && f.mtime !== null && f.mtime >= savedAt - SAVE_SLACK_MS)
+    .map((f) => `${ROOT}/${f.name}`)
+}
+
+// ── Errors ───────────────────────────────────────────────────────────────────
+
+export type SaveFailure = 'space' | 'network'
+
+/** Why a file couldn't be written or fetched, when it's something the user
+ *  can act on. */
+export function failureOf(e: unknown): SaveFailure | null {
+  const o = e && typeof e === 'object' ? (e as { code?: unknown; message?: unknown }) : null
+  const message = String(o?.message ?? e ?? '')
+  if (/ENOSPC|no space|not enough (free )?space|out of space|disk (is )?full/i.test(message)) return 'space'
+  // file-transfer's "Failed to connect to server", on Android and iOS alike.
+  if (/FLTR-0*8$/.test(String(o?.code ?? ''))) return 'network'
+  return null
+}
