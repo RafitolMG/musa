@@ -163,6 +163,22 @@ test('the profile menu opens secondary pages, and sub-pages go Back', async ({ p
   await expect(back).toHaveCount(0)
 })
 
+test('"/" and Ctrl+K on the search page keep the search', async ({ page }) => {
+  await page.goto('/library')
+  await page.goto('/search?q=midnight')
+  await expect(searchBox(page)).toHaveValue('midnight')
+  await page.locator('h1').first().click()
+  await page.keyboard.press('/')
+  await expect(searchBox(page)).toBeFocused()
+  await expect(searchBox(page)).toHaveValue('midnight')
+  await expect(page).toHaveURL(/\/search\?q=midnight$/)
+  await page.keyboard.press('Control+k')
+  await expect(searchBox(page)).toHaveValue('midnight')
+  // No history entry of its own: back leaves search.
+  await page.goBack()
+  await expect(page).toHaveURL(/\/library$/)
+})
+
 test('global keys: "/" and Ctrl+K jump to search, "?" shows the shortcuts', async ({ page }) => {
   await page.goto('/library')
   await expect(page.getByRole('heading', { level: 1, name: 'Your library' })).toBeVisible()

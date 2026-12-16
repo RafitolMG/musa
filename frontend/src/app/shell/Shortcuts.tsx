@@ -43,17 +43,24 @@ export function ShortcutsHost() {
   )
 
   useEffect(() => {
+    // Already searching: back to the box with the query kept, and no new
+    // history entry. From elsewhere, a fresh search.
+    const toSearch = () => {
+      const { pathname, search } = window.location
+      if (pathname === '/search') navigate({ pathname, search }, { replace: true, state: { focus: true } })
+      else navigate('/search', { state: { focus: true } })
+    }
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
       if ((e.ctrlKey || e.metaKey) && k === 'k') {
         e.preventDefault()
-        navigate('/search', { state: { focus: true } })
+        toSearch()
         return
       }
       if (e.ctrlKey || e.metaKey || e.altKey || isTyping(document.activeElement)) return
       if (e.key === '/') {
         e.preventDefault()
-        navigate('/search', { state: { focus: true } })
+        toSearch()
       } else if (e.key === '?') {
         openShortcuts()
       }
