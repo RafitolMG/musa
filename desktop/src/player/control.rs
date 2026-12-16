@@ -57,6 +57,8 @@ pub struct PlayerState {
     pub from: Option<Route>,
     volume: f32,
     muted: bool,
+    /// The volume to go back to when unmuting from 0.
+    loud: f32,
     since_save: u64,
     timer: Option<slint::Timer>,
     save_timer: Option<slint::Timer>,
@@ -124,6 +126,7 @@ impl App {
             let s = self.settings.borrow();
             p.volume = s.volume;
             p.muted = s.muted;
+            p.loud = if s.volume > 0.0 { s.volume } else { 1.0 };
             p.session = Some(Session::new());
         }
         let ui = self.ui();
@@ -777,21 +780,42 @@ impl App {
             let mut p = self.player.borrow_mut();
             p.volume = v;
             p.muted = v == 0.0;
+            if v > 0.0 {
+                p.loud = v;
+            }
         }
-        self.apply_volume();
-        let ui = self.ui();
-        ui.global::<Player>().set_volume(v);
-        ui.global::<Player>().set_muted(v == 0.0);
-        let mut s = self.settings.borrow_mut();
-        s.volume = v;
-        s.muted = v == 0.0;
-        s.save();
+        self.volume_changed();
     }
 
+    /// Mute keeps the volume, and unmuting goes back to it.
     fn toggle_mute(self: &Rc<Self>) {
-        let v = self.player.borrow().volume;
-        let muted = self.player.borrow().muted;
-        self.set_volume(if muted || v == 0.0 { 1.0 } else { 0.0 });
+        {
+            let mut p = self.player.borrow_mut();
+            if p.muted || p.volume == 0.0 {
+                p.muted = false;
+                if p.volume == 0.0 {
+                    p.volume = if p.loud > 0.0 { p.loud } else { 1.0 };
+                }
+            } else {
+                p.muted = true;
+            }
+        }
+        self.volume_changed();
+    }
+
+    fn volume_changed(self: &Rc<Self>) {
+        self.apply_volume();
+        let (v, muted) = {
+            let p = self.player.borrow();
+            (p.volume, p.muted)
+        };
+        let ui = self.ui();
+        ui.global::<Player>().set_volume(v);
+        ui.global::<Player>().set_muted(muted || v == 0.0);
+        let mut s = self.settings.borrow_mut();
+        s.volume = v;
+        s.muted = muted;
+        s.save();
     }
 
     /// Ask the engine to continue from this session; appends what it picks.
