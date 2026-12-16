@@ -12,17 +12,20 @@ signing key. `applicationId` is `com.rafitol.ytdownloader`.
 1. Set the new `version` in `frontend/package.json` (`X.Y.Z`, `Y` and `Z` under
    100). `app/build.gradle` takes `versionName` from there and makes
    `versionCode` `X*10000 + Y*100 + Z`; there's nothing to edit in Gradle.
-2. Commit, tag `mobile-vX.Y.Z` and push the tag.
+2. Commit, tag `mobile-vX.Y.Z` and push the tag to this repo (RafitolMG/musa).
 
-`.github/workflows/mobile.yml` checks that the tag matches `package.json`,
-builds the web assets with `npm run build:mobile`, runs `cap sync`, builds the
-release APK signed with the key in the repo secrets, checks it with
-`apksigner verify` and publishes it as `YTDL-android.apk` in the release (see
+The build doesn't run here: the tag starts the mobile workflow in
+[RafitolMG/musa-releases](https://github.com/RafitolMG/musa-releases), the
+public repo the releases are published in. It checks out this repo at the tag,
+checks that the tag matches `package.json`, builds the web assets with
+`npm run build:mobile`, runs `cap sync`, builds the release APK signed with the
+key in musa-releases' secrets, checks it with `apksigner verify` and publishes
+it as `YTDL-android.apk` in the musa-releases release (see
 `docs/app-updates.md`). The installed apps find it on their own.
 
-Pushes and PRs that touch the native project run the same job: signed when the
-secrets are there, unsigned when they aren't (PRs from forks), just to check that
-it builds.
+Pushes that touch the native project get a build there too, just to check that
+it builds; only tags get published. How the two repos fit together is in
+`docs/releases.md`.
 
 ## 2. The signing key
 
@@ -50,13 +53,16 @@ elsewhere). Immediately copy it to at least two durable locations (password
 manager attachment, encrypted backup, etc.) and record the store/key passwords
 and the alias next to it.
 
-### Put it in the repo secrets
+### Put it in the musa-releases secrets
+
+The signing secrets live in RafitolMG/musa-releases, where the APK is built,
+not in this repo:
 
 ```sh
-base64 -w0 ytdownloader-release.jks | gh secret set ANDROID_KEYSTORE_BASE64
-gh secret set ANDROID_KEYSTORE_PASSWORD   # prompts for the value
-gh secret set ANDROID_KEY_ALIAS
-gh secret set ANDROID_KEY_PASSWORD
+base64 -w0 ytdownloader-release.jks | gh secret set ANDROID_KEYSTORE_BASE64 -R RafitolMG/musa-releases
+gh secret set ANDROID_KEYSTORE_PASSWORD -R RafitolMG/musa-releases   # prompts for the value
+gh secret set ANDROID_KEY_ALIAS -R RafitolMG/musa-releases
+gh secret set ANDROID_KEY_PASSWORD -R RafitolMG/musa-releases
 ```
 
 The workflow decodes the keystore into the runner's temp dir and writes

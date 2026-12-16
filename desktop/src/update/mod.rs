@@ -522,14 +522,14 @@ mod tests {
       "desktop": {
         "version": "1.0.6",
         "published_at": "2026-12-11T18:43:21Z",
-        "page": "https://github.com/RafitolMG/ytDownloader/releases/tag/desktop-v1.0.6",
+        "page": "https://github.com/RafitolMG/musa-releases/releases/tag/desktop-v1.0.6",
         "notes": "…",
         "files": {
-          "YTDL-windows-x64-setup.exe": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-windows-x64-setup.exe", "size": 10485760, "sha256": null },
-          "YTDL-linux-x86_64.rpm": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-linux-x86_64.rpm", "size": 9000000, "sha256": "2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824" },
-          "YTDL-macos-universal.dmg": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-macos-universal.dmg", "size": 12000000, "sha256": "AB12" },
-          "YTDL-linux-x86_64.AppImage": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-linux-x86_64.AppImage", "size": 11000000, "sha256": "ab12" },
-          "YTDL-linux-amd64.deb": { "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.6/YTDL-linux-amd64.deb", "size": 9000000, "sha256": "cd34" }
+          "YTDL-windows-x64-setup.exe": { "url": "https://github.com/RafitolMG/musa-releases/releases/download/desktop-v1.0.6/YTDL-windows-x64-setup.exe", "size": 10485760, "sha256": null },
+          "YTDL-linux-x86_64.rpm": { "url": "https://github.com/RafitolMG/musa-releases/releases/download/desktop-v1.0.6/YTDL-linux-x86_64.rpm", "size": 9000000, "sha256": "2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824" },
+          "YTDL-macos-universal.dmg": { "url": "https://github.com/RafitolMG/musa-releases/releases/download/desktop-v1.0.6/YTDL-macos-universal.dmg", "size": 12000000, "sha256": "AB12" },
+          "YTDL-linux-x86_64.AppImage": { "url": "https://github.com/RafitolMG/musa-releases/releases/download/desktop-v1.0.6/YTDL-linux-x86_64.AppImage", "size": 11000000, "sha256": "ab12" },
+          "YTDL-linux-amd64.deb": { "url": "https://github.com/RafitolMG/musa-releases/releases/download/desktop-v1.0.6/YTDL-linux-amd64.deb", "size": 9000000, "sha256": "cd34" }
         }
       },
       "mobile": { "version": "1.1.0", "build": 10100, "files": {} }
