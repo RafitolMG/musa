@@ -31,6 +31,19 @@ test('a page that fails to load takes only itself down', async ({ page }) => {
   await expect(page.getByText('Something went wrong')).toHaveCount(0)
 })
 
+test('playlists that fail to load in the sidebar can be asked for again', async ({ page }) => {
+  let down = true
+  await page.route(/\/api\/playlists\?.*owner_id=me/, (route) =>
+    down ? route.fulfill({ status: 500, json: { detail: 'boom' } }) : route.fallback())
+  await page.goto('/library')
+  const retry = sidebar(page).getByRole('button', { name: /Couldn't load/ })
+  await expect(retry).toBeVisible()
+  down = false
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await expect(sidebar(page).getByRole('link', { name: /^Late Night Drive/ })).toBeVisible()
+})
+
 test('Tab stays inside an open dialog', async ({ page }) => {
   await page.goto('/library')
   await sidebar(page).getByRole('button', { name: 'New playlist' }).click()

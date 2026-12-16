@@ -199,6 +199,15 @@ test.describe('results', () => {
 })
 
 test.describe('recent searches', () => {
+  test('the genres that fail to load say so', async ({ page }) => {
+    await page.route(/\/api\/explore$/, (route) => route.fulfill({ status: 504, json: { detail: 'explore timed out' } }))
+    await page.goto('/search')
+    await expect(section(page, 'Genres').getByText("Couldn't load")).toBeVisible()
+    await page.unroute(/\/api\/explore$/)
+    await section(page, 'Genres').getByRole('button', { name: 'Retry' }).click()
+    await expect(page.getByRole('main').getByRole('link', { name: /lo-fi/i }).first()).toBeVisible()
+  })
+
   test('YouTube Music failing is not "nothing matches"', async ({ page }) => {
     const down = { status: 502, json: { detail: 'youtube music unavailable' } }
     await page.route(/\/api\/catalog\/discover\?.*scope=external/, (route) => route.fulfill(down))

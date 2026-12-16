@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Download, Heart, House, Library, ListMusic, Plus, Search, WifiOff } from 'lucide-react'
+import { Download, Heart, House, Library, ListMusic, Plus, RotateCcw, Search, WifiOff } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import { countActive, useJobs } from '@/shared/api/useJobs'
 import { useT } from '@/shared/i18n'
@@ -143,6 +143,17 @@ export function Sidebar() {
             </span>
           </NavLink>
         ))}
+        {lists.isError && (
+          <button type="button" onClick={() => void lists.refetch()} className={item(false)} title={t('common.retry')}>
+            <span className="size-9 lg:size-8 shrink-0 inline-flex items-center justify-center text-crit">
+              <RotateCcw className="size-4" aria-hidden />
+            </span>
+            <span className="side-label min-w-0 text-left">
+              <span className="block truncate">{t('common.loadError')}</span>
+              <span className="block text-xs text-ink-lo font-normal">{t('common.retry')}</span>
+            </span>
+          </button>
+        )}
       </div>
 
       <div className="border-t border-border/60 p-2 lg:p-3 flex flex-col gap-2">

@@ -247,7 +247,7 @@ function Idle({
           </ul>
         </Section>
       )}
-      <ExploreBrowse data={explore.data} loading={explore.isLoading} />
+      <ExploreBrowse data={explore.data} loading={explore.isLoading} onRetry={explore.isError ? () => void explore.refetch() : undefined} />
     </div>
   )
 }
