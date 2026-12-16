@@ -118,6 +118,14 @@ function nativeSafeArtwork(url?: string | null): string | null {
 // notification image. The web build just uses navigator.mediaSession.
 
 const hasWebMS = typeof navigator !== 'undefined' && 'mediaSession' in navigator
+// On an iPhone or iPad the lock screen trades previous and next for -10/+10 s
+// buttons as soon as seekbackward or seekforward has a handler, as for a
+// podcast. A music player wants previous and next there.
+const isIOS =
+  Capacitor.getPlatform() === 'ios' ||
+  (typeof navigator !== 'undefined' &&
+    (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)))
 
 export function msSetMetadata(m: Meta | null): void {
   if (hasWebMS) {
@@ -161,6 +169,7 @@ export function msSetActionHandler(
   action: Action,
   handler: ((details: MediaActionDetails) => void) | null,
 ): void {
+  if (isIOS && (action === 'seekbackward' || action === 'seekforward')) handler = null
   if (hasWebMS) {
     try {
       navigator.mediaSession.setActionHandler(action, handler)

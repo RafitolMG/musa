@@ -704,3 +704,39 @@ test('stopping in a tab whose companion has closed clears the saved queue', asyn
   await expect(other.getByRole('heading', { level: 1 }).first()).toBeVisible()
   await expect(playerBar(other).root).toBeHidden()
 })
+
+// The actions the page gives the OS's media session (lock screen, media keys).
+const recordMediaActions = (page: Page) =>
+  page.addInitScript(() => {
+    const actions = new Set<string>()
+    ;(window as unknown as { mediaActions: Set<string> }).mediaActions = actions
+    const set = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession)
+    navigator.mediaSession.setActionHandler = (action, handler) => {
+      if (handler) actions.add(action)
+      else actions.delete(action)
+      set(action, handler)
+    }
+  })
+const mediaActions = (page: Page) =>
+  page.evaluate(() => [...(window as unknown as { mediaActions: Set<string> }).mediaActions].sort())
+
+test('the media session can skip tracks and seek', async ({ page }) => {
+  await recordMediaActions(page)
+  await playLateNight(page)
+  await expect.poll(() => mediaActions(page)).toEqual(
+    ['nexttrack', 'pause', 'play', 'previoustrack', 'seekbackward', 'seekforward', 'seekto', 'stop'],
+  )
+})
+
+test.describe('on an iPhone', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  })
+
+  test('the lock screen gets previous and next, not the -10/+10 s of a podcast', async ({ page }) => {
+    await recordMediaActions(page)
+    await playLateNight(page)
+    await expect.poll(() => mediaActions(page)).toEqual(['nexttrack', 'pause', 'play', 'previoustrack', 'seekto', 'stop'])
+  })
+})
