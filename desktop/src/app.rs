@@ -534,7 +534,11 @@ impl App {
                         app.home_quick();
                     }
                 }
-                Err(e) => app.api_error(&e),
+                Err(e) => {
+                    // "add to playlist" with nothing cached: not loading forever
+                    app.ui().global::<AddTo>().set_loading(false);
+                    app.api_error(&e);
+                }
             }
         });
     }
