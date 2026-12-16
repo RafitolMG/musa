@@ -184,6 +184,28 @@ test.describe('album page', () => {
     await expect(albumCard(page, 'Smoke & Brass')).toContainText(`The Blue Lantern Trio · ${tracks.length} songs`)
   })
 
+  test('a download-all over the rate limit waits it out and gets every song', async ({ page }) => {
+    const tracks = albumTracks('Smoke & Brass')
+    // The server lets two through, then asks to wait a second.
+    let calls = 0
+    await page.route('**/api/download', async (route) => {
+      if (++calls === 3) {
+        await route.fulfill({
+          status: 429,
+          headers: { 'Retry-After': '1' },
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'too many requests — slow down a moment' }),
+        })
+      } else await route.continue()
+    })
+    await page.goto(`/albums/${albumId('Smoke & Brass')}`)
+    await main(page).getByRole('button', { name: `Download all (${tracks.length})` }).click()
+    await expect(toast(page, `${tracks.length} queued`)).toBeVisible()
+    await expect(main(page).getByRole('button', { name: 'All downloaded' })).toBeVisible({ timeout: 30_000 })
+    for (const t of tracks) await expect(catalogRow(page, t.title)).toBeVisible()
+    await expect(main(page).getByText(/429|too many/i)).toHaveCount(0)
+  })
+
   // AlbumPage.tsx keeps a "Play" button that does nothing when no track is downloaded.
   test('an album with nothing downloaded previews it instead of a dead Play button', async ({ page }) => {
     const tracks = albumTracks('Smoke & Brass')
