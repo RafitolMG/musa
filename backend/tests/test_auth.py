@@ -133,6 +133,17 @@ def test_cookie_is_renewed_about_once_a_day(new_session):
     assert _session_cookie(cli.get("/api/auth/whoami")) is not None
 
 
+def test_a_renewal_lost_with_an_error_goes_out_with_the_next_response(new_session):
+    sid, _ = new_session()
+    cli = _client(sid)
+    assert _session_cookie(cli.get("/api/auth/whoami"))
+    auth._cookie_sent[sid] -= auth._COOKIE_RENEW_SEC + 1
+    # Due, but this one raises after the session check: its cookie is dropped.
+    r = cli.get("/api/track/not-an-id/cover")
+    assert r.status_code == 422 and _session_cookie(r) is None
+    assert _session_cookie(cli.get("/api/auth/whoami")) is not None
+
+
 def test_logout_drops_session_and_cookie(new_session, monkeypatch):
     revoked = []
     monkeypatch.setattr(homeauth, "logout", lambda rc: revoked.append(rc))

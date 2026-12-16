@@ -44,7 +44,7 @@ from src import (
 from src.api.admin_routes import router as admin_router
 from src.api.app_routes import router as app_router
 from src.api.auth_routes import router as auth_router
-from src.auth import CurrentUser, current_user, media_user, media_user_for, require_admin
+from src.auth import CurrentUser, SessionCookieSent, current_user, media_user, media_user_for, require_admin
 from src.extraction_pool import run_extraction
 from src.discovery import record_roll, roll_exclusions
 from src.engine import model as engine_model
@@ -191,6 +191,7 @@ class _BodySizeLimit:
 
 
 app.add_middleware(_BodySizeLimit, max_bytes=config.MAX_REQUEST_BYTES)
+app.add_middleware(SessionCookieSent)
 
 if config.FRONTEND_ORIGIN:
     app.add_middleware(
