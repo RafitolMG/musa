@@ -4,7 +4,7 @@ import type { ExternalCatalogItem } from '@/shared/api/types'
 import { useT } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
-import { startDownload, useDownloadSummary } from './downloads'
+import { startDownloads, useDownloadSummary } from './downloads'
 
 /** "Download the N missing" for an album, mix, radio or genre. Progress is
  *  per-track in the shared store, so the rows below fill in as they land. */
@@ -35,13 +35,12 @@ export function DownloadManyButton({ items, own, label }: { items: ExternalCatal
     <Button
       variant="cool"
       icon={<CloudDownload className="size-4" />}
-      onClick={async () => {
-        const results = await Promise.all(items.map((it) => startDownload(it, qc, { own })))
-        const ok = results.filter(Boolean).length
-        toast({ message: t('entity.queuedCount', { n: ok }), variant: ok === items.length ? 'success' : 'info', durationMs: 2500 })
+      onClick={() => {
+        const n = startDownloads(items, qc, { own })
+        toast({ message: t('entity.queuedCount', { n }), variant: 'success', durationMs: 2500 })
       }}
     >
-      {label ?? t('entity.downloadAll', { n: items.length })}
+      {label ?? t('entity.downloadAll', { n: items.length - sum.done })}
     </Button>
   )
 }

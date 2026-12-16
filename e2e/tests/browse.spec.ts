@@ -342,4 +342,18 @@ test.describe('full catalog', () => {
     await expectNowPlaying(page, first)
     await expectAudible(page)
   })
+
+  test('a radio whose next batch fails keeps the one on screen', async ({ page }) => {
+    const seed = byTitle[0]
+    await page.goto(`/radio/${seed.id}`)
+    await expect(rowButtons(page).first()).toBeVisible()
+    const before = await rowButtons(page).count()
+    await page.route(/\/api\/catalog\/radio\/.*refresh=1/, (route) =>
+      route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ detail: 'bad gateway' }) }),
+    )
+    await main(page).getByRole('button', { name: 'Another batch' }).click()
+    await expect(page.getByText('The server failed. Try again.')).toBeVisible()
+    await expect(rowButtons(page)).toHaveCount(before)
+    await expect(main(page).getByText("Couldn't load")).toHaveCount(0)
+  })
 })

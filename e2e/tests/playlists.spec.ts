@@ -181,6 +181,28 @@ test.describe('adding tracks', () => {
     await expect(meta(page, 'Playlist · Private')).toBeVisible()
     await expectOrder(page, ['Basement Show'])
   })
+
+  test('a new playlist whose first add fails is not made twice on Save again', async ({ page }) => {
+    let fail = true
+    await page.route(/\/api\/playlists\/[^/]+\/tracks$/, async (route) => {
+      if (fail && route.request().method() === 'POST') {
+        fail = false
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'boom' }) })
+      } else await route.continue()
+    })
+    await openTrackMenu(await catalogTrack(page, 'Basement Show'))
+    await trackMenu(page).getByRole('menuitem', { name: 'Add to playlist' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Add to playlist' })
+    await sheet.getByRole('button', { name: 'New playlist…' }).click()
+    await sheet.getByRole('textbox', { name: 'Playlist name' }).fill('Garage Nights')
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(toast(page, 'The server failed. Try again.')).toBeVisible()
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(toast(page, 'Added to Garage Nights')).toBeVisible()
+
+    await page.goto('/library')
+    await expect(card(page, 'Garage Nights')).toHaveCount(1)
+  })
 })
 
 test.describe('a playlist page', () => {
@@ -281,6 +303,35 @@ test.describe('a playlist page', () => {
     await expect(list.getByRole('listitem')).toHaveText(expected.map((t) => new RegExp(esc(t))))
     await main(page).getByRole('button', { name: 'Done' }).click()
     await expectOrder(page, expected)
+    await page.reload()
+    await expectOrder(page, expected)
+  })
+
+  test('quick moves on a slow connection all stick, without the track jumping back', async ({ page }) => {
+    await openPlaylist(page, 'Late Night Drive')
+    await (await openPlaylistMenu(page, 'Late Night Drive')).getByRole('menuitem', { name: 'Drag to reorder' }).click()
+    const list = main(page).getByRole('list', { name: 'Drag to reorder' })
+    const first = lateNightTitles[0]
+    const position = () =>
+      list.getByRole('listitem').evaluateAll((els, t) => els.findIndex((e) => e.textContent?.includes(t)), first)
+    await page.route('**/api/playlists/pl-late_night/order', async (route) => {
+      await new Promise((r) => setTimeout(r, 400))
+      await route.continue()
+    })
+
+    // Each tap lands while the answer to the one before is on its way.
+    for (let i = 1; i <= 3; i++) {
+      await list.getByRole('listitem').filter({ hasText: first }).getByRole('button', { name: 'Move down' }).click()
+      expect(await position()).toBe(i)
+      await page.waitForTimeout(300)
+    }
+    // Every answer back, and the track never moved up meanwhile.
+    for (let i = 0; i < 10; i++) {
+      expect(await position()).toBe(3)
+      await page.waitForTimeout(200)
+    }
+
+    const expected = [...lateNightTitles.slice(1, 4), first, ...lateNightTitles.slice(4)]
     await page.reload()
     await expectOrder(page, expected)
   })

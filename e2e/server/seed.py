@@ -108,6 +108,8 @@ def seed(db, library_dir: str, media: dict[str, str]) -> None:
 
     for j in s["jobs"]:
         _seed_job(db, s["dev_user"], j, now)
+    for j in s["crew_jobs"]:
+        _seed_job(db, j["owner"], j, now)
 
 
 def _seed_job(db, owner: str, j: dict, now: datetime) -> None:

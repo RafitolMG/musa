@@ -97,6 +97,30 @@ test('jobs tab retries and deletes any job', async ({ page }) => {
   await expect(cancelled).toHaveCount(0)
 })
 
+test("retrying someone else's job puts the song in their library, not the admin's", async ({ page }) => {
+  const marta = crew.find((u) => u.username === 'marta')!
+  const song = 'Lighthouse Keeper'
+  await openAdmin(page, 'Users')
+  await expect(listRow(page, 'marta')).toContainText(`${marta.owns.length} in library`)
+
+  await tab(page, 'Jobs').click()
+  const failed = jobRow(page, song)
+  await expect(failed).toContainText(marta.id)
+  await failed.getByRole('button', { name: 'Retry' }).click()
+  const done = jobRow(page, song).filter({ has: page.getByText('Done', { exact: true }) })
+  await expect(done).toHaveCount(1, { timeout: 20_000 })
+  await expect(done).toContainText(marta.id)
+
+  await openAdmin(page, 'Users')
+  await expect(listRow(page, 'marta')).toContainText(`${marta.owns.length + 1} in library`)
+  await page.goto('/playlists/liked')
+  const box = page.getByRole('textbox', { name: 'Search in playlist' })
+  await box.fill('Satellite Heart')
+  await expect(catalogRow(page, 'Satellite Heart')).toBeVisible()
+  await box.fill(song)
+  await expect(catalogRow(page, song)).toHaveCount(0)
+})
+
 test('jobs tab cancels a running job', async ({ page, request, apiURL }) => {
   const slow = world.videos.find((v) => v.slow)!
   const res = await request.post(`${apiURL}/api/download`, {

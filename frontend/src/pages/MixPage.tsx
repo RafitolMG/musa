@@ -1,11 +1,12 @@
-import { useMemo } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Sparkles } from 'lucide-react'
 import { mixText } from '@/features/catalog/lib'
-import { dailyMixesQuery, findCachedMix } from '@/features/catalog/queries'
+import { dailyMixesQuery } from '@/features/catalog/queries'
 import { CollectionActions, CollectionBody } from '@/features/tracks/CollectionBody'
 import { useDurationText } from '@/features/tracks/play'
+import type { DailyMixesResponse } from '@/shared/api/types'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
 import { ButtonLink } from '@/shared/ui/Button'
@@ -18,12 +19,18 @@ export default function MixPage() {
   const { id = '' } = useParams()
   const qc = useQueryClient()
   const duration = useDurationText()
-  const cached = findCachedMix(qc, id)
-  const fresh = useQuery({ ...dailyMixesQuery(0), enabled: !cached })
-  const mix = cached ?? fresh.data?.mixes.find((m) => m.id === id)
+  // Watch the lineup this mix came from (home may have rerolled since), so a
+  // download refreshes it and the cache keeps it while the page is open. A
+  // cold deep link loads today's.
+  const [roll] = useState(() => rollOf(qc, id))
+  const lineup = useQuery(dailyMixesQuery(roll))
+  const found = lineup.data?.mixes.find((m) => m.id === id)
+  const last = useRef(found)
+  if (found) last.current = found
+  const mix = found ?? last.current
   const local = useMemo(() => (mix?.tracks ?? []).map(catalogToLibrary), [mix])
 
-  if (!mix && fresh.isLoading) return <RowSkeletons count={10} />
+  if (!mix && lineup.isLoading) return <RowSkeletons count={10} />
   if (!mix)
     return (
       <Notice icon={<Sparkles className="size-6" />} title={t('mix.notFound')} hint={t('mix.notFoundHint')}>
@@ -54,4 +61,12 @@ export default function MixPage() {
       <CollectionBody local={local} external={mix.external} ctx={ctx} own={false} externalTitle={t('radio.toDownload')} />
     </div>
   )
+}
+
+/** The cached daily-mixes lineup that holds this mix, by its reroll number. */
+function rollOf(qc: QueryClient, id: string): number {
+  for (const [key, data] of qc.getQueriesData<DailyMixesResponse>({ queryKey: ['daily-mixes'] })) {
+    if (data?.mixes.some((m) => m.id === id) && typeof key[1] === 'number') return key[1]
+  }
+  return 0
 }

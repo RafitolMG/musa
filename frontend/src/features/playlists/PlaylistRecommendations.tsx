@@ -38,12 +38,27 @@ export function PlaylistRecommendations({
   // Added from here: hidden right away, before the playlist has refetched.
   const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set())
 
-  const recs = useQuery({
-    queryKey: ['playlist-recs', id, roll],
-    queryFn: () => api.playlistRecommendations(id, { limit: COUNT, refresh: roll }),
+  const recsQuery = (r: number) => ({
+    queryKey: ['playlist-recs', id, r],
+    queryFn: () => api.playlistRecommendations(id, { limit: COUNT, refresh: r }),
     staleTime: 10 * 60_000,
-    placeholderData: (prev) => prev,
   })
+  const recs = useQuery({ ...recsQuery(roll), placeholderData: (prev) => prev })
+  const [rolling, setRolling] = useState(false)
+  // Another batch replaces this one only once it's here; a failed one would
+  // have taken the whole section away.
+  const reroll = async () => {
+    setRolling(true)
+    try {
+      await qc.fetchQuery(recsQuery(roll + 1))
+      setRoll(roll + 1)
+    } catch {
+      toast({ message: t('common.loadError'), variant: 'err' })
+    } finally {
+      setRolling(false)
+    }
+  }
+  const busy = rolling || recs.isFetching
 
   const items = useMemo(
     () => (recs.data?.items ?? []).filter((x) => !inPlaylist.has(x.video_id) && !added.has(x.video_id)),
@@ -92,8 +107,8 @@ export function PlaylistRecommendations({
       note={t('playlist.recommendedHint')}
       className="mt-10"
       action={
-        <IconButton label={t('playlist.recommendedMore')} onClick={() => setRoll((r) => r + 1)} disabled={recs.isFetching}>
-          <RefreshCw className={`size-[18px] ${recs.isFetching ? 'animate-spin' : ''}`} />
+        <IconButton label={t('playlist.recommendedMore')} onClick={() => void reroll()} disabled={busy}>
+          <RefreshCw className={`size-[18px] ${busy ? 'animate-spin' : ''}`} />
         </IconButton>
       }
     >
