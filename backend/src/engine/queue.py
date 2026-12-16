@@ -54,11 +54,14 @@ class Params:
     diversity_redundancy: float = 0.3
     artist_share: float = 0.45
     explore_every: int = 4
-    # Own picks over the shared graph, scaled by Taste.cold. Everyone gets
-    # `foreign_min` of the foreign penalty however long their history.
-    w_reach: float = 0.5
+    # Own picks over the shared graph, scaled by Taste.cold; `foreign_min` is
+    # the share of the foreign penalty a long history still gets. Set by
+    # replay on real history (docs/engine.md): past 0.2–0.3 w_reach only
+    # narrows a new listener's queue to fewer artists, and any foreign_min
+    # cost the heavy listener hits on songs nobody owns.
+    w_reach: float = 0.2
     w_foreign: float = 0.6
-    foreign_min: float = 0.25
+    foreign_min: float = 0.0
     cold_artists: int = 12      # their nearest artists' tracks join the candidates
     cold_seeds: int = 3         # more positives whose cached upstream radio counts
     session_reach: bool = True  # the session's songs and artists count as theirs

@@ -278,7 +278,7 @@ class MixParams:
     mixes as they were before the engine went per-user."""
     w_reach: float = 0.4
     w_foreign: float = 0.6
-    foreign_min: float = 0.25
+    foreign_min: float = 0.0
     w_upstream: float = 0.3     # catalog tracks the core's upstream radio proposes
     fill_from: float = 0.25     # coldness from which foreign picks give way to previews
     preview_share: float = 0.3  # of a cold listener's mix, previews even when the catalog has enough
