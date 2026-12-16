@@ -1,4 +1,4 @@
-import { Suspense, useEffect } from 'react'
+import { Suspense, useEffect, type ReactNode } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { PlayerBar } from '@/features/player/PlayerBar'
 import { TrackMenuHost } from '@/features/tracks/TrackMenu'
@@ -45,9 +45,17 @@ function ScrollManager() {
   return null
 }
 
+/** A page that crashes takes only itself down: the sidebar, the player and
+ *  the navigation stay, and going elsewhere starts over. On its own so that
+ *  only it follows the location: in AppShell every navigation, a tab in the
+ *  query string included, redrew the whole shell and the player with it. */
+function PageBoundary({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation()
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>
+}
+
 export function AppShell() {
   const t = useT()
-  const { pathname } = useLocation()
   return (
     <>
       <a href="#main" className="skip-link">{t('shell.skip')}</a>
@@ -56,13 +64,11 @@ export function AppShell() {
         <MobileTopBar />
         <main id="main" className="page pb-bottombars">
           <ScrollManager />
-          {/* A page that crashes takes only itself down: the sidebar, the player
-              and the navigation stay, and going elsewhere starts over. */}
-          <ErrorBoundary resetKey={pathname}>
+          <PageBoundary>
             <Suspense fallback={<PageFallback />}>
               <Outlet />
             </Suspense>
-          </ErrorBoundary>
+          </PageBoundary>
         </main>
       </div>
       <PlayerBar />
