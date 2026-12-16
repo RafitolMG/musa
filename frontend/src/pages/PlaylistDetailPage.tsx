@@ -48,7 +48,8 @@ function PlaylistView({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['playlist', id], queryFn: () => api.playlist(id), enabled: !!id })
 
   if (q.isLoading) return <RowSkeletons count={10} />
-  if (q.isError || !q.data) {
+  // A failed refetch keeps what was there.
+  if (!q.data) {
     // Offline: a downloaded playlist still opens from its on-device copy.
     const tracks = off.offlineTracksFor(id)
     if (tracks.length > 0) return <OfflinePlaylist name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />

@@ -122,7 +122,7 @@ function PlaylistsTab({ filter, q, sort, onCreate }: { filter: string; q: string
         <CardSkeletons count={8} grid />
       </CardGrid>
     )
-  if (mine.isError) return <Notice tone="error" title={t('common.loadError')} />
+  if (mine.isError && !mine.data) return <Notice tone="error" title={t('common.loadError')} />
   const showLiked = !filter || fold(t('playlist.liked')).includes(filter)
   if (filter && !showLiked && own.length === 0 && others.length === 0) return <Notice title={t('search.noResults', { q })} />
 
@@ -210,6 +210,7 @@ function AlbumsTab({ filter, q, sort }: { filter: string; q: string; sort: Sort 
         <CardSkeletons count={12} grid />
       </CardGrid>
     )
+  if (lib.isError && !lib.data) return <Notice tone="error" title={t('common.loadError')} />
   if (albums.length === 0) return <Notice title={t('library.emptyAlbums')} hint={t('library.emptyAlbumsHint')} />
   if (shown.length === 0) return <Notice title={t('search.noResults', { q })} />
   return (
@@ -247,6 +248,7 @@ function ArtistsTab({ filter, q, sort }: { filter: string; q: string; sort: Sort
         <CardSkeletons count={12} grid />
       </CardGrid>
     )
+  if (lib.isError && !lib.data) return <Notice tone="error" title={t('common.loadError')} />
   if (artists.length === 0) return <Notice title={t('library.emptyArtists')} />
   if (shown.length === 0) return <Notice title={t('search.noResults', { q })} />
   return (
@@ -312,7 +314,7 @@ function CatalogTab({ filter }: { filter: string }) {
       </div>
       {q.isLoading ? (
         <RowSkeletons count={10} />
-      ) : q.isError ? (
+      ) : q.isError && !q.data ? (
         <Notice tone="error" title={t('common.loadError')} />
       ) : items.length === 0 ? (
         <Notice title={t('search.noResults', { q: filter })} />

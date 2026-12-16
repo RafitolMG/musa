@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { RefreshCw, RotateCcw } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { PickReason } from '@/shared/api/types'
@@ -9,25 +9,44 @@ import { CollectionActions, CollectionBody } from '@/features/tracks/CollectionB
 import { useLibrary } from '@/features/tracks/likes'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
-import { IconButton } from '@/shared/ui/Button'
+import { Button, IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
 import { Notice, RowSkeletons } from '@/shared/ui/Section'
+import { useToast } from '@/shared/ui/ToastProvider'
 
 type Seed = { title: string | null; artist: string | null; thumbnail_url: string | null }
+
+const radioQuery = (videoId: string, roll: number) => ({
+  queryKey: ['radio', videoId, roll],
+  queryFn: () => api.radio(videoId, { external_limit: 20, refresh: roll }),
+  staleTime: 10 * 60_000,
+})
 
 export default function RadioPage() {
   const t = useT()
   const { videoId = '' } = useParams()
   const location = useLocation()
   const lib = useLibrary()
+  const qc = useQueryClient()
+  const toast = useToast()
   const [roll, setRoll] = useState(0)
-  const feed = useQuery({
-    queryKey: ['radio', videoId, roll],
-    queryFn: () => api.radio(videoId, { external_limit: 20, refresh: roll }),
-    staleTime: 10 * 60_000,
-    placeholderData: (p) => p,
-  })
+  const [rolling, setRolling] = useState(false)
+  const feed = useQuery({ ...radioQuery(videoId, roll), placeholderData: (p) => p })
+  // The new batch replaces the list only once it's here: a failed one leaves
+  // the list as it was.
+  const reroll = async () => {
+    setRolling(true)
+    try {
+      await qc.fetchQuery(radioQuery(videoId, roll + 1))
+      setRoll(roll + 1)
+    } catch (e) {
+      toast({ message: errorText(e), variant: 'err' })
+    } finally {
+      setRolling(false)
+    }
+  }
+  const busy = rolling || feed.isFetching
 
   const stateSeed = (location.state as { seed?: Seed } | null)?.seed
   const libSeed = lib.data?.items.find((x) => x.video_id === videoId)
@@ -39,7 +58,14 @@ export default function RadioPage() {
   const title = seed?.title ?? t('entity.radio')
 
   if (feed.isLoading) return <RowSkeletons count={10} />
-  if (feed.isError) return <Notice tone="error" title={t('common.loadError')} hint={errorText(feed.error)} />
+  if (!feed.data)
+    return (
+      <Notice tone="error" title={t('common.loadError')} hint={feed.error ? errorText(feed.error) : undefined}>
+        <Button icon={<RotateCcw className="size-4" />} busy={feed.isFetching} onClick={() => void feed.refetch()}>
+          {t('common.retry')}
+        </Button>
+      </Notice>
+    )
 
   const ctx = { label: t('radio.title', { title }), kind: 'radio' }
   return (
@@ -62,8 +88,8 @@ export default function RadioPage() {
             ctx={ctx}
             own={false}
             extra={
-              <IconButton label={t('home.reroll')} size="lg" onClick={() => setRoll((r) => r + 1)} disabled={feed.isFetching}>
-                <RefreshCw className={`size-5 ${feed.isFetching ? 'animate-spin' : ''}`} />
+              <IconButton label={t('home.reroll')} size="lg" onClick={() => void reroll()} disabled={busy}>
+                <RefreshCw className={`size-5 ${busy ? 'animate-spin' : ''}`} />
               </IconButton>
             }
           />
