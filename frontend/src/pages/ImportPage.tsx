@@ -52,7 +52,14 @@ export default function ImportPage() {
     }
   }, [phase, qc])
 
-  useEffect(() => () => wsRef.current?.close(), [])
+  useEffect(
+    () => () => {
+      const ws = wsRef.current
+      wsRef.current = null
+      ws?.close()
+    },
+    [],
+  )
 
   const reset = () => {
     setPlaylistName(null)
@@ -65,16 +72,20 @@ export default function ImportPage() {
     setErrorMsg(null)
   }
 
-  const subscribe = useCallback((jobId: string) => {
-    wsRef.current?.close()
+  const subscribe = useCallback((jobId: string, attempt = 0) => {
+    const old = wsRef.current
+    wsRef.current = null
+    old?.close()
     const ws = new WebSocket(wsUrl(`/ws/progress/${jobId}`))
     wsRef.current = ws
     // Distinguishes "the server finished and closed" from "the connection
     // dropped mid-import", which otherwise leaves the page stuck on progress
     // that will never advance (same guard as useCapture).
     let terminated = false
+    let heard = false
     let snapshotStatus: string | null = null
     ws.onmessage = (ev) => {
+      heard = true
       const d = JSON.parse(ev.data) as Record<string, unknown>
       switch (d.type) {
         case 'snapshot': {
@@ -137,8 +148,8 @@ export default function ImportPage() {
       setErrorMsg(t('import.lostConnection'))
     }
     ws.onclose = () => {
-      if (wsRef.current === ws) wsRef.current = null
-      if (terminated) return
+      // Closed on purpose: a new import, or the page went away.
+      if (wsRef.current !== ws || terminated) return
       // Finished before we subscribed and its outcome has expired server-side:
       // the row still says how it ended.
       if (snapshotStatus === 'done') {
@@ -146,7 +157,23 @@ export default function ImportPage() {
         setPhase('done')
         return
       }
-      // The import is still running server-side; we just can't follow it.
+      if (snapshotStatus === 'cancelled') {
+        setPhase('idle')
+        return
+      }
+      if (snapshotStatus === 'error' || snapshotStatus === 'interrupted') {
+        setPhase('error')
+        return
+      }
+      // Dropped mid-import: it goes on server-side, so follow it again. The
+      // server replays how it ended if it already has.
+      const next = heard ? 0 : attempt + 1
+      if (next <= 5) {
+        window.setTimeout(() => {
+          if (wsRef.current === ws) subscribe(jobId, next)
+        }, 2000)
+        return
+      }
       setErrorMsg((m) => m ?? t('import.maybeRunning'))
       setPhase((p) => (p === 'running' ? 'error' : p))
     }
