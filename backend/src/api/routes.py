@@ -2871,6 +2871,40 @@ def _pick_preview(res: _Resolved, fmt: str | None) -> tuple[str, str] | None:
     return f["url"], _PREVIEW_CONTENT_TYPES.get((f.get("ext") or "").lower(), "audio/webm")
 
 
+# The format each listener's preview started on. A request that picks up
+# mid-file (a seek, a resume) must get the same file: bytes from another format
+# break the decoder, and the player skipped the song.
+_preview_served: dict[tuple[str, str], str] = {}
+_PREVIEW_SERVED_MAX = 1024
+
+
+def _format_id(url: str) -> str:
+    """Which format a direct URL is: its itag, which a fresh resolution keeps."""
+    return parse_qs(urlparse(url).query).get("itag", [url])[0]
+
+
+def _pick_format(res: _Resolved, format_id: str) -> tuple[str, str] | None:
+    """That same format from this resolution, unless refused."""
+    for f in [*res.formats, *([res.fallback] if res.fallback else [])]:
+        if f["url"] not in res.refused and _format_id(f["url"]) == format_id:
+            return f["url"], _PREVIEW_CONTENT_TYPES.get((f.get("ext") or "").lower(), "audio/webm")
+    return None
+
+
+def _range_start(range_header: str | None) -> int:
+    m = re.match(r"\s*bytes\s*=\s*(\d+)-", range_header or "")
+    return int(m.group(1)) if m else 0
+
+
+def _preview_served_put(key: tuple[str, str], format_id: str) -> None:
+    with _preview_lock:
+        _preview_served.pop(key, None)
+        if len(_preview_served) >= _PREVIEW_SERVED_MAX:
+            for k in list(_preview_served)[: _PREVIEW_SERVED_MAX // 8]:
+                _preview_served.pop(k, None)
+        _preview_served[key] = format_id
+
+
 def _open_preview_upstream(direct: str, range_header: str | None):
     """Open a streaming GET to the direct YouTube URL, forwarding Range."""
     headers = {"User-Agent": "Mozilla/5.0"}
@@ -2933,11 +2967,18 @@ async def preview_track(
             traceback.print_exc()
             raise HTTPException(status_code=502, detail="upstream fetch failed")
 
+    served_key = (user.user_id, video_id)
+    mid_file = _range_start(range_header) > 0
+    # Mid-file, only the format it started with will do.
+    want = _preview_served.get(served_key) if mid_file else None
     res = await resolve()
     renewed = False
     tries = 0
     while True:
-        picked = _pick_preview(res, fmt) if tries < _PREVIEW_FORMAT_TRIES else None
+        if want is not None:
+            picked = _pick_format(res, want)
+        else:
+            picked = _pick_preview(res, fmt) if tries < _PREVIEW_FORMAT_TRIES else None
         if picked is None:
             # Every format tried (or refused): the URLs went stale — resolve once more.
             if renewed:
@@ -2956,6 +2997,10 @@ async def preview_track(
         client.close()
         res.refused.add(direct)
         tries += 1
+        if mid_file and want is None:
+            want = _format_id(direct)
+    if not mid_file:
+        _preview_served_put(served_key, _format_id(direct))
 
     headers = {"Accept-Ranges": "bytes"}
     for h in ("Content-Range", "Content-Length"):
