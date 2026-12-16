@@ -285,6 +285,35 @@ test.describe('a playlist page', () => {
     await expectOrder(page, expected)
   })
 
+  test('quick moves on a slow connection all stick, without the track jumping back', async ({ page }) => {
+    await openPlaylist(page, 'Late Night Drive')
+    await (await openPlaylistMenu(page, 'Late Night Drive')).getByRole('menuitem', { name: 'Drag to reorder' }).click()
+    const list = main(page).getByRole('list', { name: 'Drag to reorder' })
+    const first = lateNightTitles[0]
+    const position = () =>
+      list.getByRole('listitem').evaluateAll((els, t) => els.findIndex((e) => e.textContent?.includes(t)), first)
+    await page.route('**/api/playlists/pl-late_night/order', async (route) => {
+      await new Promise((r) => setTimeout(r, 400))
+      await route.continue()
+    })
+
+    // Each tap lands while the answer to the one before is on its way.
+    for (let i = 1; i <= 3; i++) {
+      await list.getByRole('listitem').filter({ hasText: first }).getByRole('button', { name: 'Move down' }).click()
+      expect(await position()).toBe(i)
+      await page.waitForTimeout(300)
+    }
+    // Every answer back, and the track never moved up meanwhile.
+    for (let i = 0; i < 10; i++) {
+      expect(await position()).toBe(3)
+      await page.waitForTimeout(200)
+    }
+
+    const expected = [...lateNightTitles.slice(1, 4), first, ...lateNightTitles.slice(4)]
+    await page.reload()
+    await expectOrder(page, expected)
+  })
+
   test('remove a track, then undo @mobile', async ({ page }) => {
     await openPlaylist(page, 'Late Night Drive')
     await openTrackMenu(trackRow(page, 'Laser Grid'))

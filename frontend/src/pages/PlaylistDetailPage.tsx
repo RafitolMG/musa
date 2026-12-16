@@ -67,8 +67,12 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
   const playFrom = usePlayFrom()
   const duration = useDurationText()
   const id = playlist.id
+  const reorderKey = useMemo(() => ['playlist-reorder', id], [id])
   const [order, setOrder] = useState<PlaylistTrackRow[]>(playlist.tracks)
-  useEffect(() => setOrder(playlist.tracks), [playlist.tracks])
+  // While moves are on their way the server's copy is behind the screen.
+  useEffect(() => {
+    if (qc.isMutating({ mutationKey: reorderKey }) === 0) setOrder(playlist.tracks)
+  }, [playlist.tracks, qc, reorderKey])
   const [reordering, setReordering] = useState(false)
   const [menu, setMenu] = useState<Anchor | null>(null)
   const [editing, setEditing] = useState(false)
@@ -87,12 +91,23 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
     qc.invalidateQueries({ queryKey: ['playlists'] })
   }
   const reorder = useMutation({
+    mutationKey: reorderKey,
+    // Each move sends the whole order: they must reach the server in turn.
+    scope: { id: `playlist-reorder/${id}` },
     mutationFn: (next: PlaylistTrackRow[]) => api.reorderPlaylist(id, next.map((x) => ({ video_id: x.video_id, codec: x.codec, bitrate: x.bitrate }))),
-    onError: () => {
-      setOrder(playlist.tracks)
-      toast({ message: t('common.error'), variant: 'err' })
+    onError: () => toast({ message: t('common.error'), variant: 'err' }),
+    onSettled: () => {
+      if (qc.isMutating({ mutationKey: reorderKey }) > 1) return
+      // The last move is in: show the server's order, which also undoes a
+      // failed one. Taken by hand, as an unchanged answer wouldn't re-render.
+      const before = qc.getQueryState(['playlist', id])?.dataUpdatedAt
+      void qc.invalidateQueries({ queryKey: ['playlist', id] }).then(() => {
+        const st = qc.getQueryState<PlaylistDetail>(['playlist', id])
+        if (st?.data && st.dataUpdatedAt !== before && qc.isMutating({ mutationKey: reorderKey }) === 0) setOrder(st.data.tracks)
+      })
+      // The collage shows the first four.
+      void qc.invalidateQueries({ queryKey: ['playlists'] })
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['playlist', id] }),
   })
   const remove = useMutation({
     mutationFn: (k: { video_id: string; codec: string; bitrate: string }) => api.removeFromPlaylist(id, k.video_id, k.codec, k.bitrate),
