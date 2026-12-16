@@ -18,7 +18,9 @@ looping the same favourites.
 
 A listener with little history of their own (`Taste.cold` near 1) would
 otherwise get the graph's idea of a track, which is whoever listens the most:
-their own picks and artists lead instead.
+their own picks and artists lead instead, and when the client takes previews,
+what is left of someone else's catalog gives way to YouTube Music's radio of
+the session.
 """
 from __future__ import annotations
 
@@ -59,6 +61,8 @@ class Params:
     foreign_min: float = 0.25
     cold_artists: int = 12      # their nearest artists' tracks join the candidates
     cold_seeds: int = 3         # more positives whose cached upstream radio counts
+    preview_share: float = 0.3  # of a cold listener's queue, previews when asked for
+    fill_from: float = 0.25     # coldness from which previews replace foreign picks
 
 
 DEFAULT = Params()
@@ -116,6 +120,7 @@ def continue_queue(
     exclude: set[str] | frozenset[str] = frozenset(),
     count: int = 15,
     external: int = 0,
+    previews: int = 0,
     nonce: int = 0,
     params: Params = DEFAULT,
     snap: Snapshot | None = None,
@@ -123,7 +128,9 @@ def continue_queue(
     radio_lists: dict[str, list[dict]] | None = None,
     graph_weights: graph_mod.Weights = graph_mod.DEFAULT,
 ) -> Result:
-    """`context` is the session so far as (video_id, skipped), oldest first."""
+    """`context` is the session so far as (video_id, skipped), oldest first.
+    `previews`: up to this many YouTube Music songs (in `external`) where a
+    cold listener's own catalog runs thin; picks they replace are left out."""
     snap = snap or snapshot()
     g = graph_mod.graph(snap, graph_weights)
     t = taste or taste_mod.taste(snap, user_id)
@@ -217,7 +224,7 @@ def continue_queue(
     picks = _diverse_pick(snap, g, t, scored, count, p)
 
     externals: list[dict] = []
-    if external > 0 and ext:
+    if (external > 0 or previews > 0) and ext:
         def up_score(e):
             keys = tuple(_keys(e["item"].get("artist")))
             return (e["rel"] * (1 + 0.5 * (e["votes"] - 1))
@@ -225,8 +232,30 @@ def continue_queue(
                     + p.w_jitter * _unit(nonce, e["item"]["video_id"]))
 
         ranked = sorted(ext.values(), key=up_score, reverse=True)
-        externals = _dedup_external(snap, [e["item"] for e in ranked], banned)[:external]
+        externals = _dedup_external(snap, [e["item"] for e in ranked], banned)
+        fill = 0
+        if previews > 0 and cold >= p.fill_from:
+            picks, fill = _make_room(snap, rc, picks, count, min(previews, len(externals)), cold, p)
+        externals = externals[: max(external, fill)]
     return Result(picks=picks, external=externals)
+
+
+def _make_room(snap, rc, picks: list[Pick], count: int, available: int, cold: float,
+               p: Params) -> tuple[list[Pick], int]:
+    """Previews take the place of picks nothing of the listener's leads to,
+    then of the weakest ones, up to a share that grows with coldness, and of
+    whatever the catalog could not fill."""
+    if available <= 0:
+        return picks, 0
+    foreign = [pk for pk in picks if rc.of(snap.tracks[pk.video_id]) < reach_mod.FLOOR]
+    missing = max(0, count - len(picks))
+    want = min(available, max(round(count * p.preview_share * cold), len(foreign)) + missing)
+    drop = want - missing
+    if drop <= 0:
+        return picks, want
+    order = [pk for pk in reversed(picks) if pk in foreign] + [pk for pk in reversed(picks) if pk not in foreign]
+    gone = {pk.video_id for pk in order[:drop]}
+    return [pk for pk in picks if pk.video_id not in gone], want
 
 
 def _keys(credit):

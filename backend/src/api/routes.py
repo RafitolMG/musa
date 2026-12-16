@@ -1944,6 +1944,10 @@ class QueueNextRequest(BaseModel):
     exclude: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=2000)
     count: int = Field(default=15, ge=1, le=50)
     external: int = Field(default=0, ge=0, le=20)
+    # Up to this many YouTube Music songs where the listener's own catalog runs
+    # thin (little history of their own); they come in `external`, to play as
+    # previews, and take the place of picks that would not suit them.
+    previews: int = Field(default=0, ge=0, le=20)
     nonce: int = Field(default=0, ge=0)
 
 
@@ -1962,7 +1966,7 @@ async def queue_next(
             user.user_id,
             [(c.video_id, c.skipped) for c in body.context],
             exclude=set(body.exclude), count=body.count,
-            external=body.external, nonce=body.nonce, snap=snap,
+            external=body.external, previews=body.previews, nonce=body.nonce, snap=snap,
         )
         return {
             "items": [
