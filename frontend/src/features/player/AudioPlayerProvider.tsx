@@ -419,6 +419,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       // stale rejection desyncs the UI after the next track has already started.
       if (autoplay || playOnLoadRef.current) {
         playOnLoadRef.current = false
+        // Signed out while it waited for the token or the downloads.
+        if (!userIdRef.current) {
+          setIsPlaying(false)
+          return
+        }
         void el.play().catch(() => {
           if (!cancelled) setIsPlaying(false)
         })
@@ -565,6 +570,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     [queue, order, pos],
   )
 
+  /** Asked to play with nobody signed in: the car and the lock screen say so. */
+  const signInFirst = () => msPlayFailed(tr('car.signIn'), 'auth')
+
   const pause = useCallback(() => {
     if (radioLoadingRef.current) {
       tailWaitRef.current += 1
@@ -583,6 +591,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const el = audioRef.current
     const cur = currentRef.current
     if (!el || !cur || radioLoadingRef.current) return
+    // Signed out, the queue is kept for the next sign-in, not for a media key.
+    if (!userIdRef.current) return signInFirst()
     heldRef.current = null
     if (el.error) {
       // A failed load rejects play() at once, without a play event: load it
@@ -626,6 +636,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const jumpTo = useCallback(
     (orderPos: number) => {
       if (orderPos < 0 || orderPos >= order.length) return
+      if (!userIdRef.current) return signInFirst()
       // The song that's already there (paused, maybe still loading) plays.
       if (orderPos === posRef.current) resume()
       else moveTo(orderPos)
@@ -673,6 +684,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }, [order, pos, queue.length, repeat, shuffle, moveTo])
 
   const next = useCallback(() => {
+    if (!userIdRef.current) return signInFirst()
     advanceOrReshuffle()
   }, [advanceOrReshuffle])
 
@@ -696,6 +708,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const el = audioRef.current
     const p = posRef.current
     if (p < 0) return
+    if (!userIdRef.current) return signInFirst()
     // More than 3s in, or nothing to step back to: restart the track. Through
     // seek(), so the session's bar goes back too.
     if ((el && el.currentTime > 3) || (p === 0 && repeat !== 'all')) {
@@ -1378,7 +1391,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (!el) return
     el.src = url
     el.currentTime = at
-    if (play) void el.play().catch(() => setIsPlaying(false))
+    if (play && userIdRef.current) void el.play().catch(() => setIsPlaying(false))
   }
 
   /** A load that failed for good. */
@@ -1512,8 +1525,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           // src being cleared on stop() fires an error in some browsers).
           if (!cur || !el || !el.error || !el.currentSrc) return
           // Signed out (the stream answers 401): resume() loads it again once
-          // signed back in.
-          if (!userIdRef.current) return
+          // signed back in. Not playing meanwhile, whatever the session showed.
+          if (!userIdRef.current) {
+            el.pause()
+            setIsPlaying(false)
+            return
+          }
           const failedSrc = el.currentSrc
           const at = el.currentTime
           // A failed load doesn't pause the element: not paused = asked to play.
