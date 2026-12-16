@@ -285,10 +285,10 @@ export const api = {
   },
 
   // ── auth ──
-  login: (usernameOrEmail: string, password: string) =>
+  login: (usernameOrEmail: string, password: string, mfaCode?: string) =>
     json(
       '/api/auth/login',
-      { method: 'POST', body: JSON.stringify({ usernameOrEmail, password }) },
+      { method: 'POST', body: JSON.stringify({ usernameOrEmail, password, mfaCode }) },
       whoamiSchema,
     ),
 

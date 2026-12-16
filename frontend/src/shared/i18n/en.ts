@@ -415,6 +415,12 @@ export const en: Dict = {
   'login.submitting': 'Signing in…',
   'login.failed': 'Wrong username or password',
   'login.error': "Couldn't sign in",
+  'login.mfaCode': 'Verification code',
+  'login.mfaHint': 'A recovery code works too.',
+  'login.mfaInvalid': 'Wrong code',
+  'login.mfaSubmit': 'Verify',
+  'login.otherAccount': 'Use another account',
+  'login.tooMany': 'Too many attempts. Wait a moment.',
 
   // — added with the redesign —
   'capture.importPlaylist': 'Add to library',

@@ -38,3 +38,64 @@ def test_login_throttle_is_per_account(monkeypatch):
         _attempt("victim@example.com")
     # A different account still reaches HomeAuth — it's not collaterally locked.
     assert _attempt("someone-else@example.com") == 401
+
+
+# ── second factor ─────────────────────────────────────────────────────────────
+
+import httpx  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
+
+
+def _homeauth_replies(monkeypatch, status: int, body: dict, headers: dict | None = None):
+    """Point the HomeAuth client at a stub; return what it was sent."""
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+        sent.append(json.loads(request.content))
+        return httpx.Response(status, json=body, headers=headers)
+
+    monkeypatch.setattr(homeauth, "_client", lambda: httpx.Client(
+        base_url="http://homeauth.test", transport=httpx.MockTransport(handler)))
+    return sent
+
+
+def _login(mfa: str | None = None) -> HTTPException:
+    _fresh_limiters()
+    with pytest.raises(HTTPException) as exc:
+        auth_routes.login(
+            auth_routes.LoginRequest(usernameOrEmail="rafa", password="pw", mfaCode=mfa), Response())
+    return exc.value
+
+
+def test_account_with_mfa_asks_for_the_code(monkeypatch):
+    sent = _homeauth_replies(monkeypatch, 401, {"status": 401, "error": "MFA_REQUIRED", "message": "MFA code required"})
+    err = _login()
+    assert (err.status_code, err.detail) == (401, "mfa_required")
+    assert "mfaCode" not in sent[0]
+
+
+def test_wrong_mfa_code(monkeypatch):
+    sent = _homeauth_replies(monkeypatch, 401, {"status": 401, "error": "Unauthorized", "message": "Invalid MFA code"})
+    err = _login("123456")
+    assert (err.status_code, err.detail) == (401, "mfa_invalid")
+    assert sent[0]["mfaCode"] == "123456"
+
+
+def test_wrong_password_with_a_code_is_still_bad_credentials(monkeypatch):
+    _homeauth_replies(monkeypatch, 401, {"status": 401, "error": "Unauthorized", "message": "Invalid credentials"})
+    err = _login("123456")
+    assert (err.status_code, err.detail) == (401, "invalid credentials")
+
+
+def test_homeauth_lockout_is_a_429(monkeypatch):
+    _homeauth_replies(monkeypatch, 429, {"status": 429, "error": "Too Many Requests"}, {"Retry-After": "42"})
+    err = _login()
+    assert err.status_code == 429
+    assert err.headers["Retry-After"] == "42"
+
+
+def test_mfa_code_length_is_capped():
+    with pytest.raises(ValidationError):
+        auth_routes.LoginRequest(usernameOrEmail="rafa", password="pw", mfaCode="x" * 33)
+    assert auth_routes.LoginRequest(usernameOrEmail="rafa", password="pw", mfaCode="ABCD-EFGH-JKLM").mfaCode

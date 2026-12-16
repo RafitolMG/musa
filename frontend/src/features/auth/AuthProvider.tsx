@@ -26,7 +26,7 @@ export type AuthedUser = Whoami
 type AuthState = {
   user: AuthedUser | null
   loading: boolean
-  login: (usernameOrEmail: string, password: string) => Promise<void>
+  login: (usernameOrEmail: string, password: string, mfaCode?: string) => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -111,8 +111,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user])
 
   const login = useCallback(
-    async (usernameOrEmail: string, password: string) => {
-      const u = await api.login(usernameOrEmail, password)
+    async (usernameOrEmail: string, password: string, mfaCode?: string) => {
+      const u = await api.login(usernameOrEmail, password, mfaCode)
       // Drop any cached queries from a previous account before showing this one —
       // React Query keys aren't user-scoped, so without this a second user on a
       // shared device would briefly see the first user's library/playlists/etc.

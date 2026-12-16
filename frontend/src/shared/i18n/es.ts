@@ -427,6 +427,12 @@ export const es = {
   'login.submitting': 'Entrando…',
   'login.failed': 'Usuario o contraseña incorrectos',
   'login.error': 'No se ha podido iniciar sesión',
+  'login.mfaCode': 'Código de verificación',
+  'login.mfaHint': 'También vale un código de recuperación.',
+  'login.mfaInvalid': 'Código incorrecto',
+  'login.mfaSubmit': 'Verificar',
+  'login.otherAccount': 'Usar otra cuenta',
+  'login.tooMany': 'Demasiados intentos. Espera un momento.',
 
   // — added with the redesign —
   'capture.importPlaylist': 'Añadir a la biblioteca',

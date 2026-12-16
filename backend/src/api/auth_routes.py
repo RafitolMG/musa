@@ -15,7 +15,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src import auth, config, db, homeauth, media_token as media_token_mod, rate_limit
 from src.auth import CurrentUser, current_user
@@ -61,6 +61,9 @@ def _remember_account(ident: str) -> None:
 class LoginRequest(BaseModel):
     usernameOrEmail: str
     password: str
+    # Second factor for accounts with it on: a 6-digit TOTP or a recovery code
+    # XXXX-XXXX-XXXX. Forwarded to HomeAuth as is; same cap as HomeAuth's.
+    mfaCode: str | None = Field(default=None, max_length=32)
 
 
 class WhoAmIResponse(BaseModel):
@@ -88,6 +91,14 @@ def _expires_at(seconds_ahead: int) -> str:
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds_ahead)).isoformat(timespec="seconds")
 
 
+def _too_many(retry_after: int | str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="too many login attempts — try again in a moment",
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("/login", response_model=WhoAmIResponse)
@@ -105,20 +116,12 @@ def login(body: LoginRequest, response: Response):
     if not _is_known_account(ident):
         ok_global, retry_g = _login_global_limiter.check("*")
         if not ok_global:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="too many login attempts — try again in a moment",
-                headers={"Retry-After": str(retry_g)},
-            )
+            raise _too_many(retry_g)
     ok_account, retry_a = _login_limiter.check(ident)
     if not ok_account:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="too many login attempts — try again in a moment",
-            headers={"Retry-After": str(retry_a)},
-        )
+        raise _too_many(retry_a)
     try:
-        result = homeauth.login(body.usernameOrEmail, body.password)
+        result = homeauth.login(body.usernameOrEmail, body.password, body.mfaCode or None)
     except homeauth.HomeAuthError as e:
         if e.unreachable:
             raise HTTPException(
@@ -126,11 +129,19 @@ def login(body: LoginRequest, response: Response):
                 detail="auth service unreachable",
             ) from e
         if e.status_code == 401:
+            # The password was right: the client asks for the code and sends
+            # everything again.
+            if e.reason == homeauth.MFA_REQUIRED:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="mfa_required") from e
             # Add a small delay on a bad credential to slow guessing that stays
             # under the rate cap (runs in the threadpool, off the event loop).
             if config.LOGIN_FAIL_DELAY_SEC > 0:
                 time.sleep(config.LOGIN_FAIL_DELAY_SEC)
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials") from e
+            detail = "mfa_invalid" if e.reason == homeauth.MFA_INVALID else "invalid credentials"
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail) from e
+        if e.status_code == 429:
+            # HomeAuth locked the account or throttled us: same answer as ours.
+            raise _too_many(e.retry_after or config.LOGIN_RATELIMIT_WINDOW_SEC) from e
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
 
     session_id = _new_session_id()

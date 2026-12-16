@@ -1,14 +1,15 @@
 // Runs against the backend without DEV_AUTH_BYPASS, whose HomeAuth is the
 // in-process fake from server/fakes.py: rafa/correct-horse (ADMIN, owns the
-// seeded library) and lola/lola-pass-123 (a USER with nothing yet).
+// seeded library, second factor 246810) and lola/lola-pass-123 (a USER with
+// nothing yet).
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 
 // first/shown: the name HomeAuth has for them, as the greeting and the
 // account readout print it.
 const USERS = {
-  rafa: { password: 'correct-horse', role: 'ADMIN', first: 'Rafa', shown: 'Rafa Molina' },
-  lola: { password: 'lola-pass-123', role: 'USER', first: 'Lola', shown: 'Lola' },
+  rafa: { password: 'correct-horse', code: '246810', role: 'ADMIN', first: 'Rafa', shown: 'Rafa Molina' },
+  lola: { password: 'lola-pass-123', code: null, role: 'USER', first: 'Lola', shown: 'Lola' },
 } as const
 
 const main = (page: Page) => page.getByRole('main')
@@ -23,9 +24,17 @@ async function fillLogin(page: Page, username: string, password: string) {
   await signIn(page).click()
 }
 
+/** The second step, for an account with two-step verification. */
+async function fillCode(page: Page, code: string) {
+  await page.getByLabel('Verification code').fill(code)
+  await page.getByRole('button', { name: 'Verify' }).click()
+}
+
 async function login(page: Page, name: keyof typeof USERS) {
   await page.goto('/login')
   await fillLogin(page, name, USERS[name].password)
+  const code = USERS[name].code
+  if (code) await fillCode(page, code)
   await expect(page).toHaveURL(/\/$/)
   await expect(greeting(page, USERS[name].first)).toBeVisible()
 }
@@ -50,6 +59,7 @@ test('a protected deep link goes through login and back', async ({ page }) => {
   await page.goto('/playlists/pl-gym')
   await expect(page).toHaveURL(/\/login$/)
   await fillLogin(page, 'rafa', USERS.rafa.password)
+  await fillCode(page, USERS.rafa.code)
   await expect(page).toHaveURL(/\/playlists\/pl-gym$/)
   await expect(page.getByRole('heading', { name: 'Gym Rotation', level: 1 })).toBeVisible()
 })
@@ -58,6 +68,7 @@ test('a protected deep link keeps its query string through login', async ({ page
   await page.goto('/library?tab=catalog')
   await expect(page).toHaveURL(/\/login$/)
   await fillLogin(page, 'rafa', USERS.rafa.password)
+  await fillCode(page, USERS.rafa.code)
   await expect(page).toHaveURL(/\/library\?tab=catalog$/)
   await expect(page.getByRole('tab', { name: 'Catalog' })).toHaveAttribute('aria-selected', 'true')
 })
@@ -71,11 +82,46 @@ test('a wrong password is rejected, then the right one works', async ({ page }) 
   await fillLogin(page, 'nobody', 'whatever')
   await expect(loginError(page)).toHaveText('Wrong username or password')
 
-  await page.getByLabel('Password').fill(USERS.rafa.password)
-  await page.getByLabel('Username or email').fill('rafa')
+  await page.getByLabel('Password').fill(USERS.lola.password)
+  await page.getByLabel('Username or email').fill('lola')
   await signIn(page).click()
   await expect(page).toHaveURL(/\/$/)
   await expect(loginError(page)).toHaveCount(0)
+})
+
+test('an account with two-step verification is asked for its code', async ({ page }) => {
+  await page.goto('/login')
+  await fillLogin(page, 'rafa', USERS.rafa.password)
+  // The right password moves on to the code, without calling it wrong.
+  await expect(page.getByLabel('Verification code')).toBeFocused()
+  await expect(loginError(page)).toHaveCount(0)
+  await expect(page.getByLabel('Password')).toHaveCount(0)
+
+  await fillCode(page, '000000')
+  await expect(loginError(page)).toHaveText('Wrong code')
+  await expect(page).toHaveURL(/\/login$/)
+
+  // Back to the first step, with the password to type again.
+  await page.getByRole('button', { name: 'Use another account' }).click()
+  await expect(page.getByLabel('Verification code')).toHaveCount(0)
+  await expect(page.getByLabel('Username or email')).toBeFocused()
+  await expect(page.getByLabel('Password')).toHaveValue('')
+  await fillLogin(page, 'rafa', USERS.rafa.password)
+  await fillCode(page, USERS.rafa.code)
+  await expect(page).toHaveURL(/\/$/)
+  await expect(greeting(page, USERS.rafa.first)).toBeVisible()
+})
+
+test('too many attempts say so', async ({ page }) => {
+  await page.route('**/api/auth/login', (route) =>
+    route.fulfill({
+      status: 429, contentType: 'application/json', headers: { 'Retry-After': '60' },
+      body: JSON.stringify({ detail: 'too many login attempts — try again in a moment' }),
+    }),
+  )
+  await page.goto('/login')
+  await fillLogin(page, 'lola', USERS.lola.password)
+  await expect(loginError(page)).toHaveText('Too many attempts. Wait a moment.')
 })
 
 test('sign in waits for both fields', async ({ page }) => {
