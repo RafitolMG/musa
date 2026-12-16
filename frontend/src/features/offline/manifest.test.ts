@@ -3,16 +3,20 @@ import assert from 'node:assert/strict'
 import {
   adoptRenamed,
   audioRel,
+  brokenCopy,
   claimUnowned,
   collectionKey,
   dropCollections,
   failureOf,
   hasUnowned,
+  isBrokenCopy,
   leftovers,
+  mergeManifest,
   misnamed,
   parseManifest,
   pruneMissing,
   serverRefused,
+  unusedFiles,
   userCollections,
   userKeys,
   userTracks,
@@ -151,6 +155,45 @@ test('only files written after the last save count as leftovers', () => {
   assert.deepEqual(leftovers(files, m, saved), ['offline/new__mp3__320.mp3', 'offline/new.jpg'])
   // An empty manifest frees no older file either.
   assert.deepEqual(leftovers(files, { tracks: [], playlists: {} }, saved).includes('offline/old__mp3__320.mp3'), false)
+})
+
+test('a copy set aside is read back without doubling what the manifest already has', () => {
+  const into: Manifest = { tracks: [entry('a', ['u/k'])], playlists: { 'u/k': { name: 'K', user: 'u', id: 'k' } } }
+  const from: Manifest = {
+    tracks: [entry('a', ['u/old']), entry('b', ['u/old'])],
+    playlists: { 'u/old': { name: 'Old', user: 'u', id: 'old' }, 'u/k': { name: 'Renamed', user: 'u', id: 'k' } },
+  }
+  mergeManifest(into, from)
+  mergeManifest(into, from)
+  assert.deepEqual(into.tracks.map((e) => [e.video_id, e.playlistIds]), [['a', ['u/k', 'u/old']], ['b', ['u/old']]])
+  assert.equal(into.playlists['u/k'].name, 'K')
+  assert.equal(into.playlists['u/old'].name, 'Old')
+})
+
+test('a second copy set aside does not take the name of the first', () => {
+  assert.notEqual(brokenCopy(1), brokenCopy(2))
+  assert.equal(isBrokenCopy(brokenCopy(1_700_000_000_000).split('/').pop()!), true)
+  assert.equal(isBrokenCopy('manifest.json.broken'), true)
+  assert.equal(isBrokenCopy('manifest.json'), false)
+  assert.equal(isBrokenCopy('manifest.json.next'), false)
+})
+
+test('files no download refers to count as unused whatever their age', () => {
+  const m: Manifest = { tracks: [entry('kept', ['k'])], playlists: {} }
+  const files = [
+    { name: 'kept__mp3__320.mp3', mtime: 1, size: 100 },
+    { name: 'kept.jpg', mtime: 1, size: 10 },
+    { name: 'lost__m4a__256.m4a', mtime: 1, size: 200 },
+    { name: 'lost.jpg', mtime: null, size: 20 },
+    { name: 'manifest.json', mtime: 1, size: 5 },
+    { name: 'manifest.json.next', mtime: 1, size: 5 },
+    { name: 'manifest.json.1700000000000.broken', mtime: 1, size: 3 },
+    { name: 'space.probe', mtime: 1, size: 1 },
+  ]
+  assert.deepEqual(unusedFiles(files, m), {
+    paths: ['offline/lost__m4a__256.m4a', 'offline/lost.jpg', 'offline/manifest.json.1700000000000.broken'],
+    bytes: 223,
+  })
 })
 
 test('a full disk and a lost connection are told apart from other failures', () => {

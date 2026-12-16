@@ -39,6 +39,7 @@ import {
   pruneMissing,
   serverRefused,
   trackKey,
+  unusedFiles,
   userCollections,
   userKeys,
   userTracks,
@@ -63,6 +64,9 @@ type OfflineCtx = {
   whenReady: () => Promise<void>
   /** What the signed-in account's downloads take on disk. */
   totalBytes: number
+  /** What files no download refers to take: see unusedFiles. */
+  unusedBytes: number
+  removeUnused: () => Promise<void>
   /** Truthy when a copy of this exact track is on disk. */
   isDownloaded: (videoId: string, codec: string, bitrate: string) => boolean
   /** Active download progress for a playlist, or null when idle. */
@@ -153,6 +157,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   })
   const whenReady = useCallback(() => hydrated.promise, [hydrated])
   const [totalBytes, setTotalBytes] = useState(0)
+  const [unusedBytes, setUnusedBytes] = useState(0)
+  // A manifest copy couldn't be read this session: whatever it lists may be on
+  // disk, so no file is taken for unused.
+  const unreadableRef = useRef(false)
   const [active, setActive] = useState<Record<string, Progress>>({})
   // Bumped on every index mutation so consumers calling isDownloaded re-render.
   const [version, setVersion] = useState(0)
@@ -207,10 +215,12 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       if (cancelled) return
       const m = read.manifest
       let files = read.files
-      let changed = false
+      unreadableRef.current = read.unreadable
+      let changed = read.recovered.length > 0
       if (files) {
         const adopted = adoptRenamed(m, files)
-        changed = pruneMissing(m, files) || adopted
+        const pruned = pruneMissing(m, files)
+        changed ||= adopted || pruned
       }
       manifestRef.current = m
       try {
@@ -228,11 +238,24 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         changed = true
         publish()
       }
-      if (changed) await storage.writeManifest(m).catch(() => undefined)
+      let gone: string[] = []
+      if (changed) {
+        const saved = await storage.writeManifest(m).then(
+          () => true,
+          () => false,
+        )
+        // Only once what they listed is in the manifest.
+        if (saved) gone = read.recovered
+      }
       // Reclaim files left behind by a download the app was killed mid-way
       // through (written to disk but never recorded in the manifest). Inside the
       // mutex so it can't race a download started the instant we're ready.
-      if (files && read.savedAt !== null) await storage.deleteFiles(leftovers(files, m, read.savedAt))
+      if (files && read.savedAt !== null) gone = [...gone, ...leftovers(files, m, read.savedAt)]
+      await storage.deleteFiles(gone)
+      if (files && !read.unreadable) {
+        const deleted = new Set(gone.map(basename))
+        setUnusedBytes(unusedFiles(files.filter((f) => !deleted.has(f.name)), m).bytes)
+      }
     })
     return () => {
       cancelled = true
@@ -421,6 +444,23 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [supported, removeKeys, runExclusive],
   )
 
+  const removeUnused = useCallback(
+    () => runExclusive(async () => {
+      if (!supported || unreadableRef.current) return
+      const files = await storage.listFiles()
+      if (!files) return
+      const { paths } = unusedFiles(files, manifestRef.current)
+      // What was read back from a set-aside copy has to be saved before the
+      // copy goes.
+      if (paths.length > 0) {
+        await storage.writeManifest(manifestRef.current)
+        await storage.deleteFiles(paths)
+      }
+      setUnusedBytes(0)
+    }),
+    [supported, runExclusive],
+  )
+
   const savedTracks = useCallback(
     (playlistId: string): Set<string> | null => {
       if (!uid) return null
@@ -467,6 +507,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       ready,
       whenReady,
       totalBytes,
+      unusedBytes,
+      removeUnused,
       isDownloaded,
       progressFor,
       downloadPlaylist,
@@ -484,6 +526,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       ready,
       whenReady,
       totalBytes,
+      unusedBytes,
+      removeUnused,
       isDownloaded,
       progressFor,
       downloadPlaylist,

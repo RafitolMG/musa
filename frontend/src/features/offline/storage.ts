@@ -13,14 +13,16 @@ import { FileTransfer } from '@capacitor/file-transfer'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import {
   MANIFEST,
-  MANIFEST_BROKEN,
   MANIFEST_NEXT,
   ROOT,
   audioRel,
   basename,
+  brokenCopy,
   coverRel,
   emptyManifest,
   failureOf,
+  isBrokenCopy,
+  mergeManifest,
   parseManifest,
   serverRefused,
   type FileStat,
@@ -158,7 +160,13 @@ export async function listFiles(): Promise<FileStat[] | null> {
     const { files } = await Filesystem.readdir({ path: ROOT, directory: DIR })
     // capacitor returns FileInfo objects; tolerate a plain-string shape too.
     return files.map((f) =>
-      typeof f === 'string' ? { name: f, mtime: null } : { name: f.name, mtime: typeof f.mtime === 'number' ? f.mtime : null },
+      typeof f === 'string'
+        ? { name: f, mtime: null }
+        : {
+            name: f.name,
+            mtime: typeof f.mtime === 'number' ? f.mtime : null,
+            size: typeof f.size === 'number' ? f.size : null,
+          },
     )
   } catch {
     return null
@@ -180,24 +188,59 @@ export type ManifestRead = {
    *  it couldn't be read, and then nothing on disk may be taken for a leftover. */
   savedAt: number | null
   files: FileStat[] | null
+  /** Copies set aside earlier and read back into `manifest`: to delete once
+   *  it's saved. */
+  recovered: string[]
+  /** A copy on disk couldn't be read at all, as opposed to read and found
+   *  broken: what it lists may still be there, so nothing counts as unused. */
+  unreadable: boolean
+}
+
+/** One copy of the manifest; null when it isn't a whole one. */
+async function readCopy(path: string): Promise<Manifest | null | 'unreadable'> {
+  // A failed read can be the bridge having a moment: once more before giving up.
+  const text = (await readText(path)) ?? (await readText(path))
+  return text === null ? 'unreadable' : parseManifest(text)
 }
 
 export async function readManifest(): Promise<ManifestRead> {
   const files = await listFiles()
   const stat = (path: string) => files?.find((f) => f.name === basename(path))
+  let manifest: Manifest | null = null
+  let savedAt: number | null = null
+  let unreadable = false
   // A whole MANIFEST_NEXT is newer than MANIFEST: the rename after it didn't
   // happen, or MANIFEST was already deleted to make room for it.
   for (const path of [MANIFEST_NEXT, MANIFEST]) {
     if (files && !stat(path)) continue
-    const text = await readText(path)
-    const manifest = text === null ? null : parseManifest(text)
-    if (manifest) return { manifest, savedAt: stat(path)?.mtime ?? null, files }
+    const copy = await readCopy(path)
+    if (copy === 'unreadable') {
+      // Without a listing it may just not be there.
+      if (files) unreadable = true
+    } else if (copy) {
+      manifest = copy
+      savedAt = stat(path)?.mtime ?? null
+      break
+    }
   }
-  if (stat(MANIFEST)) {
-    // Unreadable: keep it for a look rather than overwrite it with the next save.
-    await renameFile(MANIFEST, MANIFEST_BROKEN)
+  if (!manifest && stat(MANIFEST)) {
+    // Kept rather than overwritten by the next save: a later start reads it
+    // back if it can.
+    await renameFile(MANIFEST, brokenCopy(Date.now()))
   }
-  return { manifest: emptyManifest(), savedAt: null, files }
+  const recovered: string[] = []
+  for (const f of files ?? []) {
+    if (!isBrokenCopy(f.name)) continue
+    const path = `${ROOT}/${f.name}`
+    const copy = await readCopy(path)
+    if (copy === 'unreadable') unreadable = true
+    else if (copy) {
+      manifest ??= emptyManifest()
+      mergeManifest(manifest, copy)
+      recovered.push(path)
+    }
+  }
+  return { manifest: manifest ?? emptyManifest(), savedAt, files, recovered, unreadable }
 }
 
 export async function writeManifest(manifest: Manifest): Promise<void> {
