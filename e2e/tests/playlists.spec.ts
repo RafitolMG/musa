@@ -181,6 +181,28 @@ test.describe('adding tracks', () => {
     await expect(meta(page, 'Playlist · Private')).toBeVisible()
     await expectOrder(page, ['Basement Show'])
   })
+
+  test('a new playlist whose first add fails is not made twice on Save again', async ({ page }) => {
+    let fail = true
+    await page.route(/\/api\/playlists\/[^/]+\/tracks$/, async (route) => {
+      if (fail && route.request().method() === 'POST') {
+        fail = false
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'boom' }) })
+      } else await route.continue()
+    })
+    await openTrackMenu(await catalogTrack(page, 'Basement Show'))
+    await trackMenu(page).getByRole('menuitem', { name: 'Add to playlist' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Add to playlist' })
+    await sheet.getByRole('button', { name: 'New playlist…' }).click()
+    await sheet.getByRole('textbox', { name: 'Playlist name' }).fill('Garage Nights')
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(toast(page, 'The server failed. Try again.')).toBeVisible()
+    await sheet.getByRole('button', { name: 'Save' }).click()
+    await expect(toast(page, 'Added to Garage Nights')).toBeVisible()
+
+    await page.goto('/library')
+    await expect(card(page, 'Garage Nights')).toHaveCount(1)
+  })
 })
 
 test.describe('a playlist page', () => {

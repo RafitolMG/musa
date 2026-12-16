@@ -18,6 +18,8 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
   const toast = useToast()
   const [name, setName] = useState('')
   const [creating, setCreating] = useState(false)
+  // Made already, though adding to it failed: Save again only adds.
+  const [made, setMade] = useState<{ id: string; name: string } | null>(null)
 
   const lists = useQuery({
     queryKey: ['playlists', 'mine'],
@@ -47,11 +49,12 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
   })
 
   const create = useMutation({
-    mutationFn: async (n: string) => {
-      const { id } = await api.createPlaylist({ name: n, visibility: 'private' })
-      return id
+    mutationFn: async (n: string) => made ?? { id: (await api.createPlaylist({ name: n, visibility: 'private' })).id, name: n },
+    onSuccess: (p) => {
+      setMade(p)
+      void qc.invalidateQueries({ queryKey: ['playlists'] })
+      add.mutate(p)
     },
-    onSuccess: (id, n) => add.mutate({ id, name: n }),
     onError: (e) => toast({ message: errorText(e), variant: 'err' }),
   })
 
@@ -64,7 +67,7 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
             onSubmit={(e) => {
               e.preventDefault()
               const n = name.trim()
-              if (n && !create.isPending) create.mutate(n)
+              if (n && !create.isPending && !add.isPending) create.mutate(n)
             }}
           >
             <input

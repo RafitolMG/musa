@@ -391,6 +391,8 @@ function ImportJsonButton() {
 
   async function onFile(file: File) {
     setBusy(true)
+    let made: string | null = null
+    let added = 0
     try {
       const data = JSON.parse(await file.text())
       const name = String(data?.name || file.name.replace(/\.json$/i, '') || 'Playlist').slice(0, 100)
@@ -400,19 +402,21 @@ function ImportJsonButton() {
         description: typeof data?.description === 'string' ? data.description : null,
         visibility: 'private',
       })
+      made = id
       const keys = tracks.flatMap((x) => (x?.video_id && x?.codec && x?.bitrate ? [{ video_id: x.video_id, codec: x.codec, bitrate: x.bitrate }] : []))
-      let added = 0
       for (let i = 0; i < keys.length; i += 500) added += (await api.addTracksToPlaylist(id, keys.slice(i, i + 500))).added
       const missing = tracks.length - added
-      qc.invalidateQueries({ queryKey: ['playlists'] })
       toast({
         message: t('library.imported', { name, n: added, missing }),
         variant: missing ? 'info' : 'success',
         action: { label: t('common.open'), onClick: () => navigate(playlistPath(id)) },
       })
     } catch {
+      // Nothing went in: don't leave an empty copy behind for the next try.
+      if (made && added === 0) await api.deletePlaylist(made).catch(() => {})
       toast({ message: t('library.importFailed'), variant: 'err' })
     } finally {
+      if (made) void qc.invalidateQueries({ queryKey: ['playlists'] })
       setBusy(false)
       if (input.current) input.current.value = ''
     }
