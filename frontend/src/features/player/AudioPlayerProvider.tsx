@@ -35,6 +35,7 @@ import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
 import { takePlayContext } from './playContext'
+import { restoreQueue, resumePoint, trackKey } from './restore'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -129,10 +130,6 @@ export type PlayerActions = Pick<PlayerCtx, (typeof ACTION_KEYS)[number]>
 const ActionsCtx = createContext<PlayerActions | null>(null)
 
 type TrackKey = Pick<LibraryItem, 'video_id' | 'codec' | 'bitrate'>
-
-function trackKey(t: TrackKey) {
-  return `${t.video_id}/${t.codec}/${t.bitrate}`
-}
 
 /** Fisher-Yates shuffle. Returns a fresh array; does not mutate input. */
 function shuffleArray<T>(arr: T[]): T[] {
@@ -701,35 +698,18 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       const raw = localStorage.getItem(PLAYER_SNAPSHOT_KEY)
       if (raw) {
         const snap = JSON.parse(raw)
-        // Drop preview-codec tracks — they proxy a live, expiring YouTube URL
-        // and aren't a stable thing to resume.
-        const q: LibraryItem[] = Array.isArray(snap.queue)
-          ? snap.queue.filter((t: LibraryItem) => t && t.codec && t.codec !== 'preview')
-          : []
-        if (q.length > 0) {
-          // Reuse the stored order only if it still maps 1:1 to the (filtered)
-          // queue; otherwise fall back to identity.
-          const order: number[] =
-            Array.isArray(snap.order) &&
-            snap.order.length === q.length &&
-            snap.order.every((i: number) => Number.isInteger(i) && i >= 0 && i < q.length)
-              ? snap.order
-              : q.map((_, i) => i)
-          const storedPos = Number(localStorage.getItem(PLAYER_QUEUE_POS_KEY) ?? snap.pos)
-          const pos =
-            Number.isInteger(storedPos) && storedPos >= 0 && storedPos < order.length
-              ? storedPos
-              : 0
+        const at = readQueuePos(localStorage.getItem(PLAYER_QUEUE_POS_KEY))
+        // Previews are dropped: they proxy a live, expiring YouTube URL.
+        const r = restoreQueue<LibraryItem>(snap.queue, snap.order, at.pos, at.key)
+        if (r) {
           autoplayRef.current = false // resume paused
-          setQueue(q)
-          setOrder(order)
-          setPos(pos)
+          setQueue(r.queue)
+          setOrder(r.order)
+          setPos(r.pos)
           if (snap.shuffle) setShuffle(true)
           if (snap.repeat === 'one' || snap.repeat === 'all') setRepeat(snap.repeat)
-          const savedPos = Number(localStorage.getItem(PLAYER_POSITION_KEY))
-          if (Number.isFinite(savedPos) && savedPos > 1) {
-            pendingSeekRef.current = savedPos
-          }
+          const key = trackKey(r.queue[r.order[r.pos]])
+          pendingSeekRef.current = resumePoint(localStorage.getItem(PLAYER_POSITION_KEY), key, r.same)
         }
       }
     } catch {
@@ -777,14 +757,17 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [queue, order, shuffle, repeat])
 
+  // With the song's key, so a queue saved at another moment can't put the
+  // position on another song.
+  const currentKey = current ? trackKey(current) : null
   useEffect(() => {
-    if (!hydratedRef.current || pos < 0) return
+    if (!hydratedRef.current || pos < 0 || !currentKey) return
     try {
-      localStorage.setItem(PLAYER_QUEUE_POS_KEY, String(pos))
+      localStorage.setItem(PLAYER_QUEUE_POS_KEY, JSON.stringify({ pos, key: currentKey }))
     } catch {
       /* ignore */
     }
-  }, [pos])
+  }, [pos, currentKey])
 
   // Resume point: saved when playback pauses, when the app goes to the
   // background, and every 15s while playing — not every 2s regardless.
@@ -792,9 +775,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (queue.length === 0) return
     const save = () => {
       // Until the restored resume point is applied the store still reads 0.
-      if (!hydratedRef.current || pendingSeekRef.current != null) return
+      const cur = currentRef.current
+      if (!hydratedRef.current || pendingSeekRef.current != null || !cur) return
       try {
-        localStorage.setItem(PLAYER_POSITION_KEY, String(Math.floor(getPlaybackTime().position)))
+        localStorage.setItem(
+          PLAYER_POSITION_KEY,
+          JSON.stringify({ key: trackKey(cur), at: Math.floor(getPlaybackTime().position) }),
+        )
       } catch {
         /* ignore */
       }
@@ -803,10 +790,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState === 'hidden') save()
     }
     document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', save)
     const id = isPlaying ? setInterval(save, 15_000) : null
     if (!isPlaying) save()
     return () => {
       document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', save)
       if (id) clearInterval(id)
     }
   }, [queue.length, isPlaying])
@@ -1267,6 +1256,21 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     </Ctx.Provider>
   )
 
+}
+
+/** The saved queue position: `{pos, key}`, or a bare number from older versions. */
+function readQueuePos(raw: string | null): { pos: number; key: string | null } {
+  try {
+    const v: unknown = raw == null ? null : JSON.parse(raw)
+    if (typeof v === 'number') return { pos: v, key: null }
+    if (v && typeof v === 'object') {
+      const { pos, key } = v as { pos?: unknown; key?: unknown }
+      return { pos: typeof pos === 'number' ? pos : -1, key: typeof key === 'string' ? key : null }
+    }
+  } catch {
+    /* ignore */
+  }
+  return { pos: -1, key: null }
 }
 
 export function useAudioPlayer(): PlayerCtx {

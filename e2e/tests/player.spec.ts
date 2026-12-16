@@ -348,8 +348,8 @@ test('queue, track and position survive a reload @mobile', async ({ page }) => {
   await bar.pause.click()
   await expect.poll(() =>
     page.evaluate(() => [
-      Number(localStorage.getItem('ytdl.player.position')),
-      Number(localStorage.getItem('ytdl.player.pos')),
+      JSON.parse(localStorage.getItem('ytdl.player.position') ?? 'null')?.at,
+      JSON.parse(localStorage.getItem('ytdl.player.pos') ?? 'null')?.pos,
     ]),
   ).toEqual([12, 1])
 
@@ -371,7 +371,7 @@ test('picking the restored track again plays it from the start', async ({ page }
   const bar = playerBar(page)
   await page.locator('audio').evaluate((a: HTMLAudioElement) => { a.currentTime = 12 })
   await bar.pause.click()
-  await expect.poll(() => page.evaluate(() => Number(localStorage.getItem('ytdl.player.position')))).toBe(12)
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('ytdl.player.position') ?? 'null')?.at)).toBe(12)
 
   await page.reload()
   await expectNowPlaying(page, lateNightTitles[1])
