@@ -5,54 +5,85 @@
 
 #[cfg(target_os = "linux")]
 mod unix {
+    use std::fs::File;
     use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use std::time::Duration;
 
-    fn path() -> Option<PathBuf> {
+    extern "C" {
+        fn flock(fd: i32, operation: i32) -> i32;
+    }
+    const LOCK_EX: i32 = 2;
+    const LOCK_NB: i32 = 4;
+
+    /// Locked while this process is the app; the system lets go of it
+    /// however the process ends.
+    static HELD: Mutex<Option<File>> = Mutex::new(None);
+
+    fn paths() -> Option<(PathBuf, PathBuf)> {
         // a run against another server (YTDL_URL) is an app of its own
         let name = match std::env::var("YTDL_URL") {
             Ok(url) => {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 url.hash(&mut h);
-                format!("ytdl-dev-{:x}.sock", h.finish())
+                format!("ytdl-dev-{:x}", h.finish())
             }
-            Err(_) => "ytdl.sock".to_string(),
+            Err(_) => "ytdl".to_string(),
         };
-        Some(dirs::runtime_dir()?.join(name))
+        let dir = dirs::runtime_dir()?;
+        Some((dir.join(format!("{name}.lock")), dir.join(format!("{name}.sock"))))
     }
 
     pub fn claim() -> bool {
-        let Some(path) = path() else { return true };
-        if let Ok(mut open) = UnixStream::connect(&path) {
-            let _ = open.write_all(b"raise\n");
+        let Some((lock, sock)) = paths() else { return true };
+        let Ok(lock) = File::options().create(true).truncate(false).write(true).open(lock) else { return true };
+        // SAFETY: a plain flock on a descriptor this function owns.
+        if unsafe { flock(lock.as_raw_fd(), LOCK_EX | LOCK_NB) } != 0 {
+            // Another one is the app. It may still be on its way to
+            // listening: a moment to come up.
+            for _ in 0..10 {
+                if let Ok(mut open) = UnixStream::connect(&sock) {
+                    let _ = open.write_all(b"raise\n");
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             return false;
         }
-        // nobody there: what's left is from one that didn't close
-        let _ = std::fs::remove_file(&path);
-        let Ok(listener) = UnixListener::bind(&path) else { return true };
-        let _ = std::thread::Builder::new().name("ytdl-instance".into()).spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(mut conn) = conn else { continue };
-                let _ = conn.set_read_timeout(Some(Duration::from_secs(1)));
-                let mut buf = [0u8; 16];
-                let n = conn.read(&mut buf).unwrap_or(0);
-                if buf[..n].starts_with(b"raise") {
-                    let _ = slint::invoke_from_event_loop(|| crate::player::control::with_app(|app| app.raise()));
+        // what's there is from one that has ended
+        let _ = std::fs::remove_file(&sock);
+        if let Ok(listener) = UnixListener::bind(&sock) {
+            let _ = std::thread::Builder::new().name("ytdl-instance".into()).spawn(move || {
+                for conn in listener.incoming() {
+                    let Ok(mut conn) = conn else { continue };
+                    let _ = conn.set_read_timeout(Some(Duration::from_secs(1)));
+                    let mut buf = [0u8; 16];
+                    let n = conn.read(&mut buf).unwrap_or(0);
+                    if buf[..n].starts_with(b"raise") {
+                        let _ = slint::invoke_from_event_loop(|| crate::player::control::with_app(|app| app.raise()));
+                    }
                 }
-            }
-        });
+            });
+        }
+        *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some(lock);
         true
     }
 
-    /// The name goes before this one does: the version an update starts
-    /// takes it.
+    /// The app is no longer this process (it's closing, or handing over to
+    /// a new version). Only once: the next one's socket isn't touched.
     pub fn release() {
-        if let Some(path) = path() {
-            let _ = std::fs::remove_file(path);
+        let held = HELD.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if held.is_some() {
+            if let Some((_, sock)) = paths() {
+                let _ = std::fs::remove_file(sock);
+            }
         }
+        // closing it lets go of the lock
+        drop(held);
     }
 }
 

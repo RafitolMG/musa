@@ -210,9 +210,12 @@ pub fn after_swap() {
         return;
     }
     write_swap(&Swap { failed: s.version, ..Default::default() });
+    // the old one is the app now
+    crate::instance::release();
     if relaunch(&s.app).is_ok() {
         std::process::exit(0);
     }
+    crate::instance::claim();
 }
 
 /// The window is up: the new version works here and the old file can go.
