@@ -16,6 +16,47 @@ test('unknown routes render the 404 page with a way home', async ({ page }) => {
   await expect(homeHeading(page)).toBeVisible()
 })
 
+test('a page that fails to load takes only itself down', async ({ page }) => {
+  // The Stats page's code can't be fetched, as after a deploy replaced it.
+  await page.route(/\/src\/pages\/StatsPage\.tsx/, (route) => route.abort())
+  await page.goto('/')
+  await expect(homeHeading(page)).toBeVisible()
+  await page.goto('/stats')
+  // One automatic reload to pick up a new build; then the error, in the page.
+  await expect(page.getByRole('alert').filter({ hasText: 'Something went wrong' })).toBeVisible()
+  await expect(sidebar(page).getByRole('link', { name: 'Library', exact: true })).toBeVisible()
+
+  await sidebar(page).getByRole('link', { name: 'Library', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Your library' })).toBeVisible()
+  await expect(page.getByText('Something went wrong')).toHaveCount(0)
+})
+
+test('playlists that fail to load in the sidebar can be asked for again', async ({ page }) => {
+  let down = true
+  await page.route(/\/api\/playlists\?.*owner_id=me/, (route) =>
+    down ? route.fulfill({ status: 500, json: { detail: 'boom' } }) : route.fallback())
+  await page.goto('/library')
+  const retry = sidebar(page).getByRole('button', { name: /Couldn't load/ })
+  await expect(retry).toBeVisible()
+  down = false
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await expect(sidebar(page).getByRole('link', { name: /^Late Night Drive/ })).toBeVisible()
+})
+
+test('Tab stays inside an open dialog', async ({ page }) => {
+  await page.goto('/library')
+  await sidebar(page).getByRole('button', { name: 'New playlist' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New playlist' })
+  await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused()
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab')
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true)
+  }
+  await page.keyboard.press('Shift+Tab')
+  expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true)
+})
+
 test('old URLs redirect to their new homes', async ({ page }) => {
   await page.goto('/catalog')
   await expect(page).toHaveURL(/\/library\?tab=catalog$/)
@@ -133,6 +174,22 @@ test('the profile menu opens secondary pages, and sub-pages go Back', async ({ p
   await sidebar(page).getByRole('link', { name: 'Library', exact: true }).click()
   await expect(page).toHaveURL(/\/library$/)
   await expect(back).toHaveCount(0)
+})
+
+test('"/" and Ctrl+K on the search page keep the search', async ({ page }) => {
+  await page.goto('/library')
+  await page.goto('/search?q=midnight')
+  await expect(searchBox(page)).toHaveValue('midnight')
+  await page.locator('h1').first().click()
+  await page.keyboard.press('/')
+  await expect(searchBox(page)).toBeFocused()
+  await expect(searchBox(page)).toHaveValue('midnight')
+  await expect(page).toHaveURL(/\/search\?q=midnight$/)
+  await page.keyboard.press('Control+k')
+  await expect(searchBox(page)).toHaveValue('midnight')
+  // No history entry of its own: back leaves search.
+  await page.goBack()
+  await expect(page).toHaveURL(/\/library$/)
 })
 
 test('global keys: "/" and Ctrl+K jump to search, "?" shows the shortcuts', async ({ page }) => {

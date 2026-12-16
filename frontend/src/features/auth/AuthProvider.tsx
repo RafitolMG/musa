@@ -1,5 +1,6 @@
 import {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -8,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Capacitor } from '@capacitor/core'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   ApiError,
@@ -18,13 +20,14 @@ import {
 } from '@/shared/api/client'
 import type { Whoami } from '@/shared/api/schemas'
 import { reportClient } from '@/features/appUpdate/clientReport'
+import { NativeMedia } from '@/features/player/mediaSession'
 
 export type AuthedUser = Whoami
 
 type AuthState = {
   user: AuthedUser | null
   loading: boolean
-  login: (usernameOrEmail: string, password: string) => Promise<void>
+  login: (usernameOrEmail: string, password: string, mfaCode?: string) => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -41,6 +44,11 @@ function readCachedUser(): AuthedUser | null {
   } catch {
     return null
   }
+}
+
+/** What Android Auto keeps of the tree belongs to the account that built it. */
+function forgetCarLists(): void {
+  if (Capacitor.getPlatform() === 'android') void NativeMedia.clearBrowse().catch(() => undefined)
 }
 
 function writeCachedUser(u: AuthedUser | null): void {
@@ -104,12 +112,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user])
 
   const login = useCallback(
-    async (usernameOrEmail: string, password: string) => {
-      const u = await api.login(usernameOrEmail, password)
+    async (usernameOrEmail: string, password: string, mfaCode?: string) => {
+      const u = await api.login(usernameOrEmail, password, mfaCode)
       // Drop any cached queries from a previous account before showing this one —
       // React Query keys aren't user-scoped, so without this a second user on a
       // shared device would briefly see the first user's library/playlists/etc.
       queryClient.clear()
+      forgetCarLists()
       setUser(u as AuthedUser)
       reportClient(true)
       await ensureMediaToken(true)
@@ -124,9 +133,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // ignore — we drop local state regardless
     }
     clearMediaToken()
-    setUser(null)
-    queryClient.clear()
+    forgetCarLists()
     navigate('/login', { replace: true })
+    // The router moves in a transition. Dropping the user outside it would
+    // draw the old page signed out first, and RequireAuth would hand that
+    // page to the login as where to go back: the next account landed there.
+    startTransition(() => {
+      setUser(null)
+      queryClient.clear()
+    })
   }, [navigate, setUser, queryClient])
 
   // Wire the global 401 handler — when any API call gets a 401, redirect to
@@ -134,6 +149,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // too, and would otherwise drop a deep link that RequireAuth preserved).
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      // Only when it signs us out: every list the car reloads then 401s again.
+      if (readCachedUser()) forgetCarLists()
       setUser(null)
       queryClient.clear()
       const here = window.location.pathname + window.location.search

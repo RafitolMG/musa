@@ -54,7 +54,12 @@ def lyre(frame_colour=INK, strings=INK, small=False, cut=()):
     out = ''.join(frame(colour, fw, dx) for colour, dx in cut)
     out += f'<g fill="none" stroke="{strings}" stroke-width="{sw}" stroke-linecap="round">'
     out += ''.join(f'<path d="M{x} {a}V{b}"/>' for x, a, b in STRINGS)
-    return out + '</g>' + frame(frame_colour, fw)
+    out += '</g>' + frame(frame_colour, fw)
+    # A cut to one side only widens the lyre on that side: move it all back,
+    # or the gap to the tile's edge is narrower there and it looks off centre.
+    shifts = [0] + [dx for _, dx in cut]
+    back = -(min(shifts) + max(shifts)) / 2
+    return f'<g transform="translate({back:g} 0)">{out}</g>' if back else out
 
 
 def sized(px):

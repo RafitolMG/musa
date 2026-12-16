@@ -37,6 +37,11 @@ export type JobRow = {
   completed_at: string | null
   /** Owning user — only populated on the admin jobs view (all owners). */
   owner_id?: string | null
+  /** A finished file or zip still waiting on the server to be saved (it can
+   *  be fetched once). Only on the caller's own job list. */
+  file_name?: string | null
+  /** The job a retry of this one started: it isn't offered again. */
+  retried_as?: string | null
 }
 
 export type FormatInfo = {
@@ -564,6 +569,8 @@ export type WsEvent =
       total: number
       title: string
       message: string
+      /** 'no_match': a track-list import found nothing on YouTube Music. */
+      reason?: string
     }
   | {
       type: 'done'

@@ -1,3 +1,4 @@
+import { useT } from '@/shared/i18n'
 import { PixelLyre } from './Lyre'
 
 /**
@@ -8,12 +9,14 @@ import { PixelLyre } from './Lyre'
  * in index.css.
  */
 export function NowPlayingTick({ playing, className = '' }: { playing: boolean; className?: string }) {
+  const t = useT()
   return (
     <span
+      role="img"
       className={`nptick ${className}`}
       data-playing={playing ? 'true' : 'false'}
-      aria-label="now playing"
-      title="now playing"
+      aria-label={t('player.nowPlaying')}
+      title={t('player.nowPlaying')}
     >
       <PixelLyre />
     </span>

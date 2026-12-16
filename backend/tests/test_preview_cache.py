@@ -35,9 +35,11 @@ def _formats(vid: str, expire: int | None = None) -> dict:
 def clean():
     routes._preview_cache.clear()
     routes._preview_inflight.clear()
+    routes._preview_served.clear()
     yield
     routes._preview_cache.clear()
     routes._preview_inflight.clear()
+    routes._preview_served.clear()
 
 
 @pytest.fixture
@@ -115,7 +117,7 @@ class _Upstream:
         pass
 
 
-def _preview(monkeypatch, refuse):
+def _preview(monkeypatch, refuse, range_="bytes=0-"):
     """Run the endpoint with YouTube refusing the URLs `refuse` says; returns
     (status, urls tried)."""
     tried = []
@@ -125,7 +127,7 @@ def _preview(monkeypatch, refuse):
         return SimpleNamespace(close=lambda: None), _Upstream(403 if refuse(direct) else 206)
 
     monkeypatch.setattr(routes, "_open_preview_upstream", open_upstream)
-    req = SimpleNamespace(headers={"range": "bytes=0-"})
+    req = SimpleNamespace(headers={"range": range_})
     try:
         resp = asyncio.run(routes.preview_track("ddddddddddd", req, fmt=None, user=ADMIN))
     except HTTPException as e:
@@ -145,6 +147,27 @@ def test_everything_refused_resolves_once_more_then_gives_up(monkeypatch, resolv
     assert status == 502
     assert resolver == ["ddddddddddd", "ddddddddddd"]
     assert len(tried) == 2 * routes._PREVIEW_FORMAT_TRIES
+
+
+def test_a_seek_stays_on_the_format_it_started_with(monkeypatch, resolver):
+    # Started on opus140, the AAC one being refused.
+    status, tried = _preview(monkeypatch, lambda u: u.endswith("aac128"))
+    assert status == 206 and tried[-1].endswith("opus140")
+    # Seeking: opus140 is refused this time. Another format from that byte on
+    # would be garbage, so it resolves again for opus140 itself.
+    resolutions = len(resolver)
+    status, tried = _preview(monkeypatch, lambda u: u.endswith("opus140") and len(resolver) == resolutions,
+                             range_="bytes=50000-")
+    assert status == 206
+    assert tried == ["https://gv/ddddddddddd/opus140", "https://gv/ddddddddddd/opus140"]
+    assert len(resolver) == resolutions + 1
+
+
+def test_a_seek_on_a_format_gone_for_good_fails_instead_of_switching(monkeypatch, resolver):
+    _preview(monkeypatch, lambda u: False)
+    status, tried = _preview(monkeypatch, lambda u: u.endswith("aac128"), range_="bytes=50000-")
+    assert status == 502
+    assert all(u.endswith("aac128") for u in tried)
 
 
 def test_a_fresh_resolution_after_stale_urls_plays(monkeypatch, resolver):

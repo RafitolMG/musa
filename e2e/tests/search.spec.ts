@@ -142,6 +142,18 @@ test.describe('results', () => {
     await expectNowPlaying(page, 'Weathervane')
   })
 
+  test('the arrow keys move between the tabs', async ({ page }) => {
+    await search(page, 'midnight')
+    await tab(page, 'All').focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(tab(page, 'Songs')).toHaveAttribute('aria-selected', 'true')
+    await expect(tab(page, 'Songs')).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
+    await expect(tab(page, 'Videos')).toHaveAttribute('aria-selected', 'true')
+    await expect(page).toHaveURL(/type=videos/)
+  })
+
   test('a song on top is labelled as one song', async ({ page }) => {
     await search(page, 'weathervane')
     await expect(section(page, 'Top result').getByText('Song', { exact: true })).toBeVisible()
@@ -187,6 +199,33 @@ test.describe('results', () => {
 })
 
 test.describe('recent searches', () => {
+  test('the genres that fail to load say so', async ({ page }) => {
+    await page.route(/\/api\/explore$/, (route) => route.fulfill({ status: 504, json: { detail: 'explore timed out' } }))
+    await page.goto('/search')
+    await expect(section(page, 'Genres').getByText("Couldn't load")).toBeVisible()
+    await page.unroute(/\/api\/explore$/)
+    await section(page, 'Genres').getByRole('button', { name: 'Retry' }).click()
+    await expect(page.getByRole('main').getByRole('link', { name: /lo-fi/i }).first()).toBeVisible()
+  })
+
+  test('YouTube Music failing is not "nothing matches"', async ({ page }) => {
+    const down = { status: 502, json: { detail: 'youtube music unavailable' } }
+    await page.route(/\/api\/catalog\/discover\?.*scope=external/, (route) => route.fulfill(down))
+    await page.route(/\/api\/albums\/search\?/, (route) => route.fulfill(down))
+    await search(page, 'qqqzzzxxx')
+    await expect(page.getByText("YouTube Music isn't answering: showing the catalog only.")).toBeVisible()
+    await expect(page.getByText('Nothing matches "qqqzzzxxx"')).toHaveCount(0)
+    await expect(section(page, 'Albums').getByRole('button', { name: 'Retry' })).toBeVisible()
+
+    await tab(page, 'Albums').click()
+    await expect(page.getByText("Couldn't load")).toBeVisible()
+    await expect(page.getByText('Nothing matches "qqqzzzxxx"')).toHaveCount(0)
+
+    await page.goto('/artists/Nobody%20Known')
+    await expect(page.getByText("Couldn't load")).toBeVisible()
+    await expect(page.getByText('Nothing by Nobody Known yet')).toHaveCount(0)
+  })
+
   test('a submitted search is remembered and can be run again @mobile', async ({ page }) => {
     await search(page, 'lighthouse')
     await searchBox(page).press('Enter')

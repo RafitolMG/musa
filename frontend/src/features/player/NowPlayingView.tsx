@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { ChevronDown, Disc3, Ellipsis, Moon, X } from 'lucide-react'
@@ -191,6 +191,14 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
 function SleepLabel() {
   const t = useT()
   const s = useSleepTimer()
+  // Nothing else re-renders this while the minutes run down.
+  const [, tick] = useState(0)
+  const counting = s?.kind === 'minutes'
+  useEffect(() => {
+    if (!counting) return
+    const id = window.setInterval(() => tick((n) => n + 1), 30_000)
+    return () => window.clearInterval(id)
+  }, [counting])
   if (!s) return null
   if (s.kind === 'end') return <span>{t('player.sleepEnd')}</span>
   return <span className="tabular-nums">{t('player.sleepIn', { n: Math.max(1, Math.round((s.until - Date.now()) / 60_000)) })}</span>

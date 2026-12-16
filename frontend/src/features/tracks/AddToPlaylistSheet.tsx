@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ListMusic, Plus } from 'lucide-react'
 import { api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import { useT } from '@/shared/i18n'
 import { Sheet } from '@/shared/ui/Overlay'
 import { Button } from '@/shared/ui/Button'
 import { PlaylistArt } from '@/features/playlists/PlaylistArt'
+import { PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { useToast } from '@/shared/ui/ToastProvider'
 
 type Key = { video_id: string; codec: string; bitrate: string }
@@ -17,6 +19,8 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
   const toast = useToast()
   const [name, setName] = useState('')
   const [creating, setCreating] = useState(false)
+  // Made already, though adding to it failed: Save again only adds.
+  const [made, setMade] = useState<{ id: string; name: string } | null>(null)
 
   const lists = useQuery({
     queryKey: ['playlists', 'mine'],
@@ -42,16 +46,17 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
       })
       onClose()
     },
-    onError: (e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }),
+    onError: (e) => toast({ message: errorText(e), variant: 'err' }),
   })
 
   const create = useMutation({
-    mutationFn: async (n: string) => {
-      const { id } = await api.createPlaylist({ name: n, visibility: 'private' })
-      return id
+    mutationFn: async (n: string) => made ?? { id: (await api.createPlaylist({ name: n, visibility: 'private' })).id, name: n },
+    onSuccess: (p) => {
+      setMade(p)
+      void qc.invalidateQueries({ queryKey: ['playlists'] })
+      add.mutate(p)
     },
-    onSuccess: (id, n) => add.mutate({ id, name: n }),
-    onError: (e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }),
+    onError: (e) => toast({ message: errorText(e), variant: 'err' }),
   })
 
   return (
@@ -63,7 +68,7 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
             onSubmit={(e) => {
               e.preventDefault()
               const n = name.trim()
-              if (n && !create.isPending) create.mutate(n)
+              if (n && !create.isPending && !add.isPending) create.mutate(n)
             }}
           >
             <input
@@ -72,7 +77,7 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
               onChange={(e) => setName(e.target.value)}
               placeholder={t('track.playlistName')}
               aria-label={t('track.playlistName')}
-              maxLength={120}
+              maxLength={PLAYLIST_NAME_MAX}
               className="input flex-1"
             />
             <Button type="submit" variant="primary" busy={create.isPending || add.isPending} disabled={!name.trim()}>

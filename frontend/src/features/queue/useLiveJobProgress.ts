@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { wsUrl } from '@/shared/api/client'
-import type { JobStatus, WsEvent } from '@/shared/api/types'
+import { ACTIVE_STATUSES, type JobStatus, type WsEvent } from '@/shared/api/types'
 
 /** Live overlay for an active job — subscribes to /ws/progress/{jobId} and
  * exposes the fields that update faster than the 2s polling can show. Stays
@@ -25,6 +25,7 @@ export function useLiveJobProgress(
   enabled: boolean,
 ): LiveJobProgress {
   const [state, setState] = useState<LiveJobProgress>(EMPTY)
+  const [attempt, setAttempt] = useState(0)
   const qc = useQueryClient()
   const wsRef = useRef<WebSocket | null>(null)
 
@@ -40,11 +41,16 @@ export function useLiveJobProgress(
 
     const ws = new WebSocket(wsUrl(`/ws/progress/${jobId}`))
     wsRef.current = ws
+    let ended = false
+    let disposed = false
+    let retry = 0
 
     ws.onmessage = (ev) => {
       const data = JSON.parse(ev.data) as WsEvent
       switch (data.type) {
         case 'snapshot':
+          // Already over: the server closes right after, with nothing to follow.
+          if (!ACTIVE_STATUSES.includes(data.job.status)) ended = true
           setState((s) => ({
             ...s,
             progress: data.job.progress_pct,
@@ -52,7 +58,12 @@ export function useLiveJobProgress(
           }))
           break
         case 'progress':
-          setState((s) => ({ ...s, progress: data.value }))
+          // The server says nothing when a queued job starts: progress is the sign.
+          setState((s) => ({
+            ...s,
+            progress: data.value,
+            status: s.status === null || s.status === 'queued' ? 'downloading' : s.status,
+          }))
           break
         case 'status':
           setState((s) => ({ ...s, status: data.value }))
@@ -69,6 +80,7 @@ export function useLiveJobProgress(
         case 'done':
         case 'error':
         case 'cancelled':
+          ended = true
           // Mirror the terminal event into `status`. The server sends `status`
           // only for the intermediate phases, so consumers that gate on it
           // (useExternalDownload's "✓ added" / failure states) would otherwise
@@ -84,12 +96,19 @@ export function useLiveJobProgress(
 
     ws.onclose = () => {
       if (wsRef.current === ws) wsRef.current = null
+      if (ended || disposed) return
+      // Dropped mid-job: until a new socket is up the polled row is the truth,
+      // not the last live numbers.
+      setState(EMPTY)
+      if (attempt < 5) retry = window.setTimeout(() => setAttempt((a) => a + 1), 3000)
     }
 
     return () => {
+      disposed = true
+      window.clearTimeout(retry)
       ws.close()
     }
-  }, [jobId, enabled, qc])
+  }, [jobId, enabled, qc, attempt])
 
   return state
 }

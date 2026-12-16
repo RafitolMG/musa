@@ -9,12 +9,12 @@ import { getPlaybackTime } from './playbackStore'
  *   Space            play / pause
  *   ← / →            seek ∓5s
  *   Shift+← / Shift+→  prev / next
- *   ↑ / ↓            volume ±5%
+ *   Shift+↑ / Shift+↓  volume ±5%
  *   M  mute toggle · S  shuffle · R  cycle repeat · L  like / unlike
  *
  * No-ops while typing (INPUT/TEXTAREA/SELECT/contenteditable) or when nothing
- * is loaded, so it never hijacks the search box. Only Space is preventDefault'd
- * (it would otherwise scroll the page).
+ * is loaded, so it never hijacks the search box. Plain ↑ / ↓ are left to scroll
+ * the page. A held key only repeats the arrows; the toggles fire once.
  */
 export function useGlobalPlayerHotkeys() {
   const p = useAudioPlayer()
@@ -44,6 +44,11 @@ export function useGlobalPlayerHotkeys() {
       )
         return
       if (!p.current) return
+      if (e.repeat && !e.key.startsWith('Arrow')) {
+        // Space would scroll the page instead.
+        if (e.key === ' ') e.preventDefault()
+        return
+      }
 
       switch (e.key) {
         case ' ':
@@ -59,16 +64,18 @@ export function useGlobalPlayerHotkeys() {
           else p.seek(getPlaybackTime().position + 5)
           break
         case 'ArrowUp':
+          if (!e.shiftKey) return
           e.preventDefault()
           p.setVolume(Math.min(1, p.volume + 0.05))
           break
         case 'ArrowDown':
+          if (!e.shiftKey) return
           e.preventDefault()
           p.setVolume(Math.max(0, p.volume - 0.05))
           break
         case 'm':
         case 'M':
-          p.setVolume(p.volume > 0 ? 0 : 1)
+          p.toggleMute()
           break
         case 's':
         case 'S':

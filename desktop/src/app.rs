@@ -27,7 +27,7 @@ fn voice_colors(voice: &str) -> [u32; 4] {
     }
 }
 
-#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Route {
     pub page: String,
     pub arg: String,
@@ -102,6 +102,8 @@ pub struct App {
     pub settings: RefCell<Settings>,
     pub covers: CoverCache,
     history: RefCell<History>,
+    /// How far down each page was left (pages/scroll.rs).
+    pub scrolls: RefCell<HashMap<Route, f32>>,
     pub toasts: Rc<VecModel<Toast>>,
     toast_id: Cell<i32>,
     lang: RefCell<String>,
@@ -142,6 +144,18 @@ pub struct App {
     toast_actions: RefCell<HashMap<i32, Box<dyn Fn(&Rc<App>)>>>,
     /// Each toast's time on screen and its running clock (none while hovered).
     toast_clocks: RefCell<HashMap<i32, (u64, Option<slint::Timer>)>>,
+    /// In without the server's word on the session (it couldn't be reached):
+    /// `signed_in` is still owed.
+    signed_in_blind: Cell<bool>,
+    /// While offline: the next look for the server, and how many went unanswered.
+    reconnect: RefCell<Option<slint::Timer>>,
+    reconnect_tries: Cell<usize>,
+    reconnecting: Cell<bool>,
+    /// When coming back last reloaded the page: a page whose own load
+    /// takes the server down again isn't reloaded over and over.
+    reconnect_reload: Cell<Option<std::time::Instant>>,
+    /// Home's sources that failed last time: recent, mixes.
+    pub home_failed: Cell<[bool; 2]>,
 }
 
 /// How long a toast stays: the web's default, for errors too.
@@ -160,6 +174,7 @@ impl App {
             api: RefCell::new(api),
             settings: RefCell::new(settings),
             history: RefCell::new(History::new()),
+            scrolls: RefCell::default(),
             toasts: Rc::new(VecModel::default()),
             toast_id: Cell::new(0),
             lang: RefCell::new(lang.clone()),
@@ -196,6 +211,12 @@ impl App {
             clipboard: RefCell::new(None),
             toast_actions: RefCell::default(),
             toast_clocks: RefCell::default(),
+            signed_in_blind: Cell::new(false),
+            reconnect: RefCell::new(None),
+            reconnect_tries: Cell::new(0),
+            reconnecting: Cell::new(false),
+            reconnect_reload: Cell::new(None),
+            home_failed: Cell::new([false; 2]),
         });
         ui.global::<T>().set_lang(lang.into());
         app.show_voice();
@@ -237,6 +258,15 @@ impl App {
                 Ok(r) => r,
                 Err(e) => Err(ApiError { status: 0, message: e.to_string() }),
             };
+            // the server answered: whatever said it couldn't be reached is past
+            if r.is_ok() && app.ui().global::<Lists>().get_offline() {
+                if app.signed_in_blind.get() {
+                    // the account is still to be filled in
+                    app.try_reconnect();
+                } else {
+                    app.set_offline(false);
+                }
+            }
             done(&app, r);
         });
     }
@@ -291,7 +321,7 @@ impl App {
         });
     }
 
-    pub fn set_lang(&self, pref: &str) {
+    pub fn set_lang(self: &Rc<Self>, pref: &str) {
         let lang = if pref == "auto" { i18n::detect().to_string() } else { pref.to_string() };
         *self.lang.borrow_mut() = lang.clone();
         self.ui().global::<T>().set_lang(lang.into());
@@ -301,6 +331,14 @@ impl App {
             s.save();
         }
         self.ui().global::<Prefs>().set_lang_pref(pref.into());
+        // the YouTube Music lines and the account details are worded in Rust
+        if self.current().page == "settings" {
+            self.prefs_render();
+        }
+        let account = self.settings.borrow().account.clone();
+        if let Some(me) = account {
+            self.show_account(&me);
+        }
     }
 
     /// The accent picked in Settings, saved here only.
@@ -329,9 +367,10 @@ impl App {
     fn wire_session(self: &Rc<Self>, ui: &AppWindow) {
         let g = ui.global::<Session>();
         let app = Rc::downgrade(self);
-        g.on_login(move |user, pass| {
+        g.on_login(move |user, pass, code| {
             if let Some(app) = app.upgrade() {
-                app.login(user.to_string(), pass.to_string());
+                let code = code.trim().to_string();
+                app.login(user.to_string(), pass.to_string(), (!code.is_empty()).then_some(code));
             }
         });
         let app = Rc::downgrade(self);
@@ -352,42 +391,119 @@ impl App {
     }
 
     fn check_session(self: &Rc<Self>) {
-        let app = self.clone();
         let api = self.api();
         let has_session = self.settings.borrow().session.is_some();
-        let _ = slint::spawn_local(async move {
-            let res = rt().spawn(async move { api.whoami().await }).await.unwrap();
-            match res {
-                Ok(me) => app.signed_in(me),
-                // Offline with a session: go in, pages say they can't load.
-                Err(e) if e.offline() && has_session => {
-                    let ui = app.ui();
+        self.fetch(async move { api.whoami().await }, move |app, r| match r {
+            Ok(me) => app.signed_in(me),
+            // The server can't be reached with a session kept: in, with what
+            // was known of the account; pages say they can't load, and the
+            // server is asked again until it answers.
+            Err(e) if has_session && (e.offline() || e.unavailable()) => app.signed_in_offline(),
+            Err(_) => app.signed_out(),
+        });
+    }
+
+    fn signed_in_offline(self: &Rc<Self>) {
+        let account = self.settings.borrow().account.clone();
+        if let Some(me) = &account {
+            self.show_account(me);
+        }
+        self.signed_in_blind.set(true);
+        let ui = self.ui();
         let g = ui.global::<Session>();
-                    g.set_checking(false);
-                    g.set_signed_in(true);
-                    app.ui().global::<Lists>().set_offline(true);
+        g.set_checking(false);
+        g.set_signed_in(true);
+        self.set_offline(true);
+        self.history.borrow_mut().clear();
+        self.go("home", "");
+    }
+
+    /// The offline notice, and while it's up, a look for the server now and
+    /// then (10 s, 30 s, then every minute).
+    pub fn set_offline(self: &Rc<Self>, offline: bool) {
+        self.ui().global::<Lists>().set_offline(offline);
+        if !offline {
+            self.reconnect.borrow_mut().take();
+            self.reconnect_tries.set(0);
+            return;
+        }
+        if self.reconnect.borrow().is_some() {
+            return;
+        }
+        let wait = [10, 30, 60][self.reconnect_tries.get().min(2)];
+        let timer = slint::Timer::default();
+        let app = Rc::downgrade(self);
+        timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(wait), move || {
+            if let Some(app) = app.upgrade() {
+                app.reconnect.borrow_mut().take();
+                app.try_reconnect();
+            }
+        });
+        *self.reconnect.borrow_mut() = Some(timer);
+    }
+
+    fn try_reconnect(self: &Rc<Self>) {
+        if !self.ui().global::<Session>().get_signed_in() || self.reconnecting.replace(true) {
+            return;
+        }
+        let api = self.api();
+        let app = self.clone();
+        // not `fetch`: its clearing the notice would come before this knows
+        let _ = slint::spawn_local(async move {
+            let r = rt().spawn(async move { api.whoami().await }).await.unwrap_or_else(|e| Err(ApiError { status: 0, message: e.to_string() }));
+            app.reconnecting.set(false);
+            match r {
+                Ok(me) => {
+                    app.set_offline(false);
+                    if app.signed_in_blind.get() {
+                        app.signed_in_again(me);
+                    } else {
+                        app.refresh_lists();
+                        app.refresh_library();
+                        let recent = app.reconnect_reload.get().is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(120));
+                        if !recent {
+                            app.reconnect_reload.set(Some(std::time::Instant::now()));
+                            app.reload_page();
+                        }
+                    }
                 }
-                Err(_) => app.signed_out(),
+                Err(e) if e.status == 401 => app.signed_out(),
+                // the session is still to be filled in: whatever the
+                // answer, it's asked again in a while
+                Err(e) if e.offline() || e.unavailable() || app.signed_in_blind.get() => {
+                    app.reconnect_tries.set(app.reconnect_tries.get() + 1);
+                    app.set_offline(true);
+                }
+                // it answers, with something else to say: not offline
+                Err(_) => app.set_offline(false),
             }
         });
     }
 
     fn signed_in(self: &Rc<Self>, me: model::WhoAmI) {
+        self.begin_session(me);
+        self.history.borrow_mut().clear();
+        self.go("home", "");
+    }
+
+    /// The server answered after starting offline: the page on screen stays.
+    fn signed_in_again(self: &Rc<Self>, me: model::WhoAmI) {
+        self.begin_session(me);
+        self.reload_page();
+    }
+
+    fn begin_session(self: &Rc<Self>, me: model::WhoAmI) {
+        // someone else on this computer: nothing of the last one's stays
+        let last = self.settings.borrow().account.as_ref().map(|a| a.username.clone());
+        if last.is_some_and(|u| u != me.username) {
+            // what the last one was hearing isn't this one's to count
+            self.forget_listen();
+            self.reset_account();
+        }
+        self.signed_in_blind.set(false);
+        self.show_account(&me);
         let ui = self.ui();
         let g = ui.global::<Session>();
-        let lang = self.lang();
-        g.set_face(crate::identicon::face(&me.username, me.avatar_url.as_deref()));
-        g.set_display_name(me.display_name().into());
-        g.set_first_name(me.first_name().into());
-        g.set_email(me.email.clone().unwrap_or_default().into());
-        g.set_two_step(match me.mfa_enabled {
-            Some(true) => self.t("settings.twoStepOn").into(),
-            Some(false) => self.t("settings.twoStepOff").into(),
-            None => SharedString::default(),
-        });
-        g.set_member_since(me.member_since.as_deref().map(|d| fmt::long_date(&lang, d)).unwrap_or_default().into());
-        g.set_username(me.username.into());
-        g.set_admin(me.role == "ADMIN");
         // Where the account is edited: HomeAuth's own page.
         let api = self.api();
         let w = self.ui.clone();
@@ -401,20 +517,41 @@ impl App {
         g.set_checking(false);
         g.set_signed_in(true);
         g.set_busy(false);
+        g.set_mfa(false);
         g.set_error(SharedString::default());
         let session = self.api().session();
-        if session.is_some() {
+        {
             let mut s = self.settings.borrow_mut();
-            if s.session != session {
+            if session.is_some() {
                 s.session = session;
-                s.save();
             }
+            s.account = Some(me);
+            s.save();
         }
         self.report_version();
         self.refresh_lists();
         self.refresh_library();
-        self.history.borrow_mut().clear();
-        self.go("home", "");
+        if self.downloads.borrow().by_video.values().any(|d| d.phase == 1) {
+            self.poll_jobs();
+        }
+    }
+
+    fn show_account(&self, me: &model::WhoAmI) {
+        let ui = self.ui();
+        let g = ui.global::<Session>();
+        let lang = self.lang();
+        g.set_face(crate::identicon::face(&me.username, me.avatar_url.as_deref()));
+        g.set_display_name(me.display_name().into());
+        g.set_first_name(me.first_name().into());
+        g.set_email(me.email.clone().unwrap_or_default().into());
+        g.set_two_step(match me.mfa_enabled {
+            Some(true) => self.t("settings.twoStepOn").into(),
+            Some(false) => self.t("settings.twoStepOff").into(),
+            None => SharedString::default(),
+        });
+        g.set_member_since(me.member_since.as_deref().map(|d| fmt::long_date(&lang, d)).unwrap_or_default().into());
+        g.set_username(me.username.clone().into());
+        g.set_admin(me.role == "ADMIN");
     }
 
     /// Your library: what's liked.
@@ -424,23 +561,8 @@ impl App {
             if let Ok(lib) = r {
                 *app.liked.borrow_mut() = lib.items.iter().map(crate::lists::key).collect();
                 *app.library.borrow_mut() = Some(lib.items);
-                let keys: Vec<(String, bool)> = app
-                    .lists
-                    .borrow()
-                    .values()
-                    .flat_map(|l| match (&l.all, &l.rows) {
-                        (Some(all), _) => all.iter().map(|r| r.key.to_string()).collect::<Vec<_>>(),
-                        (None, Some(rows)) => rows.iter().map(|r| r.key.to_string()).collect(),
-                        _ => vec![],
-                    })
-                    .map(|k| {
-                        let liked = app.liked.borrow().contains(&k);
-                        (k, liked)
-                    })
-                    .collect();
-                for (k, liked) in keys {
-                    app.refresh_liked(&k, liked);
-                }
+                app.refresh_all_liked();
+                app.library_changed();
                 // a link just downloaded can be played now
                 if app.ui().global::<Cap>().get_open() {
                     app.cap_render();
@@ -460,9 +582,19 @@ impl App {
     fn signed_out(self: &Rc<Self>) {
         let ui = self.ui();
         let g = ui.global::<Session>();
+        let was_in = g.get_signed_in();
         g.set_checking(false);
         g.set_signed_in(false);
         g.set_busy(false);
+        g.set_mfa(false);
+        self.signed_in_blind.set(false);
+        self.set_offline(false);
+        // Nothing to ask the server for until someone signs in. The queue
+        // stays, paused where it was, for when the session comes back.
+        self.downloads.borrow_mut().stop_polling();
+        if was_in {
+            self.pause_for_login();
+        }
         let api = self.api();
         let w = self.ui.clone();
         let _ = slint::spawn_local(async move {
@@ -474,41 +606,54 @@ impl App {
         });
     }
 
-    fn login(self: &Rc<Self>, user: String, pass: String) {
+    /// `code`: the second step's, when the account has one.
+    fn login(self: &Rc<Self>, user: String, pass: String, code: Option<String>) {
         let ui = self.ui();
         let g = ui.global::<Session>();
         g.set_busy(true);
         g.set_error(SharedString::default());
         let api = self.api();
-        let app = self.clone();
-        let _ = slint::spawn_local(async move {
-            let res = rt().spawn(async move { api.login(user.trim(), &pass).await }).await.unwrap();
-            match res {
-                Ok(me) => app.signed_in(me),
-                Err(e) => {
-                    let msg = match e.status {
-                        401 => app.t("login.failed"),
-                        503 => app.t("login.unreachable"),
-                        0 => app.t("login.unreachable"),
-                        _ if e.message.is_empty() => app.t("login.error"),
-                        _ => e.message.clone(),
-                    };
-                    let ui = app.ui();
-        let g = ui.global::<Session>();
-                    g.set_busy(false);
-                    g.set_error(msg.into());
-                }
+        self.fetch(async move { api.login(user.trim(), &pass, code.as_deref()).await }, |app, r| match r {
+            Ok(me) => app.signed_in(me),
+            Err(e) => {
+                let ui = app.ui();
+                let g = ui.global::<Session>();
+                g.set_busy(false);
+                let msg = match login_failure(&e) {
+                    Login::AskCode => {
+                        g.set_mfa(true);
+                        String::new()
+                    }
+                    Login::WrongCode => app.t("login.codeInvalid"),
+                    Login::WrongPassword => {
+                        g.set_mfa(false);
+                        app.t("login.failed")
+                    }
+                    Login::Unreachable => app.t("login.unreachable"),
+                    Login::TooMany => app.t("login.tooMany"),
+                    Login::Other if e.detail().is_empty() => app.t("login.error"),
+                    Login::Other => e.detail().to_string(),
+                };
+                g.set_error(msg.into());
             }
         });
     }
 
     fn logout(self: &Rc<Self>) {
-        self.stop_player();
+        // the song playing counts, with the session it was heard in
+        let listen = self.send_listen();
         let api = self.api();
-        rt().spawn(async move { api.logout().await });
+        rt().spawn(async move {
+            if let Some(listen) = listen {
+                let _ = listen.await;
+            }
+            api.logout().await
+        });
+        self.reset_account();
         {
             let mut s = self.settings.borrow_mut();
             s.session = None;
+            s.account = None;
             s.save();
         }
         let server = self.settings.borrow().server.clone();
@@ -518,17 +663,55 @@ impl App {
         self.signed_out();
     }
 
+    /// What the app holds for the account that was in: the player and its
+    /// queue, downloads, lists and pages. Gone on sign-out, and when someone
+    /// else signs in.
+    fn reset_account(self: &Rc<Self>) {
+        self.stop_player();
+        self.save_snapshot();
+        *self.downloads.borrow_mut() = Default::default();
+        self.liked.borrow_mut().clear();
+        *self.library.borrow_mut() = None;
+        self.playlists.borrow_mut().clear();
+        self.mixes.borrow_mut().clear();
+        *self.home_listens.borrow_mut() = 0;
+        self.home_failed.set([false; 2]);
+        self.lists.borrow_mut().clear();
+        *self.coll.borrow_mut() = Default::default();
+        *self.lib.borrow_mut() = Default::default();
+        *self.jobs.borrow_mut() = Default::default();
+        *self.import.borrow_mut() = Default::default();
+        *self.stats.borrow_mut() = Default::default();
+        *self.admin.borrow_mut() = Default::default();
+        *self.search.borrow_mut() = Default::default();
+        let ui = self.ui();
+        ui.global::<Srch>().set_text(SharedString::default());
+        self.search_edited(String::new());
+        let l = ui.global::<Lists>();
+        l.set_mine(ModelRc::default());
+        l.set_liked_count(-1);
+        l.set_active_jobs(0);
+        let h = ui.global::<HomeState>();
+        h.set_some_failed(false);
+        h.set_quick(ModelRc::default());
+        h.set_recent(ModelRc::default());
+        h.set_mixes(ModelRc::default());
+        h.set_mixes_loading(true);
+        h.set_artists(ModelRc::default());
+        h.set_top(ModelRc::default());
+        h.set_activity(ModelRc::default());
+        h.set_suggestions(ModelRc::default());
+        h.set_suggestions_loading(true);
+    }
+
     /// The sidebar's playlists and the liked count.
     pub fn refresh_lists(self: &Rc<Self>) {
         let api = self.api();
-        let app = self.clone();
-        let _ = slint::spawn_local(async move {
-            let res = rt().spawn(async move { api.my_playlists().await }).await.unwrap();
+        self.fetch(async move { api.my_playlists().await }, |app, res| {
             match res {
                 Ok(r) => {
                     let ui = app.ui();
                     let g = ui.global::<Lists>();
-                    g.set_offline(false);
                     let mine: Vec<PlaylistCard> = r.items.iter().filter(|p| p.is_owner).map(playlist_card).collect();
                     g.set_mine(ModelRc::new(VecModel::from(mine)));
                     g.set_liked_count(r.liked_count.unwrap_or(-1) as i32);
@@ -542,18 +725,25 @@ impl App {
                         app.home_quick();
                     }
                 }
-                Err(e) => app.api_error(&e),
+                Err(e) => {
+                    // "add to playlist" with nothing cached: not loading forever
+                    app.ui().global::<AddTo>().set_loading(false);
+                    app.api_error(&e);
+                }
             }
         });
     }
 
     /// A request failed: offline flag, sign-out on 401, a toast otherwise.
     pub fn api_error(self: &Rc<Self>, e: &ApiError) {
-        let ui = self.ui();
-        if e.offline() {
-            ui.global::<Lists>().set_offline(true);
+        if e.offline() || e.unavailable() {
+            self.set_offline(true);
         } else if e.status == 401 {
-            self.signed_out();
+            if self.ui().global::<Session>().get_signed_in() {
+                self.signed_out();
+            }
+        } else if e.status == api::UNREADABLE {
+            self.toast_error(&self.t("common.loadError"));
         } else {
             self.toast_error(&e.message);
         }
@@ -584,7 +774,15 @@ impl App {
             let forward = match button {
                 MouseButton::Back => false,
                 MouseButton::Forward => true,
-                _ => return EventResult::Propagate,
+                _ => {
+                    // before Slint sees the press (see `refocus`)
+                    if state.is_pressed() {
+                        if let Some(ui) = app.upgrade().and_then(|a| a.ui.upgrade()) {
+                            ui.invoke_refocus();
+                        }
+                    }
+                    return EventResult::Propagate;
+                }
             };
             // on release, as Windows does
             if !state.is_pressed() {
@@ -614,8 +812,10 @@ impl App {
         // artist") shows the page.
         self.ui().global::<Player>().set_now_open(false);
         let route = Route { page: page.into(), arg: arg.into() };
+        self.keep_scroll();
         if self.history.borrow_mut().push(route) {
             self.sync_nav();
+            self.show_scroll(false);
         }
     }
 
@@ -623,16 +823,21 @@ impl App {
     pub fn replace_route(self: &Rc<Self>, route: Route) {
         self.history.borrow_mut().replace(route);
         self.sync_nav();
+        self.show_scroll(false);
     }
 
     pub fn back(self: &Rc<Self>) {
+        self.keep_scroll();
         self.history.borrow_mut().back();
         self.sync_nav();
+        self.show_scroll(true);
     }
 
     pub fn forward(self: &Rc<Self>) {
+        self.keep_scroll();
         if self.history.borrow_mut().forward() {
             self.sync_nav();
+            self.show_scroll(true);
         }
     }
 
@@ -789,7 +994,8 @@ impl App {
     }
 
     pub fn toggle_like(self: &Rc<Self>, t: &Track) {
-        let like = !self.liked.borrow().contains(&crate::lists::key(t));
+        // as the ♥ shows it (its own flag while the library hasn't loaded)
+        let like = !self.is_liked(t);
         self.set_like(t, like);
     }
 
@@ -803,6 +1009,8 @@ impl App {
             self.liked.borrow_mut().remove(&key);
         }
         self.refresh_liked(&key, like);
+        self.player_liked(&key, like);
+        let before = self.library_like(t, like);
         let api = self.api();
         let track = t.clone();
         self.fetch(
@@ -821,6 +1029,10 @@ impl App {
                             });
                         }
                         app.refresh_lists();
+                        // without it the ♥ goes by each song's own flag
+                        if app.library.borrow().is_none() {
+                            app.refresh_library();
+                        }
                     }
                     Err(_) => {
                         if like {
@@ -829,6 +1041,8 @@ impl App {
                             app.liked.borrow_mut().insert(key.clone());
                         }
                         app.refresh_liked(&key, !like);
+                        app.player_liked(&key, !like);
+                        app.library_restore(before);
                         app.toast_error(&app.t("track.likeFailed"));
                     }
                 }
@@ -954,6 +1168,16 @@ impl App {
     }
 
     // ── window ──
+    /// To the front, as far as the window system lets an app do that itself.
+    pub fn raise(&self) {
+        let ui = self.ui();
+        let _ = ui.show();
+        ui.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
+    }
+
     fn wire_window(self: &Rc<Self>, ui: &AppWindow) {
         let w = ui.as_weak();
         let covers = self.covers.clone();
@@ -981,6 +1205,29 @@ impl App {
     }
 }
 
+/// What a failed login means for the form.
+#[derive(Debug, PartialEq)]
+enum Login {
+    /// Right password; the account wants its second step.
+    AskCode,
+    WrongCode,
+    WrongPassword,
+    Unreachable,
+    TooMany,
+    Other,
+}
+
+fn login_failure(e: &ApiError) -> Login {
+    match (e.status, e.detail()) {
+        (401, "mfa_required") => Login::AskCode,
+        (401, "mfa_invalid") => Login::WrongCode,
+        (401, _) => Login::WrongPassword,
+        (0 | 500..=599, _) => Login::Unreachable,
+        (429, _) => Login::TooMany,
+        _ => Login::Other,
+    }
+}
+
 pub fn playlist_card(p: &model::PlaylistSummary) -> PlaylistCard {
     PlaylistCard {
         id: p.id.clone().into(),
@@ -1000,6 +1247,19 @@ mod tests {
 
     fn r(page: &str) -> Route {
         Route { page: page.into(), arg: String::new() }
+    }
+
+    #[test]
+    fn a_failed_login_says_what_to_do() {
+        let e = |status, message: &str| ApiError { status, message: message.into() };
+        assert_eq!(login_failure(&e(401, "401: mfa_required")), Login::AskCode);
+        assert_eq!(login_failure(&e(401, "401: mfa_invalid")), Login::WrongCode);
+        assert_eq!(login_failure(&e(401, "401: invalid credentials")), Login::WrongPassword);
+        assert_eq!(login_failure(&e(502, "502: Bad Gateway")), Login::Unreachable);
+        assert_eq!(login_failure(&e(503, "503: auth unavailable")), Login::Unreachable);
+        assert_eq!(login_failure(&e(0, "connection refused")), Login::Unreachable);
+        assert_eq!(login_failure(&e(429, "429: too many attempts")), Login::TooMany);
+        assert_eq!(login_failure(&e(400, "400: bad request")), Login::Other);
     }
 
     #[test]

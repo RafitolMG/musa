@@ -385,7 +385,7 @@ impl App {
         g.set_phase(if s.phase.is_empty() { "idle" } else { s.phase }.into());
         g.set_error(s.error.clone().into());
         g.set_playlist(s.playlist.clone().into());
-        g.set_capped(s.capped);
+        g.set_capped(if s.capped { self.tp("import.capped", &[("n", &s.total.to_string())]) } else { String::new() }.into());
         g.set_total(if s.total > 0 { self.tp("common.tracks", &[("n", &s.total.to_string())]) } else { String::new() }.into());
         g.set_pct(s.pct as f32);
         g.set_current(s.current.clone().into());

@@ -242,13 +242,15 @@ _lock = threading.Lock()
 
 def snapshot() -> Snapshot:
     """The live snapshot, rebuilt when the DB changed (checked at most every
-    couple of seconds). Concurrent callers during a rebuild get the old one."""
+    couple of seconds). Concurrent callers during a rebuild get the old one,
+    unless this process has written since it was built: then they wait, so a
+    page asked for right after a download already has it."""
     global _current
     cur = _current
     now = time.monotonic()
     if cur is not None and cur.generation == db.generation and now - cur.built_at < _MIN_REBUILD_INTERVAL:
         return cur
-    if not _lock.acquire(blocking=cur is None):
+    if not _lock.acquire(blocking=cur is None or cur.generation != db.generation):
         return cur  # type: ignore[return-value]
     try:
         cur = _current

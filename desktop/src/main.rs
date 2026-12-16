@@ -8,6 +8,7 @@ mod downloads;
 mod fmt;
 mod i18n;
 mod identicon;
+mod instance;
 mod lists;
 mod menu;
 mod model;
@@ -35,7 +36,43 @@ pub fn rt() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// A panic goes to crash.log next to the player's state, besides stderr:
+/// started from the launcher (and on Windows, always) that is nowhere.
+fn log_panics() {
+    use std::io::Write;
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default(info);
+        let Some(dir) = dirs::data_dir().map(|d| d.join("ytdl")) else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("crash.log");
+        // the latest are what matter
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+            let _ = std::fs::remove_file(&path);
+        }
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        let line = format!("{} {} thread {thread}: {info}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), env!("CARGO_PKG_VERSION"));
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }));
+}
+
 fn main() {
+    // What the updater asks a new version before it takes this one's place.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    log_panics();
+    // Open already: that window comes up instead of a second one.
+    if !instance::claim() {
+        eprintln!("MUSA is already open");
+        return;
+    }
+    // After claiming: only a start that is going to show its window counts
+    // as a try of a new version.
+    update::after_swap();
     // On Wayland winit already waits for the compositor's frame callback before
     // each frame, and NVIDIA's driver waits for vblank again in the swap Slint
     // asks for: every frame took two refreshes (scrolling at 30 fps on a 60 Hz
@@ -65,5 +102,11 @@ fn main() {
             app.media_init();
         }
     });
+    // The window has been up a while: a new version works.
+    slint::Timer::single_shot(std::time::Duration::from_secs(2), update::swap_ok);
+    // Windows asks PowerShell for the time zone: once, and not on the way to a page.
+    #[cfg(windows)]
+    drop(rt().spawn_blocking(|| fmt::timezone()));
     ui.run().expect("event loop");
+    instance::release();
 }

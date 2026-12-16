@@ -3,12 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Ellipsis, FileDown, GripVertical, ImageOff, ImagePlus, ListMusic, Pencil, Search, Share2, Trash2 } from 'lucide-react'
 import { API_BASE, api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { PlaylistDetail, PlaylistTrackRow, PlaylistVisibility } from '@/shared/api/types'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { VisibilityPicker } from '@/features/playlists/CreatePlaylistSheet'
 import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
+import { PLAYLIST_DESCRIPTION_MAX, PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { PlaylistRecommendations } from '@/features/playlists/PlaylistRecommendations'
 import { prepareCover } from '@/features/playlists/prepareCover'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
@@ -47,12 +49,13 @@ function PlaylistView({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['playlist', id], queryFn: () => api.playlist(id), enabled: !!id })
 
   if (q.isLoading) return <RowSkeletons count={10} />
-  if (q.isError || !q.data) {
+  // A failed refetch keeps what was there.
+  if (!q.data) {
     // Offline: a downloaded playlist still opens from its on-device copy.
     const tracks = off.offlineTracksFor(id)
-    if (tracks.length > 0) return <OfflinePlaylist name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />
+    if (tracks.length > 0) return <OfflinePlaylist id={id} name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />
     return (
-      <Notice tone="error" icon={<ListMusic className="size-6" />} title={t('common.loadError')} hint={q.error?.message}>
+      <Notice tone="error" icon={<ListMusic className="size-6" />} title={t('common.loadError')} hint={q.error ? errorText(q.error) : undefined}>
         <ButtonLink to="/library">{t('nav.library')}</ButtonLink>
       </Notice>
     )
@@ -67,8 +70,12 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
   const playFrom = usePlayFrom()
   const duration = useDurationText()
   const id = playlist.id
+  const reorderKey = useMemo(() => ['playlist-reorder', id], [id])
   const [order, setOrder] = useState<PlaylistTrackRow[]>(playlist.tracks)
-  useEffect(() => setOrder(playlist.tracks), [playlist.tracks])
+  // While moves are on their way the server's copy is behind the screen.
+  useEffect(() => {
+    if (qc.isMutating({ mutationKey: reorderKey }) === 0) setOrder(playlist.tracks)
+  }, [playlist.tracks, qc, reorderKey])
   const [reordering, setReordering] = useState(false)
   const [menu, setMenu] = useState<Anchor | null>(null)
   const [editing, setEditing] = useState(false)
@@ -87,12 +94,23 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
     qc.invalidateQueries({ queryKey: ['playlists'] })
   }
   const reorder = useMutation({
+    mutationKey: reorderKey,
+    // Each move sends the whole order: they must reach the server in turn.
+    scope: { id: `playlist-reorder/${id}` },
     mutationFn: (next: PlaylistTrackRow[]) => api.reorderPlaylist(id, next.map((x) => ({ video_id: x.video_id, codec: x.codec, bitrate: x.bitrate }))),
-    onError: () => {
-      setOrder(playlist.tracks)
-      toast({ message: t('common.error'), variant: 'err' })
+    onError: () => toast({ message: t('common.error'), variant: 'err' }),
+    onSettled: () => {
+      if (qc.isMutating({ mutationKey: reorderKey }) > 1) return
+      // The last move is in: show the server's order, which also undoes a
+      // failed one. Taken by hand, as an unchanged answer wouldn't re-render.
+      const before = qc.getQueryState(['playlist', id])?.dataUpdatedAt
+      void qc.invalidateQueries({ queryKey: ['playlist', id] }).then(() => {
+        const st = qc.getQueryState<PlaylistDetail>(['playlist', id])
+        if (st?.data && st.dataUpdatedAt !== before && qc.isMutating({ mutationKey: reorderKey }) === 0) setOrder(st.data.tracks)
+      })
+      // The collage shows the first four.
+      void qc.invalidateQueries({ queryKey: ['playlists'] })
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['playlist', id] }),
   })
   const remove = useMutation({
     mutationFn: (k: { video_id: string; codec: string; bitrate: string }) => api.removeFromPlaylist(id, k.video_id, k.codec, k.bitrate),
@@ -342,12 +360,15 @@ function EditSheet({ playlist, covers, onClose }: { playlist: PlaylistDetail; co
       await api.updatePlaylist(playlist.id, { name: name.trim(), description: description.trim() || null, visibility })
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['playlist', playlist.id] })
-      qc.invalidateQueries({ queryKey: ['playlists'] })
       toast({ message: t('playlist.saved'), variant: 'success' })
       onClose()
     },
-    onError: () => toast({ message: t('common.error'), variant: 'err' }),
+    onError: (e) => toast({ message: errorText(e), variant: 'err' }),
+    // A failure after the cover went up still changed it.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['playlist', playlist.id] })
+      qc.invalidateQueries({ queryKey: ['playlists'] })
+    },
   })
   return (
     <Sheet title={t('playlist.edit')} onClose={onClose}>
@@ -361,11 +382,11 @@ function EditSheet({ playlist, covers, onClose }: { playlist: PlaylistDetail; co
         <CoverPicker current={playlist.cover_url} covers={covers} draft={cover} onChange={setCover} />
         <label className="flex flex-col gap-1.5">
           <span className="field-label">{t('playlist.name')}</span>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus />
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={PLAYLIST_NAME_MAX} autoFocus />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className="field-label">{t('playlist.description')}</span>
-          <textarea className="input !h-24 py-2 resize-none" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
+          <textarea className="input !h-24 py-2 resize-none" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={PLAYLIST_DESCRIPTION_MAX} />
         </label>
         <VisibilityPicker value={visibility} onChange={setVisibility} />
         <div className="flex justify-end gap-2">
@@ -453,9 +474,12 @@ function DeleteSheet({ playlist, onClose }: { playlist: PlaylistDetail; onClose:
   const qc = useQueryClient()
   const toast = useToast()
   const navigate = useNavigate()
+  const off = useOffline()
   const del = useMutation({
     mutationFn: () => api.deletePlaylist(playlist.id),
     onSuccess: () => {
+      // Its copy on this device could no longer be reached to remove it.
+      void off.removePlaylist(playlist.id).catch(() => undefined)
       qc.invalidateQueries({ queryKey: ['playlists'] })
       toast({ message: t('playlist.deleted'), variant: 'success' })
       navigate('/library', { replace: true })
@@ -496,8 +520,9 @@ function exportJson(
     .catch((e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }))
 }
 
-function OfflinePlaylist({ name, tracks }: { name: string; tracks: PlaylistTrackRow[] }) {
+function OfflinePlaylist({ id, name, tracks }: { id: string; name: string; tracks: PlaylistTrackRow[] }) {
   const t = useT()
+  const navigate = useNavigate()
   const playFrom = usePlayFrom()
   const items = useMemo(() => tracks.map(playlistRowToLibrary), [tracks])
   const pb = useCollectionPlayback(items)
@@ -510,7 +535,14 @@ function OfflinePlaylist({ name, tracks }: { name: string; tracks: PlaylistTrack
         kicker={t('library.offline')}
         title={name}
         meta={[t('common.tracks', { n: tracks.length })]}
-        actions={<CollectionActions local={items} external={[]} ctx={ctx} />}
+        actions={
+          <CollectionActions
+            local={items}
+            external={[]}
+            ctx={ctx}
+            extra={<OfflineDownloadButton id={id} name={name} tracks={tracks} onRemoved={() => navigate('/library?tab=offline', { replace: true })} />}
+          />
+        }
       />
       <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, { ...ctx, to: pb.here })} />
     </div>

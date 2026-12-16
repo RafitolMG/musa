@@ -14,6 +14,10 @@ pub struct Settings {
     pub lang: String,
     /// The `ytdl_session` cookie.
     pub session: Option<String>,
+    /// Who signed in last, as the server said: shown when it can't be
+    /// reached, and the queue kept is theirs.
+    #[serde(default)]
+    pub account: Option<crate::model::WhoAmI>,
     pub volume: f32,
     pub muted: bool,
     /// Liked songs: 0 recent, 1 title, 2 artist.
@@ -34,7 +38,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new(), voice: "magenta".into() }
+        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, account: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new(), voice: "magenta".into() }
     }
 }
 
@@ -59,6 +63,7 @@ impl Settings {
             if url != s.server {
                 s.server = url;
                 s.session = None;
+                s.account = None;
             }
         }
         s

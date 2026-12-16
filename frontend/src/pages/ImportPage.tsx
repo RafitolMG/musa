@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheck, Download, FileUp, ListMusic, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { slimTrackListCsv } from '@/features/capture/trackListCsv'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { YtmPlaylist } from '@/shared/api/types'
 import { useT } from '@/shared/i18n'
 import { Button, ButtonLink } from '@/shared/ui/Button'
@@ -52,7 +54,14 @@ export default function ImportPage() {
     }
   }, [phase, qc])
 
-  useEffect(() => () => wsRef.current?.close(), [])
+  useEffect(
+    () => () => {
+      const ws = wsRef.current
+      wsRef.current = null
+      ws?.close()
+    },
+    [],
+  )
 
   const reset = () => {
     setPlaylistName(null)
@@ -65,16 +74,20 @@ export default function ImportPage() {
     setErrorMsg(null)
   }
 
-  const subscribe = useCallback((jobId: string) => {
-    wsRef.current?.close()
+  const subscribe = useCallback((jobId: string, attempt = 0) => {
+    const old = wsRef.current
+    wsRef.current = null
+    old?.close()
     const ws = new WebSocket(wsUrl(`/ws/progress/${jobId}`))
     wsRef.current = ws
     // Distinguishes "the server finished and closed" from "the connection
     // dropped mid-import", which otherwise leaves the page stuck on progress
     // that will never advance (same guard as useCapture).
     let terminated = false
+    let heard = false
     let snapshotStatus: string | null = null
     ws.onmessage = (ev) => {
+      heard = true
       const d = JSON.parse(ev.data) as Record<string, unknown>
       switch (d.type) {
         case 'snapshot': {
@@ -96,8 +109,9 @@ export default function ImportPage() {
           setPct((d.value as number) ?? 0)
           break
         case 'track_skipped': {
-          const message = (d.message as string) ?? ''
-          const noMatch = message.includes('no match')
+          // A server from before `reason` only said so in English.
+          const noMatch = d.reason === 'no_match' || String(d.message ?? '').includes('no match')
+          const message = noMatch ? t('import.noMatchOne') : ((d.message as string) ?? '')
           setCounts((c) => ({
             ...c,
             no_match: c.no_match + (noMatch ? 1 : 0),
@@ -137,8 +151,8 @@ export default function ImportPage() {
       setErrorMsg(t('import.lostConnection'))
     }
     ws.onclose = () => {
-      if (wsRef.current === ws) wsRef.current = null
-      if (terminated) return
+      // Closed on purpose: a new import, or the page went away.
+      if (wsRef.current !== ws || terminated) return
       // Finished before we subscribed and its outcome has expired server-side:
       // the row still says how it ended.
       if (snapshotStatus === 'done') {
@@ -146,7 +160,23 @@ export default function ImportPage() {
         setPhase('done')
         return
       }
-      // The import is still running server-side; we just can't follow it.
+      if (snapshotStatus === 'cancelled') {
+        setPhase('idle')
+        return
+      }
+      if (snapshotStatus === 'error' || snapshotStatus === 'interrupted') {
+        setPhase('error')
+        return
+      }
+      // Dropped mid-import: it goes on server-side, so follow it again. The
+      // server replays how it ended if it already has.
+      const next = heard ? 0 : attempt + 1
+      if (next <= 5) {
+        window.setTimeout(() => {
+          if (wsRef.current === ws) subscribe(jobId, next)
+        }, 2000)
+        return
+      }
       setErrorMsg((m) => m ?? t('import.maybeRunning'))
       setPhase((p) => (p === 'running' ? 'error' : p))
     }
@@ -162,10 +192,10 @@ export default function ImportPage() {
       const unnamed = /^https?:\/\/\S+$/.test(source.trim()) ? '' : t('import.defaultName')
       const { job_id } = ytUrl
         ? await api.downloadPlaylist(ytUrl, { name: name.trim() })
-        : await api.importTracklist(source.trim(), name.trim() || unnamed)
+        : await api.importTracklist(slimTrackListCsv(source.trim()), name.trim() || unnamed)
       subscribe(job_id)
     } catch (e) {
-      setErrorMsg(e instanceof ApiError ? e.message : String(e))
+      setErrorMsg(errorText(e))
       setPhase('error')
     }
   }, [source, name, phase, subscribe, t])
@@ -182,7 +212,7 @@ export default function ImportPage() {
         const { job_id } = await api.downloadPlaylist(p.url, { name: title })
         subscribe(job_id)
       } catch (e) {
-        setErrorMsg(e instanceof ApiError ? e.message : String(e))
+        setErrorMsg(errorText(e))
         setPhase('error')
       }
     },
@@ -260,7 +290,7 @@ export default function ImportPage() {
           <div className="mb-3 flex items-baseline justify-between gap-3">
             <div className="min-w-0 truncate font-semibold text-ink-hi">
               {playlistName ?? t('import.importing')}
-              {capped && <span className="ml-2 text-sm font-normal text-sun">{t('import.capped')}</span>}
+              {capped && <span className="ml-2 text-sm font-normal text-sun">{t('import.capped', { n: total })}</span>}
             </div>
             {total > 0 && <div className="shrink-0 text-sm text-ink-lo tabular-nums">{t('common.tracks', { n: total })}</div>}
           </div>
@@ -318,7 +348,7 @@ function YtmAccountPlaylists({ busy, onImport }: { busy: boolean; onImport: (p: 
   if (q.error) {
     // 409: the server has no cookies. 404: a server from before this list.
     if (q.error instanceof ApiError && (q.error.status === 409 || q.error.status === 404)) return null
-    return <Notice tone="error" icon={<TriangleAlert className="size-6" />} title={t('import.ytmFailed')} hint={q.error.message} />
+    return <Notice tone="error" icon={<TriangleAlert className="size-6" />} title={t('import.ytmFailed')} hint={errorText(q.error)} />
   }
   if (!q.data?.length) return null
   return (

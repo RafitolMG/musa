@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Disc3, RotateCcw, Shuffle } from 'lucide-react'
 import { ApiError, api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { AlbumDetailResponse, CatalogItem, ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { albumKey, normalizeTitle } from '@/features/albums/libraryAlbums'
 import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
@@ -133,7 +134,11 @@ function AlbumView({
   const queue = useMemo(() => (playable.length ? playable : missing.map(toPreviewItem)), [playable, missing])
   const pb = useCollectionPlayback(queue)
   const ctx = { label: title, to: pb.here, kind: 'album' }
-  const offlineKey = `album:${albumKey(title)}`
+  // The same from the first render on: /albums/find goes by its URL, since the
+  // edition it finds can be titled otherwise. The artist too, as titles repeat.
+  const offlineKey = byId
+    ? `album:${albumKey(title)}|${albumKey(album?.artist ?? '')}`
+    : `album:${albumKey(fallbackTitle)}|${albumKey(fallbackArtist ?? '')}`
 
   if (loading && owned.length === 0)
     return (
@@ -151,7 +156,7 @@ function AlbumView({
     )
 
   if (!loading && !detail && owned.length === 0)
-    return <Notice tone="error" icon={<Disc3 className="size-6" />} title={t('common.notFound')} hint={error?.message} />
+    return <Notice tone="error" icon={<Disc3 className="size-6" />} title={t('common.notFound')} hint={error && !(error instanceof ApiError && error.status === 404) ? errorText(error) : undefined} />
 
   const artists = splitArtists(artist)
   return (

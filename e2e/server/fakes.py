@@ -690,10 +690,11 @@ def suggestions_for(q: str) -> list[str]:
 
 
 # "rafa" maps onto the seeded dev user so a real login lands on a real library.
+# He has the second factor on: his authenticator always shows `mfaCode`.
 HOMEAUTH_USERS = {
     "rafa": {"password": "correct-horse", "id": "dev-user", "role": "ADMIN",
              "name": "Rafa", "surname": "Molina", "email": "rafa@example.test",
-             "mfaEnabled": True, "createdAt": "2026-09-14T18:02:11"},
+             "mfaEnabled": True, "mfaCode": "246810", "createdAt": "2026-09-14T18:02:11"},
     "lola": {"password": "lola-pass-123", "id": "u-e2e-user", "role": "USER",
              "name": "Lola", "surname": None, "email": "lola@example.test",
              "mfaEnabled": False, "createdAt": "2026-11-02T10:31:00",
@@ -723,8 +724,15 @@ def _homeauth(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content or b"{}")
         name = (body.get("usernameOrEmail") or "").split("@")[0].lower()
         user = HOMEAUTH_USERS.get(name)
+        # The bodies HomeAuth's GlobalExceptionHandler sends for each refusal.
         if not user or body.get("password") != user["password"]:
-            return _json(request, 401, {"error": "invalid_credentials"})
+            return _json(request, 401, {"status": 401, "error": "Unauthorized", "message": "Invalid credentials"})
+        if user["mfaEnabled"]:
+            code = (body.get("mfaCode") or "").strip()
+            if not code:
+                return _json(request, 401, {"status": 401, "error": "MFA_REQUIRED", "message": "MFA code required"})
+            if code != user["mfaCode"]:
+                return _json(request, 401, {"status": 401, "error": "Unauthorized", "message": "Invalid MFA code"})
         token = uuid.uuid4().hex
         with _refresh_lock:
             _refresh_tokens[token] = name

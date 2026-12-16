@@ -25,7 +25,10 @@ impl App {
         let hwnd = hwnd(&self.ui());
         #[cfg(not(windows))]
         let hwnd = None;
-        let config = PlatformConfig { display_name: "MUSA", dbus_name: "ytdl", hwnd };
+        // MPRIS's way to tell a second player of the same app apart: only a
+        // run against another server is one (main.rs keeps it to one window)
+        let dbus_name = if std::env::var_os("YTDL_URL").is_some() { format!("ytdl.instance{}", std::process::id()) } else { "ytdl".to_string() };
+        let config = PlatformConfig { display_name: "MUSA", dbus_name: &dbus_name, hwnd };
         let mut controls = match MediaControls::new(config) {
             Ok(c) => c,
             Err(e) => {
@@ -45,7 +48,8 @@ impl App {
     }
 
     fn media_event(self: &Rc<Self>, event: MediaControlEvent) {
-        let playing = self.player.borrow().is_playing();
+        // what was asked for, also while a track loads
+        let playing = self.player.borrow().wants_play();
         match event {
             MediaControlEvent::Play if !playing => self.toggle_play(),
             MediaControlEvent::Pause if playing => self.toggle_play(),
@@ -60,10 +64,7 @@ impl App {
             }
             MediaControlEvent::SetPosition(MediaPosition(at)) => self.seek(at.as_secs_f64()),
             MediaControlEvent::SetVolume(v) => self.set_volume(v as f32),
-            MediaControlEvent::Raise => {
-                use slint::ComponentHandle;
-                let _ = self.ui().show();
-            }
+            MediaControlEvent::Raise => self.raise(),
             _ => {}
         }
     }
@@ -78,7 +79,8 @@ impl App {
             return;
         };
         let key = crate::lists::key(t);
-        let cover = self.media_cover.borrow().clone();
+        // the size Google keeps cached: the shell shows it small
+        let cover = crate::covers::small(&self.media_cover.borrow());
         let stamp = format!("{key}|{cover}");
         if *self.media_key.borrow() != stamp {
             let dur = p.duration();

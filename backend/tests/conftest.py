@@ -23,10 +23,10 @@ _counter = {"n": 0}
 
 @pytest.fixture
 def new_session():
-    """Create a session row and return (session_id, user_id). `created_at` lets a
-    test backdate the row to exercise expiry. Ids are unique per call so tests
-    sharing the process-wide DB don't collide."""
-    def _make(*, role: str = "USER", created_at: str | None = None):
+    """Create a session row and return (session_id, user_id). `created_at` and
+    `last_seen_at` let a test backdate the row to exercise expiry. Ids are
+    unique per call so tests sharing the process-wide DB don't collide."""
+    def _make(*, role: str = "USER", created_at: str | None = None, last_seen_at: str | None = None):
         _counter["n"] += 1
         sid = f"sid-{_counter['n']}"
         uid = f"u-{_counter['n']}"
@@ -34,8 +34,9 @@ def new_session():
             session_id=sid, user_id=uid, username=uid, role=role,
             access_token="t", refresh_cookie="rc", access_expires_at=FUTURE,
         )
-        if created_at:
-            with db._write() as c:
-                c.execute("UPDATE sessions SET created_at=? WHERE id=?", (created_at, sid))
+        for col, value in (("created_at", created_at), ("last_seen_at", last_seen_at)):
+            if value:
+                with db._write() as c:
+                    c.execute(f"UPDATE sessions SET {col}=? WHERE id=?", (value, sid))
         return sid, uid
     return _make

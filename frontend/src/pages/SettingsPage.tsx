@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
-import { ArrowUpRight, Car, Keyboard, LogOut, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, Car, Keyboard, LogOut, RefreshCw, Trash2 } from 'lucide-react'
 import { updatesSupported } from '@/features/appUpdate/appUpdate'
 import { UpdateSection, useAppVersion } from '@/features/appUpdate/UpdateSection'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -17,6 +17,7 @@ import { Identity } from '@/app/shell/ProfileMenu'
 import { Button, buttonClass } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useIsDesktop } from '@/shared/ui/Overlay'
+import { LoadError } from '@/shared/ui/LoadError'
 
 export default function SettingsPage() {
   const t = useT()
@@ -80,12 +81,7 @@ export default function SettingsPage() {
 
       {user?.role === 'ADMIN' && <YtmSyncSection />}
 
-      {off.supported && (
-        <section className="settings-card">
-          <h2 className="settings-heading">{t('settings.storage')}</h2>
-          <Row label={t('library.offline')} value={`${(off.totalBytes / 1024 / 1024).toFixed(0)} MB`} />
-        </section>
-      )}
+      {off.supported && <StorageSection />}
 
       <section className="settings-card">
         <h2 className="settings-heading">{t('settings.app')}</h2>
@@ -200,7 +196,15 @@ function YtmSyncSection() {
   const run = useMutation({ mutationFn: () => api.runYtmSync(), onSuccess: report, onError: failed })
 
   const s = q.data
-  if (!s) return null
+  if (!s) {
+    if (!q.isError) return null
+    return (
+      <section className="settings-card">
+        <h2 className="settings-heading">{t('settings.ytm')}</h2>
+        <LoadError onRetry={() => void q.refetch()} />
+      </section>
+    )
+  }
   const enabled = wanted ?? s.enabled
   const busy = wanted !== null || toggle.isPending || run.isPending
   const locked = !s.available || busy
@@ -292,6 +296,55 @@ function CarSection() {
           </Button>
         )}
       </div>
+    </section>
+  )
+}
+
+/** Offline copies: what they take, and a way to drop them all. */
+const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(0)} MB`
+
+function StorageSection() {
+  const t = useT()
+  const toast = useToast()
+  const off = useOffline()
+  const confirm = (message: string, run: () => Promise<void>) => () =>
+    toast({
+      message,
+      variant: 'info',
+      durationMs: 6000,
+      action: {
+        label: t('common.delete'),
+        onClick: () => void run().catch(() => toast({ message: t('common.error'), variant: 'err' })),
+      },
+    })
+  const mine = off.ready && off.downloadedCollections().length > 0
+  const others = off.otherBytes > 0
+  const unused = off.unusedBytes > 0
+  return (
+    <section className="settings-card">
+      <h2 className="settings-heading">{t('settings.storage')}</h2>
+      <Row label={t('offline.mine')} value={mb(off.totalBytes)} />
+      {others && <Row label={t('offline.others')} value={mb(off.otherBytes)} />}
+      {unused && <Row label={t('offline.unused')} value={mb(off.unusedBytes)} />}
+      {(mine || others || unused) && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {mine && (
+            <Button icon={<Trash2 className="size-4" />} onClick={confirm(t('offline.removeAllConfirm'), off.removeAll)}>
+              {t('offline.removeAll')}
+            </Button>
+          )}
+          {others && (
+            <Button icon={<Trash2 className="size-4" />} onClick={confirm(t('offline.removeOthersConfirm'), off.removeOthers)}>
+              {t('offline.removeOthers')}
+            </Button>
+          )}
+          {unused && (
+            <Button icon={<Trash2 className="size-4" />} onClick={confirm(t('offline.removeUnusedConfirm'), off.removeUnused)}>
+              {t('offline.removeUnused')}
+            </Button>
+          )}
+        </div>
+      )}
     </section>
   )
 }

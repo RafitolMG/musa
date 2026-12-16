@@ -115,7 +115,7 @@ def test_devices_lists_live_sessions_seen_lately(new_session, releases):
     phone, phone_name = new_session()
     old_app, old_app_name = new_session()
     idle, idle_name = new_session()
-    lapsed, lapsed_name = new_session(created_at=_ago(config.SESSION_TTL_DAYS + 1))
+    lapsed, lapsed_name = new_session()
     dead, dead_name = new_session()
 
     assert _client(phone).post("/api/app/client", json={"platform": "android", "version": "1.0.2"}).status_code == 204
@@ -123,7 +123,8 @@ def test_devices_lists_live_sessions_seen_lately(new_session, releases):
     # An app from before this change: signed in, never says what it is.
     _set(old_app, last_seen_at=_ago(3))
     _set(idle, last_seen_at=_ago(DEVICES_SEEN_DAYS + 1))
-    _set(lapsed, last_seen_at=_ago(1))
+    # Unused for longer than a session lives, though not past the list's window.
+    _set(lapsed, last_seen_at=_ago(config.SESSION_TTL_DAYS + 1))
     # Its access token ran out and there's no refresh cookie to renew it.
     _set(dead, refresh_cookie=None, access_expires_at=_ago(1), last_seen_at=_ago(1))
 

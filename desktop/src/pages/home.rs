@@ -110,16 +110,14 @@ impl App {
                 move |app, r| {
                     let ui = app.ui();
                     let g = ui.global::<HomeState>();
+                    app.home_failed(0, r.is_err());
                     match r {
                         Ok(r) => {
                             let cards = r.items.iter().enumerate().map(|(i, t)| (app.track_card(t, None), Target::Track(i))).collect();
                             g.set_recent(app.set_cards("home.recent", r.items.clone(), cards, app.t("home.recent"), home));
                             app.home_is_new();
                         }
-                        Err(e) => {
-                            g.set_some_failed(true);
-                            app.api_error(&e);
-                        }
+                        Err(e) => app.api_error(&e),
                     }
                 }
             });
@@ -187,6 +185,7 @@ impl App {
                 let g = ui.global::<HomeState>();
                 g.set_mixes_busy(false);
                 g.set_mixes_loading(false);
+                app.home_failed(1, r.is_err());
                 match r {
                     Ok(m) => {
                         g.set_personalized(m.personalized);
@@ -195,10 +194,7 @@ impl App {
                         *app.mixes.borrow_mut() = m.mixes;
                         app.home_quick();
                     }
-                    Err(e) => {
-                        g.set_some_failed(true);
-                        app.api_error(&e);
-                    }
+                    Err(e) => app.api_error(&e),
                 }
             });
         }
@@ -223,6 +219,14 @@ impl App {
     }
 
     /// Liked, the five most recent of your playlists, then mixes up to 8 tiles.
+    /// The notice of a part that didn't load, from how each part went last.
+    fn home_failed(&self, part: usize, failed: bool) {
+        let mut parts = self.home_failed.get();
+        parts[part] = failed;
+        self.home_failed.set(parts);
+        self.ui().global::<HomeState>().set_some_failed(parts.iter().any(|f| *f));
+    }
+
     pub fn home_quick(self: &Rc<Self>) {
         let mut tiles: Vec<(CardItem, Target)> = vec![];
         tiles.push((

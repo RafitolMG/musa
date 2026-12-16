@@ -17,7 +17,7 @@ fn loose_bool<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     })
 }
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct WhoAmI {
     pub username: String,
     pub role: String,
@@ -194,6 +194,8 @@ pub struct Job {
     pub completed_at: String,
     #[serde(deserialize_with = "null_default")]
     pub owner_id: String,
+    /// The job a Retry of this one started: it can't be retried again.
+    pub retried_as: Option<String>,
 }
 
 impl Job {
@@ -450,7 +452,19 @@ pub struct ArtistImages {
 
 #[cfg(test)]
 mod tests {
-    use super::WhoAmI;
+    use super::{Job, WhoAmI};
+
+    #[test]
+    fn a_job_reads_with_the_newer_fields() {
+        let j: Job = serde_json::from_value(serde_json::json!({
+            "id": "j2", "url": "https://youtu.be/x", "status": "error", "progress_pct": 0.0,
+            "file_name": "x.mp3", "playlist_id": "p1", "retried_as": "j3"
+        }))
+        .unwrap();
+        assert_eq!(j.retried_as.as_deref(), Some("j3"));
+        let j: Job = serde_json::from_value(serde_json::json!({ "id": "j1", "retried_as": null })).unwrap();
+        assert_eq!(j.retried_as, None);
+    }
 
     #[test]
     fn home_greets_the_first_name_else_the_username() {

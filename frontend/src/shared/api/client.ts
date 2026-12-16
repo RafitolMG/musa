@@ -38,6 +38,7 @@ import type {
   YtmPlaylistDetail,
   YtmSync,
 } from './types'
+import { detailText } from './errors'
 import { mediaTokenSchema, whoamiSchema, type Validator } from './schemas'
 
 /**
@@ -145,9 +146,15 @@ function withCoverUrl<T extends { cover_url: string | null }>(p: T): T {
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** The server's own `detail`, without the status code. */
+  detail: string
+  /** Seconds to wait before asking again, from a 429's Retry-After. */
+  retryAfter: number | null
+  constructor(status: number, message: string, detail = message, retryAfter: number | null = null) {
     super(message)
     this.status = status
+    this.detail = detail
+    this.retryAfter = retryAfter
   }
 }
 
@@ -189,13 +196,15 @@ async function json<T>(
   }
   if (!res.ok) {
     const body = await res.text()
-    let detail = body
+    let detail: unknown = body
     try {
       detail = JSON.parse(body).detail ?? body
     } catch {
       // body is not JSON
     }
-    throw new ApiError(res.status, `${res.status}: ${detail}`)
+    const text = detailText(detail)
+    const wait = Number(res.headers.get('Retry-After'))
+    throw new ApiError(res.status, `${res.status}: ${text}`, text, wait > 0 ? wait : null)
   }
   const data = await res.json()
   // Validate at the boundary when a schema is supplied — a contract drift then
@@ -285,10 +294,10 @@ export const api = {
   },
 
   // ── auth ──
-  login: (usernameOrEmail: string, password: string) =>
+  login: (usernameOrEmail: string, password: string, mfaCode?: string) =>
     json(
       '/api/auth/login',
-      { method: 'POST', body: JSON.stringify({ usernameOrEmail, password }) },
+      { method: 'POST', body: JSON.stringify({ usernameOrEmail, password, mfaCode }) },
       whoamiSchema,
     ),
 
@@ -308,7 +317,9 @@ export const api = {
     }),
 
   authConfig: () =>
-    json<{ homeauth_base_url: string; register_url: string; account_url?: string }>('/api/auth/config'),
+    json<{ homeauth_base_url: string; register_url: string; account_url?: string; forgot_url?: string }>(
+      '/api/auth/config',
+    ),
 
   // ── search ──
   suggest: (q: string, hl = 'es') =>
@@ -469,6 +480,8 @@ export const api = {
     outcome: ListenOutcome
     context?: string
     session_id?: string
+    /** For a listen reported late: how long ago it ended. */
+    ago_sec?: number
   }) =>
     json<{ ok: true }>('/api/track/listen', {
       method: 'POST',

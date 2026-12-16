@@ -20,7 +20,9 @@ export function findCachedMix(qc: QueryClient, id: string): DailyMix | undefined
 }
 
 export const recentQuery = { queryKey: ['recent'] as const, queryFn: () => api.recentPlays(20), staleTime: 30_000 }
-export const statsQuery = { queryKey: ['my-stats', 'days'] as const, queryFn: () => api.myStats('days'), staleTime: 60_000 }
+/** "Your top this month": the calendar month, like the Stats page it leads to
+ *  (which shares this cache entry). */
+export const statsQuery = { queryKey: ['my-stats', 'month', 0] as const, queryFn: () => api.myStats('month'), staleTime: 60_000 }
 /** Polls while YouTube Music pages are still loading upstream. */
 export const exploreQuery = {
   queryKey: ['explore'] as const,

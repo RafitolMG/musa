@@ -85,7 +85,7 @@ export default function LikedSongsPage() {
 
       {lib.isLoading ? (
         <RowSkeletons count={12} />
-      ) : lib.isError ? (
+      ) : lib.isError && !lib.data ? (
         <>
           <Notice tone="error" title={t('common.loadError')} />
           <OfflineFallback />

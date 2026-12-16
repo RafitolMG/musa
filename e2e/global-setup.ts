@@ -25,6 +25,9 @@ export default async function globalSetup(_config: FullConfig) {
         await page.getByLabel('Username or email').fill('rafa')
         await page.getByLabel('Password').fill('correct-horse')
         await page.getByRole('button', { name: 'Sign in' }).click()
+        // rafa has two-step verification on (server/fakes.py).
+        await page.getByLabel('Verification code').fill('246810')
+        await page.getByRole('button', { name: 'Verify' }).click()
         await page.waitForURL((u) => !u.pathname.startsWith('/login'))
       }
       for (const route of ROUTES) {

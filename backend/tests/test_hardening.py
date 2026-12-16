@@ -139,6 +139,9 @@ def _retry(monkeypatch, row, calls):
     from src.auth import CurrentUser
 
     monkeypatch.setattr(routes.db, "get", lambda job_id: row)
+    monkeypatch.setattr(routes.db, "claim_retry", lambda job_id: True)
+    monkeypatch.setattr(routes.db, "release_retry", lambda job_id: None)
+    monkeypatch.setattr(routes.db, "mark_retried", lambda job_id, new_id: None)
     monkeypatch.setattr(routes, "_ensure_owner", lambda j, u: None)
     for name in ("start_download", "start_playlist_download", "start_tracklist_import"):
         def record(body, user, _name=name):

@@ -115,9 +115,10 @@ test('volume slider and mute', async ({ page }) => {
   await expect(bar.mute).toHaveAccessibleName('Unmute')
   await expect.poll(async () => (await audioState(page)).volume).toBe(0)
 
+  // Back to where it was, not to full volume.
   await bar.mute.click()
   await expect(bar.mute).toHaveAccessibleName('Mute')
-  await expect.poll(async () => (await audioState(page)).volume).toBe(1)
+  await expect.poll(async () => (await audioState(page)).volume).toBeCloseTo(0.3, 2)
 })
 
 test('shuffle keeps the current track and every queued one', async ({ page }) => {
@@ -347,8 +348,8 @@ test('queue, track and position survive a reload @mobile', async ({ page }) => {
   await bar.pause.click()
   await expect.poll(() =>
     page.evaluate(() => [
-      Number(localStorage.getItem('ytdl.player.position')),
-      Number(localStorage.getItem('ytdl.player.pos')),
+      JSON.parse(localStorage.getItem('ytdl.player.position') ?? 'null')?.at,
+      JSON.parse(localStorage.getItem('ytdl.player.pos') ?? 'null')?.pos,
     ]),
   ).toEqual([12, 1])
 
@@ -370,7 +371,7 @@ test('picking the restored track again plays it from the start', async ({ page }
   const bar = playerBar(page)
   await page.locator('audio').evaluate((a: HTMLAudioElement) => { a.currentTime = 12 })
   await bar.pause.click()
-  await expect.poll(() => page.evaluate(() => Number(localStorage.getItem('ytdl.player.position')))).toBe(12)
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('ytdl.player.position') ?? 'null')?.at)).toBe(12)
 
   await page.reload()
   await expectNowPlaying(page, lateNightTitles[1])
@@ -407,6 +408,26 @@ test('now playing mirrors the queue, skips, and links back to where it plays fro
   await playerBar(page).title.click()
   await expect(np.root).toBeVisible()
   await np.close.click()
+  await expect(np.root).toBeHidden()
+})
+
+test('Escape closes the menu over now playing, also after the song changes', async ({ page }) => {
+  await playLateNight(page)
+  await playerBar(page).open.click()
+  const np = nowPlaying(page)
+  const menu = page.getByRole('menu', { name: 'Sleep timer' })
+  await np.root.getByRole('button', { name: 'Sleep timer' }).click()
+  await expect(menu).toBeVisible()
+
+  // The player redraws under the open menu.
+  await seekNearEnd(page)
+  await expect(np.root.getByRole('heading', { name: lateNightTitles[1] })).toBeVisible()
+  await expect(menu).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(np.root).toBeVisible()
+  await page.keyboard.press('Escape')
   await expect(np.root).toBeHidden()
 })
 
@@ -494,9 +515,12 @@ test('keyboard shortcuts control playback', async ({ page }) => {
   await page.keyboard.press('ArrowLeft')
   await expect.poll(async () => (await audioState(page)).time).toBeLessThan(14)
 
+  // Plain ↑ / ↓ scroll the page; volume takes Shift.
   await page.keyboard.press('ArrowDown')
+  expect((await audioState(page)).volume).toBe(1)
+  await page.keyboard.press('Shift+ArrowDown')
   await expect.poll(async () => (await audioState(page)).volume).toBeCloseTo(0.95, 2)
-  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Shift+ArrowUp')
   await expect.poll(async () => (await audioState(page)).volume).toBeCloseTo(1, 2)
 
   await page.keyboard.press('Shift+ArrowRight')
@@ -539,4 +563,180 @@ test('closing the player stops playback and hides the bar', async ({ page }) => 
   await playerBar(page).close.click()
   await expect(playerBar(page).root).toBeHidden()
   await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+})
+
+test('a restored song that fails to load stays paused instead of starting the next', async ({ page }) => {
+  await page.goto('/playlists/pl-late_night')
+  await catalogRow(page, lateNightTitles[1]).click()
+  await expectAudible(page)
+  const bar = playerBar(page)
+  await bar.pause.click()
+
+  let gone = true
+  await page.route(`**/api/track/${lateNight.track_ids[1]}/stream**`, (route) =>
+    gone ? route.fulfill({ status: 502, body: 'deploying' }) : route.fallback())
+  await page.reload()
+  await expectNowPlaying(page, lateNightTitles[1])
+  await expect.poll(async () => (await audioState(page)).src).toContain(lateNight.track_ids[1])
+  await page.waitForTimeout(1_500)
+  await expectNowPlaying(page, lateNightTitles[1])
+  expect((await audioState(page)).paused).toBe(true)
+  await expect(bar.play).toBeVisible()
+
+  gone = false
+  await bar.play.click()
+  await expectAudible(page)
+  await expectNowPlaying(page, lateNightTitles[1])
+})
+
+test('repeat-all over a single song plays it again', async ({ page }) => {
+  // A one-song queue: nothing from the engine tops it up.
+  await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+  await page.goto('/playlists/liked')
+  await page.getByRole('textbox', { name: 'Search in playlist' }).fill('Fuego')
+  await expect(page.getByRole('button', { name: /^Play: / })).toHaveCount(1)
+  await page.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click()
+  await expectNowPlaying(page, 'Fuego Lento')
+  const bar = playerBar(page)
+  await bar.repeat.click()
+  await expect(bar.repeat).toHaveAccessibleName('Repeat: all')
+  await expectAudible(page)
+
+  await seekNearEnd(page)
+  await expect.poll(async () => (await audioState(page)).time).toBeLessThan(5)
+  await expectAudible(page)
+  await expectNowPlaying(page, 'Fuego Lento')
+})
+
+test('starting a song in another tab pauses this one, and a reload brings back the last to play', async ({ page, context }) => {
+  await playLateNight(page)
+  const other = await context.newPage()
+  await other.goto('/playlists/liked')
+  await other.getByRole('textbox', { name: 'Search in playlist' }).fill('Fuego')
+  await expect(other.getByRole('button', { name: /^Play: / })).toHaveCount(1)
+  await other.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click()
+  await expectNowPlaying(other, 'Fuego Lento')
+  await expectAudible(other)
+  await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+
+  // The paused tab saves nothing over it.
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await other.reload()
+  await expectNowPlaying(other, 'Fuego Lento')
+
+  // Playing again takes it back, queue included, and closing the other tab
+  // doesn't save over it.
+  await playerBar(page).play.click()
+  await expectAudible(page)
+  await other.close()
+  await page.reload()
+  await expectNowPlaying(page, lateNightTitles[0])
+})
+
+test('naming the saved queue can be called off, and a failed save leaves no empty playlist', async ({ page, apiURL }) => {
+  await playLateNight(page)
+  await playerBar(page).queueButton.click()
+  const queue = queuePanel(page)
+  const name = queue.getByRole('textbox', { name: 'Playlist name' })
+  await queue.getByRole('button', { name: 'Save as playlist' }).click()
+  await name.press('Escape')
+  await expect(name).toBeHidden()
+  await expect(queue).toBeVisible()
+  await queue.getByRole('button', { name: 'Save as playlist' }).click()
+  await queue.getByRole('button', { name: 'Cancel' }).click()
+  await expect(name).toBeHidden()
+
+  const listed = async () => {
+    const res = await page.request.get(`${apiURL}/api/playlists`)
+    return ((await res.json()) as { items: { name: string }[] }).items.filter((p) => p.name === 'Half Saved').length
+  }
+  await page.route('**/api/playlists/*/tracks/bulk', (r) => r.abort())
+  await queue.getByRole('button', { name: 'Save as playlist' }).click()
+  await name.fill('Half Saved')
+  await queue.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(name).toBeVisible()
+  await expect.poll(listed).toBe(0)
+})
+
+test('with no connection the next song waits, and plays once the connection is back', async ({ page, context }) => {
+  await playLateNight(page)
+  await context.setOffline(true)
+  await playerBar(page).next.click()
+  await expectNowPlaying(page, lateNightTitles[1])
+  await expect(toast(page, 'No connection: playback stopped')).toBeVisible()
+  await expect.poll(async () => (await audioState(page)).src).toContain(lateNight.track_ids[1])
+  expect((await audioState(page)).paused).toBe(true)
+
+  await context.setOffline(false)
+  await expectAudible(page)
+  await expectNowPlaying(page, lateNightTitles[1])
+})
+
+test('a tab opened beside one with a song open does not log that song as its own', async ({ page, context }) => {
+  await playLateNight(page)
+  await playerBar(page).pause.click()
+  // Left a while ago: a start alone would log it as a late listen.
+  await page.evaluate(() => {
+    const rec = JSON.parse(localStorage.getItem('ytdl.player.position') ?? '{}')
+    localStorage.setItem('ytdl.player.position', JSON.stringify({ ...rec, heard: 5, ts: Date.now() - 40 * 60_000 }))
+  })
+  const other = await context.newPage()
+  const listens: string[] = []
+  other.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/track/listen') listens.push(r.postData() ?? '')
+  })
+  await other.goto('/')
+  await expectNowPlaying(other, lateNightTitles[0])
+  await other.waitForTimeout(2_500)
+  expect(listens).toEqual([])
+})
+
+test('stopping in a tab whose companion has closed clears the saved queue', async ({ page, context }) => {
+  await playLateNight(page)
+  const other = await context.newPage()
+  await other.goto('/')
+  await expectNowPlaying(other, lateNightTitles[0])
+  await page.close()
+  await other.getByRole('button', { name: 'Stop and close' }).click()
+  await expect(playerBar(other).root).toBeHidden()
+  await other.waitForTimeout(2_000)
+  await other.reload()
+  await expect(other.getByRole('heading', { level: 1 }).first()).toBeVisible()
+  await expect(playerBar(other).root).toBeHidden()
+})
+
+// The actions the page gives the OS's media session (lock screen, media keys).
+const recordMediaActions = (page: Page) =>
+  page.addInitScript(() => {
+    const actions = new Set<string>()
+    ;(window as unknown as { mediaActions: Set<string> }).mediaActions = actions
+    const set = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession)
+    navigator.mediaSession.setActionHandler = (action, handler) => {
+      if (handler) actions.add(action)
+      else actions.delete(action)
+      set(action, handler)
+    }
+  })
+const mediaActions = (page: Page) =>
+  page.evaluate(() => [...(window as unknown as { mediaActions: Set<string> }).mediaActions].sort())
+
+test('the media session can skip tracks and seek', async ({ page }) => {
+  await recordMediaActions(page)
+  await playLateNight(page)
+  await expect.poll(() => mediaActions(page)).toEqual(
+    ['nexttrack', 'pause', 'play', 'previoustrack', 'seekbackward', 'seekforward', 'seekto', 'stop'],
+  )
+})
+
+test.describe('on an iPhone', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  })
+
+  test('the lock screen gets previous and next, not the -10/+10 s of a podcast', async ({ page }) => {
+    await recordMediaActions(page)
+    await playLateNight(page)
+    await expect.poll(() => mediaActions(page)).toEqual(['nexttrack', 'pause', 'play', 'previoustrack', 'seekto', 'stop'])
+  })
 })

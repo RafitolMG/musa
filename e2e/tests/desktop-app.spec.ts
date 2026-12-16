@@ -85,3 +85,16 @@ test('before the first mobile release the phones say so', async ({ page }) => {
     await expect(main(page).getByRole('region', { name: phone }).getByText('No version has been published yet.')).toBeVisible()
   }
 })
+
+test('if the releases can\'t be read the phones offer to retry', async ({ page }) => {
+  let down = true
+  await page.route('**/api/app/releases', (route) =>
+    down ? route.fulfill({ status: 503, json: { detail: 'github unreachable' } }) : route.fulfill({ json: { desktop: null, mobile: MOBILE } }))
+  await page.goto('/app')
+  const android = main(page).getByRole('region', { name: 'Android' })
+  await expect(android.getByText("Couldn't load")).toBeVisible()
+  await expect(main(page).getByText('No version has been published yet.')).toHaveCount(0)
+  down = false
+  await android.getByRole('button', { name: 'Retry' }).click()
+  await expect(android.getByRole('link', { name: 'Download APK' })).toBeVisible()
+})
