@@ -205,6 +205,33 @@ impl Queue {
     }
 }
 
+/// Previews spread evenly through a list of downloaded tracks, each part
+/// kept in its own order, so a queue doesn't bunch them at one end
+/// (spreadPreviews.ts).
+pub fn spread_previews<T>(items: Vec<T>, previews: Vec<T>) -> Vec<T> {
+    if previews.is_empty() {
+        return items;
+    }
+    if items.is_empty() {
+        return previews;
+    }
+    let (np, total) = (previews.len(), items.len() + previews.len());
+    let mut out = Vec::with_capacity(total);
+    let (mut items, mut previews) = (items.into_iter().peekable(), previews.into_iter());
+    let mut j = 0;
+    for n in 0..total {
+        // preview j belongs (j + 1) / (previews + 1) of the way along
+        let due = (n + 1) * (np + 1) >= (j + 1) * (total + 1);
+        if j < np && (due || items.peek().is_none()) {
+            out.extend(previews.next());
+            j += 1;
+        } else {
+            out.extend(items.next());
+        }
+    }
+    out
+}
+
 /// How a track ended: a skip is leaving before 30 s (or half a short song).
 pub fn classify(listened: f64, duration: Option<f64>, ended: bool) -> &'static str {
     if ended {
@@ -298,6 +325,27 @@ mod tests {
         q.remove_at(0);
         assert_eq!(q.current().unwrap().video_id, "b");
         assert_eq!(q.tracks.len(), 2);
+    }
+
+    #[test]
+    fn previews_spread_evenly_through_the_tracks_both_in_their_own_order() {
+        let items: Vec<String> = (0..11).map(|i| format!("c{i}")).collect();
+        let previews: Vec<String> = (0..4).map(|i| format!("p{i}")).collect();
+        let out = spread_previews(items.clone(), previews.clone());
+        assert_eq!(out.len(), 15);
+        assert_eq!(out.iter().filter(|x| x.starts_with('c')).cloned().collect::<Vec<_>>(), items);
+        assert_eq!(out.iter().filter(|x| x.starts_with('p')).cloned().collect::<Vec<_>>(), previews);
+        let at: Vec<usize> = out.iter().enumerate().filter(|(_, x)| x.starts_with('p')).map(|(i, _)| i).collect();
+        assert_eq!(at, [3, 6, 9, 12]);
+    }
+
+    #[test]
+    fn with_one_side_empty_the_other_comes_back_as_it_was() {
+        assert_eq!(spread_previews(vec!["a", "b"], vec![]), ["a", "b"]);
+        assert_eq!(spread_previews(vec![], vec!["p"]), ["p"]);
+        let mut out = spread_previews(vec!["a"], vec!["p0", "p1", "p2"]);
+        out.sort();
+        assert_eq!(out, ["a", "p0", "p1", "p2"]);
     }
 
     #[test]

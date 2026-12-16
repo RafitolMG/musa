@@ -131,6 +131,7 @@ struct Snapshot {
     // "Playing from" and where it links
     label: String,
     from: Option<Route>,
+    artist_id: Option<String>,
     order: Vec<usize>,
     pos: usize,
     shuffle: bool,
@@ -317,6 +318,7 @@ impl App {
                 self.ui().global::<Player>().set_now_open(true);
                 self.sync_queue();
             }
+            "queue" => self.ui().global::<Player>().invoke_open_queue(true),
             "pick" => self.ui().global::<Menu>().invoke_pick(arg.into()),
             "edit" => {
                 let p = self.coll.borrow().playlist.clone();
@@ -1167,10 +1169,14 @@ impl App {
         s.save();
     }
 
-    /// Ask the engine to continue from this session; appends what it picks.
+    /// Ask the engine to continue from this session; appends what it picks:
+    /// catalog songs; for a queue played from an artist, more of theirs
+    /// before the radio, those not downloaded as previews; and for someone
+    /// with little history of their own, YouTube Music songs as previews
+    /// where the catalog has nothing of theirs.
     /// `then_play`: the queue has run out, so what comes plays.
     fn auto_radio(self: &Rc<Self>, then_play: bool) {
-        let (exclude, context, queue_id) = {
+        let (exclude, context, queue_id, artist) = {
             let mut p = self.player.borrow_mut();
             if then_play {
                 p.radio_play = true;
@@ -1185,10 +1191,20 @@ impl App {
             let mut ex: HashSet<String> = p.queue.tracks.iter().map(|t| t.video_id.clone()).collect();
             ex.extend(p.seen.iter().cloned());
             let ctx = p.session.get_or_insert_with(Session::new).context(&cur.video_id);
-            (ex.into_iter().collect::<Vec<_>>(), ctx, p.queue_id)
+            let artist = p.from.as_ref().filter(|r| r.page == "artist").map(|r| {
+                let name = if p.label.is_empty() { r.arg.split('\n').next().unwrap_or_default().to_string() } else { p.label.clone() };
+                (name, p.artist_id.clone())
+            });
+            (ex.into_iter().collect::<Vec<_>>(), ctx, p.queue_id, artist)
         };
         let api = self.api();
-        let body = json!({ "context": context, "exclude": exclude, "count": 15 });
+        let mut body = json!({ "context": context, "exclude": exclude, "count": 15, "previews": 15 });
+        if let Some((name, id)) = artist {
+            body["artist"] = json!(name);
+            if let Some(id) = id {
+                body["artist_id"] = json!(id);
+            }
+        }
         self.fetch(
             async move {
                 let v = api.call(reqwest::Method::POST, "/api/queue/next", Some(body)).await?;
@@ -1229,12 +1245,15 @@ impl App {
                     let play = std::mem::take(&mut p.radio_play) && p.queue.pos == p.radio_from && !p.loaded;
                     let existing: HashSet<String> = p.queue.tracks.iter().map(crate::lists::key).collect();
                     let fresh: Vec<Track> = match &r {
-                        Ok(feed) => feed
-                            .items
-                            .iter()
-                            .filter(|t| t.playable() && !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id))
-                            .cloned()
-                            .collect(),
+                        Ok(feed) => {
+                            let catalog: Vec<Track> = feed.items.iter().filter(|t| t.playable()).cloned().collect();
+                            let previews: Vec<Track> = feed.external.iter().filter(|t| !t.video_id.is_empty() && !t.playable()).cloned().collect();
+                            // more of an artist comes in order, the catalog's
+                            // first; the radio's previews spread among its picks
+                            let of_artist = feed.items.first().is_some_and(|t| t.reason == "artist");
+                            let all = if of_artist { catalog.into_iter().chain(previews).collect() } else { super::spread_previews(catalog, previews) };
+                            all.into_iter().filter(|t| !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id)).collect()
+                        }
                         Err(_) => vec![],
                     };
                     if fresh.is_empty() {
@@ -1477,6 +1496,7 @@ impl App {
         let snap = Snapshot {
             label: p.label.clone(),
             from: p.from.clone(),
+            artist_id: p.artist_id.clone(),
             queue: keep.iter().map(|i| p.queue.tracks[*i].clone()).collect(),
             order,
             pos,
@@ -1525,6 +1545,7 @@ impl App {
             p.pending_seek = (snap.position > 1.0).then_some(snap.position);
             p.label = snap.label;
             p.from = snap.from;
+            p.artist_id = snap.artist_id;
             p.duration = p.queue.current().and_then(|t| t.duration_sec).unwrap_or(0.0);
         }
         if let Some(t) = self.player.borrow().queue.current().cloned() {
