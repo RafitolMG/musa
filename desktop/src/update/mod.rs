@@ -434,6 +434,8 @@ impl App {
             _ => return,
         };
         self.save_snapshot();
+        // the single-window name, free for the new one
+        crate::instance::release();
         match install::hand_over(Kind::here(), &file) {
             Ok(()) => {
                 // the media keys' D-Bus name, free for the new one
@@ -442,6 +444,7 @@ impl App {
             }
             Err(e) => {
                 eprintln!("update: {}: {e}", file.display());
+                crate::instance::claim();
                 self.toast_error(&self.t("common.error"));
             }
         }

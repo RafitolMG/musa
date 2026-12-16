@@ -8,6 +8,7 @@ mod downloads;
 mod fmt;
 mod i18n;
 mod identicon;
+mod instance;
 mod lists;
 mod menu;
 mod model;
@@ -59,6 +60,11 @@ fn log_panics() {
 
 fn main() {
     log_panics();
+    // Open already: that window comes up instead of a second one.
+    if !instance::claim() {
+        eprintln!("MUSA is already open");
+        return;
+    }
     // On Wayland winit already waits for the compositor's frame callback before
     // each frame, and NVIDIA's driver waits for vblank again in the swap Slint
     // asks for: every frame took two refreshes (scrolling at 30 fps on a 60 Hz
@@ -89,4 +95,5 @@ fn main() {
         }
     });
     ui.run().expect("event loop");
+    instance::release();
 }

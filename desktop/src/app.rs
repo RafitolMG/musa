@@ -1125,6 +1125,16 @@ impl App {
     }
 
     // ── window ──
+    /// To the front, as far as the window system lets an app do that itself.
+    pub fn raise(&self) {
+        let ui = self.ui();
+        let _ = ui.show();
+        ui.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
+    }
+
     fn wire_window(self: &Rc<Self>, ui: &AppWindow) {
         let w = ui.as_weak();
         let covers = self.covers.clone();
