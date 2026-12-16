@@ -161,7 +161,10 @@ impl App {
             }
             "album" if shown => self.album_refresh(),
             "artist" if shown => self.artist_render(),
-            "library" if matches!(self.lib_tab().as_str(), "albums" | "artists") && self.library.borrow().is_some() => self.lib_render(),
+            "library" if matches!(self.lib_tab().as_str(), "albums" | "artists") && self.library.borrow().is_some() => {
+                self.ui().global::<Lib>().set_error(SharedString::default());
+                self.lib_render();
+            }
             _ => {}
         }
     }
@@ -271,12 +274,26 @@ impl App {
                     g.set_loading(true);
                     let api = self.api();
                     self.fetch(async move { api.library().await }, move |app, r| {
-                        if let Ok(lib) = r {
-                            *app.liked.borrow_mut() = lib.items.iter().map(crate::lists::key).collect();
-                            *app.library.borrow_mut() = Some(lib.items);
-                        }
-                        if app.lib.borrow().gen == gen {
-                            app.lib_render();
+                        let here = app.lib.borrow().gen == gen;
+                        match r {
+                            Ok(lib) => {
+                                *app.liked.borrow_mut() = lib.items.iter().map(crate::lists::key).collect();
+                                *app.library.borrow_mut() = Some(lib.items);
+                                app.refresh_all_liked();
+                                if here {
+                                    app.lib_render();
+                                }
+                            }
+                            // not "no albums yet": it didn't load
+                            Err(e) => {
+                                if here {
+                                    let ui = app.ui();
+                                    let g = ui.global::<Lib>();
+                                    g.set_loading(false);
+                                    g.set_error(app.t("common.loadError").into());
+                                }
+                                app.api_error(&e);
+                            }
                         }
                     });
                 }
