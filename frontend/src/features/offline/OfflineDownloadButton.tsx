@@ -3,7 +3,7 @@ import type { PlaylistTrackRow } from '@/shared/api/types'
 import { useT, type TFn } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
-import { failureOf, type SaveFailure } from './manifest'
+import { failureOf, trackKey, type SaveFailure } from './manifest'
 import { useOffline } from './OfflineProvider'
 
 const WHY: Record<SaveFailure, 'offline.noSpace' | 'offline.noConnection'> = {
@@ -14,7 +14,8 @@ const WHY: Record<SaveFailure, 'offline.noSpace' | 'offline.noConnection'> = {
 const withReason = (t: TFn, message: string, reason: SaveFailure | null) => (reason ? `${message} — ${t(WHY[reason])}` : message)
 
 /** Save a playlist or album on the device (Android app only). Removing asks
- *  through an undo-style toast rather than a second button. */
+ *  through an undo-style toast rather than a second button. Done means saved
+ *  for this one: the same songs saved for another playlist don't count. */
 export function OfflineDownloadButton({ id, name, tracks }: { id: string; name: string; tracks: PlaylistTrackRow[] }) {
   const t = useT()
   const off = useOffline()
@@ -34,7 +35,8 @@ export function OfflineDownloadButton({ id, name, tracks }: { id: string; name: 
     )
   }
 
-  const done = real.filter((x) => off.isDownloaded(x.video_id, x.codec, x.bitrate)).length
+  const saved = off.savedTracks(id)
+  const done = saved ? real.filter((x) => saved.has(trackKey(x.video_id, x.codec, x.bitrate))).length : 0
   if (done === real.length) {
     return (
       <IconButton

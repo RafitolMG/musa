@@ -133,7 +133,11 @@ function AlbumView({
   const queue = useMemo(() => (playable.length ? playable : missing.map(toPreviewItem)), [playable, missing])
   const pb = useCollectionPlayback(queue)
   const ctx = { label: title, to: pb.here, kind: 'album' }
-  const offlineKey = `album:${albumKey(title)}`
+  // The same from the first render on: /albums/find goes by its URL, since the
+  // edition it finds can be titled otherwise. The artist too, as titles repeat.
+  const offlineKey = byId
+    ? `album:${albumKey(title)}|${albumKey(album?.artist ?? '')}`
+    : `album:${albumKey(fallbackTitle)}|${albumKey(fallbackArtist ?? '')}`
 
   if (loading && owned.length === 0)
     return (

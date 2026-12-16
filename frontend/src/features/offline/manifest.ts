@@ -153,6 +153,8 @@ export function userKeys(m: Manifest, user: string): string[] {
   return [...ownedKeys(m, user)]
 }
 
+export const trackKey = (videoId: string, codec: string, bitrate: string) => `${videoId}|${codec}|${bitrate}`
+
 // ── Removing ─────────────────────────────────────────────────────────────────
 
 /** Drop the collections in `keys`. Returns the tracks no collection holds any

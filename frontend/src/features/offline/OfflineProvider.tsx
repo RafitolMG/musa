@@ -35,6 +35,7 @@ import {
   leftovers,
   misnamed,
   pruneMissing,
+  trackKey,
   userCollections,
   userTracks,
   type FileStat,
@@ -68,6 +69,9 @@ type OfflineCtx = {
     tracks: PlaylistTrackRow[],
   ) => Promise<DownloadResult>
   removePlaylist: (playlistId: string) => Promise<void>
+  /** The tracks (see trackKey) saved for this playlist or album, or null when
+   *  it was never saved. A track saved for another one doesn't count. */
+  savedTracks: (playlistId: string) => Set<string> | null
   /** Tracks downloaded for a playlist, rebuilt from the on-disk manifest — used
    *  to render the playlist with no network. Empty when nothing is downloaded. */
   offlineTracksFor: (playlistId: string) => PlaylistTrackRow[]
@@ -390,6 +394,16 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [supported, removeKeys, runExclusive],
   )
 
+  const savedTracks = useCallback(
+    (playlistId: string): Set<string> | null => {
+      if (!uid) return null
+      const key = collectionKey(uid, playlistId)
+      if (!manifestRef.current.playlists[key]) return null
+      return new Set(collectionTracks(manifestRef.current, key).map((e) => trackKey(e.video_id, e.codec, e.bitrate)))
+    },
+    [uid],
+  )
+
   const offlineTracksFor = useCallback(
     (playlistId: string): PlaylistTrackRow[] =>
       uid ? collectionTracks(manifestRef.current, collectionKey(uid, playlistId)).map(toRow) : [],
@@ -430,6 +444,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       progressFor,
       downloadPlaylist,
       removePlaylist,
+      savedTracks,
       offlineTracksFor,
       playlistName,
       downloadedCollections,
@@ -445,6 +460,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       progressFor,
       downloadPlaylist,
       removePlaylist,
+      savedTracks,
       offlineTracksFor,
       playlistName,
       downloadedCollections,
