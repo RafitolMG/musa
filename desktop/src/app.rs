@@ -294,7 +294,7 @@ impl App {
         });
     }
 
-    pub fn set_lang(&self, pref: &str) {
+    pub fn set_lang(self: &Rc<Self>, pref: &str) {
         let lang = if pref == "auto" { i18n::detect().to_string() } else { pref.to_string() };
         *self.lang.borrow_mut() = lang.clone();
         self.ui().global::<T>().set_lang(lang.into());
@@ -304,6 +304,10 @@ impl App {
             s.save();
         }
         self.ui().global::<Prefs>().set_lang_pref(pref.into());
+        // what Settings shows from Rust (the YouTube Music sync)
+        if self.current().page == "settings" {
+            self.prefs_render();
+        }
     }
 
     /// The accent picked in Settings, saved here only.
@@ -378,17 +382,17 @@ impl App {
     fn signed_in(self: &Rc<Self>, me: model::WhoAmI) {
         let ui = self.ui();
         let g = ui.global::<Session>();
-        let lang = self.lang();
         g.set_face(crate::identicon::face(&me.username, me.avatar_url.as_deref()));
         g.set_display_name(me.display_name().into());
         g.set_first_name(me.first_name().into());
         g.set_email(me.email.clone().unwrap_or_default().into());
+        // keys and the raw date: Settings words them in the language shown
         g.set_two_step(match me.mfa_enabled {
-            Some(true) => self.t("settings.twoStepOn").into(),
-            Some(false) => self.t("settings.twoStepOff").into(),
+            Some(true) => "settings.twoStepOn".into(),
+            Some(false) => "settings.twoStepOff".into(),
             None => SharedString::default(),
         });
-        g.set_member_since(me.member_since.as_deref().map(|d| fmt::long_date(&lang, d)).unwrap_or_default().into());
+        g.set_member_since(me.member_since.clone().unwrap_or_default().into());
         g.set_username(me.username.into());
         g.set_admin(me.role == "ADMIN");
         // Where the account is edited: HomeAuth's own page.

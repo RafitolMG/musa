@@ -31,6 +31,7 @@ pub struct PrefsState {
 impl App {
     pub fn wire_prefs(self: &Rc<Self>, ui: &AppWindow) {
         let g = ui.global::<Prefs>();
+        g.on_long_date(|lang, iso| fmt::long_date(&lang, &iso).into());
         let weak = Rc::downgrade(self);
         g.on_set_voice(move |v| {
             if let Some(app) = weak.upgrade() {
