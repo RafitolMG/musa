@@ -14,6 +14,17 @@ export component Run {
     out property <float> t: clamp(1 - (root.go - root.at), 0, 1);
 }
 
+// Keeps what's closed up `length` longer, for its way out: `up` while
+// `open` and then that long.
+export component Stay {
+    in property <bool> open;
+    in property <duration> length: Motion.fast;
+    property <bool> going;
+    changed open => { self.going = !self.open; }
+    out property <bool> up: root.open || root.going;
+    Timer { interval: root.length; running: root.going; triggered => { root.going = false; } }
+}
+
 // A new song (CambioCancion) cuts its cover: cyan from `reach` left and
 // magenta from as far right, meeting over it and clearing in 120 ms. Lay it
 // over the cover. The cut's colours are the brand's, not the voice's.

@@ -6,7 +6,7 @@ import { Backdrop, Sunset, Scanlines } from "widgets/backdrop.slint";
 import { Covers, Cover } from "widgets/cover.slint";
 import { Logo, Icon, Spinner, Tip, TipTouch, TipLayer, TextLimit } from "widgets/base.slint";
 import { Intro } from "widgets/lyre.slint";
-import { Run } from "widgets/motion.slint";
+import { Run, Stay } from "widgets/motion.slint";
 import { Sidebar, TopBar, MobileTopBar, BottomNav, Lists, PlaylistCard } from "shell.slint";
 import { LoginPage } from "pages/login.slint";
 import { HomePage, HomeState } from "pages/home.slint";
@@ -259,11 +259,17 @@ export component AppWindow inherits Window {
             px: 480;
             radius: 2px + 4px * main.rise;
         }
-        if AddTo.open: AddToSheet { }
-        if PlEdit.open: PlaylistEditSheet { }
-        if PlEdit.deleting: PlaylistDeleteSheet { }
-        if Menu.open: MenuHost { }
-        if Nav.shortcuts-open: ShortcutsSheet { }
+        // menus and sheets clear in 120 ms once closed (Hojas)
+        add-to := Stay { open: AddTo.open; }
+        edit := Stay { open: PlEdit.open; }
+        deleting := Stay { open: PlEdit.deleting; }
+        menu := Stay { open: Menu.open; }
+        shortcuts := Stay { open: Nav.shortcuts-open; }
+        if add-to.up: AddToSheet { closing: !AddTo.open; }
+        if edit.up: PlaylistEditSheet { closing: !PlEdit.open; }
+        if deleting.up: PlaylistDeleteSheet { closing: !PlEdit.deleting; }
+        if menu.up: MenuHost { closing: !Menu.open; }
+        if shortcuts.up: ShortcutsSheet { closing: !Nav.shortcuts-open; }
     }
 
     // Toasts sit above the player and the tabs (the web's .toast-stack):

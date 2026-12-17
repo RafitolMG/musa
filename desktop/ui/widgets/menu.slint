@@ -13,13 +13,21 @@ export global MenuAnchor {
 // The web's Popover box: page-mid, violet hairline, a deep shadow and the
 // violet glow (a second shadow, on a box of its own), popping in.
 export component MenuFrame inherits Rectangle {
-    // `pop-in`: from 97% and clear, growing from the top
-    property <float> shown: 0;
-    init => { self.shown = 1; }
-    animate shown { duration: Motion.fast; easing: Motion.ease; }
+    // where it grows from, in its own width and height: the button it
+    // hangs from or the point it opened at
+    in property <float> grow-x: 0.5;
+    in property <float> grow-y: 0;
+    // on its way out
+    in property <bool> closing;
+    // Hojas: in from 96 % and clear in 200 ms, out clearing in 120; with
+    // reduced motion it only fades
+    property <bool> up;
+    init => { self.up = true; }
+    property <float> shown: root.up && !root.closing ? 1 : 0;
+    animate shown { duration: root.closing ? Motion.fast : Motion.mid; easing: root.closing ? linear : Motion.ease; }
     opacity: shown;
-    transform-scale: 0.97 + 0.03 * shown;
-    transform-origin: { x: self.width / 2, y: 0 };
+    transform-scale: Motion.reduce || root.closing ? 1 : 0.96 + 0.04 * shown;
+    transform-origin: { x: self.width * root.grow-x, y: self.height * root.grow-y };
     Rectangle {
         border-radius: Theme.r-md;
         background: Theme.page-mid;

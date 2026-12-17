@@ -173,11 +173,12 @@ export component ProfileMenu inherits PopupWindow {
     height: min(box.preferred-height + 2px, root.room);
     close-policy: close-on-click-outside;
     Rectangle {
+        // as MenuFrame's
         property <float> shown: 0;
         init => { self.shown = 1; }
-        animate shown { duration: Motion.fast; easing: Motion.ease; }
+        animate shown { duration: Motion.mid; easing: Motion.ease; }
         opacity: shown;
-        transform-scale: 0.97 + 0.03 * shown;
+        transform-scale: Motion.reduce ? 1 : 0.96 + 0.04 * shown;
         transform-origin: { x: self.width / 2, y: 0 };
         // shadow-[0_12px_40px_rgba(0,0,0,0.6),var(--shadow-glow-violet)]
         Rectangle { border-radius: Theme.r-md; background: Theme.page-mid; drop-shadow-blur: Theme.glow-violet-blur; drop-shadow-color: Theme.glow-violet; }
