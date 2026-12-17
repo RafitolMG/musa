@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Nav, Session } from "../state.slint";
@@ -298,7 +298,7 @@ export component ImportPage inherits Page {
                             width: parent.width * clamp(Imp.pct / 100, 0, 1);
                             border-radius: 3px;
                             background: @linear-gradient(90deg, Theme.violet 0%, Theme.hot 50%, Theme.sun 100%);
-                            animate width { duration: 150ms; }
+                            animate width { duration: Motion.fast; easing: Motion.ease; }
                         }
                     }
                     if root.running && Imp.current != "": VerticalLayout {

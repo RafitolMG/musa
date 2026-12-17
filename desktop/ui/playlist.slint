@@ -50,7 +50,7 @@ component Choice inherits Rectangle {
     // shadow-glow-hot; without blur a shadow still paints, a hard block under it
     drop-shadow-blur: Theme.glow-hot-blur;
     drop-shadow-color: on ? Theme.glow-hot : transparent;
-    animate background, border-color, drop-shadow-color { duration: Theme.fast; easing: Motion.ease; }
+    animate background, border-color, drop-shadow-color { duration: Motion.fast; easing: Motion.ease; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     col := VerticalLayout {
         padding: 12px;

@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, Act, TrackItem } from "../state.slint";
@@ -50,13 +50,13 @@ component RowKey inherits Rectangle {
     height: 40px;
     border-radius: 2px;
     background: touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-    animate background { duration: 150ms; easing: ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     if root.lit: Rectangle {
         background: @radial-gradient(circle, root.glow.with-alpha(0.5) 0%, root.glow.with-alpha(0.3) 24%, root.glow.with-alpha(0) 46%);
     }
     Icon {
         source: root.icon; tint: root.tint; size: root.icon-size;
-        animate tint { duration: 150ms; easing: ease; }
+        animate tint { duration: Motion.fast; easing: Motion.ease; }
     }
     touch := TipTouch { tip: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
@@ -115,7 +115,7 @@ export component TrackRow inherits Rectangle {
     border-radius: 6px;
     // `.track-row.is-current` beats `:hover` on the web
     background: current ? Theme.hot.with-alpha(0.08) : hovered ? Theme.violet.with-alpha(0.1) : transparent;
-    animate background { duration: 120ms; easing: ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
@@ -198,7 +198,7 @@ export component TrackRow inherits Rectangle {
             lit: root.item.liked;
             tip: T.tr(root.item.liked ? "track.unlike" : "track.like");
             opacity: root.item.liked || root.hovered ? 1 : 0;
-            animate opacity { duration: 150ms; easing: ease; }
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
             y: (parent.height - self.height) / 2;
             clicked => { Act.like(root.list, root.index); }
         }

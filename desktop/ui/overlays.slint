@@ -109,8 +109,8 @@ export component Sheet inherits Rectangle {
     property <float> dim: 0;
     property <float> rise: 0;
     init => { self.dim = 1; self.rise = 1; }
-    animate dim { duration: 160ms; easing: ease-out; }
-    animate rise { duration: 200ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    animate dim { duration: Motion.mid; easing: Motion.ease; }
+    animate rise { duration: Motion.mid; easing: Motion.ease; }
     background: Theme.page.with-alpha(0.75 * root.dim);
     TouchArea { clicked => { root.close(); } scroll-event(e) => { accept } }
     panel := Rectangle {
@@ -133,10 +133,10 @@ export component Sheet inherits Rectangle {
                 Rectangle {
                     width: 32px; height: 32px; border-radius: Theme.r-sm;
                     background: cl.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-                    animate background { duration: Theme.fast; easing: Motion.ease; }
+                    animate background { duration: Motion.fast; easing: Motion.ease; }
                     Icon {
                         source: Icons.x; size: 16px; tint: cl.has-hover ? Theme.ink-hi : Theme.ink-lo;
-                        animate tint { duration: Theme.fast; easing: Motion.ease; }
+                        animate tint { duration: Motion.fast; easing: Motion.ease; }
                     }
                     cl := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
                 }
@@ -174,7 +174,7 @@ component PickRow inherits Rectangle {
     border-radius: Theme.r-sm;
     opacity: enabled ? 1 : 0.5;
     background: touch.has-hover && enabled ? Theme.violet.with-alpha(0.15) : transparent;
-    animate background { duration: Theme.fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     touch := TouchArea { mouse-cursor: root.enabled ? pointer : default; clicked => { if root.enabled { root.clicked(); } } }
     HorizontalLayout { padding: 8px; spacing: 12px; @children }
 }

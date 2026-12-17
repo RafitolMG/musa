@@ -1,4 +1,4 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Player } from "state.slint";
@@ -76,7 +76,7 @@ component Controls inherits VerticalLayout {
             border-radius: 2px;
             // lit cyan with its glow while set; `transition` on hover
             property <color> ink: Player.sleep-on ? Theme.cool : st.has-hover ? Theme.ink-hi : Theme.ink-lo;
-            animate ink { duration: 150ms; }
+            animate ink { duration: Motion.fast; easing: Motion.ease; }
             sl := HorizontalLayout {
                 padding-left: 8px; padding-right: 8px; spacing: 8px;
                 Rectangle {
@@ -113,7 +113,7 @@ export component NowPlaying inherits Rectangle {
     init => { self.shown = true; }
     y: self.shown ? 0px : 24px;
     opacity: self.shown ? 1 : 0;
-    animate y, opacity { duration: 200ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    animate y, opacity { duration: Motion.mid; easing: Motion.ease; }
     TouchArea { scroll-event(e) => { reject } }
     // ~ `filter: blur(70px)`: the art shrunk to a few pixels, smoothly
     // stretched back; faded under a dark wash.

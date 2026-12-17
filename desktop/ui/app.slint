@@ -40,10 +40,10 @@ component ToastView inherits Rectangle {
     border-width: 1px;
     border-color: err ? Theme.crit.with-alpha(0.55) : Theme.violet.with-alpha(0.25);
     drop-shadow-blur: 30px; drop-shadow-offset-y: 10px; drop-shadow-color: #00000073;
-    // pop-in: 0.18s ease-out from 97% and clear
+    // pop-in: from 97% and clear
     property <float> shown: 0;
     init => { self.shown = 1; }
-    animate shown { duration: 180ms; easing: ease-out; }
+    animate shown { duration: Motion.mid; easing: Motion.ease; }
     opacity: shown;
     transform-scale: 0.97 + 0.03 * shown;
     // its parts' TouchAreas sit inside this one, so it stays hovered over them
@@ -64,7 +64,7 @@ component ToastView inherits Rectangle {
                 width: act.preferred-width + 16px;
                 border-radius: Theme.r-sm;
                 background: act-touch.has-hover ? Theme.cool.with-alpha(0.1) : transparent;
-                animate background { duration: Theme.fast; easing: Motion.ease; }
+                animate background { duration: Motion.fast; easing: Motion.ease; }
                 act := Text { text: root.toast.action.to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; color: Theme.cool; }
                 act-touch := TouchArea { mouse-cursor: pointer; clicked => { Toasts.act(root.toast.id); } }
             }
@@ -74,7 +74,7 @@ component ToastView inherits Rectangle {
                 border-radius: Theme.r-sm;
                 Icon {
                     source: Icons.x; size: 16px; tint: x-touch.has-hover ? Theme.ink-hi : Theme.ink-lo;
-                    animate tint { duration: Theme.fast; easing: Motion.ease; }
+                    animate tint { duration: Motion.fast; easing: Motion.ease; }
                 }
                 x-touch := TipTouch { tip: T.tr("common.dismiss"); mouse-cursor: pointer; clicked => { Toasts.dismiss(root.toast.id); } }
             }

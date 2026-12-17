@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { TrackItem, CardItem, Rows } from "../state.slint";
@@ -280,13 +280,13 @@ component ReorderRow inherits Rectangle {
     height: 60px;
     body := Rectangle {
         y: root.offset;
-        animate y { duration: 150ms; easing: ease; }
+        animate y { duration: Motion.fast; easing: Motion.ease; }
         height: root.height;
         border-radius: 6px;
         background: root.ghost ? Theme.page-mid
             : root.lifted ? Theme.cool.with-alpha(0.06)
             : !root.dragging && touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-        animate background { duration: 120ms; easing: ease; }
+        animate background { duration: Motion.fast; easing: Motion.ease; }
         border-width: root.ghost || root.lifted ? 1px : 0px;
         border-color: Theme.cool.with-alpha(root.ghost ? 0.45 : 0.3);
         drop-shadow-blur: root.ghost ? 24px : 0px;

@@ -57,9 +57,6 @@ export global Theme {
     out property <color> glow-violet: #b537f266;
     out property <length> glow-violet-blur: 22px;
 
-    // Motion: Tailwind's `transition` (150 ms on its standard curve, Motion.ease).
-    out property <duration> fast: 150ms;
-
     // Shell geometry, by window width like the web's breakpoints.
     in-out property <length> width: 1280px;
     in-out property <length> height: 820px;
@@ -72,8 +69,13 @@ export global Theme {
     out property <length> page-pad: xl ? 44px : md ? 32px : 16px;
 }
 
-// Tailwind's standard curve. Apart from Theme, which Rust sees and which
-// can't carry an easing.
+// The web's motion tokens (frontend/src/index.css, «Motion»): fast for
+// hover, focus and colour, mid for pages, sheets, menus and rows, slow for
+// what travels (the cover into Now Playing). Exits use fast. Apart from
+// Theme, which Rust sees and which can't carry an easing.
 export global Motion {
-    out property <easing> ease: cubic-bezier(0.4, 0, 0.2, 1);
+    out property <duration> fast: 120ms;
+    out property <duration> mid: 200ms;
+    out property <duration> slow: 320ms;
+    out property <easing> ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
