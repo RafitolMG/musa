@@ -2,7 +2,7 @@ import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, Cards, CardItem } from "../state.slint";
-import { Icon, IconButton, Spinner, GlyphText } from "base.slint";
+import { Icon, IconButton, Spinner, GlyphText, PlayGlyph } from "base.slint";
 import { Cover, Collage, CoverPlaceholder } from "cover.slint";
 
 // The web's .media-card-w, and the shelf's gap-3 sm:gap-4.
@@ -170,7 +170,7 @@ export component MediaCard inherits Rectangle {
             border-radius: 22px;
             background: @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
             drop-shadow-blur: 18px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.hot.with-alpha(0.45);
-            Icon { source: root.playing ? Icons.pause-filled : Icons.play-filled; tint: Theme.page; size: 20px; x: (parent.width - self.width) / 2 + (root.playing ? 0px : 1px); }
+            PlayGlyph { playing: root.playing; size: 20px; }
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => { if root.card.key != "" && root.card.key == Player.key { Player.toggle(); } else { Cards.play(root.list, root.index); } }

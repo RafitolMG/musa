@@ -420,6 +420,38 @@ export component IconButton inherits Rectangle {
     }
 }
 
+// The play key's glyph (PlayPausa): the triangle splits in two and each
+// half turns into a bar of the pause sign. `size` is the box a lucide glyph
+// would take; the triangle sits a hair right of centre, where it looks
+// centred.
+export component PlayGlyph inherits Rectangle {
+    in property <bool> playing;
+    in property <length> size: 20px;
+    in property <color> ink: Theme.page;
+    property <float> p: playing ? 1 : 0;
+    animate p { duration: Motion.fast; easing: Motion.ease; enabled: !Motion.reduce; }
+    width: size;
+    height: size;
+    // the prototype's 44 × 48 box; its corners in hundredths of it
+    property <length> h: size * 0.75;
+    property <length> w: h * 44 / 48;
+    for half[i] in 2: Path {
+        x: (root.width - root.w) / 2 + root.w * 0.09 * (1 - root.p);
+        y: (root.height - root.h) / 2;
+        width: root.w;
+        height: root.h;
+        viewbox-width: 44;
+        viewbox-height: 48;
+        fill: root.ink;
+        // the left half reaches a hair past the middle: no seam between them
+        MoveTo { x: 0.44 * (i == 0 ? 4 * root.p : 50 + 14 * root.p); y: 0.48 * (i == 0 ? 0 : 25 - 25 * root.p); }
+        LineTo { x: 0.44 * (i == 0 ? 51 - 15 * root.p : 100 - 4 * root.p); y: 0.48 * (i == 0 ? 25 - 25 * root.p : 50 - 50 * root.p); }
+        LineTo { x: 0.44 * (i == 0 ? 51 - 15 * root.p : 100 - 4 * root.p); y: 0.48 * (i == 0 ? 75 + 25 * root.p : 50 + 50 * root.p); }
+        LineTo { x: 0.44 * (i == 0 ? 4 * root.p : 50 + 14 * root.p); y: 0.48 * (i == 0 ? 100 : 75 + 25 * root.p); }
+        Close { }
+    }
+}
+
 // The round play button that leads headers and cards: hover lifts it a
 // little (scale 1.04, brightness 1.1), a press sinks it (0.95).
 export component PlayFab inherits Rectangle {
@@ -438,17 +470,13 @@ export component PlayFab inherits Rectangle {
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.hot.with-alpha(0.45);
     transform-scale: touch.pressed ? 0.95 : touch.has-hover ? 1.04 : 1;
-    animate background, transform-scale { duration: Motion.fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; enabled: !Motion.reduce; }
     property <length> glyph: size == "md" ? 20px : 24px;
     // the inset 1px white/12 ring of `.play-fab`
     Rectangle { border-radius: parent.border-radius; border-width: 1px; border-color: #ffffff1f; }
     if busy: Spinner { size: glyph; tint: Theme.page; }
-    if !busy: Icon {
-        source: playing ? Icons.pause-filled : Icons.play-filled;
-        tint: Theme.page;
-        size: glyph;
-        x: (parent.width - self.width) / 2 + (playing ? 0px : 1px);
-    }
+    if !busy: PlayGlyph { playing: root.playing; size: root.glyph; }
     kf := KeyFocus { activate => { root.clicked(); } }
     if kf.ring: FocusRing { radius: root.width / 2; }
     touch := TipTouch { tip: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
