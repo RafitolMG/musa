@@ -29,7 +29,7 @@ export component Stay {
 // magenta from as far right, meeting over it and clearing in 120 ms. Lay it
 // over the cover. The cut's colours are the brand's, not the voice's.
 // Screen blending, which the web uses, isn't there: plain alpha, fainter.
-export component CoverCut {
+export component CoverCut inherits Rectangle {
     in property <string> key;
     in property <length> radius;
     in property <length> reach: 10px;
