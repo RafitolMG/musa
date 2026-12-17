@@ -9,7 +9,10 @@ export component Run {
     in property <int> go;
     in property <duration> length: Motion.mid;
     in property <bool> fades;
-    property <float> at: root.go;
+    // Set, not bound: a binding read for the first time after `go` went up
+    // (the sidebar's flash, a tag that only now exists) starts at its end.
+    property <float> at;
+    changed go => { self.at = self.go; }
     animate at { duration: root.length; easing: linear; enabled: root.fades || !Motion.reduce; }
     out property <float> t: clamp(1 - (root.go - root.at), 0, 1);
 }
