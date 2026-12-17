@@ -1,5 +1,3 @@
-import { useId } from 'react'
-
 // The lyre's frame, as scripts/icons.py draws it: both arms, meeting at the
 // bottom of the bowl, and the crossbar.
 const FRAME = [
@@ -7,11 +5,6 @@ const FRAME = [
   'M98 13C89 19 84 30 88 42C92 54 104 63 102 80C100 97 79 105 60 105',
   'M24 30H96',
 ]
-
-/** useId() is not safe inside url(#…): keep the word characters. */
-function useSvgId() {
-  return useId().replace(/[^\w-]/g, '')
-}
 
 function Frame({ stroke, width, dx = 0 }: { stroke: string; width: number; dx?: number }) {
   return (
@@ -27,16 +20,6 @@ function Frame({ stroke, width, dx = 0 }: { stroke: string; width: number; dx?: 
         <path key={d} d={d} />
       ))}
     </g>
-  )
-}
-
-/** The strings fade from the voice's colour into its lighter ink. */
-function StringGradient({ id, y1, y2 }: { id: string; y1: number; y2: number }) {
-  return (
-    <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="0" y1={y1} x2="0" y2={y2}>
-      <stop offset="0" style={{ stopColor: 'var(--color-hot)' }} />
-      <stop offset="1" style={{ stopColor: 'var(--color-hot-ink)' }} />
-    </linearGradient>
   )
 }
 
@@ -58,53 +41,26 @@ export function LyreMark({ className = '' }: { className?: string }) {
   )
 }
 
-const HERO_STRINGS = (
-  <>
-    <line className="lyre-string" x1="45" y1="94" x2="45" y2="40" />
-    <line className="lyre-string" x1="52.5" y1="95.5" x2="52.5" y2="40" />
-    <line className="lyre-string" x1="60" y1="96" x2="60" y2="40" />
-    <line className="lyre-string" x1="67.5" y1="95.5" x2="67.5" y2="40" />
-    <line className="lyre-string" x1="75" y1="94" x2="75" y2="40" />
-  </>
-)
-
-/** The big lyre above the wordmark on the login screen: a double neon tube
- *  for a frame and five strings that play (see .lyre-hero in index.css). */
+/** The logo's lyre, big, above the wordmark on the login screen. It lights
+ *  up as the app does when it starts: the cyan and magenta copies meet while
+ *  the frame flickers on. Then the strings play, a step to either side,
+ *  their ends still under the crossbar and the bowl (.lyre-hero in index.css). */
 export function LyreHero({ className = '' }: { className?: string }) {
-  const id = useSvgId()
-  const tube = `url(#mk${id})`
   return (
-    <svg viewBox="0 0 120 120" aria-hidden className={`lyre-hero ${className}`}>
-      <defs>
-        <mask id={`mk${id}`} maskUnits="userSpaceOnUse" x="-20" y="-20" width="160" height="160">
-          <Frame stroke="#fff" width={13} />
-          <Frame stroke="#000" width={9.5} />
-          <Frame stroke="#fff" width={6} />
-          <Frame stroke="#000" width={2.5} />
-        </mask>
-        <filter id={`fg${id}`} x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur stdDeviation="2.5" />
-        </filter>
-        <StringGradient id={`st${id}`} y1={96} y2={40} />
-        <filter id={`bl${id}`} x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation="2.2" />
-        </filter>
-      </defs>
-      <g filter={`url(#fg${id})`} opacity="0.55">
-        <rect x="-20" y="-20" width="160" height="160" fill="#ff2975" mask={tube} />
+    <svg viewBox="0 0 120 120" aria-hidden className={`lyre-hero overflow-visible ${className}`}>
+      <g className="lyre-hero-cool">
+        <Frame stroke="#00f0ff" width={11} dx={-4} />
       </g>
-      <g transform="translate(2 0)">
-        <rect x="-20" y="-20" width="160" height="160" fill="#ff2975" mask={tube} />
+      <g className="lyre-hero-hot">
+        <Frame stroke="#ff2975" width={11} dx={4} />
       </g>
-      <g transform="translate(-2 0)">
-        <rect x="-20" y="-20" width="160" height="160" fill="#00f0ff" mask={tube} />
+      <g className="lyre-hero-strings" style={{ stroke: 'var(--color-hot)' }} strokeWidth={8.5} strokeLinecap="round">
+        <line className="lyre-string" x1="46" y1="30" x2="46" y2="103.5" />
+        <line className="lyre-string" x1="60" y1="30" x2="60" y2="105" />
+        <line className="lyre-string" x1="74" y1="30" x2="74" y2="103.5" />
       </g>
-      <rect x="-20" y="-20" width="160" height="160" fill="#fdf4ff" mask={tube} />
-      <g style={{ stroke: 'var(--color-hot)' }} strokeWidth={5.5} strokeLinecap="round" opacity="0.6" filter={`url(#bl${id})`}>
-        {HERO_STRINGS}
-      </g>
-      <g stroke={`url(#st${id})`} strokeWidth={5.5} strokeLinecap="round">
-        {HERO_STRINGS}
+      <g className="lyre-hero-frame">
+        <Frame stroke="#fdf4ff" width={11} />
       </g>
     </svg>
   )
