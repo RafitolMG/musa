@@ -11,7 +11,7 @@ export function PreviewTag({ videoId, preview, className = '' }: { videoId: stri
     // Lit only as it turns, not wherever it shows up later.
     const turning = Date.now() - keptAt < 1000
     return (
-      <span className={`remote-tag is-kept ${turning ? 'kept-in' : ''} ${className}`} title={t('search.inLibrary')}>
+      <span className={`remote-tag is-kept ${turning ? 'kept-in' : ''} ${className}`}>
         {t('track.kept')}
       </span>
     )
