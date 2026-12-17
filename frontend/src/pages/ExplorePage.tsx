@@ -7,7 +7,7 @@ import type { ExploreDetail, ExploreTrack, LibraryItem } from '@/shared/api/type
 import { toPreviewItem } from '@/features/catalog/lib'
 import { exploreTitle, ytmPlaylistPath } from '@/features/explore/lib'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
-import { useCollectionPlayback, usePlayFrom } from '@/features/tracks/play'
+import { useListPlay } from '@/features/tracks/play'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
@@ -54,14 +54,16 @@ function asItem(s: ExploreTrack): LibraryItem {
 function ExploreView({ detail }: { detail: ExploreDetail }) {
   const t = useT()
   const player = usePlayerActions()
-  const playFrom = usePlayFrom()
   const { category, library_total, songs, shelves, albums } = detail
   const title = exploreTitle(category)
   const lib = useMemo(() => detail.library.map(catalogToLibrary), [detail.library])
   const now = useMemo(() => songs.map(asItem), [songs])
+  const ctx = { label: title, kind: category.kind }
+  const libList = useListPlay(lib, ctx)
+  const nowList = useListPlay(now, ctx)
+  // Play plays your songs in it, or with none of them what is popular now.
   const queue = lib.length ? lib : now
-  const pb = useCollectionPlayback(queue)
-  const ctx = { label: title, to: pb.here, kind: category.kind }
+  const header = lib.length ? libList : nowList
 
   const covers = useMemo(() => {
     const mine: string[] = []
@@ -90,10 +92,10 @@ function ExploreView({ detail }: { detail: ExploreDetail }) {
               <PlayFab
                 size="xl"
                 label={lib.length ? t('common.play') : t('track.preview')}
-                playing={pb.isPlaying}
-                onClick={() => (pb.isCurrent ? player.togglePlay() : playFrom(queue, 0, ctx))}
+                playing={header.isPlaying}
+                onClick={() => (header.isCurrent ? player.togglePlay() : header.playAt(0))}
               />
-              <IconButton label={t('common.shuffle')} size="lg" disabled={queue.length < 2} onClick={() => playFrom(queue, 0, ctx, true)}>
+              <IconButton label={t('common.shuffle')} size="lg" disabled={queue.length < 2} onClick={() => header.playAt(0, true)}>
                 <Shuffle className="size-6" />
               </IconButton>
             </>
@@ -108,7 +110,7 @@ function ExploreView({ detail }: { detail: ExploreDetail }) {
           {(open) => (
             <TrackList>
               {(open ? lib : lib.slice(0, FOLDED)).map((it, i) => (
-                <TrackRow key={it.video_id} track={it} owned onPlay={() => playFrom(lib, i, ctx)} />
+                <TrackRow key={it.video_id} track={it} owned onPlay={() => libList.playAt(i)} />
               ))}
             </TrackList>
           )}
@@ -121,9 +123,9 @@ function ExploreView({ detail }: { detail: ExploreDetail }) {
             <TrackList>
               {(open ? songs : songs.slice(0, FOLDED)).map((s, i) =>
                 s.catalog ? (
-                  <TrackRow key={s.video_id} track={now[i]} index={i + 1} owned={!!s.catalog.is_owned} onPlay={() => playFrom(now, i, ctx)} />
+                  <TrackRow key={s.video_id} track={now[i]} index={i + 1} owned={!!s.catalog.is_owned} onPlay={() => nowList.playAt(i)} />
                 ) : (
-                  <RemoteTrackRow key={s.video_id} item={s} index={i + 1} />
+                  <RemoteTrackRow key={s.video_id} item={s} index={i + 1} onPlay={() => nowList.playAt(i)} />
                 ),
               )}
             </TrackList>

@@ -263,6 +263,9 @@ export type QueueNextResponse = {
   /** 'artist': more of the artist the queue was started from. */
   items: (CatalogItem & { reason: PickReason | 'artist'; seed: string | null })[]
   external: ExternalCatalogItem[]
+  /** Video ids of both lists in the order they play: more recommendations of
+   *  a playlist, catalog and YouTube Music mixed. */
+  order?: string[]
 }
 
 /** A song to add to one of your playlists: already in the catalog (added at

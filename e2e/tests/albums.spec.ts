@@ -30,6 +30,8 @@ const sortSelect = (page: Page) => page.getByRole('combobox', { name: 'Sort' })
 const meta = (page: Page, text: string) => main(page).getByText(new RegExp(`^(?:·\\s*)?${esc(text)}$`))
 const previewRow = (page: Page, title: string) =>
   main(page).getByRole('button', { name: `Listen without downloading: ${title}`, exact: true })
+/** What is playing and what comes after it. */
+const queueTitles = (page: Page) => page.getByTestId('play-queue').locator('.track-title').allInnerTexts()
 
 // Library › Albums groups liked tracks by album. Liked songs were seeded oldest first.
 const likedAlbums = [...new Set(liked.flatMap((t) => (t.album ? [t.album] : [])))]
@@ -119,9 +121,10 @@ test.describe('album page', () => {
     }
     await expect(main(page).getByRole('button', { name: 'Download to library' })).toHaveCount(missing.length)
 
+    // The whole album, the songs not downloaded as previews.
     await main(page).getByRole('button', { name: 'Play', exact: true }).click()
     await expectNowPlaying(page, tracks[0].title)
-    if (!isMobile) await expect(playerBar(page).root.getByText(`1/${inCatalog.length}`)).toBeVisible()
+    if (!isMobile) await expect(playerBar(page).root.getByText(`1/${tracks.length}`)).toBeVisible()
 
     await main(page).getByRole('button', { name: `Download missing (${missing.length})` }).click()
     await expect(toast(page, `${missing.length} queued`)).toBeVisible()
@@ -163,6 +166,29 @@ test.describe('album page', () => {
 
     await main(page).getByRole('button', { name: 'Play', exact: true }).click()
     await expectNowPlaying(page, tracks[0].title)
+    await expectAudible(page)
+  })
+
+  test('a song of the album plays the rest of it on, downloaded or not', async ({ page }) => {
+    // Just the album: near the tail the player would top it up.
+    await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+    const tracks = albumTracks('Midnight Interstate')
+    const preview = tracks.findIndex((t, i) => !t.in_library && i < tracks.length - 1)
+    const song = tracks.findIndex((t, i) => t.in_library && i < preview)
+    expect(preview, 'a song still to download with another after it').toBeGreaterThan(0)
+    await page.goto(`/albums/${albumId('Midnight Interstate')}`)
+
+    await catalogRow(page, tracks[song].title).click()
+    await expectNowPlaying(page, tracks[song].title)
+    await expectAudible(page)
+    await playerBar(page).queueButton.click()
+    await expect.poll(() => queueTitles(page)).toEqual(tracks.slice(song).map((t) => t.title))
+
+    await previewRow(page, tracks[preview].title).click()
+    await expectNowPlaying(page, tracks[preview].title)
+    await expect.poll(() => queueTitles(page)).toEqual(tracks.slice(preview).map((t) => t.title))
+    await playerBar(page).next.click()
+    await expectNowPlaying(page, tracks[preview + 1].title)
     await expectAudible(page)
   })
 
