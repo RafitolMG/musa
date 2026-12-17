@@ -81,6 +81,7 @@ export const es = {
   'track.downloading': 'Descargando…',
   'track.downloaded': 'En tu biblioteca',
   'track.preview': 'Escuchar sin descargar',
+  'track.kept': 'Guardada',
   'track.notDownloaded': 'No descargada',
   'track.queued': 'Añadida a la cola',
   'track.playingNext': 'Sonará a continuación',

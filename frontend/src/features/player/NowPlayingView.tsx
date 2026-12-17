@@ -13,6 +13,7 @@ import { useAudioPlayer } from './AudioPlayerProvider'
 import { LikeCurrentButton, Scrubber, Transport, VolumeControl } from './controls'
 import { ArtistLinks } from '@/features/tracks/ArtistLinks'
 import { usePlayContext } from './playContext'
+import { PreviewTag } from './PreviewTag'
 import { QueueList } from './QueueList'
 import { setSleepTimer, useSleepTimer } from './sleepTimer'
 import { closeNowPlaying, openNowPlaying } from './coverFlight'
@@ -175,6 +176,7 @@ export default function NowPlayingView({
                 {cur.title ?? cur.video_id}
               </h2>
               <div className="truncate text-base text-ink-mid">
+                <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} className="mr-2 align-[2px]" />
                 <ArtistLinks artist={cur.artist} onNavigate={close} />
                 {cur.album && (
                   <>

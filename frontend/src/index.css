@@ -1527,6 +1527,18 @@ svg.lucide {
   }
 }
 
+/* A preview the server keeps after 20 s: its YT tag turns to the voice
+   (PreviewTag), lit up like a tube. */
+.remote-tag.is-kept {
+  border-color: var(--color-hot);
+  background: --alpha(var(--color-hot) / 14%);
+  color: var(--color-hot-ink);
+  text-transform: uppercase;
+}
+.kept-in {
+  animation: neon-ignite 450ms linear both;
+}
+
 /* Play and pause are one shape in two halves: the triangle splits and each
    half becomes a bar. Pressed, the button sinks a little. */
 .pp-btn {
@@ -1618,6 +1630,9 @@ svg.lucide {
   }
   .like-off {
     animation: none;
+  }
+  .kept-in {
+    animation: fade-in var(--motion-mid) linear;
   }
   .pp-btn,
   .pp-glyph,

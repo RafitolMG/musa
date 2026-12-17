@@ -8,6 +8,7 @@ import { Cover } from '@/shared/ui/Cover'
 import { useIsDesktop } from '@/shared/ui/Overlay'
 import { useAudioPlayer } from './AudioPlayerProvider'
 import { LikeCurrentButton, PlayPauseButton, Scrubber, Transport, VolumeControl, useCurrentArt } from './controls'
+import { PreviewTag } from './PreviewTag'
 import { QueueList } from './QueueList'
 import { CoverSplit, useSongChange } from './songChange'
 import { useGlobalPlayerHotkeys } from './useGlobalPlayerHotkeys'
@@ -85,7 +86,10 @@ function DesktopBar({
               {cur.title ?? cur.video_id}
             </span>
           </button>
-          <ArtistLinks artist={cur.artist} className="block truncate text-[13px] text-ink-lo" />
+          <div className="flex min-w-0 items-center gap-1.5">
+            <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
+            <ArtistLinks artist={cur.artist} className="block min-w-0 truncate text-[13px] text-ink-lo" />
+          </div>
         </div>
         <LikeCurrentButton />
       </div>
@@ -165,7 +169,10 @@ function MiniPlayer({ onExpand, behind }: { onExpand: () => void; behind: boolea
           <span key={changed} data-testid="np-title" className={`block truncate text-sm font-semibold text-ink-hi ${changed ? 'title-in' : ''}`}>
             {cur.title ?? cur.video_id}
           </span>
-          <span className="block truncate text-xs text-ink-lo">{cur.artist ?? t('common.unknownArtist')}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-lo">
+            <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
+            <span className="truncate">{cur.artist ?? t('common.unknownArtist')}</span>
+          </span>
         </span>
       </button>
       <LikeCurrentButton />

@@ -4,6 +4,7 @@ import type { ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayingStore'
 import { usePreviewWarm } from '@/features/player/previewWarm'
+import { PreviewTag } from '@/features/player/PreviewTag'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useExternalDownload } from '@/features/catalog/useExternalDownload'
 import { fmtDuration } from '@/shared/lib/format'
@@ -203,7 +204,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
               <span className="truncate text-crit">{dl.failed}</span>
             ) : (
               <>
-                <span className="remote-tag">YT</span>
+                <PreviewTag videoId={item.video_id} preview />
                 <span className="truncate">{item.artist ?? t('common.unknownArtist')}</span>
               </>
             )}
