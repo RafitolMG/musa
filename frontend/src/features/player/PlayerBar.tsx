@@ -9,6 +9,7 @@ import { useIsDesktop } from '@/shared/ui/Overlay'
 import { useAudioPlayer } from './AudioPlayerProvider'
 import { LikeCurrentButton, PlayPauseButton, Scrubber, Transport, VolumeControl, useCurrentArt } from './controls'
 import { QueueList } from './QueueList'
+import { CoverSplit, useSongChange } from './songChange'
 import { useGlobalPlayerHotkeys } from './useGlobalPlayerHotkeys'
 
 const NowPlayingView = lazy(() => import('./NowPlayingView'))
@@ -70,15 +71,19 @@ function DesktopBar({
   const p = useAudioPlayer()
   const art = useCurrentArt()
   const cur = p.current!
+  const changed = useSongChange(cur.video_id)
   return (
     <div data-testid="player-bar" className={`player-desktop ${behind ? 'is-behind' : ''}`}>
       <div className="flex min-w-0 items-center gap-3">
-        <button type="button" onClick={onExpand} className="focus-vis shrink-0 rounded-sm" aria-label={t('player.openNowPlaying')} title={t('player.openNowPlaying')}>
+        <button type="button" onClick={onExpand} className="focus-vis relative shrink-0 rounded-sm" aria-label={t('player.openNowPlaying')} title={t('player.openNowPlaying')}>
           <Cover src={art} size="sm" className="np-bar-cover size-14 short:size-11" eager />
+          <CoverSplit n={changed} />
         </button>
         <div className="min-w-0">
           <button type="button" data-testid="np-title" onClick={onExpand} className="focus-vis block max-w-full truncate text-left font-sans text-sm font-semibold text-ink-hi hover:underline">
-            {cur.title ?? cur.video_id}
+            <span key={changed} className={`block truncate ${changed ? 'title-in' : ''}`}>
+              {cur.title ?? cur.video_id}
+            </span>
           </button>
           <ArtistLinks artist={cur.artist} className="block truncate text-[13px] text-ink-lo" />
         </div>
@@ -125,6 +130,7 @@ function MiniPlayer({ onExpand, behind }: { onExpand: () => void; behind: boolea
   const p = useAudioPlayer()
   const art = useCurrentArt()
   const cur = p.current!
+  const changed = useSongChange(cur.video_id)
   const touch = useRef<{ x: number; y: number } | null>(null)
 
   return (
@@ -151,9 +157,14 @@ function MiniPlayer({ onExpand, behind }: { onExpand: () => void; behind: boolea
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
         aria-label={t('player.openNowPlaying')}
       >
-        <Cover src={art} size="sm" className="np-bar-cover size-10 shrink-0" eager />
+        <span className="relative shrink-0">
+          <Cover src={art} size="sm" className="np-bar-cover size-10" eager />
+          <CoverSplit n={changed} />
+        </span>
         <span className="min-w-0 flex-1">
-          <span data-testid="np-title" className="block truncate text-sm font-semibold text-ink-hi">{cur.title ?? cur.video_id}</span>
+          <span key={changed} data-testid="np-title" className={`block truncate text-sm font-semibold text-ink-hi ${changed ? 'title-in' : ''}`}>
+            {cur.title ?? cur.video_id}
+          </span>
           <span className="block truncate text-xs text-ink-lo">{cur.artist ?? t('common.unknownArtist')}</span>
         </span>
       </button>

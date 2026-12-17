@@ -16,6 +16,7 @@ import { usePlayContext } from './playContext'
 import { QueueList } from './QueueList'
 import { setSleepTimer, useSleepTimer } from './sleepTimer'
 import { closeNowPlaying, openNowPlaying } from './coverFlight'
+import { CoverSplit, useSongChange } from './songChange'
 
 /** Full-screen player: big art, links to artist / album / where the queue
  *  came from, transport, sleep timer and the queue. Swipe the art to skip,
@@ -43,6 +44,7 @@ export default function NowPlayingView({
   const [scrolled, setScrolled] = useState(false)
   const [closing, setClosing] = useState(false)
   const closingRef = useRef(false)
+  const changed = useSongChange(p.current?.video_id)
 
   useLayoutEffect(() => {
     if (!root.current) return
@@ -136,33 +138,40 @@ export default function NowPlayingView({
 
       <div className="relative mx-auto grid w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] gap-8 px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] sm:px-8 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:pt-6">
         <div className="mx-auto flex w-full max-w-[30rem] flex-col">
-          <div
-            ref={artRef}
-            className="now-playing-art mt-2 mb-7 select-none"
-            onTouchStart={onTouchStart}
-            onTouchEnd={(e) => {
-              e.stopPropagation()
-              onTouchEnd(e, true)
-            }}
-          >
-            {art ? (
-              <img
-                src={art}
-                onError={(e) => thumbnailFallback(e, cur.thumbnail_url)}
-                onLoad={(e) => thumbnailFallback(e, cur.thumbnail_url)}
-                alt=""
-                className={`size-full object-cover ${p.coverUrl ? '' : 'cover-zoom-wide'}`}
-                referrerPolicy="no-referrer"
-                draggable={false}
-              />
-            ) : (
-              <div className="size-full cover-placeholder" />
-            )}
+          <div className="relative mt-2 mb-7">
+            <div
+              ref={artRef}
+              className="now-playing-art select-none"
+              onTouchStart={onTouchStart}
+              onTouchEnd={(e) => {
+                e.stopPropagation()
+                onTouchEnd(e, true)
+              }}
+            >
+              {art ? (
+                <img
+                  src={art}
+                  onError={(e) => thumbnailFallback(e, cur.thumbnail_url)}
+                  onLoad={(e) => thumbnailFallback(e, cur.thumbnail_url)}
+                  alt=""
+                  className={`size-full object-cover ${p.coverUrl ? '' : 'cover-zoom-wide'}`}
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                />
+              ) : (
+                <div className="size-full cover-placeholder" />
+              )}
+            </div>
+            <CoverSplit n={changed} big />
           </div>
 
           <div className="np-late mb-5 flex items-center gap-3">
             <div className="min-w-0 flex-1">
-              <h2 className="truncate font-sans text-2xl font-bold text-ink-hi sm:text-[1.7rem]" title={cur.title ?? undefined}>
+              <h2
+                key={changed}
+                className={`truncate font-sans text-2xl font-bold text-ink-hi sm:text-[1.7rem] ${changed ? 'title-in' : ''}`}
+                title={cur.title ?? undefined}
+              >
                 {cur.title ?? cur.video_id}
               </h2>
               <div className="truncate text-base text-ink-mid">

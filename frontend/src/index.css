@@ -1442,6 +1442,50 @@ svg.lucide {
   transition-duration: var(--motion-fast);
 }
 
+/* A new song (not the first one seen): its cover flashes the logo's cyan
+   and magenta copies, meeting over it in 120 ms, and its title comes in with
+   a tracking jump. */
+.cover-split {
+  --split: 4px;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cover-split.is-big {
+  --split: 10px;
+}
+.cover-split > span {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-xs);
+  background: var(--color-cool);
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: cover-split-cool var(--motion-fast) var(--motion-ease);
+}
+.cover-split > span + span {
+  background: var(--color-magenta);
+  animation-name: cover-split-hot;
+}
+.cover-split.is-big > span {
+  border-radius: var(--radius-md);
+}
+@keyframes cover-split-cool {
+  from {
+    transform: translateX(calc(-1 * var(--split)));
+    opacity: 0.85;
+  }
+}
+@keyframes cover-split-hot {
+  from {
+    transform: translateX(var(--split));
+    opacity: 0.85;
+  }
+}
+.title-in {
+  animation: tracking-in 220ms steps(5);
+}
+
 /* Play and pause are one shape in two halves: the triangle splits and each
    half becomes a bar. Pressed, the button sinks a little. */
 .pp-btn {
@@ -1520,8 +1564,12 @@ svg.lucide {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .np-late {
+  .np-late,
+  .title-in {
     animation: none;
+  }
+  .cover-split {
+    display: none;
   }
   .pp-btn,
   .pp-glyph,
