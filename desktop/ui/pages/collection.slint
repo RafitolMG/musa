@@ -116,6 +116,8 @@ export global Coll {
     in property <[TrackItem]> recs;
     in property <bool> recs-loading;
     in property <bool> recs-busy;
+    // bumped with each new batch of them (their rows come in one by one)
+    in property <int> recs-batch;
     callback recs-reroll();
     callback recs-add(int);
     // the owner's own playlist
@@ -315,6 +317,7 @@ export component CollectionPage inherits Page {
         if Coll.recs-loading: RowSkeletons { count: 4; }
         if !Coll.recs-loading: RowList {
             rows: Coll.recs; list: Coll.recs-list;
+            batch: Coll.recs-batch;
             adds: true;
             added-tip: T.p("track.addedTo", "name", Coll.title);
             add(i) => { Coll.recs-add(i); }
