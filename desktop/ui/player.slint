@@ -4,6 +4,7 @@ import { Icons } from "icons.slint";
 import { Player } from "state.slint";
 import { Icon, TipTouch, PlayGlyph } from "widgets/base.slint";
 import { NowPlayingTick } from "widgets/lyre.slint";
+import { CoverCut, Tracking } from "widgets/motion.slint";
 import { Cover } from "widgets/cover.slint";
 
 // The web's `filter: drop-shadow(0 0 Npx …)` round a lit icon: a soft halo
@@ -329,6 +330,7 @@ export component PlayerBar inherits Rectangle {
             art := Rectangle {
                 width: Theme.short ? 44px : 56px; height: self.width; y: (parent.height - self.height) / 2;
                 Cover { url: Player.cover; px: 56; visible: !root.art-away; }
+                CoverCut { key: Player.vid; radius: 2px; reach: 4px; }
                 TouchArea { mouse-cursor: pointer; clicked => { Player.open-now(true); } }
             }
             VerticalLayout {
@@ -338,7 +340,14 @@ export component PlayerBar inherits Rectangle {
                     height: tt.preferred-height;
                     mouse-cursor: pointer;
                     clicked => { Player.open-now(true); }
-                    tt := Text { width: parent.width; text: Player.title; font-size: 14px; font-weight: 600; color: Theme.ink-hi; overflow: elide; }
+                    jump := Tracking { key: Player.vid; }
+                    for c in [{ side: -1, ink: Theme.cool }, { side: 1, ink: Theme.magenta }]: Text {
+                        visible: jump.split > 0;
+                        x: tt.x + c.side * jump.split; y: tt.y; width: tt.width;
+                        text: tt.text; font-size: tt.font-size; font-weight: tt.font-weight; color: c.ink; overflow: elide;
+                        opacity: jump.alpha;
+                    }
+                    tt := Text { x: jump.dx; y: jump.dy; opacity: jump.alpha; width: parent.width; text: Player.title; font-size: 14px; font-weight: 600; color: Theme.ink-hi; overflow: elide; }
                     Rectangle { visible: title.has-hover; y: tt.height - 2px; height: 1px; width: min(parent.width, tt.preferred-width); x: 0; background: Theme.ink-hi; }
                 }
                 ArtistLinks { font-size: 13px; ink: Theme.ink-lo; }
@@ -413,6 +422,7 @@ export component MiniPlayer inherits Rectangle {
                 Rectangle {
                     width: 40px; height: 40px; y: (parent.height - self.height) / 2;
                     Cover { url: Player.cover; px: 40; visible: !root.art-away; }
+                    CoverCut { key: Player.vid; radius: 2px; reach: 4px; }
                 }
                 VerticalLayout {
                     alignment: center;

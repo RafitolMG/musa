@@ -9,6 +9,7 @@ import { MenuFrame, MenuItem, MenuAnchor } from "widgets/menu.slint";
 import { Transport, Scrubber, VolumeControl, TransportButton, LikeButton, ArtistLinks, Halo } from "player.slint";
 import { QueueList } from "queue.slint";
 import { EqualizerTick } from "widgets/tracks.slint";
+import { CoverCut, Tracking } from "widgets/motion.slint";
 
 component LinkText inherits TouchArea {
     in property <string> text;
@@ -62,6 +63,7 @@ component Art inherits Rectangle {
     // the web's second shadow, a faint cyan glow all round
     Rectangle { border-radius: 6px; background: Theme.page-mid; drop-shadow-blur: 40px; drop-shadow-color: #00f0ff26; }
     Cover { url: Player.cover; px: 480; radius: 6px; }
+    CoverCut { key: Player.vid; radius: 6px; }
 }
 
 // Title and links, position, transport, sleep timer and volume.
@@ -72,7 +74,17 @@ component ControlsBody inherits VerticalLayout {
         spacing: 12px;
         VerticalLayout {
             horizontal-stretch: 1; min-width: 0;
-            Text { text: Player.title; font-size: Theme.sm ? 27px : 24px; font-weight: 700; color: Theme.ink-hi; overflow: elide; }
+            Rectangle {
+                height: title.preferred-height;
+                jump := Tracking { key: Player.vid; }
+                for c in [{ side: -1, ink: Theme.cool }, { side: 1, ink: Theme.magenta }]: Text {
+                    visible: jump.split > 0;
+                    x: title.x + c.side * jump.split; y: title.y; width: title.width;
+                    text: title.text; font-size: title.font-size; font-weight: title.font-weight; color: c.ink; overflow: elide;
+                    opacity: jump.alpha;
+                }
+                title := Text { x: jump.dx; y: jump.dy; opacity: jump.alpha; width: parent.width; text: Player.title; font-size: Theme.sm ? 27px : 24px; font-weight: 700; color: Theme.ink-hi; overflow: elide; }
+            }
             // one line, cut as a whole: artists · album · year
             ArtistLinks {
                 font-size: 16px; ink: Theme.ink-mid;
