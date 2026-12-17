@@ -1486,6 +1486,47 @@ svg.lucide {
   animation: tracking-in 220ms steps(5);
 }
 
+/* ♥ (features/tracks/LikeHeart.tsx): liked with a tap, the heart lights up
+   like a neon tube and lets a ring go, in the voice. Unliked, it only goes
+   out. */
+.like-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--color-hot);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: like-ring var(--motion-slow) var(--motion-ease);
+}
+@keyframes like-ring {
+  from {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+.like-on {
+  animation:
+    neon-ignite var(--motion-slow) linear,
+    like-pop var(--motion-slow) var(--motion-ease);
+}
+@keyframes like-pop {
+  0% { transform: scale(0.8); }
+  20% { transform: scale(1.15); }
+  75%, 100% { transform: none; }
+}
+.like-off {
+  animation: like-off var(--motion-fast) linear;
+}
+@keyframes like-off {
+  from {
+    opacity: 0.4;
+  }
+}
+
 /* Play and pause are one shape in two halves: the triangle splits and each
    half becomes a bar. Pressed, the button sinks a little. */
 .pp-btn {
@@ -1568,8 +1609,15 @@ svg.lucide {
   .title-in {
     animation: none;
   }
-  .cover-split {
+  .cover-split,
+  .like-ring {
     display: none;
+  }
+  .like-on {
+    animation: fade-in var(--motion-mid) linear;
+  }
+  .like-off {
+    animation: none;
   }
   .pp-btn,
   .pp-glyph,

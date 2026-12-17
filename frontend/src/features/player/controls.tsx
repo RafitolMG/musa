@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import {
-  Heart,
   Repeat,
   Repeat1,
   Shuffle,
@@ -14,6 +13,7 @@ import { useAudioPlayer, usePlayerActions } from './AudioPlayerProvider'
 import { usePlaybackTime } from './playbackStore'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useIsLiked, useToggleLike } from '@/features/tracks/likes'
+import { LikeHeart, useLikeTap } from '@/features/tracks/LikeHeart'
 import { fmtTime } from '@/shared/lib/format'
 import { useT } from '@/shared/i18n'
 import { PixelLyre } from '@/shared/ui/Lyre'
@@ -189,17 +189,21 @@ export function LikeCurrentButton({ className = '' }: { className?: string }) {
   const toggle = useToggleLike()
   const cur = p.current
   const liked = useIsLiked(cur ?? { video_id: '', codec: '', bitrate: '' })
+  const [tap, markTap] = useLikeTap()
   if (!cur || cur.codec === 'preview') return null
   return (
     <button
       type="button"
-      onClick={() => toggle(cur, !liked)}
+      onClick={() => {
+        markTap(!liked)
+        toggle(cur, !liked)
+      }}
       aria-pressed={liked}
       aria-label={t(liked ? 'track.unlike' : 'track.like')}
       title={t(liked ? 'track.unlike' : 'track.like')}
-      className={`focus-vis like-btn !inline-flex !opacity-100 ${liked ? 'is-liked' : ''} ${className}`}
+      className={`focus-vis like-btn relative !inline-flex !opacity-100 ${liked ? 'is-liked' : ''} ${className}`}
     >
-      <Heart className={`size-5 ${liked ? 'fill-current' : ''}`} />
+      <LikeHeart liked={liked} tap={tap} className="size-5" />
     </button>
   )
 }

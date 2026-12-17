@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, type CSSProperties, type ReactNode, type Ref } from 'react'
-import { Check, CloudDownload, Ellipsis, Heart, LoaderCircle, Play, Plus } from 'lucide-react'
+import { Check, CloudDownload, Ellipsis, LoaderCircle, Play, Plus } from 'lucide-react'
 import type { ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayingStore'
@@ -12,6 +12,7 @@ import { Cover } from '@/shared/ui/Cover'
 import { NowPlayingTick } from '@/shared/ui/NowPlayingTick'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useIsLiked, useToggleLike } from './likes'
+import { LikeHeart, useLikeTap } from './LikeHeart'
 import { openTrackMenu, type TrackMenuRequest } from './TrackMenu'
 
 type MenuExtras = Pick<TrackMenuRequest, 'remove' | 'hideAlbum' | 'hideArtist'>
@@ -67,6 +68,7 @@ export const TrackRow = memo(function TrackRow({
   const { isCurrent, isPlaying } = useTrackPlayback(track.video_id, track.codec, track.bitrate)
   const liked = useIsLiked(track, owned)
   const toggleLike = useToggleLike()
+  const [likeTap, markLikeTap] = useLikeTap()
   const title = track.title ?? track.video_id
   const open = (anchor: TrackMenuRequest['anchor']) =>
     openTrackMenu({ anchor, track: { local: track, owned }, ...menu })
@@ -101,13 +103,16 @@ export const TrackRow = memo(function TrackRow({
       {trailing}
       <button
         type="button"
-        onClick={() => toggleLike(track, !liked)}
+        onClick={() => {
+          markLikeTap(!liked)
+          toggleLike(track, !liked)
+        }}
         aria-pressed={liked}
         aria-label={t(liked ? 'track.unlike' : 'track.like')}
         title={t(liked ? 'track.unlike' : 'track.like')}
-        className={`focus-vis like-btn ${liked ? 'is-liked' : ''}`}
+        className={`focus-vis like-btn relative ${liked ? 'is-liked' : ''}`}
       >
-        <Heart className={`size-[18px] ${liked ? 'fill-current' : ''}`} />
+        <LikeHeart liked={liked} tap={likeTap} className="size-[18px]" />
       </button>
       {action}
       {track.duration_sec != null && (
