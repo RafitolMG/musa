@@ -22,7 +22,7 @@ export function QueueList({ onNavigate }: { onNavigate?: () => void }) {
 
   const row = (q: (typeof p.orderedQueue)[number]) => (
     <li key={`${q.orderPos}/${q.track.video_id}`} className={`track-row ${q.isCurrent ? 'is-current' : ''}`}>
-      <button type="button" className="track-main focus-vis" onClick={() => p.jumpTo(q.orderPos)}>
+      <button type="button" className="track-main" onClick={() => p.jumpTo(q.orderPos)}>
         <Cover src={offlineIndex.getCover(q.track.video_id) ?? q.track.thumbnail_url} size="sm" className="size-10 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="track-title block truncate">{q.track.title ?? q.track.video_id}</span>
