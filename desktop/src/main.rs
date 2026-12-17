@@ -12,6 +12,7 @@ mod instance;
 mod lists;
 mod menu;
 mod model;
+mod motion;
 mod pages;
 mod player;
 mod settings;
@@ -82,6 +83,8 @@ fn main() {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("__GL_SYNC_TO_VBLANK").is_none() {
         std::env::set_var("__GL_SYNC_TO_VBLANK", "0");
     }
+    // Asked meanwhile: on Linux it runs gsettings.
+    let reduce_motion = std::thread::spawn(motion::reduced);
     // OpenGL when there is one; the software renderer when not (VMs, remote
     // sessions). SLINT_BACKEND still wins when set.
     if std::env::var_os("SLINT_BACKEND").is_none() {
@@ -91,6 +94,24 @@ fn main() {
         }
     }
     let ui = AppWindow::new().expect("window");
+    ui.global::<Theme>().set_reduce_motion(reduce_motion.join().unwrap_or(false));
+    // The start screen's lyre comes on once there's a window to see it in,
+    // not while it's being made.
+    let weak = ui.as_weak();
+    let drawn = std::cell::Cell::new(false);
+    let notified = ui.window().set_rendering_notifier(move |state, _| {
+        if matches!(state, slint::RenderingState::AfterRendering) && !drawn.replace(true) {
+            let weak = weak.clone();
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<Intro>().set_armed(true);
+                }
+            });
+        }
+    });
+    if notified.is_err() {
+        ui.global::<Intro>().set_armed(true);
+    }
     // Wayland and X11 match the window to ytdl.desktop (and its icon) by
     // this; it needs the platform up, and goes in before the window is shown
     let _ = slint::set_xdg_app_id("ytdl");

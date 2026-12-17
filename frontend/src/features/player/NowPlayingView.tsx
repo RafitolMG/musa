@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { ChevronDown, Disc3, Ellipsis, Moon, X } from 'lucide-react'
@@ -13,13 +13,26 @@ import { useAudioPlayer } from './AudioPlayerProvider'
 import { LikeCurrentButton, Scrubber, Transport, VolumeControl } from './controls'
 import { ArtistLinks } from '@/features/tracks/ArtistLinks'
 import { usePlayContext } from './playContext'
+import { PreviewTag } from './PreviewTag'
 import { QueueList } from './QueueList'
 import { setSleepTimer, useSleepTimer } from './sleepTimer'
+import { closeNowPlaying, openNowPlaying } from './coverFlight'
+import { CoverSplit, useSongChange } from './songChange'
 
 /** Full-screen player: big art, links to artist / album / where the queue
  *  came from, transport, sleep timer and the queue. Swipe the art to skip,
- *  swipe down (or back) to close. */
-export default function NowPlayingView({ onClose }: { onClose: () => void }) {
+ *  swipe down (or back) to close. It comes up out of the bar's cover and
+ *  goes back into it (coverFlight): `onOpen` when it starts to come,
+ *  `onClosing` when it starts to go, `onClose` when it's gone. */
+export default function NowPlayingView({
+  onOpen,
+  onClosing,
+  onClose,
+}: {
+  onOpen?: () => void
+  onClosing?: () => void
+  onClose: () => void
+}) {
   const t = useT()
   const p = useAudioPlayer()
   const desktop = useIsDesktop()
@@ -28,8 +41,29 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
   const [sleepAnchor, setSleepAnchor] = useState<Anchor | null>(null)
   const swipe = useRef<{ x: number; y: number } | null>(null)
   const root = useRef<HTMLDivElement>(null)
+  const artRef = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
-  useModalDismiss(onClose)
+  const [closing, setClosing] = useState(false)
+  const closingRef = useRef(false)
+  const changed = useSongChange(p.current?.video_id)
+
+  useLayoutEffect(() => {
+    if (!root.current) return
+    onOpen?.()
+    return openNowPlaying(root.current, artRef.current)
+    // On mount only: the parent's callbacks change with every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const close = useCallback(() => {
+    if (closingRef.current) return
+    closingRef.current = true
+    setClosing(true)
+    onClosing?.()
+    if (!root.current) return onClose()
+    void closeNowPlaying(root.current, artRef.current).then(onClose)
+  }, [onClose, onClosing])
+  useModalDismiss(close)
 
   const cur = p.current
   if (!cur) return null
@@ -45,7 +79,7 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
     if (!s) return
     const dx = e.changedTouches[0].clientX - s.x
     const dy = e.changedTouches[0].clientY - s.y
-    if (dy > 110 && dy > Math.abs(dx) * 1.5 && (root.current?.scrollTop ?? 0) <= 0) onClose()
+    if (dy > 110 && dy > Math.abs(dx) * 1.5 && (root.current?.scrollTop ?? 0) <= 0) close()
     else if (skip && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
       if (dx < 0) p.next()
       else p.prev()
@@ -58,7 +92,7 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-modal="true"
       aria-label={t('player.nowPlaying')}
-      className="now-playing animate-sheet-in"
+      className={`now-playing ${closing ? 'is-closing' : ''}`}
       onTouchStart={onTouchStart}
       onTouchEnd={(e) => onTouchEnd(e, false)}
       onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)}
@@ -66,8 +100,8 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
       {art && <div className="now-playing-bg" style={{ backgroundImage: `url("${art}")` }} aria-hidden />}
       <div className={`now-playing-status ${scrolled ? 'is-scrolled' : ''}`} aria-hidden />
 
-      <header className="relative flex items-center gap-2 px-3 sm:px-6 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2">
-        <button type="button" onClick={onClose} aria-label={t('player.closeNowPlaying')} title={t('player.closeNowPlaying')} className="focus-vis transport-btn">
+      <header className="np-late relative flex items-center gap-2 px-3 sm:px-6 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2">
+        <button type="button" onClick={close} aria-label={t('player.closeNowPlaying')} title={t('player.closeNowPlaying')} className="focus-vis transport-btn">
           {desktop ? <X className="size-6" /> : <ChevronDown className="size-7" />}
         </button>
         <div className="min-w-0 flex-1 text-center">
@@ -82,7 +116,7 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
                 {t('player.playingFrom')}
               </div>
               {ctx.to ? (
-                <Link to={ctx.to} onClick={onClose} className="block truncate text-sm font-semibold text-ink-hi hover:underline">
+                <Link to={ctx.to} onClick={close} className="block truncate text-sm font-semibold text-ink-hi hover:underline">
                   {ctx.label}
                 </Link>
               ) : (
@@ -105,40 +139,49 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
 
       <div className="relative mx-auto grid w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] gap-8 px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] sm:px-8 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:pt-6">
         <div className="mx-auto flex w-full max-w-[30rem] flex-col">
-          <div
-            className="now-playing-art mt-2 mb-7 select-none"
-            onTouchStart={onTouchStart}
-            onTouchEnd={(e) => {
-              e.stopPropagation()
-              onTouchEnd(e, true)
-            }}
-          >
-            {art ? (
-              <img
-                src={art}
-                onError={(e) => thumbnailFallback(e, cur.thumbnail_url)}
-                onLoad={(e) => thumbnailFallback(e, cur.thumbnail_url)}
-                alt=""
-                className={`size-full object-cover ${p.coverUrl ? '' : 'cover-zoom-wide'}`}
-                referrerPolicy="no-referrer"
-                draggable={false}
-              />
-            ) : (
-              <div className="size-full cover-placeholder" />
-            )}
+          <div className="relative mt-2 mb-7">
+            <div
+              ref={artRef}
+              className="now-playing-art select-none"
+              onTouchStart={onTouchStart}
+              onTouchEnd={(e) => {
+                e.stopPropagation()
+                onTouchEnd(e, true)
+              }}
+            >
+              {art ? (
+                <img
+                  src={art}
+                  onError={(e) => thumbnailFallback(e, cur.thumbnail_url)}
+                  onLoad={(e) => thumbnailFallback(e, cur.thumbnail_url)}
+                  alt=""
+                  className={`size-full object-cover ${p.coverUrl ? '' : 'cover-zoom-wide'}`}
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                />
+              ) : (
+                <div className="size-full cover-placeholder" />
+              )}
+            </div>
+            <CoverSplit n={changed} big />
           </div>
 
-          <div className="mb-5 flex items-center gap-3">
+          <div className="np-late mb-5 flex items-center gap-3">
             <div className="min-w-0 flex-1">
-              <h2 className="truncate font-sans text-2xl font-bold text-ink-hi sm:text-[1.7rem]" title={cur.title ?? undefined}>
+              <h2
+                key={changed}
+                className={`truncate font-sans text-2xl font-bold text-ink-hi sm:text-[1.7rem] ${changed ? 'title-in' : ''}`}
+                title={cur.title ?? undefined}
+              >
                 {cur.title ?? cur.video_id}
               </h2>
               <div className="truncate text-base text-ink-mid">
-                <ArtistLinks artist={cur.artist} onNavigate={onClose} />
+                <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} className="mr-2 align-[2px]" />
+                <ArtistLinks artist={cur.artist} onNavigate={close} />
                 {cur.album && (
                   <>
                     {' · '}
-                    <Link to={albumPath(cur.album, cur.album_artist ?? cur.artist)} onClick={onClose} className="hover:underline hover:text-ink-hi">
+                    <Link to={albumPath(cur.album, cur.album_artist ?? cur.artist)} onClick={close} className="hover:underline hover:text-ink-hi">
                       {cur.album}
                     </Link>
                   </>
@@ -149,10 +192,12 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
             <LikeCurrentButton className="!size-11" />
           </div>
 
-          <Scrubber fallbackDuration={cur.duration_sec ?? 0} className="mb-4" />
-          <Transport big />
+          <div className="np-late">
+            <Scrubber fallbackDuration={cur.duration_sec ?? 0} className="mb-4" />
+            <Transport big />
+          </div>
 
-          <div className="mt-7 flex items-center justify-between gap-4">
+          <div className="np-late mt-7 flex items-center justify-between gap-4">
             <button
               type="button"
               onClick={(e) => setSleepAnchor(e.currentTarget.getBoundingClientRect())}
@@ -167,7 +212,7 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
             {cur.album && !desktop && (
               <Link
                 to={albumPath(cur.album, cur.album_artist ?? cur.artist)}
-                onClick={onClose}
+                onClick={close}
                 className="focus-vis inline-flex h-10 items-center gap-2 rounded-sm px-2 text-sm text-ink-lo hover:text-ink-hi"
               >
                 <Disc3 className="size-[18px]" />
@@ -177,8 +222,8 @@ export default function NowPlayingView({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
-        <section className="now-playing-queue" data-testid="np-queue">
-          <QueueList onNavigate={onClose} />
+        <section className="np-late now-playing-queue" data-testid="np-queue">
+          <QueueList onNavigate={close} />
         </section>
       </div>
 

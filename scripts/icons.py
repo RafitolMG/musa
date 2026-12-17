@@ -5,8 +5,9 @@ Run from the repo root: python3 scripts/icons.py. Needs rsvg-convert and
 Pillow. frontend/assets keeps the 1024 px sources, should capacitor-assets be
 wanted again.
 
-The same frame and strings are written by hand in desktop/ui/widgets/lyre.slint
-and frontend/src/shared/ui/Lyre.tsx: change them there too.
+The same frame and strings are written by hand in desktop/ui/widgets/lyre.slint,
+frontend/src/shared/ui/Lyre.tsx and frontend/index.html (the app's first frame,
+which has to match the splash): change them there too.
 """
 import io
 import subprocess
@@ -199,24 +200,11 @@ def android_vectors():
     (res / 'ic_stat_music.xml').write_text(vector_drawable(24, 120, 1, (11.5, 8.5)))
 
 
-def tube_frame():
-    """The login's lyre frame: two neon tubes (four lines), split magenta and
-    cyan, with a soft magenta glow."""
-    paths = lambda colour, width: ''.join(
-        f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"/>'
-        for d in FRAME)
-    mask = (f'<mask id="m" maskUnits="userSpaceOnUse" x="-20" y="-20" width="160" height="160">'
-            f'{paths("#fff", 13)}{paths("#000", 9.5)}{paths("#fff", 6)}{paths("#000", 2.5)}</mask>')
-    fill = lambda colour, dx: f'<g transform="translate({dx} 0)"><rect x="-20" y="-20" width="160" height="160" fill="{colour}" mask="url(#m)"/></g>'
-    return svg(f'<defs>{mask}<filter id="g" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter></defs>'
-               f'<g filter="url(#g)" opacity="0.55">{fill(HOT, 0)}</g>{fill(HOT, 2)}{fill(CYAN, -2)}{fill(INK, 0)}')
-
-
 def app_logos():
     img = ROOT / 'desktop/ui/img'
-    # the strings are drawn apart, under this
-    (img / 'lyre-frame-small.svg').write_text(svg(''.join(frame(c, 11, dx) for c, dx in ON_PAGE) + frame(INK, 11)))
-    (img / 'lyre-frame.svg').write_text(tube_frame())
+    # The frame alone: lyre.slint draws it three times, the cut's copies
+    # tinted under the strings and the white one over them.
+    (img / 'lyre-frame.svg').write_text(svg(frame(INK, 11)))
     (ROOT / 'frontend/public/favicon.svg').write_text(pixel(HOT))
 
 

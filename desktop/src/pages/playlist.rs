@@ -148,6 +148,8 @@ impl App {
                 Ok(r) => {
                     app.coll.borrow_mut().recs = r.items;
                     app.recs_trim(false);
+                    // a new batch: its rows come in one after another
+                    g.set_recs_batch(g.get_recs_batch() + 1);
                 }
                 // the first batch failing just leaves the section out
                 Err(e) if next || e.status == 401 => app.api_error(&e),
@@ -219,11 +221,22 @@ impl App {
             match r {
                 Ok(r) => {
                     let added = r.get("added").and_then(|v| v.as_bool()).unwrap_or(true);
-                    app.toast(&app.tp(if added { "track.addedTo" } else { "track.alreadyIn" }, &[("name", &name)]));
+                    // the playlist lighting up in the sidebar says it
+                    if !added || !app.playlist_lit(&id, 1) {
+                        app.toast(&app.tp(if added { "track.addedTo" } else { "track.alreadyIn" }, &[("name", &name)]));
+                    }
                     if here {
-                        app.coll.borrow_mut().recs.retain(|x| x.video_id != t.video_id);
-                        app.recs_trim(true);
-                        app.playlist_refresh(&id);
+                        // its row folds away first (RowList), then goes
+                        app.recs_mark(&t.video_id, 2);
+                        let weak = Rc::downgrade(app);
+                        slint::Timer::single_shot(std::time::Duration::from_millis(200), move || {
+                            let Some(app) = weak.upgrade() else { return };
+                            if app.playlist_shown(&id) {
+                                app.coll.borrow_mut().recs.retain(|x| x.video_id != t.video_id);
+                                app.recs_trim(true);
+                                app.playlist_refresh(&id);
+                            }
+                        });
                     }
                     app.refresh_lists();
                     app.refresh_library();

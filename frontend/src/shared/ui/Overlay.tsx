@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useModalDismiss } from '@/shared/lib/backStack'
+import { motion, reducedMotion } from '@/shared/lib/motion'
 import { useT } from '@/shared/i18n'
 
 const desktopMq = typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)') : null
@@ -92,6 +93,54 @@ function useInitialFocus(ref: React.RefObject<HTMLElement | null>) {
   }, [ref, prev])
 }
 
+/** Overlays leave at once, so focus, the page underneath and anything waiting
+ *  for them to close never wait on an animation. A lifeless copy of the
+ *  overlay plays the way out in its place, under any overlay opened next. */
+function useExitGhost(ref: React.RefObject<HTMLElement | null>, leave: (ghost: HTMLElement) => Animation[]) {
+  const alive = useRef(true)
+  const latest = useRef(leave)
+  useEffect(() => {
+    latest.current = leave
+  })
+  useLayoutEffect(() => {
+    alive.current = true
+    const node = ref.current
+    return () => {
+      alive.current = false
+      if (!node) return
+      // Still on the page here; a copy starts scrolled to the top.
+      const scrolled: [number, number][] = []
+      node.querySelectorAll('*').forEach((el, i) => {
+        if (el.scrollTop > 0) scrolled.push([i, el.scrollTop])
+      })
+      queueMicrotask(() => {
+        // StrictMode's rehearsal unmount comes straight back.
+        if (alive.current) return
+        const ghost = node.cloneNode(true) as HTMLElement
+        ghost.setAttribute('aria-hidden', 'true')
+        ghost.inert = true
+        // Under whatever opens next; .overlay-ghost stops its own animations.
+        ghost.classList.add('overlay-ghost')
+        ghost.style.zIndex = '69'
+        ghost.querySelectorAll('[id], [data-testid]').forEach((el) => {
+          el.removeAttribute('id')
+          el.removeAttribute('data-testid')
+        })
+        document.body.appendChild(ghost)
+        const all = ghost.querySelectorAll('*')
+        for (const [i, top] of scrolled) all[i].scrollTop = top
+        const anims = latest.current(ghost)
+        const remove = () => ghost.remove()
+        setTimeout(remove, motion().fast + 150)
+        void Promise.all(anims.map((a) => a.finished)).then(remove, remove)
+      })
+    }
+  }, [ref])
+}
+
+const fadeOut = (el: Element) =>
+  el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: motion().fast, easing: 'linear', fill: 'forwards' })
+
 /** Modal panel: a bottom sheet on phones (drag down to dismiss), a centred
  *  dialog on desktop. Mount it only while open. */
 export function Sheet({
@@ -111,12 +160,23 @@ export function Sheet({
   wide?: boolean
 }) {
   const t = useT()
+  const root = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const drag = useRef<{ y: number; dy: number } | null>(null)
   useModalDismiss(onClose)
   useScrollLock()
   useInitialFocus(panel)
   useFocusTrap(panel)
+  // A sheet goes back down, a dialog fades.
+  useExitGhost(root, (ghost) => {
+    const backdrop = ghost.firstElementChild
+    const box = ghost.querySelector('.sheet')
+    if (!backdrop || !box || desktopMq?.matches || reducedMotion()) return [fadeOut(ghost)]
+    return [
+      fadeOut(backdrop),
+      box.animate([{ transform: 'translateY(100%)' }], { duration: motion().fast, easing: 'ease-in', fill: 'forwards' }),
+    ]
+  })
 
   const onTouchStart = (e: React.TouchEvent) => {
     // Only from the grab area or when the content is scrolled to the top, so
@@ -139,7 +199,7 @@ export function Sheet({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[70] flex items-end md:items-center justify-center">
+    <div ref={root} className="fixed inset-0 z-[70] flex items-end md:items-center justify-center">
       <div className="absolute inset-0 bg-page/75 backdrop-blur-[2px] animate-fade-in" onClick={onClose} aria-hidden />
       <div
         ref={panel}
@@ -149,7 +209,7 @@ export function Sheet({
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        className={`sheet relative w-full ${wide ? 'md:max-w-2xl' : 'md:max-w-md'} max-h-[88dvh] flex flex-col bg-page-mid border border-violet/40 rounded-t-xl md:rounded-md shadow-[var(--shadow-glow-violet)] pb-[env(safe-area-inset-bottom)] md:pb-0 animate-sheet-in transition-transform duration-150`}
+        className={`sheet relative w-full ${wide ? 'md:max-w-2xl' : 'md:max-w-md'} max-h-[88dvh] flex flex-col bg-page-mid border border-violet/40 rounded-t-xl md:rounded-md shadow-[var(--shadow-glow-violet)] pb-[env(safe-area-inset-bottom)] md:pb-0 transition-transform duration-150`}
       >
         <div data-grab className="md:hidden flex justify-center pt-2.5 pb-1">
           <span className="h-1 w-10 rounded-full bg-ink-lo/40" />
@@ -197,11 +257,13 @@ export function Popover({
   /** No inner padding: the content lays out its own sections. */
   bare?: boolean
 }) {
+  const root = useRef<HTMLDivElement>(null)
   const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  const [pos, setPos] = useState<{ left: number; top: number; origin: string } | null>(null)
   useModalDismiss(onClose)
   useInitialFocus(ref)
   useFocusTrap(ref)
+  useExitGhost(root, (ghost) => [fadeOut(ghost)])
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -222,14 +284,25 @@ export function Popover({
     }
     left = Math.min(Math.max(8, left), vw - width - 8)
     top = Math.min(Math.max(8, top), vh - h - 8)
-    setPos({ left, top })
+    // It grows out of what opened it: the button, or the pointer.
+    const [ax, ay] = 'width' in anchor ? [anchor.left + anchor.width / 2, anchor.top + anchor.height / 2] : [anchor.x, anchor.y]
+    const ox = Math.min(Math.max(0, ax - left), width)
+    const oy = Math.min(Math.max(0, ay - top), h)
+    setPos({ left, top, origin: `${Math.round(ox)}px ${Math.round(oy)}px` })
   }, [anchor, width])
 
   useEffect(() => {
     // The page moving leaves the menu pointing at nothing; the menu scrolling
-    // its own items (a long one in a short window) is just reading it.
+    // its own items (a long one in a short window) is just reading it. A
+    // scroll that ended before the menu opened can still be reported a frame
+    // later: the page is where it was, so the menu stays.
+    const x = window.scrollX
+    const y = window.scrollY
     const close = (e: Event) => {
-      if (e.type === 'scroll' && e.target instanceof Node && ref.current?.contains(e.target)) return
+      if (e.type === 'scroll') {
+        if (e.target instanceof Node && ref.current?.contains(e.target)) return
+        if (e.target === document && window.scrollX === x && window.scrollY === y) return
+      }
       onClose()
     }
     window.addEventListener('resize', close)
@@ -241,13 +314,13 @@ export function Popover({
   }, [onClose])
 
   return createPortal(
-    <div className="fixed inset-0 z-[70]" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose() }}>
+    <div ref={root} className="fixed inset-0 z-[70]" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose() }}>
       <div
         ref={ref}
         role="menu"
         aria-label={label}
         onClick={(e) => e.stopPropagation()}
-        style={{ width, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
+        style={{ width, left: pos?.left ?? -9999, top: pos?.top ?? -9999, transformOrigin: pos?.origin }}
         className={`fixed max-h-[70vh] overflow-y-auto bg-page-mid border border-violet/40 rounded-md shadow-[0_12px_40px_rgba(0,0,0,0.6),var(--shadow-glow-violet)] animate-pop-in ${bare ? '' : 'py-1.5'}`}
       >
         {children}

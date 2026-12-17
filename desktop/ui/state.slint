@@ -41,6 +41,8 @@ export global Nav {
     in property <string> page: "home";
     in property <string> arg;
     in property <bool> can-back;
+    // the page on screen came from going back (it slides in the other way)
+    in property <bool> backward;
     // debug builds: scroll the page this far down (YTDL_DO scroll:N)
     in property <length> debug-scroll;
     // How far down the page on screen is (the page keeps it here), and
@@ -90,6 +92,8 @@ export struct TrackItem {
     cover: string,
     duration: string,
     remote: bool,
+    // a preview of it was kept this session (it's in the catalog now)
+    kept: bool,
     liked: bool,
     // remote download: 0 idle, 1 working, 2 done, 3 failed
     dl: int,

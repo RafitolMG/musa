@@ -15,6 +15,7 @@ import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { fmtNumber, fmtRelative, useT } from '@/shared/i18n'
 import { ButtonLink, IconButton } from '@/shared/ui/Button'
 import { CardSkeletons, Notice, Section, Shelf } from '@/shared/ui/Section'
+import { PullToRefresh } from '@/shared/ui/PullToRefresh'
 
 function greetingKey() {
   const h = new Date().getHours()
@@ -60,9 +61,12 @@ export default function HomePage() {
   const isNew =
     recent.isSuccess && recentItems.length === 0 && (stats.data?.totals.listens ?? 0) === 0 && mine.length === 0
   const someFailed = recent.isError || mixes.isError
+  const showMixes = mixes.isLoading || (mixes.data?.mixes.length ?? 0) > 0
+  const rerollMixes = () => setMixRoll((r) => r + 1)
 
   return (
-    <div>
+    // Pulling the page down does what the mixes' button does.
+    <PullToRefresh onRefresh={rerollMixes} busy={mixes.isFetching} disabled={!showMixes}>
       <h1 className="page-title mb-5 mt-1 text-3xl sm:text-4xl md:mt-0">
         {t(greetingKey())}
         {user ? <span className="text-ink-mid">, {user.name || user.username}</span> : null}
@@ -111,11 +115,11 @@ export default function HomePage() {
         </Section>
       )}
 
-      {(mixes.isLoading || (mixes.data?.mixes.length ?? 0) > 0) && (
+      {showMixes && (
         <Section
           title={mixes.data?.personalized === false ? t('home.mixesGeneric') : t('home.mixes')}
           action={
-            <IconButton label={t('home.reroll')} onClick={() => setMixRoll((r) => r + 1)} disabled={mixes.isFetching}>
+            <IconButton label={t('home.reroll')} onClick={rerollMixes} disabled={mixes.isFetching}>
               <RefreshCw className={`size-[18px] ${mixes.isFetching ? 'animate-spin' : ''}`} />
             </IconButton>
           }
@@ -212,6 +216,6 @@ export default function HomePage() {
           </TrackList>
         </Section>
       )}
-    </div>
+    </PullToRefresh>
   )
 }

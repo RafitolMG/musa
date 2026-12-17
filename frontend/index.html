@@ -14,7 +14,29 @@
     <title>MUSA</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- The app's first frame: the native splash's lyre, where and as big
+           as the splash drew it, until React takes over (BootScreen). -->
+      <div class="boot is-static" style="display: none" aria-hidden="true">
+        <svg viewBox="0 0 120 120" class="boot-lyre">
+          <g class="boot-cool"><g transform="translate(-4 0)" fill="none" stroke="#00f0ff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 13C31 19 36 30 32 42C28 54 16 63 18 80C20 97 41 105 60 105" /><path d="M98 13C89 19 84 30 88 42C92 54 104 63 102 80C100 97 79 105 60 105" /><path d="M24 30H96" /></g></g>
+          <g class="boot-hot"><g transform="translate(4 0)" fill="none" stroke="#ff2975" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 13C31 19 36 30 32 42C28 54 16 63 18 80C20 97 41 105 60 105" /><path d="M98 13C89 19 84 30 88 42C92 54 104 63 102 80C100 97 79 105 60 105" /><path d="M24 30H96" /></g></g>
+          <g class="boot-strings" stroke="#ff2975" stroke-width="6" stroke-linecap="round"><path d="M46 30V103.5" /><path d="M60 30V105" /><path d="M74 30V103.5" /></g>
+          <g class="boot-frame"><g fill="none" stroke="#fdf4ff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 13C31 19 36 30 32 42C28 54 16 63 18 80C20 97 41 105 60 105" /><path d="M98 13C89 19 84 30 88 42C92 54 104 63 102 80C100 97 79 105 60 105" /><path d="M24 30H96" /></g></g>
+        </svg>
+      </div>
+    </div>
+    <script>
+      // Only in the app: the web shows nothing until there is something to show.
+      // 'icon' is Android 12+, whose system splash draws the launcher's lyre.
+      ;(function () {
+        var cap = window.Capacitor
+        if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return
+        var android = /Android (\d+)/.exec(navigator.userAgent)
+        document.documentElement.dataset.boot = android && +android[1] >= 12 ? 'icon' : 'splash'
+        document.querySelector('.boot.is-static').style.display = ''
+      })()
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

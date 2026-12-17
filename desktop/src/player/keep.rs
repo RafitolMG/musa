@@ -130,6 +130,8 @@ impl App {
         if !track.playable() || track.video_id != video_id {
             return;
         }
+        self.player.borrow_mut().landed.insert(video_id.to_string());
+        self.refresh_kept(video_id);
         let changed = {
             let mut p = self.player.borrow_mut();
             let mut changed = false;

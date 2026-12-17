@@ -1,9 +1,10 @@
 import { memo, useEffect, useRef, type CSSProperties, type ReactNode, type Ref } from 'react'
-import { Check, CloudDownload, Ellipsis, Heart, LoaderCircle, Play, Plus } from 'lucide-react'
+import { Check, CloudDownload, Ellipsis, LoaderCircle, Play, Plus } from 'lucide-react'
 import type { ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayingStore'
 import { usePreviewWarm } from '@/features/player/previewWarm'
+import { PreviewTag } from '@/features/player/PreviewTag'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useExternalDownload } from '@/features/catalog/useExternalDownload'
 import { fmtDuration } from '@/shared/lib/format'
@@ -12,6 +13,7 @@ import { Cover } from '@/shared/ui/Cover'
 import { NowPlayingTick } from '@/shared/ui/NowPlayingTick'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useIsLiked, useToggleLike } from './likes'
+import { LikeHeart, useLikeTap } from './LikeHeart'
 import { openTrackMenu, type TrackMenuRequest } from './TrackMenu'
 
 type MenuExtras = Pick<TrackMenuRequest, 'remove' | 'hideAlbum' | 'hideArtist'>
@@ -67,6 +69,7 @@ export const TrackRow = memo(function TrackRow({
   const { isCurrent, isPlaying } = useTrackPlayback(track.video_id, track.codec, track.bitrate)
   const liked = useIsLiked(track, owned)
   const toggleLike = useToggleLike()
+  const [likeTap, markLikeTap] = useLikeTap()
   const title = track.title ?? track.video_id
   const open = (anchor: TrackMenuRequest['anchor']) =>
     openTrackMenu({ anchor, track: { local: track, owned }, ...menu })
@@ -83,7 +86,7 @@ export const TrackRow = memo(function TrackRow({
       }}
     >
       {lead}
-      <button type="button" className="track-main focus-vis" onClick={onPlay} aria-label={`${t('common.play')}: ${title}`}>
+      <button type="button" className="track-main" onClick={onPlay} aria-label={`${t('common.play')}: ${title}`}>
         <Lead index={index} current={isCurrent} playing={isPlaying} />
         <Cover src={track.thumbnail_url} size="sm" className="size-11 sm:size-12 shrink-0" />
         <span className="min-w-0 flex-1">
@@ -101,13 +104,16 @@ export const TrackRow = memo(function TrackRow({
       {trailing}
       <button
         type="button"
-        onClick={() => toggleLike(track, !liked)}
+        onClick={() => {
+          markLikeTap(!liked)
+          toggleLike(track, !liked)
+        }}
         aria-pressed={liked}
         aria-label={t(liked ? 'track.unlike' : 'track.like')}
         title={t(liked ? 'track.unlike' : 'track.like')}
-        className={`focus-vis like-btn ${liked ? 'is-liked' : ''}`}
+        className={`focus-vis like-btn relative ${liked ? 'is-liked' : ''}`}
       >
-        <Heart className={`size-[18px] ${liked ? 'fill-current' : ''}`} />
+        <LikeHeart liked={liked} tap={likeTap} className="size-[18px]" />
       </button>
       {action}
       {track.duration_sec != null && (
@@ -181,7 +187,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
     >
       <button
         type="button"
-        className="track-main focus-vis"
+        className="track-main"
         onClick={() => (isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))}
         aria-label={`${t('track.preview')}: ${title}`}
       >
@@ -198,7 +204,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
               <span className="truncate text-crit">{dl.failed}</span>
             ) : (
               <>
-                <span className="remote-tag">YT</span>
+                <PreviewTag videoId={item.video_id} preview />
                 <span className="truncate">{item.artist ?? t('common.unknownArtist')}</span>
               </>
             )}

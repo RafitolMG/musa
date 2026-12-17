@@ -6,6 +6,7 @@ import { useT } from '@/shared/i18n'
 import { ErrorBoundary } from '@/app/ErrorBoundary'
 import { RowSkeletons } from '@/shared/ui/Section'
 import { BottomNav, MobileTopBar } from './MobileChrome'
+import { PageTransition } from './PageTransition'
 import { ShortcutsHost } from './Shortcuts'
 import { Sidebar } from './Sidebar'
 
@@ -64,11 +65,13 @@ export function AppShell() {
         <MobileTopBar />
         <main id="main" className="page pb-bottombars">
           <ScrollManager />
-          <PageBoundary>
-            <Suspense fallback={<PageFallback />}>
-              <Outlet />
-            </Suspense>
-          </PageBoundary>
+          <PageTransition>
+            <PageBoundary>
+              <Suspense fallback={<PageFallback />}>
+                <Outlet />
+              </Suspense>
+            </PageBoundary>
+          </PageTransition>
         </main>
       </div>
       <PlayerBar />

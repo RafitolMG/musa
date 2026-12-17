@@ -132,6 +132,7 @@ impl App {
             cover: t.thumbnail_url.clone().into(),
             duration: fmt::opt_duration(t.duration_sec).into(),
             remote: !t.playable(),
+            kept: !t.playable() && self.player.try_borrow().is_ok_and(|p| p.landed.contains(&t.video_id)),
             liked: t.playable() && self.is_liked(t),
             dl: 0,
             pct: 0,
@@ -283,6 +284,26 @@ impl App {
     }
 
     /// Download progress of a remote song on every row and card showing it.
+    /// A preview of this song was kept: its rows say so.
+    pub fn refresh_kept(&self, video_id: &str) {
+        for list in self.lists.borrow_mut().values_mut() {
+            if let Some(all) = list.all.as_mut() {
+                for r in all.iter_mut().filter(|r| r.remote && r.id == video_id) {
+                    r.kept = true;
+                }
+            }
+            if let Some(rows) = &list.rows {
+                for i in 0..rows.row_count() {
+                    let mut r = rows.row_data(i).unwrap();
+                    if r.remote && r.id == video_id && !r.kept {
+                        r.kept = true;
+                        rows.set_row_data(i, r);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn refresh_download(&self, video_id: &str, dl: i32, pct: i32, error: &str) {
         for list in self.lists.borrow_mut().values_mut() {
             if let Some(all) = list.all.as_mut() {

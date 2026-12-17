@@ -1,9 +1,5 @@
 import { useRef, useState } from 'react'
 import {
-  Heart,
-  LoaderCircle,
-  Pause,
-  Play,
   Repeat,
   Repeat1,
   Shuffle,
@@ -17,8 +13,10 @@ import { useAudioPlayer, usePlayerActions } from './AudioPlayerProvider'
 import { usePlaybackTime } from './playbackStore'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useIsLiked, useToggleLike } from '@/features/tracks/likes'
+import { LikeHeart, useLikeTap } from '@/features/tracks/LikeHeart'
 import { fmtTime } from '@/shared/lib/format'
 import { useT } from '@/shared/i18n'
+import { PixelLyre } from '@/shared/ui/Lyre'
 
 /** Draggable progress bar. Its own component so the ≥4 Hz clock re-renders
  *  only this, never the bar or the queue hanging off it. */
@@ -99,25 +97,25 @@ export function PlayPauseButton({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) 
   const loading = (p.isBuffering && p.isPlaying) || p.loadingNext
   const label = loading ? t('player.buffering') : p.isPlaying ? t('common.pause') : t('common.play')
   const dims = size === 'lg' ? 'size-[4.5rem]' : size === 'md' ? 'size-11 short:size-10' : 'size-10'
-  const icon = size === 'lg' ? 'size-8' : 'size-5'
-  const cls =
-    size === 'sm'
-      ? 'text-ink-hi hover:text-white'
-      : 'play-fab text-page'
+  const cls = size === 'sm' ? 'text-ink-hi hover:text-white' : 'play-fab text-page'
+  // The glyph pops back in only after a wait, not on every mount.
+  const waited = useRef(false)
+  if (loading) waited.current = true
   return (
     <button
       type="button"
       onClick={p.togglePlay}
       aria-label={label}
       title={label}
-      className={`focus-vis ${dims} shrink-0 rounded-full inline-flex items-center justify-center transition active:scale-95 ${cls}`}
+      className={`focus-vis pp-btn ${dims} shrink-0 rounded-full inline-flex items-center justify-center ${cls} ${loading ? 'is-waiting' : ''}`}
     >
       {loading ? (
-        <LoaderCircle className={`${icon} animate-spin`} />
-      ) : p.isPlaying ? (
-        <Pause className={`${icon} fill-current`} />
+        <PixelLyre className={`pp-wait ${size === 'lg' ? 'size-8' : 'size-4'}`} />
       ) : (
-        <Play className={`${icon} fill-current translate-x-[1px]`} />
+        <span className={`pp-glyph ${size === 'lg' ? 'is-lg' : ''} ${p.isPlaying ? 'is-pause' : ''} ${waited.current ? 'pp-back' : ''}`} aria-hidden>
+          <span />
+          <span />
+        </span>
       )}
     </button>
   )
@@ -191,17 +189,21 @@ export function LikeCurrentButton({ className = '' }: { className?: string }) {
   const toggle = useToggleLike()
   const cur = p.current
   const liked = useIsLiked(cur ?? { video_id: '', codec: '', bitrate: '' })
+  const [tap, markTap] = useLikeTap()
   if (!cur || cur.codec === 'preview') return null
   return (
     <button
       type="button"
-      onClick={() => toggle(cur, !liked)}
+      onClick={() => {
+        markTap(!liked)
+        toggle(cur, !liked)
+      }}
       aria-pressed={liked}
       aria-label={t(liked ? 'track.unlike' : 'track.like')}
       title={t(liked ? 'track.unlike' : 'track.like')}
-      className={`focus-vis like-btn !inline-flex !opacity-100 ${liked ? 'is-liked' : ''} ${className}`}
+      className={`focus-vis like-btn relative !inline-flex !opacity-100 ${liked ? 'is-liked' : ''} ${className}`}
     >
-      <Heart className={`size-5 ${liked ? 'fill-current' : ''}`} />
+      <LikeHeart liked={liked} tap={tap} className="size-5" />
     </button>
   )
 }
