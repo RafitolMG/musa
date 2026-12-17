@@ -1,4 +1,4 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Button, Variant, IconButton, Chip, Icon } from "widgets/base.slint";
@@ -318,7 +318,7 @@ export component LinkPanel inherits Rectangle {
                 Rectangle {
                     x: 0;
                     width: parent.width * min(1, Cap.progress / 100);
-                    animate width { duration: 300ms; }
+                    animate width { duration: Motion.slow; easing: Motion.ease; }
                     background: @linear-gradient(90deg, Theme.violet 0%, Theme.hot 55%, Theme.cool 100%);
                 }
             }

@@ -1,8 +1,10 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Player } from "state.slint";
-import { Icon, Spinner, TipTouch } from "widgets/base.slint";
+import { Icon, TipTouch, PlayGlyph } from "widgets/base.slint";
+import { NowPlayingTick } from "widgets/lyre.slint";
+import { CoverCut, Tracking, Run } from "widgets/motion.slint";
 import { Cover } from "widgets/cover.slint";
 
 // The web's `filter: drop-shadow(0 0 Npx …)` round a lit icon: a soft halo
@@ -29,10 +31,10 @@ export component TransportButton inherits Rectangle {
     height: 40px;
     border-radius: 2px;
     background: touch.has-hover && enabled ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
-    animate background { duration: 150ms; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     opacity: enabled ? 1 : 0.3;
     property <color> ink: root.danger ? Theme.crit : root.on ? Theme.cool : touch.has-hover && root.enabled ? Theme.ink-hi : Theme.ink-mid;
-    animate ink { duration: 150ms; }
+    animate ink { duration: Motion.fast; easing: Motion.ease; }
     if root.on && !root.danger: Halo { size: root.icon-size + 14px; glow: Theme.cool.with-alpha(0.32); }
     Icon {
         source: root.icon;
@@ -49,12 +51,43 @@ export component LikeButton inherits Rectangle {
     height: 40px;
     border-radius: 2px;
     background: touch.has-hover ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
-    animate background { duration: 150ms; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     property <color> ink: Player.liked ? Theme.hot : touch.has-hover ? Theme.ink-hi : Theme.ink-lo;
-    animate ink { duration: 150ms; }
-    if Player.liked: Halo { size: root.icon-size + 12px; glow: Theme.hot.with-alpha(0.5); }
-    Icon { source: Player.liked ? Icons.heart-filled : Icons.heart; size: root.icon-size; tint: root.ink; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { Player.like(); } }
+    animate ink { duration: Motion.fast; easing: Motion.ease; }
+    // MeGusta: liked, the heart comes on like a neon tube, swelling, and
+    // lets a ring go; unliked, it only dims in. Neither with reduced motion.
+    lit := Run { length: Motion.slow; }
+    unlit := Run { length: Motion.fast; }
+    property <float> lt: lit.t;
+    property <float> swell: lt < 0.2 ? 0.8 + 0.35 * lt / 0.2 : lt < 0.75 ? 1.15 - 0.15 * (lt - 0.2) / 0.55 : 1;
+    property <float> glow: lt < 0.2 ? 0.3 + 0.7 * lt / 0.2
+        : lt < 0.35 ? 1 - 0.65 * (lt - 0.2) / 0.15
+        : lt < 0.5 ? 0.35 + 0.65 * (lt - 0.35) / 0.15
+        : lt < 0.62 ? 1 - 0.4 * (lt - 0.5) / 0.12
+        : lt < 0.75 ? 0.6 + 0.4 * (lt - 0.62) / 0.13
+        : 1;
+    property <float> ring: Motion.eased(lt);
+    if lt < 1: Rectangle {
+        width: root.icon-size + 12px; height: self.width;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.hot;
+        transform-scale: 0.6 + 0.9 * root.ring;
+        opacity: 0.9 * (1 - root.ring);
+    }
+    Rectangle {
+        transform-scale: root.swell;
+        opacity: root.glow * (0.4 + 0.6 * unlit.t);
+        if Player.liked: Halo { size: root.icon-size + 12px; glow: Theme.hot.with-alpha(0.5); }
+        Icon { source: Player.liked ? Icons.heart-filled : Icons.heart; size: root.icon-size; tint: root.ink; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if Player.liked { unlit.go += 1; } else { lit.go += 1; }
+            Player.like();
+        }
+    }
 }
 
 // A link over its part of an ArtistLinks line, found by measuring the text
@@ -119,32 +152,53 @@ export component ArtistLinks inherits Rectangle {
     }
 }
 
-// "sm" is the mini player's: a bare glyph, no disc.
+// "sm" is the mini player's: a bare glyph, no disc. Waiting for a song or
+// a preview (Esperando), the disc empties to its rim and the pixel lyre
+// plays inside it; either glyph comes in from 80 % and clear.
 export component PlayPause inherits Rectangle {
     in property <string> size: "md";
     property <bool> bare: size == "sm";
+    property <bool> waiting: Player.loading;
     width: size == "lg" ? 72px : size == "sm" || Theme.short ? 40px : 44px;
     height: self.width;
     border-radius: self.width / 2;
-    background: bare ? transparent : @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
-    drop-shadow-blur: bare ? 0px : 18px; drop-shadow-offset-y: 6px; drop-shadow-color: bare ? transparent : Theme.hot.with-alpha(0.45);
+    background: bare || waiting ? transparent : @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
+    border-width: bare || !waiting ? 0px : 2px;
+    border-color: Theme.hot;
+    drop-shadow-blur: bare || waiting ? 0px : 18px; drop-shadow-offset-y: 6px; drop-shadow-color: bare || waiting ? transparent : Theme.hot.with-alpha(0.45);
     property <length> glyph: size == "lg" ? 32px : 20px;
     property <color> ink: !bare ? Theme.page : touch.has-hover ? #ffffff : Theme.ink-hi;
-    animate ink { duration: 150ms; }
-    if Player.loading: Spinner { size: glyph; tint: root.ink; }
-    if !Player.loading: Icon {
-        source: Player.playing ? Icons.pause-filled : Icons.play-filled;
-        tint: root.ink; size: glyph;
-        x: (parent.width - self.width) / 2 + (Player.playing ? 0px : 1px);
+    animate ink { duration: Motion.fast; easing: Motion.ease; }
+    if root.waiting: Rectangle {
+        property <float> shown: 0;
+        init => { self.shown = 1; }
+        animate shown { duration: Motion.fast; easing: linear; enabled: !Motion.reduce; }
+        opacity: self.shown;
+        transform-scale: 0.8 + 0.2 * self.shown;
+        // half the disc, whole device pixels a cell
+        NowPlayingTick {
+            waiting: true;
+            cell: max(1phx, round((root.bare ? root.glyph : root.width / 2) / 16 / 1phx) * 1phx);
+            x: round((parent.absolute-position.x + (parent.width - self.width) / 2) / 1phx) * 1phx - parent.absolute-position.x;
+            y: round((parent.absolute-position.y + (parent.height - self.height) / 2) / 1phx) * 1phx - parent.absolute-position.y;
+        }
     }
-    if !bare: Rectangle {
+    if !root.waiting: Rectangle {
+        property <float> shown: 0;
+        init => { self.shown = 1; }
+        animate shown { duration: Motion.fast; easing: linear; enabled: !Motion.reduce; }
+        opacity: self.shown;
+        transform-scale: 0.8 + 0.2 * self.shown;
+        PlayGlyph { playing: Player.playing; size: root.glyph; ink: root.ink; }
+    }
+    if !bare && !waiting: Rectangle {
         border-radius: parent.border-radius;
         background: touch.has-hover ? #ffffff1a : #ffffff00;
-        animate background { duration: 150ms; easing: ease-in-out; }
+        animate background { duration: Motion.fast; easing: Motion.ease; }
     }
     // hover:scale-[1.04], active:scale-95
     transform-scale: bare ? 1 : touch.pressed ? 0.95 : touch.has-hover ? 1.04 : 1;
-    animate transform-scale { duration: 150ms; easing: ease-in-out; }
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; enabled: !Motion.reduce; }
     touch := TipTouch { tip: T.tr(Player.loading ? "player.buffering" : Player.playing ? "common.pause" : "common.play"); mouse-cursor: pointer; clicked => { Player.toggle(); } }
 }
 
@@ -226,7 +280,7 @@ export component Scrubber inherits HorizontalLayout {
             background: Theme.ink-hi;
             drop-shadow-blur: 24px; drop-shadow-color: Theme.hot.with-alpha(0.45);
             opacity: drag.has-hover || drag.pressed ? 1 : 0;
-            animate opacity { duration: 120ms; }
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
         }
     }
     Text {
@@ -281,7 +335,11 @@ export component VolumeControl inherits HorizontalLayout {
 }
 
 export component PlayerBar inherits Rectangle {
+    // the cover is away in Now Playing, or on its way there or back
+    in property <bool> art-away;
     height: Theme.short ? 68px : 92px;
+    opacity: Player.now-open ? 0 : 1;
+    animate opacity { duration: Motion.fast; easing: linear; }
     background: @linear-gradient(180deg, #1a0a2ef5 0%, #0d0420fc 100%);
     drop-shadow-blur: 40px; drop-shadow-offset-y: -10px; drop-shadow-color: #0000008c;
     Rectangle { y: 0; height: 1px; background: Theme.violet.with-alpha(0.3); }
@@ -302,7 +360,8 @@ export component PlayerBar inherits Rectangle {
             spacing: 12px;
             art := Rectangle {
                 width: Theme.short ? 44px : 56px; height: self.width; y: (parent.height - self.height) / 2;
-                Cover { url: Player.cover; px: 56; }
+                Cover { url: Player.cover; px: 56; visible: !root.art-away; }
+                CoverCut { key: Player.vid; radius: 2px; reach: 4px; }
                 TouchArea { mouse-cursor: pointer; clicked => { Player.open-now(true); } }
             }
             VerticalLayout {
@@ -312,7 +371,14 @@ export component PlayerBar inherits Rectangle {
                     height: tt.preferred-height;
                     mouse-cursor: pointer;
                     clicked => { Player.open-now(true); }
-                    tt := Text { width: parent.width; text: Player.title; font-size: 14px; font-weight: 600; color: Theme.ink-hi; overflow: elide; }
+                    jump := Tracking { key: Player.vid; }
+                    for c in [{ side: -1, ink: Theme.cool }, { side: 1, ink: Theme.magenta }]: Text {
+                        visible: jump.split > 0;
+                        x: tt.x + c.side * jump.split; y: tt.y; width: tt.width;
+                        text: tt.text; font-size: tt.font-size; font-weight: tt.font-weight; color: c.ink; overflow: elide;
+                        opacity: jump.alpha;
+                    }
+                    tt := Text { x: jump.dx; y: jump.dy; opacity: jump.alpha; width: parent.width; text: Player.title; font-size: 14px; font-weight: 600; color: Theme.ink-hi; overflow: elide; }
                     Rectangle { visible: title.has-hover; y: tt.height - 2px; height: 1px; width: min(parent.width, tt.preferred-width); x: 0; background: Theme.ink-hi; }
                 }
                 ArtistLinks { font-size: 13px; ink: Theme.ink-lo; }
@@ -364,7 +430,11 @@ export component PlayerBar inherits Rectangle {
 // The phone layout's player (`.player-mini`), floating over the tabs: the
 // song opens the full player; like, play/pause, and a thin progress line.
 export component MiniPlayer inherits Rectangle {
+    // as the bar's
+    in property <bool> art-away;
     height: 60px;
+    opacity: Player.now-open ? 0 : 1;
+    animate opacity { duration: Motion.fast; easing: linear; }
     border-radius: 6px;
     background: @linear-gradient(90deg, #3d1654fa 0%, #260e40fa 100%);
     border-width: 1px;
@@ -382,7 +452,8 @@ export component MiniPlayer inherits Rectangle {
                 spacing: 12px;
                 Rectangle {
                     width: 40px; height: 40px; y: (parent.height - self.height) / 2;
-                    Cover { url: Player.cover; px: 40; }
+                    Cover { url: Player.cover; px: 40; visible: !root.art-away; }
+                    CoverCut { key: Player.vid; radius: 2px; reach: 4px; }
                 }
                 VerticalLayout {
                     alignment: center;

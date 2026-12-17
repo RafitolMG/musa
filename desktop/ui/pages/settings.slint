@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Nav, Session } from "../state.slint";
@@ -55,7 +55,7 @@ component VoiceChip inherits Rectangle {
     border-radius: 2px;
     border-width: 1px;
     border-color: on ? Theme.hot : touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
-    animate border-color { duration: 150ms; }
+    animate border-color { duration: Motion.fast; easing: Motion.ease; }
     background: on ? Theme.hot.with-alpha(0.12) : #2d1b4e59;
     drop-shadow-blur: on ? 24px : 0px;
     drop-shadow-color: on ? Theme.hot.with-alpha(0.45) : transparent;
@@ -68,7 +68,7 @@ component VoiceChip inherits Rectangle {
         Text {
             text: root.text.to-uppercase();
             color: root.on || touch.has-hover ? Theme.ink-hi : Theme.ink-mid;
-            animate color { duration: 150ms; }
+            animate color { duration: Motion.fast; easing: Motion.ease; }
             font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px;
             vertical-alignment: center;
         }
@@ -249,7 +249,7 @@ export component SettingsPage inherits Page {
                         Rectangle {
                             x: 0;
                             width: parent.width * Upd.pct / 100;
-                            animate width { duration: 300ms; }
+                            animate width { duration: Motion.slow; easing: Motion.ease; }
                             background: @linear-gradient(90deg, Theme.violet 0%, Theme.hot 55%, Theme.cool 100%);
                         }
                     }

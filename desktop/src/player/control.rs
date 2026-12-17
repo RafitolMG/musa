@@ -102,6 +102,8 @@ pub struct PlayerState {
     pub(super) kept: Option<(String, tokio::sync::watch::Receiver<Option<bool>>)>,
     /// The download followed for each preview being kept.
     pub(super) keeps: std::collections::HashMap<String, String>,
+    /// Previews kept this session: their rows say so (lists.rs).
+    pub landed: std::collections::HashSet<String>,
     timer: Option<slint::Timer>,
     save_timer: Option<slint::Timer>,
     pub sleep: super::view::Sleep,

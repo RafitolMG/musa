@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { CardItem, TrackItem } from "../state.slint";
@@ -112,7 +112,7 @@ export component LibraryPage inherits Page {
             border-radius: 2px;
             border-width: 1px;
             border-color: sort-touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
-            animate border-color { duration: 150ms; easing: ease; }
+            animate border-color { duration: Motion.fast; easing: Motion.ease; }
             background: #2d1b4e59;
             // a <select> is as wide as its longest option
             property <length> widest: max(max(o1.preferred-width, o2.preferred-width), Lib.tab == "playlists" ? 0px : o3.preferred-width);
@@ -125,7 +125,7 @@ export component LibraryPage inherits Page {
                     min-width: sort-box.widest;
                     text: Lib.sort-text.to-uppercase(); font-family: Theme.pixel; font-size: 18px; letter-spacing: 1.8px; vertical-alignment: center;
                     color: sort-touch.has-hover ? Theme.ink-hi : Theme.ink-mid;
-                    animate color { duration: 150ms; easing: ease; }
+                    animate color { duration: Motion.fast; easing: Motion.ease; }
                 }
                 Icon { y: (parent.height - 14px) / 2; source: Icons.select-chevron; size: 14px; tint: #c9a4f0; }
             }

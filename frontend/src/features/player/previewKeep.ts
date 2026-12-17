@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import { api, wsUrl } from '@/shared/api/client'
 import type { CatalogItem, LibraryItem, WsEvent } from '@/shared/api/types'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
@@ -7,8 +8,9 @@ import { catalogToLibrary } from '@/shared/lib/libraryItem'
  * downloads the song into the catalog (in nobody's library) and counts the
  * play once it's there. This asks for it, follows the download on its job's
  * progress socket like any other, and tells the player when the song has
- * landed so the queue plays it from the catalog. Nothing of it is shown: a
- * refusal or a failure just leaves the song a preview.
+ * landed so the queue plays it from the catalog. All that shows of it is
+ * the song's tag turning (PreviewTag): a refusal or a failure just leaves the
+ * song a preview.
  */
 
 type Landed = (videoId: string, track: LibraryItem) => void
@@ -16,6 +18,9 @@ type Landed = (videoId: string, track: LibraryItem) => void
 const listeners = new Set<Landed>()
 // The download followed for each song.
 const following = new Map<string, string>()
+// When each song kept in this session landed.
+const keptAt = new Map<string, number>()
+const keptListeners = new Set<() => void>()
 
 const RETRIES = 5
 const RETRY_MS = 3_000
@@ -29,8 +34,24 @@ export function onPreviewKept(fn: Landed): () => void {
 }
 
 function landed(videoId: string, track: CatalogItem) {
+  if (!keptAt.has(videoId)) {
+    keptAt.set(videoId, Date.now())
+    for (const fn of keptListeners) fn()
+  }
   const item = catalogToLibrary(track)
   for (const fn of listeners) fn(videoId, item)
+}
+
+function subscribeKept(fn: () => void): () => void {
+  keptListeners.add(fn)
+  return () => {
+    keptListeners.delete(fn)
+  }
+}
+
+/** When the server kept this song, if it did in this session (ms), or 0. */
+export function useKeptAt(videoId: string): number {
+  return useSyncExternalStore(subscribeKept, () => keptAt.get(videoId) ?? 0)
 }
 
 /** Ask for this play of the preview to be kept. Resolves to whether the song

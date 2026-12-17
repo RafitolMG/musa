@@ -8,7 +8,9 @@ import { Cover } from '@/shared/ui/Cover'
 import { useIsDesktop } from '@/shared/ui/Overlay'
 import { useAudioPlayer } from './AudioPlayerProvider'
 import { LikeCurrentButton, PlayPauseButton, Scrubber, Transport, VolumeControl, useCurrentArt } from './controls'
+import { PreviewTag } from './PreviewTag'
 import { QueueList } from './QueueList'
+import { CoverSplit, useSongChange } from './songChange'
 import { useGlobalPlayerHotkeys } from './useGlobalPlayerHotkeys'
 
 const NowPlayingView = lazy(() => import('./NowPlayingView'))
@@ -19,8 +21,17 @@ export function PlayerBar() {
   const desktop = useIsDesktop()
   useGlobalPlayerHotkeys()
   const [queueOpen, setQueueOpen] = useState(false)
+  // Mounted from the tap until it has closed; the bar hides behind it until
+  // it starts to close.
   const [expanded, setExpanded] = useState(false)
+  const [behind, setBehind] = useState(false)
   const visible = !!user && !!p.current
+  const expand = () => setExpanded(true)
+
+  // Fetched ahead, so the first tap opens it straight away.
+  useEffect(() => {
+    if (visible) void import('./NowPlayingView')
+  }, [visible])
 
   // Pages reserve bottom padding for the bar through `.pb-bottombars`.
   useEffect(() => {
@@ -32,14 +43,14 @@ export function PlayerBar() {
   return (
     <>
       {desktop ? (
-        <DesktopBar onExpand={() => setExpanded(true)} queueOpen={queueOpen} onToggleQueue={() => setQueueOpen((v) => !v)} />
+        <DesktopBar onExpand={expand} behind={behind} queueOpen={queueOpen} onToggleQueue={() => setQueueOpen((v) => !v)} />
       ) : (
-        <MiniPlayer onExpand={() => setExpanded(true)} />
+        <MiniPlayer onExpand={expand} behind={behind} />
       )}
       {desktop && queueOpen && <QueuePanel onClose={() => setQueueOpen(false)} />}
       {expanded && (
         <Suspense fallback={null}>
-          <NowPlayingView onClose={() => setExpanded(false)} />
+          <NowPlayingView onOpen={() => setBehind(true)} onClosing={() => setBehind(false)} onClose={() => setExpanded(false)} />
         </Suspense>
       )}
     </>
@@ -48,10 +59,12 @@ export function PlayerBar() {
 
 function DesktopBar({
   onExpand,
+  behind,
   queueOpen,
   onToggleQueue,
 }: {
   onExpand: () => void
+  behind: boolean
   queueOpen: boolean
   onToggleQueue: () => void
 }) {
@@ -59,17 +72,24 @@ function DesktopBar({
   const p = useAudioPlayer()
   const art = useCurrentArt()
   const cur = p.current!
+  const changed = useSongChange(cur.video_id)
   return (
-    <div data-testid="player-bar" className="player-desktop">
+    <div data-testid="player-bar" className={`player-desktop ${behind ? 'is-behind' : ''}`}>
       <div className="flex min-w-0 items-center gap-3">
-        <button type="button" onClick={onExpand} className="focus-vis shrink-0 rounded-sm" aria-label={t('player.openNowPlaying')} title={t('player.openNowPlaying')}>
-          <Cover src={art} size="sm" className="size-14 short:size-11" eager />
+        <button type="button" onClick={onExpand} className="focus-vis relative shrink-0 rounded-sm" aria-label={t('player.openNowPlaying')} title={t('player.openNowPlaying')}>
+          <Cover src={art} size="sm" className="np-bar-cover size-14 short:size-11" eager />
+          <CoverSplit n={changed} />
         </button>
         <div className="min-w-0">
           <button type="button" data-testid="np-title" onClick={onExpand} className="focus-vis block max-w-full truncate text-left font-sans text-sm font-semibold text-ink-hi hover:underline">
-            {cur.title ?? cur.video_id}
+            <span key={changed} className={`block truncate ${changed ? 'title-in' : ''}`}>
+              {cur.title ?? cur.video_id}
+            </span>
           </button>
-          <ArtistLinks artist={cur.artist} className="block truncate text-[13px] text-ink-lo" />
+          <div className="flex min-w-0 items-center gap-1.5">
+            <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
+            <ArtistLinks artist={cur.artist} className="block min-w-0 truncate text-[13px] text-ink-lo" />
+          </div>
         </div>
         <LikeCurrentButton />
       </div>
@@ -109,17 +129,18 @@ function DesktopBar({
 
 /** Phone mini-player floating above the tab bar: tap or swipe up to open,
  *  swipe sideways to skip. */
-function MiniPlayer({ onExpand }: { onExpand: () => void }) {
+function MiniPlayer({ onExpand, behind }: { onExpand: () => void; behind: boolean }) {
   const t = useT()
   const p = useAudioPlayer()
   const art = useCurrentArt()
   const cur = p.current!
+  const changed = useSongChange(cur.video_id)
   const touch = useRef<{ x: number; y: number } | null>(null)
 
   return (
     <div
       data-testid="player-bar"
-      className="player-mini"
+      className={`player-mini ${behind ? 'is-behind' : ''}`}
       onTouchStart={(e) => (touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
       onTouchEnd={(e) => {
         const s = touch.current
@@ -140,10 +161,18 @@ function MiniPlayer({ onExpand }: { onExpand: () => void }) {
         className="flex min-w-0 flex-1 items-center gap-3 text-left"
         aria-label={t('player.openNowPlaying')}
       >
-        <Cover src={art} size="sm" className="size-10 shrink-0" eager />
+        <span className="relative shrink-0">
+          <Cover src={art} size="sm" className="np-bar-cover size-10" eager />
+          <CoverSplit n={changed} />
+        </span>
         <span className="min-w-0 flex-1">
-          <span data-testid="np-title" className="block truncate text-sm font-semibold text-ink-hi">{cur.title ?? cur.video_id}</span>
-          <span className="block truncate text-xs text-ink-lo">{cur.artist ?? t('common.unknownArtist')}</span>
+          <span key={changed} data-testid="np-title" className={`block truncate text-sm font-semibold text-ink-hi ${changed ? 'title-in' : ''}`}>
+            {cur.title ?? cur.video_id}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-lo">
+            <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
+            <span className="truncate">{cur.artist ?? t('common.unknownArtist')}</span>
+          </span>
         </span>
       </button>
       <LikeCurrentButton />

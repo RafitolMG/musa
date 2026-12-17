@@ -376,27 +376,46 @@ body::after {
   contain-intrinsic-size: auto 64px;
 }
 
-/* The lyre's strings (shared/ui/Lyre.tsx) play by shrinking from their
-   bottom end: on the login lyre always, on the pixel one only while playing. */
+/* The pixel lyre's strings (shared/ui/Lyre.tsx) shrink from their bottom end. */
 .lyre-string {
   transform-box: fill-box;
   transform-origin: 50% 100%;
 }
-.lyre-hero .lyre-string {
-  animation: lyre-string 1.3s ease-in-out infinite;
+
+/* The login's lyre lights up like the app starting: the cyan and magenta
+   copies meet, the frame flickers on and the strings come in. Then they are
+   plucked in turn, a step to either side, with their ends kept under the
+   crossbar and the bowl. */
+.lyre-hero-cool {
+  animation: split-in-cool 420ms var(--motion-ease) both;
 }
-.lyre-string:nth-child(1) { animation-delay: -0.15s; }
-.lyre-string:nth-child(2) { animation-delay: -0.85s; }
-.lyre-string:nth-child(3) { animation-delay: -0.45s; }
-.lyre-string:nth-child(4) { animation-delay: -1.1s; }
-.lyre-string:nth-child(5) { animation-delay: -0.6s; }
-@keyframes lyre-string {
-  0%, 100% { transform: scaleY(1); }
-  50% { transform: scaleY(0.55); }
+.lyre-hero-hot {
+  animation: split-in-hot 420ms var(--motion-ease) both;
+}
+.lyre-hero-frame {
+  animation: neon-ignite 800ms linear 250ms both;
+}
+.lyre-hero-strings {
+  animation: fade-in var(--motion-mid) ease-out 900ms both;
+}
+.lyre-hero .lyre-string {
+  animation: lyre-pluck 2.4s steps(1, end) 1.1s infinite;
+}
+.lyre-hero .lyre-string:nth-child(2) { animation-delay: 1.9s; }
+.lyre-hero .lyre-string:nth-child(3) { animation-delay: 2.7s; }
+@keyframes lyre-pluck {
+  0% { transform: translateX(2px); }
+  5% { transform: translateX(-2px); }
+  10% { transform: translateX(1px); }
+  15% { transform: translateX(-1px); }
+  20%, 100% { transform: none; }
 }
 
 /* Now-playing tick (NowPlayingTick): the pixel lyre marking the active row.
-   16px so each of its squares is one pixel; the strings move in pixel steps. */
+   16px so each of its squares is one pixel. While the song plays its strings
+   lose whole squares off the top, 0, 2, 4 and 2 every 500 ms like on desktop:
+   the outer ones go 8, 6, 4 squares tall, the middle one 9, 7, 5. A scale
+   with steps of its own would stop between squares. */
 .nptick {
   display: inline-block;
   flex: none;
@@ -414,7 +433,24 @@ body::after {
   height: 100%;
 }
 .nptick[data-playing='true'] .lyre-string {
-  animation: lyre-string 1.3s steps(3) infinite;
+  animation: lyre-squares 2s steps(1, end) infinite;
+}
+.nptick[data-playing='true'] .lyre-string:nth-child(2) {
+  animation-name: lyre-squares-9;
+  animation-delay: -1.5s;
+}
+.nptick[data-playing='true'] .lyre-string:nth-child(3) {
+  animation-delay: -1s;
+}
+@keyframes lyre-squares {
+  0% { transform: none; }
+  25%, 75% { transform: scaleY(0.75); }
+  50% { transform: scaleY(0.5); }
+}
+@keyframes lyre-squares-9 {
+  0% { transform: none; }
+  25%, 75% { transform: scaleY(calc(7 / 9)); }
+  50% { transform: scaleY(calc(5 / 9)); }
 }
 
 /* Three cyan bars before "Playing from" in the now-playing header. They hang
@@ -453,6 +489,10 @@ body::after {
 
 @media (prefers-reduced-motion: reduce) {
   .lyre-string { animation: none !important; }
+  .lyre-hero-cool,
+  .lyre-hero-hot,
+  .lyre-hero-frame,
+  .lyre-hero-strings { animation: none; }
   .eq-tick > span { animation: none !important; transform: scaleY(0.7); }
 }
 
@@ -520,6 +560,7 @@ body::after {
   border-right: 1px solid rgba(181, 55, 242, 0.22);
 }
 .side-link {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -656,6 +697,244 @@ body::after {
 .avatar {
   background: linear-gradient(135deg, var(--color-cool), var(--color-violet) 55%, var(--color-hot));
   box-shadow: 0 0 0 1px rgba(253, 244, 255, 0.15);
+}
+
+/* ============================================================
+   Shell motion (page changes are animated from script, in
+   app/shell/PageTransition.tsx)
+   ============================================================ */
+
+/* A playlist a song just went into flickers on in the voice and goes out
+   (features/playlists/addedFlash.ts). Only its opacity moves. */
+.side-lit {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1px var(--color-hot),
+    0 0 12px --alpha(var(--color-hot) / 60%);
+  opacity: 0;
+  animation: side-lit 450ms linear;
+}
+@keyframes side-lit {
+  10%, 30%, 55% { opacity: 1; }
+  20%, 42% { opacity: 0.4; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-lit {
+    opacity: 1;
+    animation: fade-out 450ms linear forwards;
+  }
+}
+
+/* Sheets rise and dialogs pop, both with the tokens. On the way out a copy
+   of them goes (Overlay.tsx): it must not move or take a click itself. */
+.sheet {
+  animation: sheet-in var(--motion-mid) var(--motion-ease);
+}
+@media (min-width: 768px) {
+  .sheet {
+    animation-name: pop-in;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    animation-name: fade-in;
+  }
+}
+.overlay-ghost,
+.overlay-ghost * {
+  animation: none !important;
+  transition: none !important;
+  pointer-events: none !important;
+}
+
+/* Boot (features/auth/BootScreen.tsx, and its first frame in index.html).
+   On the web: nothing for 300 ms, then the cyan and magenta copies meet,
+   the white frame lights up with two flickers, the strings and then the
+   wordmark come. In the app ([data-boot]) it starts as the native splash
+   drew it, already lit, and only flickers before the wordmark. */
+.boot {
+  --boot-size: 7.5rem;
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-page);
+}
+.boot-lyre {
+  width: var(--boot-size);
+  height: var(--boot-size);
+  overflow: visible;
+}
+.boot-word {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(50% + var(--boot-size) * 0.73);
+  padding-left: 0.06em;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: min(calc(var(--boot-size) * 0.43), 3.25rem);
+  line-height: 1;
+  letter-spacing: 0.06em;
+  color: var(--color-ink-hi);
+  text-shadow:
+    -3px 0 var(--color-cool),
+    3px 0 var(--color-magenta);
+}
+.boot .boot-cool {
+  animation: split-in-cool 400ms var(--motion-ease) 300ms both;
+}
+.boot .boot-hot {
+  animation: split-in-hot 400ms var(--motion-ease) 300ms both;
+}
+.boot .boot-frame {
+  animation: neon-ignite 800ms linear 550ms both;
+}
+.boot .boot-strings {
+  animation: fade-in var(--motion-mid) ease-out 1200ms both;
+}
+.boot .boot-word {
+  animation: boot-word var(--motion-slow) var(--motion-ease) 1300ms both;
+}
+@keyframes boot-word {
+  from {
+    opacity: 0;
+    transform: scaleX(1.3);
+  }
+}
+/* As the splash: a quarter of the screen's long side, a hair low (iOS and
+   Android up to 11); Android 12+ draws the launcher's lyre at 288dp x 0.55.
+   The strings are the splash's magenta, whatever the voice. Over the
+   scanlines, which the splash doesn't have. */
+[data-boot] .boot {
+  --boot-size: 24vmax;
+  --color-hot: var(--color-magenta);
+  z-index: 9999;
+}
+[data-boot='splash'] .boot-lyre {
+  margin-top: 0.4vmax;
+}
+[data-boot='icon'] .boot {
+  --boot-size: 158.4px;
+}
+[data-boot] .boot .boot-cool,
+[data-boot] .boot .boot-hot,
+[data-boot] .boot .boot-strings {
+  animation: none;
+}
+[data-boot] .boot .boot-frame {
+  animation: boot-flicker 550ms linear 300ms both;
+}
+[data-boot] .boot .boot-word {
+  animation-delay: 600ms;
+}
+/* The copy in index.html holds still until React takes over. */
+.boot.is-static * {
+  animation: none !important;
+}
+@keyframes boot-flicker {
+  0%, 25%, 50%, 100% { opacity: 1; }
+  10% { opacity: 0.15; }
+  35% { opacity: 0.4; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-boot]) .boot {
+    animation: fade-in var(--motion-mid) linear 300ms both;
+  }
+  .boot .boot-cool,
+  .boot .boot-hot,
+  .boot .boot-frame,
+  .boot .boot-strings {
+    animation: none !important;
+  }
+  .boot .boot-word {
+    animation: fade-in var(--motion-mid) linear 300ms both;
+  }
+}
+
+/* Pull to refresh (shared/ui/PullToRefresh.tsx). The gauge sits above the
+   page and comes down with it; each bar fills in pixel steps and, while
+   the new ones are fetched, they play. */
+.ptr {
+  position: relative;
+}
+.ptr-gauge {
+  position: absolute;
+  inset-inline: 0;
+  top: -3rem;
+  height: 2.5rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5px;
+  opacity: 0;
+  pointer-events: none;
+}
+.ptr-gauge > i {
+  width: 8px;
+  height: 36px;
+  background: rgba(181, 55, 242, 0.45);
+  transform: scaleY(0.1667);
+  transform-origin: 50% 100%;
+}
+.ptr-gauge > i.is-full {
+  transform: none;
+  background: var(--color-hot);
+  box-shadow: 0 0 6px --alpha(var(--color-hot) / 60%);
+}
+.ptr-gauge.is-playing > i {
+  animation: ptr-eq 0.5s steps(4) infinite;
+}
+.ptr-gauge.is-playing > i:nth-child(2) { animation-delay: -0.2s; }
+.ptr-gauge.is-playing > i:nth-child(3) { animation-delay: -0.35s; }
+.ptr-gauge.is-playing > i:nth-child(4) { animation-delay: -0.1s; }
+.ptr-gauge.is-playing > i:nth-child(5) { animation-delay: -0.28s; }
+@keyframes ptr-eq {
+  0%, 100% { transform: none; }
+  50% { transform: scaleY(0.35); }
+}
+.ptr .is-settling {
+  transition:
+    transform var(--motion-mid) var(--motion-ease),
+    opacity var(--motion-mid) var(--motion-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ptr .is-settling {
+    transition: none;
+  }
+  .ptr-gauge.is-playing > i {
+    animation: none;
+  }
+}
+
+/* A recommendation that was added folds away and the rows below move up
+   (PlaylistRecommendations). */
+.rec-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.rec-fold > div {
+  min-height: 0;
+}
+.rec-fold.is-leaving {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--motion-mid) var(--motion-ease),
+    opacity calc(var(--motion-mid) * 0.4) linear;
+}
+.rec-fold.is-leaving > div {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-fold.is-leaving {
+    grid-template-rows: 1fr;
+    transition: opacity var(--motion-mid) linear;
+  }
 }
 
 /* ============================================================
@@ -877,6 +1156,36 @@ body::after {
     height: 2.5rem;
   }
 }
+/* A card lifts 2px with a cyan edge, under the mouse or with the keyboard on
+   it. The lift is on the wrapper so the buttons over the art go along. */
+.media-card-wrap {
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+.media-card {
+  transition: box-shadow var(--motion-fast) var(--motion-ease);
+}
+@media (hover: hover) {
+  .media-card-wrap:hover {
+    transform: translateY(-2px);
+  }
+  .media-card-wrap:hover > .media-card {
+    box-shadow: 0 0 0 1px rgba(0, 240, 255, 0.7);
+  }
+}
+.media-card-wrap:has(> .media-card:focus-visible) {
+  transform: translateY(-2px);
+}
+.media-card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px rgba(0, 240, 255, 0.7);
+}
+@media (prefers-reduced-motion: reduce) {
+  .media-card-wrap,
+  .media-card-wrap:hover,
+  .media-card-wrap:has(> .media-card:focus-visible) {
+    transform: none;
+  }
+}
 
 .shelf {
   scrollbar-width: none;
@@ -910,22 +1219,29 @@ body::after {
   }
 }
 
+/* What is still loading, in the shape it will have. It waits 300 ms before
+   showing, so a quick load shows none; then a scanline steps down it. */
 .skeleton {
-  background: linear-gradient(
-    90deg,
-    rgba(61, 35, 102, 0.45) 0%,
-    rgba(91, 55, 142, 0.55) 50%,
-    rgba(61, 35, 102, 0.45) 100%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
+  position: relative;
+  overflow: hidden;
+  background: rgba(181, 55, 242, 0.14);
+  animation: fade-in var(--motion-fast) linear 300ms both;
 }
-@keyframes shimmer {
-  from {
-    background-position: 200% 0;
-  }
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: -60px 0 0;
+  background: repeating-linear-gradient(to bottom, rgba(0, 240, 255, 0.55) 0 2px, transparent 2px 60px);
+  animation: skeleton-sweep 1.1s steps(18) infinite;
+}
+@keyframes skeleton-sweep {
   to {
-    background-position: -200% 0;
+    transform: translateY(60px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    display: none;
   }
 }
 
@@ -946,10 +1262,27 @@ body::after {
   border-radius: var(--radius-md);
   -webkit-touch-callout: none;
   user-select: none;
-  transition: background-color 0.12s;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
 }
-.track-row:hover {
+/* A neon edge in the voice, under the mouse or with the keyboard on it. */
+@media (hover: hover) {
+  .track-row:hover {
+    background: rgba(181, 55, 242, 0.1);
+    box-shadow:
+      inset 0 0 0 1px --alpha(var(--color-hot) / 70%),
+      0 0 0 1px --alpha(var(--color-hot) / 25%);
+  }
+}
+.track-row:has(> .track-main:focus-visible) {
   background: rgba(181, 55, 242, 0.1);
+  box-shadow:
+    inset 0 0 0 1px --alpha(var(--color-hot) / 70%),
+    0 0 0 1px --alpha(var(--color-hot) / 25%);
+}
+.track-main:focus-visible {
+  outline: none;
 }
 .track-row.is-current {
   background: --alpha(var(--color-hot) / 8%);
@@ -1046,9 +1379,24 @@ body::after {
 
 /* ============================================================
    Motion
+   Three durations and one curve for everything that moves: fast for
+   hover, focus and colour changes, mid for pages, sheets, menus and rows,
+   slow for what travels (the cover into Now Playing). Exits use fast.
+   Only transform and opacity move; with reduced motion, only fades.
    ============================================================ */
+:root {
+  --motion-fast: 120ms;
+  --motion-mid: 200ms;
+  --motion-slow: 320ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
 @keyframes fade-in {
   from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
     opacity: 0;
   }
 }
@@ -1060,25 +1408,48 @@ body::after {
 }
 @keyframes pop-in {
   from {
-    transform: scale(0.97);
+    transform: scale(0.96);
     opacity: 0;
   }
 }
 .animate-fade-in {
-  animation: fade-in 0.16s ease-out;
+  animation: fade-in var(--motion-mid) var(--motion-ease);
 }
 .animate-sheet-in {
-  animation: sheet-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: sheet-in var(--motion-mid) var(--motion-ease);
 }
 .animate-pop-in {
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in var(--motion-mid) var(--motion-ease);
   transform-origin: top;
+}
+
+/* The brand's own gestures. Neon ignition: two flickers, like the login's
+   tube. Split: the cyan and magenta copies of the logo meet at their place.
+   Tracking: a VHS jump that settles, for text that changes. */
+@keyframes neon-ignite {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  20% { opacity: 0.15; }
+  34% { opacity: 1; }
+  42% { opacity: 0.4; }
+  55%, 100% { opacity: 1; }
+}
+@keyframes split-in-cool {
+  from { transform: translateX(-22px); opacity: 0; }
+}
+@keyframes split-in-hot {
+  from { transform: translateX(22px); opacity: 0; }
+}
+@keyframes tracking-in {
+  0% { opacity: 0; transform: translate(-6px, -3px); text-shadow: -3px 0 var(--color-cool), 3px 0 var(--color-hot); }
+  40% { opacity: 1; transform: translate(4px, 2px); text-shadow: -2px 0 var(--color-cool), 2px 0 var(--color-hot); }
+  70% { transform: translate(-2px, 0); text-shadow: -1px 0 var(--color-cool), 1px 0 var(--color-hot); }
+  100% { transform: none; text-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
   .animate-sheet-in,
-  .animate-pop-in,
-  .skeleton {
+  .animate-pop-in {
     animation: none;
   }
   .card-play {
@@ -1317,6 +1688,252 @@ svg.lucide {
   .now-playing-queue {
     max-height: calc(100dvh - 8rem);
     overflow-y: auto;
+  }
+}
+
+/* ============================================================
+   Player motion
+   ============================================================ */
+/* "Now playing" opens out of the bar's cover (features/player/coverFlight.ts):
+   the cover travels while the sheet comes up, and the rest of the sheet
+   follows 120 ms later. Closing, it all fades at once. The bar steps back
+   behind the sheet meanwhile. */
+.np-ghost {
+  position: fixed;
+  z-index: 61;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-page-mid);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.np-late {
+  animation: np-late var(--motion-mid) var(--motion-ease) var(--motion-fast) backwards;
+}
+@keyframes np-late {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.now-playing.is-closing {
+  pointer-events: none;
+}
+.now-playing.is-closing .np-late {
+  animation: fade-out var(--motion-fast) linear forwards;
+}
+.player-desktop,
+.player-mini {
+  transition: opacity var(--motion-mid) linear;
+}
+.player-desktop.is-behind,
+.player-mini.is-behind {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--motion-fast);
+}
+
+/* A new song (not the first one seen): its cover flashes the logo's cyan
+   and magenta copies, meeting over it in 120 ms, and its title comes in with
+   a tracking jump. */
+.cover-split {
+  --split: 4px;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cover-split.is-big {
+  --split: 10px;
+}
+.cover-split > span {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-xs);
+  background: var(--color-cool);
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: cover-split-cool var(--motion-fast) var(--motion-ease);
+}
+.cover-split > span + span {
+  background: var(--color-magenta);
+  animation-name: cover-split-hot;
+}
+.cover-split.is-big > span {
+  border-radius: var(--radius-md);
+}
+@keyframes cover-split-cool {
+  from {
+    transform: translateX(calc(-1 * var(--split)));
+    opacity: 0.85;
+  }
+}
+@keyframes cover-split-hot {
+  from {
+    transform: translateX(var(--split));
+    opacity: 0.85;
+  }
+}
+.title-in {
+  animation: tracking-in 220ms steps(5);
+}
+
+/* ♥ (features/tracks/LikeHeart.tsx): liked with a tap, the heart lights up
+   like a neon tube and lets a ring go, in the voice. Unliked, it only goes
+   out. */
+.like-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--color-hot);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: like-ring var(--motion-slow) var(--motion-ease);
+}
+@keyframes like-ring {
+  from {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+.like-on {
+  animation:
+    neon-ignite var(--motion-slow) linear,
+    like-pop var(--motion-slow) var(--motion-ease);
+}
+@keyframes like-pop {
+  0% { transform: scale(0.8); }
+  20% { transform: scale(1.15); }
+  75%, 100% { transform: none; }
+}
+.like-off {
+  animation: like-off var(--motion-fast) linear;
+}
+@keyframes like-off {
+  from {
+    opacity: 0.4;
+  }
+}
+
+/* A preview the server keeps after 20 s: its YT tag turns to the voice
+   (PreviewTag), lit up like a tube. */
+.remote-tag.is-kept {
+  border-color: var(--color-hot);
+  background: --alpha(var(--color-hot) / 14%);
+  color: var(--color-hot-ink);
+  text-transform: uppercase;
+}
+.kept-in {
+  animation: neon-ignite 450ms linear both;
+}
+
+/* Play and pause are one shape in two halves: the triangle splits and each
+   half becomes a bar. Pressed, the button sinks a little. */
+.pp-btn {
+  transition:
+    transform var(--motion-fast) var(--motion-ease),
+    scale var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast),
+    border-color var(--motion-fast),
+    box-shadow var(--motion-fast),
+    filter var(--motion-fast);
+}
+.pp-btn:active {
+  scale: 0.94;
+}
+.pp-glyph {
+  position: relative;
+  display: block;
+  width: 0.92em;
+  height: 1em;
+  font-size: 15px;
+  /* The triangle's weight sits left of its box. */
+  transform: translateX(0.16em);
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+.pp-glyph.is-lg {
+  font-size: 24px;
+}
+.pp-glyph > span {
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  transition: clip-path var(--motion-fast) var(--motion-ease);
+}
+.pp-glyph > span:first-child {
+  clip-path: polygon(0 0, 50% 25%, 50% 75%, 0 100%);
+}
+.pp-glyph > span:last-child {
+  clip-path: polygon(50% 25%, 100% 50%, 100% 50%, 50% 75%);
+}
+.pp-glyph.is-pause {
+  transform: none;
+}
+.pp-glyph.is-pause > span:first-child {
+  clip-path: polygon(4% 0, 36% 0, 36% 100%, 4% 100%);
+}
+.pp-glyph.is-pause > span:last-child {
+  clip-path: polygon(64% 0, 96% 0, 96% 100%, 64% 100%);
+}
+
+/* Waiting for the next song or a preview: the button empties to its outline
+   and the pixel lyre plays inside, twice as fast as in the lists. */
+.pp-btn.is-waiting {
+  background: transparent;
+  border: 2px solid var(--color-hot);
+  box-shadow: none;
+}
+.pp-wait,
+.pp-back {
+  animation: pp-swap var(--motion-fast) linear;
+}
+.pp-wait .lyre-string {
+  animation: lyre-squares 1s steps(1, end) infinite;
+}
+.pp-wait .lyre-string:nth-child(2) {
+  animation-name: lyre-squares-9;
+  animation-delay: -0.75s;
+}
+.pp-wait .lyre-string:nth-child(3) {
+  animation-delay: -0.5s;
+}
+@keyframes pp-swap {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-late,
+  .title-in {
+    animation: none;
+  }
+  .cover-split,
+  .like-ring {
+    display: none;
+  }
+  .like-on {
+    animation: fade-in var(--motion-mid) linear;
+  }
+  .like-off {
+    animation: none;
+  }
+  .kept-in {
+    animation: fade-in var(--motion-mid) linear;
+  }
+  .pp-btn,
+  .pp-glyph,
+  .pp-glyph > span {
+    transition: none;
+  }
+  .pp-wait,
+  .pp-back {
+    animation: fade-in var(--motion-fast) linear;
   }
 }
 

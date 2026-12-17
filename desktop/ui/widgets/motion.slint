@@ -1,0 +1,65 @@
+import { Theme, Motion } from "../theme.slint";
+
+// The clock of a one-off gesture: each time `go` goes up, `t` runs from 0
+// to 1 over `length`, and rests at 1. A property animation drives it, so
+// nothing repaints once it's done. With reduced motion it doesn't run,
+// unless it only `fades` something. Keep it out of layouts, where it would
+// take a slot.
+export component Run {
+    in property <int> go;
+    in property <duration> length: Motion.mid;
+    in property <bool> fades;
+    // Set, not bound: a binding read for the first time after `go` went up
+    // (the sidebar's flash, a tag that only now exists) starts at its end.
+    property <float> at;
+    changed go => { self.at = self.go; }
+    animate at { duration: root.length; easing: linear; enabled: root.fades || !Motion.reduce; }
+    out property <float> t: clamp(1 - (root.go - root.at), 0, 1);
+}
+
+// Keeps what's closed up `length` longer, for its way out: `up` while
+// `open` and then that long.
+export component Stay {
+    in property <bool> open;
+    in property <duration> length: Motion.fast;
+    property <bool> going;
+    changed open => { self.going = !self.open; }
+    out property <bool> up: root.open || root.going;
+    Timer { interval: root.length; running: root.going; triggered => { root.going = false; } }
+}
+
+// A new song (CambioCancion) cuts its cover: cyan from `reach` left and
+// magenta from as far right, meeting over it and clearing in 120 ms. Lay it
+// over the cover. The cut's colours are the brand's, not the voice's.
+// Screen blending, which the web uses, isn't there: plain alpha, fainter.
+export component CoverCut inherits Rectangle {
+    in property <string> key;
+    in property <length> radius;
+    in property <length> reach: 10px;
+    run := Run { length: Motion.fast; }
+    changed key => { run.go += 1; }
+    property <float> e: Motion.eased(run.t);
+    for c in [{ side: -1, ink: Theme.cool }, { side: 1, ink: Theme.magenta }]: Rectangle {
+        visible: run.t < 1;
+        x: c.side * root.reach * (1 - root.e);
+        width: root.width;
+        height: root.height;
+        border-radius: root.radius;
+        background: c.ink;
+        opacity: 0.5 * (1 - root.e);
+    }
+}
+
+// A new song's title jumps on its track and settles (CambioCancion): five
+// steps in 220 ms, from up and left and clear, its cut closing as it goes.
+// The title takes `dx`, `dy` and `alpha`, and draws its cut `split` apart.
+export component Tracking {
+    in property <string> key;
+    run := Run { length: 220ms; }
+    changed key => { run.go += 1; }
+    property <int> q: run.t >= 1 ? 5 : floor(run.t * 5);
+    out property <length> dx: [-6px, -1px, 4px, 0px, -1.333px, 0px][root.q];
+    out property <length> dy: [-3px, -0.5px, 2px, 0.667px, 0px, 0px][root.q];
+    out property <length> split: [3px, 2.5px, 2px, 1.333px, 0.667px, 0px][root.q];
+    out property <float> alpha: [0, 0.5, 1, 1, 1, 1][root.q];
+}

@@ -4,6 +4,7 @@ import { Icons } from "icons.slint";
 import { Session, Nav, Face } from "state.slint";
 import { Logo, Icon, Button, Variant, Hairline, VHairline, Halo, TipTouch, Kbd, KeyFocus, FocusRing } from "widgets/base.slint";
 import { Cover, Collage, CoverPlaceholder, Covers } from "widgets/cover.slint";
+import { Run } from "widgets/motion.slint";
 
 export struct PlaylistCard {
     id: string,
@@ -21,6 +22,9 @@ export global Lists {
     in property <int> liked-count: -1;
     in property <int> active-jobs;
     in property <bool> offline;
+    // A song just went into this one: bumping `lit-gen` lights it.
+    in property <string> lit;
+    in property <int> lit-gen;
     callback new-playlist();
 }
 
@@ -46,12 +50,30 @@ export component SideLink inherits Rectangle {
     in property <bool> active;
     in property <bool> full: Theme.lg;
     in property <string> tip;
+    // A song just went in (AnadirPlaylist): over `flash` going 0 to 1 it
+    // lights three times like a tube, a neon edge and its glow, dimming
+    // between.
+    in property <float> flash: 1;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
     min-height: 44px;
     border-radius: Theme.r-md;
     background: active ? Theme.hot.with-alpha(0.12) : touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-    animate background { duration: Theme.fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    property <float> f: root.flash;
+    // lit at 10, 30 and 55 %, down to the dim edge at 20 and 42 %
+    property <float> glow: f >= 1 ? 0
+        : f < 0.1 ? f / 0.1
+        : f < 0.2 ? 1 - (f - 0.1) / 0.1
+        : f < 0.3 ? (f - 0.2) / 0.1
+        : f < 0.42 ? 1 - (f - 0.3) / 0.12
+        : f < 0.55 ? (f - 0.42) / 0.13
+        : 1 - (f - 0.55) / 0.45;
+    property <float> edge: f >= 1 ? 0 : f < 0.1 || f >= 0.55 ? root.glow : 0.4 + 0.6 * root.glow;
+    border-width: root.edge > 0 ? 1px : 0px;
+    border-color: Theme.hot.with-alpha(root.edge);
+    drop-shadow-blur: root.glow > 0 ? 12px : 0px;
+    drop-shadow-color: Theme.hot.with-alpha(0.6 * root.glow);
     Rectangle { visible: root.active; x: 0; width: 3px; background: Theme.hot; border-top-left-radius: Theme.r-md; border-bottom-left-radius: Theme.r-md; }
     kf := KeyFocus { activate => { root.clicked(); } }
     if kf.ring: FocusRing { }
@@ -86,7 +108,7 @@ component SideNav inherits SideLink {
             if root.active: Halo { source: root.icon; size: 22px; blur: 6px; ink: Theme.hot.with-alpha(0.6); }
             Icon {
                 source: root.icon; tint: root.active ? Theme.hot : root.hovered ? Theme.ink-hi : Theme.ink-mid; size: 22px;
-                animate tint { duration: Theme.fast; easing: Motion.ease; }
+                animate tint { duration: Motion.fast; easing: Motion.ease; }
             }
             if root.badge > 0: Badge { x: 22px - 9px; y: (parent.height - 22px) / 2 - 6px; n: root.badge; }
         }
@@ -94,7 +116,7 @@ component SideNav inherits SideLink {
             text: root.label; vertical-alignment: center; horizontal-stretch: 1;
             font-size: 15px; font-weight: 600; overflow: elide;
             color: root.active || root.hovered ? Theme.ink-hi : Theme.ink-mid;
-            animate color { duration: Theme.fast; easing: Motion.ease; }
+            animate color { duration: Motion.fast; easing: Motion.ease; }
         }
     }
 }
@@ -146,13 +168,13 @@ component MenuLink inherits SideLink {
             if root.active: Halo { source: root.icon; size: 22px; blur: 6px; ink: Theme.hot.with-alpha(0.6); }
             Icon {
                 source: root.icon; tint: root.active ? Theme.hot : root.ink; size: 22px;
-                animate tint { duration: Theme.fast; easing: Motion.ease; }
+                animate tint { duration: Motion.fast; easing: Motion.ease; }
             }
             if root.badge > 0: Badge { x: 22px - 9px; y: (parent.height - 22px) / 2 - 6px; n: root.badge; }
         }
         Text {
             text: root.label; vertical-alignment: center; horizontal-stretch: 1; font-size: 15px; font-weight: 600; color: root.ink; overflow: elide;
-            animate color { duration: Theme.fast; easing: Motion.ease; }
+            animate color { duration: Motion.fast; easing: Motion.ease; }
         }
         if root.keys != "": VerticalLayout {
             alignment: center;
@@ -173,11 +195,12 @@ export component ProfileMenu inherits PopupWindow {
     height: min(box.preferred-height + 2px, root.room);
     close-policy: close-on-click-outside;
     Rectangle {
+        // as MenuFrame's
         property <float> shown: 0;
         init => { self.shown = 1; }
-        animate shown { duration: 120ms; easing: ease-out; }
+        animate shown { duration: Motion.mid; easing: Motion.ease; }
         opacity: shown;
-        transform-scale: 0.97 + 0.03 * shown;
+        transform-scale: Motion.reduce ? 1 : 0.96 + 0.04 * shown;
         transform-origin: { x: self.width / 2, y: 0 };
         // shadow-[0_12px_40px_rgba(0,0,0,0.6),var(--shadow-glow-violet)]
         Rectangle { border-radius: Theme.r-md; background: Theme.page-mid; drop-shadow-blur: Theme.glow-violet-blur; drop-shadow-color: Theme.glow-violet; }
@@ -264,7 +287,7 @@ component RowText inherits VerticalLayout {
         height: 22.5px; vertical-alignment: center;
         text: root.title; font-size: 15px; font-weight: 600; overflow: elide;
         color: root.lit ? Theme.ink-hi : Theme.ink-mid;
-        animate color { duration: Theme.fast; easing: Motion.ease; }
+        animate color { duration: Motion.fast; easing: Motion.ease; }
     }
     if root.sub != "": Text { height: 16px; vertical-alignment: center; text: root.sub; font-size: 12px; color: Theme.ink-lo; }
 }
@@ -272,6 +295,11 @@ component RowText inherits VerticalLayout {
 export component Sidebar inherits Rectangle {
     callback shortcuts();
     property <bool> full: Theme.lg;
+    // the playlist a song just went into lights up (SideLink's flash), not
+    // with reduced motion
+    light := Run { length: 450ms; }
+    property <int> lit-gen: Lists.lit-gen;
+    changed lit-gen => { light.go += 1; }
     width: Theme.sidebar-w;
     background: @linear-gradient(180deg, #0d0420eb 0%, #140826eb 100%);
     VHairline { x: parent.width - 1px; height: parent.height; ink: Theme.violet.with-alpha(0.22); }
@@ -295,10 +323,10 @@ export component Sidebar inherits Rectangle {
             plus := Rectangle {
                 width: 28px; height: 28px; border-radius: Theme.r-sm;
                 background: plus-touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-                animate background { duration: Theme.fast; easing: Motion.ease; }
+                animate background { duration: Motion.fast; easing: Motion.ease; }
                 Icon {
                     source: Icons.plus; size: 16px; tint: plus-touch.has-hover ? Theme.ink-hi : Theme.ink-lo;
-                    animate tint { duration: Theme.fast; easing: Motion.ease; }
+                    animate tint { duration: Motion.fast; easing: Motion.ease; }
                 }
                 plus-touch := TipTouch { tip: T.tr("nav.newPlaylist"); mouse-cursor: pointer; clicked => { Lists.new-playlist(); } }
             }
@@ -335,6 +363,7 @@ export component Sidebar inherits Rectangle {
                 }
                 for p in Lists.mine: pl-link := SideLink {
                     active: Nav.page == "playlist" && Nav.arg == p.id;
+                    flash: p.id == Lists.lit ? light.t : 1;
                     tip: p.name;
                     clicked => { Nav.go("playlist", p.id); }
                     HorizontalLayout {
@@ -365,7 +394,7 @@ export component Sidebar inherits Rectangle {
                 x: root.full ? parent.padding : (parent.width - self.width) / 2;
                 border-radius: self.height / 2;
                 background: ptouch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-                animate background { duration: Theme.fast; easing: Motion.ease; }
+                animate background { duration: Motion.fast; easing: Motion.ease; }
                 HorizontalLayout {
                     padding: root.full ? 6px : 2px; padding-right: root.full ? 12px : 2px; spacing: 10px;
                     Avatar { face: Session.face; size: 32px; y: (parent.height - 32px) / 2; }
@@ -399,7 +428,7 @@ export component TopBar inherits Rectangle {
         back := Rectangle {
             y: 8px; width: 40px; height: 40px; border-radius: Theme.r-sm;
             background: btouch.has-hover ? Theme.violet.with-alpha(0.15) : #0d042099;
-            animate background { duration: Theme.fast; easing: Motion.ease; }
+            animate background { duration: Motion.fast; easing: Motion.ease; }
             Icon { source: Icons.arrow-left; tint: Theme.ink-hi; size: 24px; }
             btouch := TouchArea { mouse-cursor: pointer; clicked => { Nav.back(); } }
         }
@@ -411,7 +440,7 @@ component BarButton inherits Rectangle {
     callback clicked();
     width: 40px; height: 40px; border-radius: Theme.r-sm;
     background: touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-    animate background { duration: Theme.fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
 }

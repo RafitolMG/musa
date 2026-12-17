@@ -9,6 +9,7 @@ import { useOnlineStatus } from '@/shared/lib/useOnlineStatus'
 import { isOfflineSupported } from '@/features/offline/storage'
 import { LyreHero, LyreMark } from '@/shared/ui/Lyre'
 import { PlaylistArt } from '@/features/playlists/PlaylistArt'
+import { useLitPlaylist } from '@/features/playlists/addedFlash'
 import { playlistPath } from '@/features/tracks/links'
 import { ProfileButton } from './ProfileMenu'
 
@@ -62,6 +63,7 @@ export function Sidebar() {
   })
   const mine = (lists.data?.items ?? []).filter((p) => p.is_owner)
   const likedCount = lists.data?.liked_count
+  const lit = useLitPlaylist()
 
   const item = (isActive: boolean) =>
     `focus-vis side-link ${isActive ? 'is-active' : ''}`
@@ -126,6 +128,8 @@ export function Sidebar() {
         </NavLink>
         {mine.map((p) => (
           <NavLink key={p.id} to={playlistPath(p.id)} className={({ isActive }) => item(isActive)} title={p.name}>
+            {/* A song just went in: a flicker of neon, the count already up. */}
+            {lit?.id === p.id && <span key={lit.n} className="side-lit" aria-hidden />}
             <PlaylistArt
               cover={p.cover_url}
               covers={p.cover_urls}
