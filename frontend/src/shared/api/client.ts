@@ -507,6 +507,9 @@ export const api = {
     /** The queue was started from this artist: it keeps to them first. */
     artist?: string
     artist_id?: string
+    /** The queue was started from this playlist's recommendations: it goes on
+     *  with more of them while it has any. */
+    playlist_id?: string
     /** Up to this many YouTube Music songs (in `external`) for a listener
      *  whose own catalog runs thin. */
     previews?: number

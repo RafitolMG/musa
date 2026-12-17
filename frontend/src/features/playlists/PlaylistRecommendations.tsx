@@ -17,7 +17,7 @@ const COUNT = 10
 /** Songs like the ones in a playlist of yours, under it. Catalog songs go in
  *  with one tap; YouTube Music ones are downloaded straight into it. Whatever
  *  you add leaves the list; it isn't refetched under your finger. Tapping one
- *  plays them all from there. */
+ *  plays them all from there, and the queue then goes on with more of them. */
 export function PlaylistRecommendations({
   playlist,
   inPlaylist,
@@ -64,7 +64,7 @@ export function PlaylistRecommendations({
     [recs.data, inPlaylist, added],
   )
   const queue = useMemo(() => items.map((x) => (x.source === 'catalog' ? catalogToLibrary(x) : toPreviewItem(x))), [items])
-  const list = useListPlay(queue, { label: t('playlist.recommended'), kind: 'playlist', id })
+  const list = useListPlay(queue, { label: t('playlist.recommended'), kind: 'playlist-recs', id })
   const into = useMemo(() => ({ id, name: playlist.name }), [id, playlist.name])
 
   // Everything added: bring the next batch.
