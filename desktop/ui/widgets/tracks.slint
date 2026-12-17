@@ -6,6 +6,7 @@ import { Icon, Spinner, TipTouch } from "base.slint";
 import { MenuAnchor } from "menu.slint";
 import { Cover } from "cover.slint";
 import { NowPlayingTick } from "lyre.slint";
+import { Run } from "motion.slint";
 
 // Three cyan bars that bounce while music plays (the web's .eq-tick). They
 // step with Player.beat instead of animating: a tween would repaint the
@@ -111,6 +112,11 @@ export component TrackRow inherits Rectangle {
     property <bool> hovered: touch.has-hover;
     // the download key: a "+" that adds to a playlist with `adds`
     property <bool> dl-key: root.item.remote || root.adds;
+    // its preview was just kept: the tag comes on (450 ms, or a 200 ms fade
+    // with reduced motion)
+    kept-in := Run { length: Motion.reduce ? Motion.mid : 450ms; fades: true; }
+    property <bool> kept: root.item.kept;
+    changed kept => { if self.kept { kept-in.go += 1; } }
     height: 60px;
     border-radius: 6px;
     // `.track-row.is-current` beats `:hover` on the web
@@ -181,10 +187,19 @@ export component TrackRow inherits Rectangle {
                         font-family: Theme.pixel; font-size: 14px; color: Theme.cool;
                     }
                     if root.item.remote && root.item.dl == 3: Text { text: root.item.dl-error; font-size: 13px; color: Theme.crit; overflow: elide; }
-                    if root.item.remote && (root.item.dl == 0 || root.item.dl == 2): Rectangle {
+                    if root.item.remote && !root.item.kept && (root.item.dl == 0 || root.item.dl == 2): Rectangle {
                         width: yt.preferred-width + 8px; height: 17px; y: 1px;
                         border-radius: 2px; border-width: 1px; border-color: Theme.cool.with-alpha(0.45);
                         yt := Text { text: "YT"; font-family: Theme.pixel; font-size: 13px; color: Theme.cool; }
+                    }
+                    // A preview kept after 20 s (PreviewGuardada): the tag
+                    // turns to the voice and comes on like a tube.
+                    if root.item.remote && root.item.kept && (root.item.dl == 0 || root.item.dl == 2): Rectangle {
+                        width: kept.preferred-width + 8px; height: 17px; y: 1px;
+                        border-radius: 2px; border-width: 1px; border-color: Theme.hot;
+                        background: Theme.hot.with-alpha(0.14);
+                        opacity: Motion.reduce ? kept-in.t : Motion.ignite(kept-in.t);
+                        kept := Text { text: T.tr("track.kept").to-uppercase(); font-family: Theme.pixel; font-size: 13px; color: Theme.hot-ink; }
                     }
                     if !(root.item.remote && (root.item.dl == 1 || root.item.dl == 3)): Text {
                         text: root.item.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide;
