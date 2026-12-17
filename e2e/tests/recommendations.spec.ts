@@ -1,5 +1,5 @@
 import type { Page, Response } from '@playwright/test'
-import { byId, expect, expectNowPlaying, playlistRows, seedPlaylist, test, toast } from './fixtures'
+import { byId, expect, expectAudible, expectNowPlaying, playerBar, playlistRows, seedPlaylist, test, toast } from './fixtures'
 
 type Rec = { video_id: string; title: string; source: 'catalog' | 'external' }
 
@@ -11,6 +11,11 @@ const recs = (page: Page) => main(page).getByRole('region', { name: 'Recommended
 const addButton = (page: Page, title: string) => recs(page).getByRole('button', { name: `Add ${title} to the playlist`, exact: true })
 const songCount = (page: Page, n: number) => main(page).getByText(new RegExp(`^(?:·\\s*)?${n} songs$`))
 const isRecs = (id: string) => (r: Response) => r.url().includes(`/api/playlists/${id}/recommendations`) && r.ok()
+/** A recommendation's row: downloaded ones play, the others are previewed. */
+const recRow = (page: Page, r: Rec) =>
+  recs(page).getByRole('button', { name: `${r.source === 'catalog' ? 'Play' : 'Listen without downloading'}: ${r.title}`, exact: true })
+/** What is playing and what comes after it. */
+const queueTitles = (page: Page) => page.getByTestId('play-queue').locator('.track-title').allInnerTexts()
 
 /** Open Gym Rotation and return the recommendations the page asked for. */
 async function openGym(page: Page): Promise<Rec[]> {
@@ -120,4 +125,26 @@ test("no recommendations on someone else's playlist or an empty one", async ({ p
   await expect(main(page).getByText('This playlist is empty')).toBeVisible()
   await expect(recs(page)).toHaveCount(0)
   expect(asked).toBe(0)
+})
+
+test('a recommendation from YouTube Music plays the batch on from there', async ({ page }) => {
+  // Just the batch: near the tail the player would top it up.
+  await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+  const items = await openGym(page)
+  const at = items.findIndex((x, i) => x.source === 'external' && i < items.length - 1)
+  expect(at, 'a YouTube Music recommendation with more after it').toBeGreaterThanOrEqual(0)
+
+  await recRow(page, items[at]).click()
+  await expectNowPlaying(page, items[at].title)
+  await expectAudible(page)
+  await playerBar(page).queueButton.click()
+  await expect.poll(() => queueTitles(page)).toEqual(items.slice(at).map((x) => x.title))
+  await playerBar(page).next.click()
+  await expectNowPlaying(page, items[at + 1].title)
+
+  // A downloaded one takes the previews along too.
+  const from = items.findIndex((x, i) => x.source === 'catalog' && items.slice(i).some((y) => y.source === 'external'))
+  await recRow(page, items[from]).click()
+  await expectNowPlaying(page, items[from].title)
+  await expect.poll(() => queueTitles(page)).toEqual(items.slice(from).map((x) => x.title))
 })
