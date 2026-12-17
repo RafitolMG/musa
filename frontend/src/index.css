@@ -520,6 +520,7 @@ body::after {
   border-right: 1px solid rgba(181, 55, 242, 0.22);
 }
 .side-link {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -662,6 +663,30 @@ body::after {
    Shell motion (page changes are animated from script, in
    app/shell/PageTransition.tsx)
    ============================================================ */
+
+/* A playlist a song just went into flickers on in the voice and goes out
+   (features/playlists/addedFlash.ts). Only its opacity moves. */
+.side-lit {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1px var(--color-hot),
+    0 0 12px --alpha(var(--color-hot) / 60%);
+  opacity: 0;
+  animation: side-lit 450ms linear;
+}
+@keyframes side-lit {
+  10%, 30%, 55% { opacity: 1; }
+  20%, 42% { opacity: 0.4; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-lit {
+    opacity: 1;
+    animation: fade-out 450ms linear forwards;
+  }
+}
 
 /* Sheets rise and dialogs pop, both with the tokens. On the way out a copy
    of them goes (Overlay.tsx): it must not move or take a click itself. */

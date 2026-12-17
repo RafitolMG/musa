@@ -11,6 +11,7 @@ import { useT } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
 import { Section } from '@/shared/ui/Section'
 import { useToast } from '@/shared/ui/ToastProvider'
+import { notePlaylistAdd } from './addedFlash'
 
 const COUNT = 10
 
@@ -85,6 +86,7 @@ export function PlaylistRecommendations({
     mutationFn: (it: CatalogItem) => api.addToPlaylist(id, { video_id: it.video_id, codec: it.codec, bitrate: it.bitrate }),
     onMutate: (it) => markAdded(it.video_id, true),
     onSuccess: (r) => {
+      notePlaylistAdd(qc, id, r.added ? 1 : 0)
       void qc.invalidateQueries({ queryKey: ['playlist', id] })
       void qc.invalidateQueries({ queryKey: ['playlists'] })
       toast({

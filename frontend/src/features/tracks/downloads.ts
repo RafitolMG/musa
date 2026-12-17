@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
+import { notePlaylistAdd } from '@/features/playlists/addedFlash'
 import { ACTIVE_STATUSES, type ExternalCatalogItem, type WsEvent } from '@/shared/api/types'
 
 /** Library imports of YouTube Music results, tracked app-wide by video id so a
@@ -89,6 +90,7 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
     scheduleRefresh(qc)
     // Show the song in its playlist now, not after the batched refresh.
     if (playlistId) {
+      notePlaylistAdd(qc, playlistId, 1)
       void qc.invalidateQueries({ queryKey: ['playlist', playlistId] })
       void qc.invalidateQueries({ queryKey: ['playlists'] })
     }
