@@ -685,6 +685,112 @@ body::after {
   pointer-events: none !important;
 }
 
+/* Boot (features/auth/BootScreen.tsx, and its first frame in index.html).
+   On the web: nothing for 300 ms, then the cyan and magenta copies meet,
+   the white frame lights up with two flickers, the strings and then the
+   wordmark come. In the app ([data-boot]) it starts as the native splash
+   drew it, already lit, and only flickers before the wordmark. */
+.boot {
+  --boot-size: 7.5rem;
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-page);
+}
+.boot-lyre {
+  width: var(--boot-size);
+  height: var(--boot-size);
+  overflow: visible;
+}
+.boot-word {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(50% + var(--boot-size) * 0.73);
+  padding-left: 0.06em;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: min(calc(var(--boot-size) * 0.43), 3.25rem);
+  line-height: 1;
+  letter-spacing: 0.06em;
+  color: var(--color-ink-hi);
+  text-shadow:
+    -3px 0 var(--color-cool),
+    3px 0 var(--color-magenta);
+}
+.boot .boot-cool {
+  animation: split-in-cool 400ms var(--motion-ease) 300ms both;
+}
+.boot .boot-hot {
+  animation: split-in-hot 400ms var(--motion-ease) 300ms both;
+}
+.boot .boot-frame {
+  animation: neon-ignite 800ms linear 550ms both;
+}
+.boot .boot-strings {
+  animation: fade-in var(--motion-mid) ease-out 1200ms both;
+}
+.boot .boot-word {
+  animation: boot-word var(--motion-slow) var(--motion-ease) 1300ms both;
+}
+@keyframes boot-word {
+  from {
+    opacity: 0;
+    transform: scaleX(1.3);
+  }
+}
+/* As the splash: a quarter of the screen's long side, a hair low (iOS and
+   Android up to 11); Android 12+ draws the launcher's lyre at 288dp x 0.55.
+   The strings are the splash's magenta, whatever the voice. Over the
+   scanlines, which the splash doesn't have. */
+[data-boot] .boot {
+  --boot-size: 24vmax;
+  --color-hot: var(--color-magenta);
+  z-index: 9999;
+}
+[data-boot='splash'] .boot-lyre {
+  margin-top: 0.4vmax;
+}
+[data-boot='icon'] .boot {
+  --boot-size: 158.4px;
+}
+[data-boot] .boot .boot-cool,
+[data-boot] .boot .boot-hot,
+[data-boot] .boot .boot-strings {
+  animation: none;
+}
+[data-boot] .boot .boot-frame {
+  animation: boot-flicker 550ms linear 300ms both;
+}
+[data-boot] .boot .boot-word {
+  animation-delay: 600ms;
+}
+/* The copy in index.html holds still until React takes over. */
+.boot.is-static * {
+  animation: none !important;
+}
+@keyframes boot-flicker {
+  0%, 25%, 50%, 100% { opacity: 1; }
+  10% { opacity: 0.15; }
+  35% { opacity: 0.4; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-boot]) .boot {
+    animation: fade-in var(--motion-mid) linear 300ms both;
+  }
+  .boot .boot-cool,
+  .boot .boot-hot,
+  .boot .boot-frame,
+  .boot .boot-strings {
+    animation: none !important;
+  }
+  .boot .boot-word {
+    animation: fade-in var(--motion-mid) linear 300ms both;
+  }
+}
+
 /* ============================================================
    Type
    ============================================================ */
