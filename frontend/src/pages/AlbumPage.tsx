@@ -11,7 +11,7 @@ import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { DownloadManyButton } from '@/features/tracks/DownloadManyButton'
 import { useLibrary } from '@/features/tracks/likes'
 import { artistPath, splitArtists } from '@/features/tracks/links'
-import { useCollectionPlayback, useDurationText, usePlayFrom } from '@/features/tracks/play'
+import { useDurationText, useListPlay } from '@/features/tracks/play'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { catalogToLibrary, libraryToPlaylistRow } from '@/shared/lib/libraryItem'
@@ -76,7 +76,6 @@ function AlbumView({
 }) {
   const t = useT()
   const player = usePlayerActions()
-  const playFrom = usePlayFrom()
   const duration = useDurationText()
 
   const remote = useMemo(() => detail?.tracks ?? [], [detail])
@@ -98,10 +97,10 @@ function AlbumView({
   const matched = remote.filter((x) => ownedMatch(x) || dbById.has(x.video_id)).length
   const confident = remote.length > 0 && (byId || matched >= 1)
 
-  const { rows, stray, missing, playable } = useMemo(() => {
+  const { rows, stray, missing, playable, queue } = useMemo(() => {
     if (!confident) {
       const rows: Row[] = owned.map((item, i) => ({ kind: 'local', item, owned: true, n: i + 1 }))
-      return { rows, stray: [] as LibraryItem[], missing: [] as ExternalCatalogItem[], playable: owned }
+      return { rows, stray: [] as LibraryItem[], missing: [] as ExternalCatalogItem[], playable: owned, queue: owned }
     }
     const used = new Set<string>()
     const rows: Row[] = remote.map((x, i) => {
@@ -121,7 +120,10 @@ function AlbumView({
     const stray = owned.filter((o) => !used.has(`${o.video_id}/${o.codec}/${o.bitrate}`))
     const missing = rows.flatMap((r) => (r.kind === 'remote' ? [r.item] : []))
     const playable = [...rows.flatMap((r) => (r.kind === 'local' ? [r.item] : [])), ...stray]
-    return { rows, stray, missing, playable }
+    // The whole album in its order, the songs still to download as previews;
+    // the ones owned under another id after it.
+    const queue = [...rows.map((r) => (r.kind === 'local' ? r.item : toPreviewItem(r.item))), ...stray]
+    return { rows, stray, missing, playable, queue }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [confident, remote, dbById, owned, ownedByTitle])
 
@@ -130,10 +132,7 @@ function AlbumView({
   const artist = album?.artist ?? fallbackArtist ?? owned[0]?.album_artist ?? owned[0]?.artist ?? null
   const cover = album?.thumbnail ?? owned[0]?.thumbnail_url ?? null
   const year = owned.find((o) => o.release_year)?.release_year
-  // Nothing downloaded yet: Play previews the YouTube Music tracklist.
-  const queue = useMemo(() => (playable.length ? playable : missing.map(toPreviewItem)), [playable, missing])
-  const pb = useCollectionPlayback(queue)
-  const ctx = { label: title, to: pb.here, kind: 'album' }
+  const list = useListPlay(queue, { label: title, kind: 'album' })
   // The same from the first render on: /albums/find goes by its URL, since the
   // edition it finds can be titled otherwise. The artist too, as titles repeat.
   const offlineKey = byId
@@ -189,10 +188,10 @@ function AlbumView({
             <PlayFab
               size="xl"
               label={playable.length ? t('common.play') : t('track.preview')}
-              playing={pb.isPlaying}
-              onClick={() => (pb.isCurrent ? player.togglePlay() : playFrom(queue, 0, ctx))}
+              playing={list.isPlaying}
+              onClick={() => (list.isCurrent ? player.togglePlay() : list.playAt(0))}
             />
-            <IconButton label={t('common.shuffle')} size="lg" disabled={queue.length < 2} onClick={() => playFrom(queue, 0, ctx, true)}>
+            <IconButton label={t('common.shuffle')} size="lg" disabled={queue.length < 2} onClick={() => list.playAt(0, true)}>
               <Shuffle className="size-6" />
             </IconButton>
             <OfflineDownloadButton id={offlineKey} name={title} tracks={playable.map((p, i) => libraryToPlaylistRow(p, i))} />
@@ -219,7 +218,7 @@ function AlbumView({
       )}
 
       <TrackList>
-        {rows.map((r) =>
+        {rows.map((r, i) =>
           r.kind === 'local' ? (
             <TrackRow
               key={`${r.n}/${r.item.video_id}`}
@@ -228,10 +227,10 @@ function AlbumView({
               owned={r.owned}
               showAlbum={false}
               menu={{ hideAlbum: true }}
-              onPlay={() => playFrom(playable, Math.max(0, playable.indexOf(r.item)), ctx)}
+              onPlay={() => list.playAt(i)}
             />
           ) : (
-            <RemoteTrackRow key={`${r.n}/${r.item.video_id}`} item={r.item} index={r.n} menu={{ hideAlbum: true }} />
+            <RemoteTrackRow key={`${r.n}/${r.item.video_id}`} item={r.item} index={r.n} menu={{ hideAlbum: true }} onPlay={() => list.playAt(i)} />
           ),
         )}
       </TrackList>
@@ -239,8 +238,8 @@ function AlbumView({
       {stray.length > 0 && (
         <Section title={t('album.alsoOwned')} note={t('album.alsoOwnedNote')} className="mt-8">
           <TrackList>
-            {stray.map((s) => (
-              <TrackRow key={s.video_id} track={s} owned showAlbum={false} onPlay={() => playFrom(playable, playable.indexOf(s), ctx)} />
+            {stray.map((s, i) => (
+              <TrackRow key={s.video_id} track={s} owned showAlbum={false} onPlay={() => list.playAt(rows.length + i)} />
             ))}
           </TrackList>
         </Section>
