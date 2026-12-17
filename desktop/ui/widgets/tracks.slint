@@ -116,6 +116,20 @@ export component TrackRow inherits Rectangle {
     // `.track-row.is-current` beats `:hover` on the web
     background: current ? Theme.hot.with-alpha(0.08) : hovered ? Theme.violet.with-alpha(0.1) : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
+    // Hover: a neon edge in the voice, and a faint ring round it; pressed,
+    // it gives a little (not with reduced motion)
+    border-width: 1px;
+    border-color: hovered ? Theme.hot.with-alpha(0.7) : Theme.hot.with-alpha(0);
+    animate border-color { duration: Motion.fast; easing: Motion.ease; }
+    transform-scale: touch.pressed && !Motion.reduce ? 0.98 : 1;
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
+    Rectangle {
+        x: -1px; y: -1px; width: parent.width + 2px; height: parent.height + 2px;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.hot.with-alpha(0.25) : Theme.hot.with-alpha(0);
+        animate border-color { duration: Motion.fast; easing: Motion.ease; }
+    }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
