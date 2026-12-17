@@ -200,7 +200,8 @@ impl App {
         }
         .into());
 
-        let queue = if playable.is_empty() { missing.clone() } else { playable.clone() };
+        // as the page lists them, the ones still to download as previews
+        let queue: Vec<Track> = rows.iter().chain(&stray).cloned().collect();
         let menu = MenuOpts { hide_album: true, ..Default::default() };
         {
             let mut c = self.coll.borrow_mut();
@@ -216,9 +217,7 @@ impl App {
         // The rows, then the strays, so a click plays everything here.
         let items = self.coll_items(&rows, false);
         let count = items.len();
-        let mut tracks = rows.clone();
-        tracks.extend(stray.iter().cloned());
-        let model = self.set_long_rows(LIST, tracks, items, title.clone(), from.clone(), menu.clone());
+        let model = self.set_long_rows(LIST, queue.clone(), items, title.clone(), from.clone(), menu.clone());
         g.set_rows(model);
         g.set_count(count as i32);
         g.set_total(count as i32);
@@ -231,7 +230,7 @@ impl App {
         } else {
             let items = self.coll_items(&stray, false);
             let mut tracks = stray.clone();
-            tracks.extend(rows.iter().filter(|r| r.playable()).cloned());
+            tracks.extend(rows.iter().cloned());
             g.set_remote_list(REMOTE.into());
             g.set_remote_rows(self.set_rows(REMOTE, tracks, items, title.clone(), from));
             g.set_remote_title(self.t("album.alsoOwned").into());

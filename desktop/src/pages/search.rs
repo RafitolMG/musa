@@ -457,12 +457,15 @@ impl App {
         let items = self.coll_items(&shown, true);
         g.set_songs_count(items.len() as i32);
         g.set_songs_list(SONGS.into());
-        // Rows play the songs here; a YouTube Music one previews alone.
+        // Results aren't a list: a song plays by itself, and the queue goes
+        // on from it.
         let model = self.set_rows(SONGS, shown.clone(), items, label.clone(), from.clone());
+        self.set_alone(SONGS);
         g.set_songs(model);
         let items = self.coll_items(&remote_rest, false);
         g.set_remote_list(REMOTE.into());
         g.set_remote(self.set_rows(REMOTE, remote_rest, items, label, from));
+        self.set_alone(REMOTE);
         g.set_remote_loading(external.is_none() && !ext_failed);
         g.set_remote_failed(ext_failed);
         let alt: Vec<String> = suggest.unwrap_or_default().into_iter().filter(|s| norm(s) != nq).take(6).collect();
@@ -563,8 +566,8 @@ impl App {
         };
         self.remember_search(&q);
         let from = Some(Route { page: "search".into(), arg: q.clone() });
-        if songs.first().map(|t| t.video_id.as_str()) == Some(top.id.as_str()) {
-            self.play_tracks(songs, 0, format!("«{q}»"), from);
+        if let Some(t) = songs.into_iter().next().filter(|t| t.video_id == top.id.as_str()) {
+            self.play_tracks(vec![t], 0, format!("«{q}»"), from);
         } else {
             let t = self.search.borrow().external.as_ref().and_then(|d| d.external.iter().find(|e| e.video_id == top.id.as_str()).cloned());
             if let Some(t) = t {
