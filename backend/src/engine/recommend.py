@@ -158,19 +158,23 @@ def radio(user_id: str, video_id: str, *, external_limit: int = 18, nonce: int =
 PLAYLIST = queue_mod.Params(recency_decay=1.0, max_context=24, radio_seeds=5, w_taste=0.05)
 
 
-def for_playlist(user_id: str, video_ids: list[str], *, limit: int = 10, nonce: int = 0) -> list[dict]:
+def for_playlist(user_id: str, video_ids: list[str], *, limit: int = 10, nonce: int = 0,
+                 exclude: set[str] | frozenset[str] = frozenset(), skipped: list[str] | None = None,
+                 snap: Snapshot | None = None) -> list[dict]:
     """Songs like the ones in a playlist and not in it, for adding to it: catalog
     tracks (added at once) interleaved with YouTube Music ones (downloaded when
     added). Each item says which with `source`. A refresh seeds from other songs
-    of the playlist."""
-    snap = snapshot()
+    of the playlist. `exclude`: songs already offered (a queue going through
+    them); `skipped`: ones the listener passed on, whose likes count against."""
+    snap = snap or snapshot()
     members = [v for v in dict.fromkeys(video_ids) if v in snap.tracks]
     if not members:
         return []
     order = sorted(members, key=lambda v: _unit(nonce, user_id, "playlist", v))
     context = [(v, False) for v in order[: PLAYLIST.max_context]]
+    context += [(v, True) for v in dict.fromkeys(skipped or ())]
     res = queue_mod.continue_queue(
-        user_id, context, exclude=set(video_ids), count=limit, external=limit,
+        user_id, context, exclude=set(video_ids) | set(exclude), count=limit, external=limit,
         nonce=nonce, params=PLAYLIST, snap=snap,
     )
     have = [snap.tracks[v].fp for v in members]

@@ -1987,6 +1987,9 @@ class QueueNextRequest(BaseModel):
     # The queue was started from this artist's page: it keeps to them first.
     artist: str | None = Field(default=None, max_length=200)
     artist_id: str | None = Field(default=None, max_length=64)
+    # The queue was started from one of your playlists' recommendations: it
+    # goes on with more of them, in `order`.
+    playlist_id: str | None = Field(default=None, max_length=80)
 
 
 @app.post("/api/queue/next")
@@ -1998,12 +2001,29 @@ async def queue_next(
     """Continue a play queue from the session so far: catalog tracks scored
     against the recent context (skips included), with a reason per pick. A
     queue started from an artist goes on with that artist first, their songs
-    not downloaded yet coming back under `external`."""
+    not downloaded yet coming back under `external`. One started from a
+    playlist's recommendations goes on with more of them, catalog and YouTube
+    Music mixed, with the play order in `order`."""
     artist = (body.artist or "").strip() or None
     artist_id = body.artist_id if body.artist_id and _ARTIST_ID_RE.match(body.artist_id) else None
 
     def work():
         snap = engine_model.snapshot()
+        if body.playlist_id:
+            playlist = db.get_playlist(body.playlist_id)
+            if playlist is not None and playlist["owner_id"] == user.user_id:
+                mixed = engine_recommend.for_playlist(
+                    user.user_id,
+                    [t["video_id"] for t in db.list_playlist_tracks(body.playlist_id)],
+                    limit=body.count, nonce=body.nonce or len(body.exclude), exclude=set(body.exclude),
+                    skipped=[c.video_id for c in body.context if c.skipped], snap=snap,
+                )
+                if mixed:
+                    return {
+                        "items": [m | {"seed": None} for m in mixed if m["source"] == "catalog"],
+                        "external": [m for m in mixed if m["source"] == "external"],
+                        "order": [m["video_id"] for m in mixed],
+                    }
         res = None
         if artist:
             res = engine_artist.continue_artist(

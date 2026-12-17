@@ -89,3 +89,33 @@ def test_a_download_lands_in_the_playlist(monkeypatch, tmp_path):
     req = routes.DownloadRequest(url=f"https://www.youtube.com/watch?v={vid}", format_code="mp3-320", playlist_id="pl-rec-land")
     routes.start_download(req, user=_user(), _rl=_user())
     assert [t["video_id"] for t in db.list_playlist_tracks("pl-rec-land")] == [vid]
+
+
+def _queue(body):
+    return asyncio.run(routes.queue_next(routes.QueueNextRequest(**body), user=_user(), _rl=_user()))
+
+
+def test_a_queue_from_the_recommendations_goes_on_with_more_of_them(monkeypatch):
+    _seed_catalog()
+    _radio(monkeypatch, [
+        {"video_id": "recExt00001", "title": "Luna Nueva", "artist": "Luna Roja", "duration_sec": 200},
+        {"video_id": "recExt00002", "title": "Polvo", "artist": "Sol Negro", "duration_sec": 200},
+    ])
+    _playlist("pl-rec-queue", USER)
+    for vid in ("engA0000001", "engA0000002"):
+        db.add_track_to_playlist("pl-rec-queue", vid, "mp3", "320")
+    res = _queue({"playlist_id": "pl-rec-queue", "exclude": ["recExt00001"], "count": 6})
+
+    picked = {it["video_id"] for it in res["items"]} | {e["video_id"] for e in res["external"]}
+    assert res["order"] and set(res["order"]) == picked
+    # never a song of the playlist, nor one already offered
+    assert not picked & {"engA0000001", "engA0000002", "recExt00001"}
+    assert "recExt00002" in picked
+
+
+def test_someone_elses_playlist_leaves_the_queue_to_the_radio(monkeypatch):
+    _seed_catalog()
+    _radio(monkeypatch, [])
+    _playlist("pl-rec-theirs", "u-someone-else")
+    res = _queue({"playlist_id": "pl-rec-theirs", "context": [{"video_id": "engA0000001"}], "count": 4})
+    assert "order" not in res and res["items"]
