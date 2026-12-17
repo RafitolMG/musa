@@ -2015,7 +2015,7 @@ async def queue_next(
                 mixed = engine_recommend.for_playlist(
                     user.user_id,
                     [t["video_id"] for t in db.list_playlist_tracks(body.playlist_id)],
-                    limit=body.count, nonce=body.nonce or len(body.exclude), exclude=set(body.exclude),
+                    limit=body.count, nonce=body.nonce, exclude=set(body.exclude),
                     skipped=[c.video_id for c in body.context if c.skipped], snap=snap,
                 )
                 if mixed:

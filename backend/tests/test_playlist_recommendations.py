@@ -17,7 +17,8 @@ def _user(uid=USER, role=db.ROLE_USER):
 
 def _radio(monkeypatch, items):
     lists = {v: items for v, *_ in CATALOG}
-    monkeypatch.setattr(related, "related_many", lambda seeds, timeout=0: {s: lists.get(s, []) for s in seeds})
+    monkeypatch.setattr(related, "peek", lambda seed: None)
+    monkeypatch.setattr(related, "related_many", lambda seeds, **_kw: {s: lists.get(s, []) for s in seeds})
 
 
 def test_recommendations_are_like_the_playlist_and_not_in_it(monkeypatch):
@@ -38,8 +39,35 @@ def test_recommendations_are_like_the_playlist_and_not_in_it(monkeypatch):
     assert [o["video_id"] for o in out if o["source"] == "external"] == ["recExt00001"]
     catalog = [o for o in out if o["source"] == "catalog"]
     assert catalog and all(o["codec"] == "mp3" for o in catalog)
-    assert out[0]["source"] == "catalog" and out[1]["source"] == "external"
     assert len(out) <= 6
+
+
+def test_what_fits_the_playlist_comes_first_wherever_it_lives(monkeypatch):
+    _seed_catalog()
+    _radio(monkeypatch, [
+        {"video_id": "fitExt00001", "title": "Eclipse", "artist": "Marea Alta", "duration_sec": 200},
+        {"video_id": "fitExt00002", "title": "Bajamar", "artist": "Faro", "duration_sec": 200},
+        {"video_id": "engD0000002", "title": "Vals Lento", "artist": "Banda Lejana"},
+        {"video_id": "fitExt00003", "title": "Resaca", "artist": "Puerto", "duration_sec": 200},
+        *({"video_id": f"fitFill{i:04d}", "title": f"Relleno {i}", "artist": f"Banda {i}", "duration_sec": 200}
+          for i in range(8)),
+        {"video_id": "engC0000002", "title": "Párteme La Cara", "artist": "C. Tangana"},
+    ])
+    out = recommend.for_playlist(USER, ["engA0000001", "engA0000002"], limit=4)
+    # not one of each: as the radio of the playlist ranks them, and a catalog
+    # song far down it doesn't get in
+    assert [o["video_id"] for o in out] == ["fitExt00001", "fitExt00002", "engD0000002", "fitExt00003"]
+
+
+def test_each_refresh_brings_the_next_ones(monkeypatch):
+    _seed_catalog()
+    _radio(monkeypatch, [
+        {"video_id": f"pgExt{i:06d}", "title": f"Canción {i}", "artist": f"Grupo {i}", "duration_sec": 200}
+        for i in range(12)
+    ])
+    pages = [[o["video_id"] for o in recommend.for_playlist(USER, ["engA0000001"], limit=4, nonce=n)] for n in range(3)]
+    assert all(len(p) == 4 for p in pages)
+    assert len({v for p in pages for v in p}) == 12
 
 
 def test_an_empty_playlist_has_no_recommendations():

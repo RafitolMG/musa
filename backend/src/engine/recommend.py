@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import heapq
 import math
 import threading
 from dataclasses import dataclass
@@ -153,52 +154,152 @@ def radio(user_id: str, video_id: str, *, external_limit: int = 18, nonce: int =
     }
 
 
-# Every song in a playlist counts the same (no recency), and more of them seed
-# the upstream radio than a listening session does.
-PLAYLIST = queue_mod.Params(recency_decay=1.0, max_context=24, radio_seeds=5, w_taste=0.05)
+# ── Recommendations for a playlist ────────────────────────────────────────────
+#
+# Catalog and YouTube Music songs are ranked together by how well they fit the
+# playlist, not one of each: what fits is what YouTube Music's radio of its
+# songs keeps leading to, and that radio knows both. The shared graph barely
+# reaches past a playlist's own songs (they are each other's neighbours
+# because they share it), so it only breaks ties; the listener's taste in
+# general is left out, or a playlist of one style fills with their favourites
+# of another.
+
+PLAYLIST_SEEDS = 120      # playlist songs whose radio counts, at most
+PLAYLIST_FETCH = 5        # songs without one yet whose radio is asked for, per ask
+PLAYLIST_SAME_ARTIST = 0.6  # each further song of an artist counts this much less
+PLAYLIST_SKIPPED = 0.5    # what an artist the listener skipped here keeps
 
 
 def for_playlist(user_id: str, video_ids: list[str], *, limit: int = 10, nonce: int = 0,
                  exclude: set[str] | frozenset[str] = frozenset(), skipped: list[str] | None = None,
                  snap: Snapshot | None = None) -> list[dict]:
-    """Songs like the ones in a playlist and not in it, for adding to it: catalog
-    tracks (added at once) interleaved with YouTube Music ones (downloaded when
-    added). Each item says which with `source`. A refresh seeds from other songs
-    of the playlist. `exclude`: songs already offered (a queue going through
-    them); `skipped`: ones the listener passed on, whose likes count against."""
+    """Songs that fit a playlist and are not in it, for adding to it: catalog
+    ones (`source: catalog`, added at once) and YouTube Music ones (`source:
+    external`, downloaded when added) in one ranking. `nonce` is the page of it:
+    each refresh brings the next songs. `exclude`: songs already offered, as in
+    a queue going through them; `skipped`: songs the listener passed on, whose
+    artists then count less.
+
+    The radio of a few more of the playlist's songs is asked for on each call,
+    so a big playlist isn't a burst of requests to YouTube Music."""
     snap = snap or snapshot()
     members = [v for v in dict.fromkeys(video_ids) if v in snap.tracks]
     if not members:
         return []
-    order = sorted(members, key=lambda v: _unit(nonce, user_id, "playlist", v))
-    context = [(v, False) for v in order[: PLAYLIST.max_context]]
-    context += [(v, True) for v in dict.fromkeys(skipped or ())]
-    res = queue_mod.continue_queue(
-        user_id, context, exclude=set(video_ids) | set(exclude), count=limit, external=limit,
-        nonce=nonce, params=PLAYLIST, snap=snap,
-    )
-    have = [snap.tracks[v].fp for v in members]
+    shuffled = sorted(members, key=lambda v: _unit(user_id, "playlist", v))
+    lists: dict[str, list[dict]] = {}
+    missing: list[str] = []
+    for v in shuffled:
+        hit = related_mod.peek(v)
+        if hit is None:
+            missing.append(v)
+        elif len(lists) < PLAYLIST_SEEDS:
+            lists[v] = hit
+    missing.sort(key=lambda v: _unit(nonce, v))
+    lists.update(related_mod.related_many(missing[:PLAYLIST_FETCH], fetch_max=PLAYLIST_FETCH))
+    seeds = list(lists)
+    rel, ext = queue_mod._radio_rel(snap, lists)
+    with_radio = sum(1 for s in seeds if lists[s]) or 1
+    g = graph_mod.graph(snap)
+    t = taste_mod.taste(snap, user_id)
 
-    def fresh(fp) -> bool:
-        return not any(text.same_recording(fp, k) for k in have)
+    banned = set(video_ids) | set(exclude)
+    radio: dict[str, float] = {}
+    for m in rel.values():
+        for c, r in m.items():
+            radio[c] = radio.get(c, 0.0) + r
+    cands = set(radio)
+    if len(cands) < limit:
+        # No radio to go by yet: the playlist's neighbours in the graph.
+        for v in shuffled[:24]:
+            cands |= g.neighbors(v)
 
-    db = [
-        snap.tracks[p.video_id].row(user_id) | {"reason": p.reason, "source": "catalog"}
-        for p in res.picks
-        if fresh(snap.tracks[p.video_id].fp)
-    ]
-    ext = [
-        it | {"source": "external"}
-        for it in res.external
-        if fresh(text.fingerprint(it.get("title"), it.get("artist")))
-    ]
-    out: list[dict] = []
-    while (db or ext) and len(out) < limit:
-        if db:
-            out.append(db.pop(0))
-        if ext and len(out) < limit:
-            out.append(ext.pop(0))
-    return out
+    def graph_fit(c: str) -> float:
+        return sum(g.sim(v, c) for v in shuffled[:24]) / min(len(shuffled), 24)
+
+    shunned: set[str] = set()
+    for v in skipped or ():
+        if v in snap.tracks:
+            shunned.update(snap.tracks[v].members[:1])
+        elif v in ext:
+            shunned.update(text.artist_keys(ext[v]["item"].get("artist"))[:1])
+
+    ranked: list[tuple[float, str, tuple[str, ...], frozenset, dict]] = []
+    for c in cands:
+        if c in banned:
+            continue
+        tr = snap.tracks[c]
+        fit = radio.get(c, 0.0) / with_radio + graph_fit(c) + 0.02 * t.artist_score(tr.members)
+        if fit <= 0:
+            continue
+        row = tr.row(user_id) | {"reason": "radio" if c in radio else "similar", "source": "catalog"}
+        ranked.append((fit, c, tr.members, tr.fp, row))
+    for vid, e in ext.items():
+        if vid in banned:
+            continue
+        it = e["item"]
+        dur = it.get("duration_sec")
+        if dur is not None and not (45 <= dur <= 1800):
+            continue
+        keys = tuple(text.artist_keys(it.get("artist")))
+        fit = e["sum"] / with_radio + 0.02 * t.artist_score(keys)
+        row = {k: it.get(k) for k in ("video_id", "title", "artist", "thumbnail_url", "duration_sec", "source_url")}
+        ranked.append((fit, vid, keys, text.fingerprint(it.get("title"), it.get("artist")), row | {"source": "external"}))
+
+    # Ties go the same way on every ask; the artist penalty is soft, so a
+    # playlist of three artists still gets their songs. The penalties only
+    # lower a fit, so the walk stops once nothing left can reach the page.
+    ranked.sort(key=lambda x: (x[0], _unit(user_id, "playlist-tie", x[1])), reverse=True)
+    need = (nonce + 1) * limit
+    out: list[tuple[float, float, dict]] = []
+    best: list[float] = []  # min-heap of the `need` best fits so far
+    seen = _Recordings(snap.tracks[v].fp for v in members)
+    per_artist: dict[str, int] = {}
+    for i, (fit, _vid, keys, fp, row) in enumerate(ranked):
+        if len(best) == need and fit <= best[0]:
+            break
+        if seen.has(fp):
+            continue
+        seen.add(fp)
+        lead = keys[0] if keys else ""
+        n = per_artist.get(lead, 0)
+        per_artist[lead] = n + 1
+        adj = fit * PLAYLIST_SAME_ARTIST ** n * (PLAYLIST_SKIPPED if lead in shunned else 1.0)
+        out.append((adj, -i, row))
+        if len(best) < need:
+            heapq.heappush(best, adj)
+        elif adj > best[0]:
+            heapq.heapreplace(best, adj)
+    out.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    if not out:
+        return []
+    page = nonce % max(1, math.ceil(len(out) / limit))
+    return [row for _adj, _i, row in out[page * limit:(page + 1) * limit]]
+
+
+class _Recordings:
+    """Fingerprints so far, by word: a check compares only those sharing one."""
+
+    def __init__(self, fps=()):
+        self._by_word: dict[str, list[frozenset]] = {}
+        for fp in fps:
+            self.add(fp)
+
+    def add(self, fp: frozenset) -> None:
+        for w in fp:
+            self._by_word.setdefault(w, []).append(fp)
+
+    def has(self, fp: frozenset) -> bool:
+        tried: set[int] = set()
+        for w in fp:
+            if w.startswith("::"):
+                continue
+            for k in self._by_word.get(w, ()):
+                if id(k) not in tried:
+                    tried.add(id(k))
+                    if text.same_recording(fp, k):
+                        return True
+        return False
 
 
 # ── Daily mixes ───────────────────────────────────────────────────────────────

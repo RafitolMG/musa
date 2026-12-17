@@ -93,7 +93,8 @@ def _unit(*parts) -> float:
 
 def _radio_rel(snap: Snapshot, lists: dict[str, list[dict]]):
     """seed → {catalog vid: relatedness}, plus unmatched upstream items with
-    their best relatedness and how many seeds proposed them."""
+    their best relatedness, its sum over the seeds and how many seeds proposed
+    them."""
     rel: dict[str, dict[str, float]] = {}
     ext: dict[str, dict] = {}
     for seed, items in lists.items():
@@ -109,10 +110,11 @@ def _radio_rel(snap: Snapshot, lists: dict[str, list[dict]]):
                 continue
             e = ext.get(it["video_id"])
             if e is None:
-                ext[it["video_id"]] = {"item": it, "rel": r, "votes": 1}
+                ext[it["video_id"]] = {"item": it, "rel": r, "votes": 1, "sum": r}
             else:
                 e["rel"] = max(e["rel"], r)
                 e["votes"] += 1
+                e["sum"] += r
         rel[seed] = m
     return rel, ext
 
