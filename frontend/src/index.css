@@ -1043,22 +1043,29 @@ body::after {
   }
 }
 
+/* What is still loading, in the shape it will have. It waits 300 ms before
+   showing, so a quick load shows none; then a scanline steps down it. */
 .skeleton {
-  background: linear-gradient(
-    90deg,
-    rgba(61, 35, 102, 0.45) 0%,
-    rgba(91, 55, 142, 0.55) 50%,
-    rgba(61, 35, 102, 0.45) 100%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
+  position: relative;
+  overflow: hidden;
+  background: rgba(181, 55, 242, 0.14);
+  animation: fade-in var(--motion-fast) linear 300ms both;
 }
-@keyframes shimmer {
-  from {
-    background-position: 200% 0;
-  }
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: -60px 0 0;
+  background: repeating-linear-gradient(to bottom, rgba(0, 240, 255, 0.55) 0 2px, transparent 2px 60px);
+  animation: skeleton-sweep 1.1s steps(18) infinite;
+}
+@keyframes skeleton-sweep {
   to {
-    background-position: -200% 0;
+    transform: translateY(60px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    display: none;
   }
 }
 
@@ -1249,8 +1256,7 @@ body::after {
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
   .animate-sheet-in,
-  .animate-pop-in,
-  .skeleton {
+  .animate-pop-in {
     animation: none;
   }
   .card-play {
