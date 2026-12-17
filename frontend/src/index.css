@@ -385,18 +385,21 @@ body::after {
 .lyre-hero .lyre-string {
   animation: lyre-string 1.3s ease-in-out infinite;
 }
-.lyre-string:nth-child(1) { animation-delay: -0.15s; }
-.lyre-string:nth-child(2) { animation-delay: -0.85s; }
-.lyre-string:nth-child(3) { animation-delay: -0.45s; }
-.lyre-string:nth-child(4) { animation-delay: -1.1s; }
-.lyre-string:nth-child(5) { animation-delay: -0.6s; }
+.lyre-hero .lyre-string:nth-child(1) { animation-delay: -0.15s; }
+.lyre-hero .lyre-string:nth-child(2) { animation-delay: -0.85s; }
+.lyre-hero .lyre-string:nth-child(3) { animation-delay: -0.45s; }
+.lyre-hero .lyre-string:nth-child(4) { animation-delay: -1.1s; }
+.lyre-hero .lyre-string:nth-child(5) { animation-delay: -0.6s; }
 @keyframes lyre-string {
   0%, 100% { transform: scaleY(1); }
   50% { transform: scaleY(0.55); }
 }
 
 /* Now-playing tick (NowPlayingTick): the pixel lyre marking the active row.
-   16px so each of its squares is one pixel; the strings move in pixel steps. */
+   16px so each of its squares is one pixel. While the song plays its strings
+   lose whole squares off the top, 0, 2, 4 and 2 every 500 ms like on desktop:
+   the outer ones go 8, 6, 4 squares tall, the middle one 9, 7, 5. A scale
+   with steps of its own would stop between squares. */
 .nptick {
   display: inline-block;
   flex: none;
@@ -414,7 +417,24 @@ body::after {
   height: 100%;
 }
 .nptick[data-playing='true'] .lyre-string {
-  animation: lyre-string 1.3s steps(3) infinite;
+  animation: lyre-squares 2s steps(1, end) infinite;
+}
+.nptick[data-playing='true'] .lyre-string:nth-child(2) {
+  animation-name: lyre-squares-9;
+  animation-delay: -1.5s;
+}
+.nptick[data-playing='true'] .lyre-string:nth-child(3) {
+  animation-delay: -1s;
+}
+@keyframes lyre-squares {
+  0% { transform: none; }
+  25%, 75% { transform: scaleY(0.75); }
+  50% { transform: scaleY(0.5); }
+}
+@keyframes lyre-squares-9 {
+  0% { transform: none; }
+  25%, 75% { transform: scaleY(calc(7 / 9)); }
+  50% { transform: scaleY(calc(5 / 9)); }
 }
 
 /* Three cyan bars before "Playing from" in the now-playing header. They hang
