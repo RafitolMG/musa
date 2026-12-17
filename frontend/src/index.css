@@ -871,6 +871,32 @@ body::after {
   }
 }
 
+/* A recommendation that was added folds away and the rows below move up
+   (PlaylistRecommendations). */
+.rec-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.rec-fold > div {
+  min-height: 0;
+}
+.rec-fold.is-leaving {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--motion-mid) var(--motion-ease),
+    opacity calc(var(--motion-mid) * 0.4) linear;
+}
+.rec-fold.is-leaving > div {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-fold.is-leaving {
+    grid-template-rows: 1fr;
+    transition: opacity var(--motion-mid) linear;
+  }
+}
+
 /* ============================================================
    Type
    ============================================================ */
