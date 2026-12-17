@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, Act, TrackItem } from "../state.slint";
@@ -6,6 +6,7 @@ import { Icon, Spinner, TipTouch } from "base.slint";
 import { MenuAnchor } from "menu.slint";
 import { Cover } from "cover.slint";
 import { NowPlayingTick } from "lyre.slint";
+import { Run } from "motion.slint";
 
 // Three cyan bars that bounce while music plays (the web's .eq-tick). They
 // step with Player.beat instead of animating: a tween would repaint the
@@ -20,7 +21,7 @@ export component EqualizerTick inherits Rectangle {
         for i in 3: Rectangle {
             width: 3px;
             Rectangle {
-                property <float> h: root.playing ? a[mod(Player.beat * (i + 2) + i * 3, 8)] : 0.35;
+                property <float> h: root.playing && !Motion.reduce ? a[mod(Player.beat * (i + 2) + i * 3, 8)] : 0.35;
                 y: parent.height * (1 - h);
                 height: parent.height * h;
                 border-radius: 1px;
@@ -50,13 +51,13 @@ component RowKey inherits Rectangle {
     height: 40px;
     border-radius: 2px;
     background: touch.has-hover ? Theme.violet.with-alpha(0.15) : transparent;
-    animate background { duration: 150ms; easing: ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     if root.lit: Rectangle {
         background: @radial-gradient(circle, root.glow.with-alpha(0.5) 0%, root.glow.with-alpha(0.3) 24%, root.glow.with-alpha(0) 46%);
     }
     Icon {
         source: root.icon; tint: root.tint; size: root.icon-size;
-        animate tint { duration: 150ms; easing: ease; }
+        animate tint { duration: Motion.fast; easing: Motion.ease; }
     }
     touch := TipTouch { tip: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
@@ -111,11 +112,30 @@ export component TrackRow inherits Rectangle {
     property <bool> hovered: touch.has-hover;
     // the download key: a "+" that adds to a playlist with `adds`
     property <bool> dl-key: root.item.remote || root.adds;
+    // its preview was just kept: the tag comes on (450 ms, or a 200 ms fade
+    // with reduced motion)
+    kept-in := Run { length: Motion.reduce ? Motion.mid : 450ms; fades: true; }
+    property <bool> kept: root.item.kept;
+    changed kept => { if self.kept { kept-in.go += 1; } }
     height: 60px;
     border-radius: 6px;
     // `.track-row.is-current` beats `:hover` on the web
     background: current ? Theme.hot.with-alpha(0.08) : hovered ? Theme.violet.with-alpha(0.1) : transparent;
-    animate background { duration: 120ms; easing: ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    // Hover: a neon edge in the voice, and a faint ring round it; pressed,
+    // it gives a little (not with reduced motion)
+    border-width: 1px;
+    border-color: hovered ? Theme.hot.with-alpha(0.7) : Theme.hot.with-alpha(0);
+    animate border-color { duration: Motion.fast; easing: Motion.ease; }
+    transform-scale: touch.pressed && !Motion.reduce ? 0.98 : 1;
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
+    Rectangle {
+        x: -1px; y: -1px; width: parent.width + 2px; height: parent.height + 2px;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.hot.with-alpha(0.25) : Theme.hot.with-alpha(0);
+        animate border-color { duration: Motion.fast; easing: Motion.ease; }
+    }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
@@ -167,10 +187,19 @@ export component TrackRow inherits Rectangle {
                         font-family: Theme.pixel; font-size: 14px; color: Theme.cool;
                     }
                     if root.item.remote && root.item.dl == 3: Text { text: root.item.dl-error; font-size: 13px; color: Theme.crit; overflow: elide; }
-                    if root.item.remote && (root.item.dl == 0 || root.item.dl == 2): Rectangle {
+                    if root.item.remote && !root.item.kept && (root.item.dl == 0 || root.item.dl == 2): Rectangle {
                         width: yt.preferred-width + 8px; height: 17px; y: 1px;
                         border-radius: 2px; border-width: 1px; border-color: Theme.cool.with-alpha(0.45);
                         yt := Text { text: "YT"; font-family: Theme.pixel; font-size: 13px; color: Theme.cool; }
+                    }
+                    // A preview kept after 20 s (PreviewGuardada): the tag
+                    // turns to the voice and comes on like a tube.
+                    if root.item.remote && root.item.kept && (root.item.dl == 0 || root.item.dl == 2): Rectangle {
+                        width: kept.preferred-width + 8px; height: 17px; y: 1px;
+                        border-radius: 2px; border-width: 1px; border-color: Theme.hot;
+                        background: Theme.hot.with-alpha(0.14);
+                        opacity: Motion.reduce ? kept-in.t : Motion.ignite(kept-in.t);
+                        kept := Text { text: T.tr("track.kept").to-uppercase(); font-family: Theme.pixel; font-size: 13px; color: Theme.hot-ink; }
                     }
                     if !(root.item.remote && (root.item.dl == 1 || root.item.dl == 3)): Text {
                         text: root.item.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide;
@@ -198,7 +227,7 @@ export component TrackRow inherits Rectangle {
             lit: root.item.liked;
             tip: T.tr(root.item.liked ? "track.unlike" : "track.like");
             opacity: root.item.liked || root.hovered ? 1 : 0;
-            animate opacity { duration: 150ms; easing: ease; }
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
             y: (parent.height - self.height) / 2;
             clicked => { Act.like(root.list, root.index); }
         }

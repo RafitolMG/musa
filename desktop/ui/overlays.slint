@@ -54,19 +54,23 @@ global MenuIcons {
 // Pinned to a point (right-click) or hung from a ⋯ button (MenuAnchor), and
 // flipped to stay in the window, as the web's Popover.
 export component MenuHost inherits Rectangle {
+    // closed, on its way out: clicks go through
+    in property <bool> closing;
     TouchArea {
+        enabled: !root.closing;
         clicked => { root.close(); }
         pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.close(); } }
         scroll-event(e) => { root.close(); accept }
     }
     // clicks inside the menu don't close it
-    TouchArea { x: frame.x; y: frame.y; width: frame.width; height: frame.height; }
+    TouchArea { x: frame.x; y: frame.y; width: frame.width; height: frame.height; enabled: !root.closing; }
     // max-h-[70vh]: taller, it scrolls
     property <length> full-h: items.preferred-height + 2 * 6px + 2px;
     property <length> menu-h: min(self.full-h, root.height * 0.7);
     property <bool> hung: MenuAnchor.w > 0;
     property <length> below: hung ? Menu.y + MenuAnchor.h + 6px : Menu.y;
     property <length> above: hung ? Menu.y - 6px - root.menu-h : Menu.y - root.menu-h;
+    property <bool> flipped: root.below + root.menu-h > root.height - 8px;
     function close() {
         MenuAnchor.w = 0;
         MenuAnchor.h = 0;
@@ -76,7 +80,10 @@ export component MenuHost inherits Rectangle {
         width: 264px;
         height: root.menu-h;
         x: clamp(root.hung ? Menu.x + MenuAnchor.w - self.width : Menu.x, 8px, root.width - self.width - 8px);
-        y: clamp(root.below + root.menu-h > root.height - 8px ? root.above : root.below, 8px, root.height - root.menu-h - 8px);
+        y: clamp(root.flipped ? root.above : root.below, 8px, root.height - root.menu-h - 8px);
+        grow-x: root.hung ? 1 : 0;
+        grow-y: root.flipped ? 1 : 0;
+        closing: root.closing;
         Flickable {
             content-height: items.preferred-height;
             items := VerticalLayout {
@@ -100,31 +107,37 @@ export component MenuHost inherits Rectangle {
     }
 }
 
-// A centred dialog over a dimmed page (the web's Sheet on desktop): the
-// page dims in (`fade-in`) and the panel rises into place (`sheet-in`).
+// A centred dialog over a dimmed page (the web's Sheet on desktop). Hojas:
+// the page dims in 200 ms and the panel pops in from 96 % and clear, with
+// the curve; closed, both clear in 120 ms. With reduced motion the panel
+// only fades.
 export component Sheet inherits Rectangle {
     in property <string> title;
     in property <length> panel-width: 448px;
+    // closed, on its way out (app.slint keeps it that long)
+    in property <bool> closing;
     callback close();
-    property <float> dim: 0;
-    property <float> rise: 0;
-    init => { self.dim = 1; self.rise = 1; }
-    animate dim { duration: 160ms; easing: ease-out; }
-    animate rise { duration: 200ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    property <bool> up;
+    init => { self.up = true; }
+    property <float> dim: root.up && !root.closing ? 1 : 0;
+    property <float> rise: root.up && !root.closing ? 1 : 0;
+    animate dim { duration: root.closing ? Motion.fast : Motion.mid; easing: linear; }
+    animate rise { duration: root.closing ? Motion.fast : Motion.mid; easing: root.closing ? linear : Motion.ease; }
     background: Theme.page.with-alpha(0.75 * root.dim);
-    TouchArea { clicked => { root.close(); } scroll-event(e) => { accept } }
+    TouchArea { enabled: !root.closing; clicked => { root.close(); } scroll-event(e) => { accept } }
     panel := Rectangle {
         width: min(root.panel-width, root.width - 32px);
         // Past the window's height the body scrolls under the title.
         height: min(head.preferred-height + 1px + content.preferred-height, root.height * 0.88);
-        y: (root.height - self.height) / 2 + 24px * (1 - root.rise);
+        y: (root.height - self.height) / 2;
         opacity: root.rise;
+        transform-scale: Motion.reduce || root.closing ? 1 : 0.96 + 0.04 * root.rise;
         background: Theme.page-mid;
         border-width: 1px;
         border-color: Theme.violet.with-alpha(0.4);
         border-radius: Theme.r-md;
         drop-shadow-blur: Theme.glow-violet-blur; drop-shadow-color: Theme.glow-violet;
-        TouchArea { }
+        TouchArea { enabled: !root.closing; }
         VerticalLayout {
             head := HorizontalLayout {
                 padding-left: 16px; padding-right: 16px; padding-top: 16px; padding-bottom: 12px;
@@ -133,10 +146,10 @@ export component Sheet inherits Rectangle {
                 Rectangle {
                     width: 32px; height: 32px; border-radius: Theme.r-sm;
                     background: cl.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-                    animate background { duration: Theme.fast; easing: Motion.ease; }
+                    animate background { duration: Motion.fast; easing: Motion.ease; }
                     Icon {
                         source: Icons.x; size: 16px; tint: cl.has-hover ? Theme.ink-hi : Theme.ink-lo;
-                        animate tint { duration: Theme.fast; easing: Motion.ease; }
+                        animate tint { duration: Motion.fast; easing: Motion.ease; }
                     }
                     cl := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
                 }
@@ -174,7 +187,7 @@ component PickRow inherits Rectangle {
     border-radius: Theme.r-sm;
     opacity: enabled ? 1 : 0.5;
     background: touch.has-hover && enabled ? Theme.violet.with-alpha(0.15) : transparent;
-    animate background { duration: Theme.fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     touch := TouchArea { mouse-cursor: root.enabled ? pointer : default; clicked => { if root.enabled { root.clicked(); } } }
     HorizontalLayout { padding: 8px; spacing: 12px; @children }
 }

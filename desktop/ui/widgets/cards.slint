@@ -1,8 +1,8 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, Cards, CardItem } from "../state.slint";
-import { Icon, IconButton, Spinner, GlyphText } from "base.slint";
+import { Icon, IconButton, Spinner, GlyphText, PlayGlyph } from "base.slint";
 import { Cover, Collage, CoverPlaceholder } from "cover.slint";
 
 // The web's .media-card-w, and the shelf's gap-3 sm:gap-4.
@@ -120,8 +120,14 @@ export component MediaCard inherits Rectangle {
     property <bool> can-play: card.kind == "track" || card.kind == "remote" || card.kind == "mix" || card.playable;
     width: side;
     height: col.preferred-height;
+    // Hover: up 2px with a cyan edge; pressed, it gives a little. Neither
+    // moves with reduced motion.
+    property <length> lift: touch.has-hover && !Motion.reduce ? 2px : 0px;
+    animate lift { duration: Motion.fast; easing: Motion.ease; }
+    transform-scale: touch.pressed && !Motion.reduce ? 0.98 : 1;
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
     touch := TouchArea {
-        x: -8px; y: -8px; width: parent.width + 16px; height: parent.height + 16px;
+        x: -8px; y: -8px - root.lift; width: parent.width + 16px; height: parent.height + 16px;
         mouse-cursor: pointer;
         clicked => { Cards.open(root.list, root.index); }
         changed has-hover => {
@@ -138,7 +144,9 @@ export component MediaCard inherits Rectangle {
         Rectangle {
             border-radius: 6px;
             background: touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-            animate background { duration: 150ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+            border-width: 1px;
+            border-color: touch.has-hover ? Theme.cool.with-alpha(0.7) : Theme.cool.with-alpha(0);
+            animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
         }
         col := VerticalLayout {
             x: 8px; y: 8px; width: root.side;
@@ -166,11 +174,11 @@ export component MediaCard inherits Rectangle {
             y: 8px + root.side - 52px - (touch.has-hover || root.playing ? 0px : -6px);
             width: 44px; height: 44px;
             opacity: touch.has-hover || root.playing ? 1 : 0;
-            animate opacity, y { duration: 180ms; }
+            animate opacity, y { duration: Motion.mid; easing: Motion.ease; }
             border-radius: 22px;
             background: @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
             drop-shadow-blur: 18px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.hot.with-alpha(0.45);
-            Icon { source: root.playing ? Icons.pause-filled : Icons.play-filled; tint: Theme.page; size: 20px; x: (parent.width - self.width) / 2 + (root.playing ? 0px : 1px); }
+            PlayGlyph { playing: root.playing; size: 20px; }
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => { if root.card.key != "" && root.card.key == Player.key { Player.toggle(); } else { Cards.play(root.list, root.index); } }
@@ -180,7 +188,7 @@ export component MediaCard inherits Rectangle {
             x: 16px; y: 16px; width: 32px; height: 32px;
             border-radius: 4px;
             background: dl-touch.has-hover && (root.card.dl == 0 || root.card.dl == 3) ? Theme.page : #0d0420cc;
-            animate background { duration: 150ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+            animate background { duration: Motion.fast; easing: Motion.ease; }
             border-width: 1px; border-color: Theme.cool.with-alpha(0.4);
             if root.card.dl == 2: Icon { source: Icons.check; tint: Theme.cool; size: 16px; }
             if root.card.dl == 1 && root.card.pct == 0: Spinner { size: 16px; tint: Theme.cool; }
@@ -212,7 +220,7 @@ export component Shelf inherits Rectangle {
         interactive: false;
         content-width: max(root.width, root.content);
         content-x: 0px;
-        animate content-x { duration: 300ms; easing: ease-out; }
+        animate content-x { duration: Motion.slow; easing: Motion.ease; }
         HorizontalLayout {
             spacing: CardSize.gap;
             alignment: start;
@@ -293,7 +301,7 @@ export component Section inherits VerticalLayout {
                 y: parent.height - self.height;
                 text: root.text-action.to-uppercase(); font-family: Theme.pixel; font-size: 14px; letter-spacing: 1.4px;
                 color: parent.has-hover ? Theme.cool : Theme.ink-lo;
-                animate color { duration: 150ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+                animate color { duration: Motion.fast; easing: Motion.ease; }
             }
         }
         if root.link && !root.action && root.text-action == "": TouchArea {
@@ -305,7 +313,7 @@ export component Section inherits VerticalLayout {
                 y: parent.height - self.height;
                 text: T.tr("common.seeAll").to-uppercase(); font-family: Theme.pixel; font-size: 14px; letter-spacing: 1.4px;
                 color: parent.has-hover ? Theme.cool : Theme.ink-lo;
-                animate color { duration: 150ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+                animate color { duration: Motion.fast; easing: Motion.ease; }
             }
         }
     }
@@ -345,7 +353,8 @@ export component Notice inherits Rectangle {
 export component Skeleton inherits Rectangle {
     property <color> dim: #3d236673;
     property <color> lit: #5b378e8c;
-    property <float> t: mod(animation-tick() / 1ms, 1400) / 1400;
+    // still, with reduced motion
+    property <float> t: Motion.reduce ? 0 : mod(animation-tick() / 1ms, 1400) / 1400;
     property <float> u: mod(4 * t * t * (3 - 2 * t) + 1, 2);
     property <float> trough: u - 1;
     border-radius: 4px;
@@ -389,7 +398,7 @@ export component QuickTile inherits Rectangle {
     border-radius: 4px;
     clip: true;
     background: touch.has-hover ? #5b378e99 : #3d236680;
-    animate background { duration: 150ms; easing: ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     border-width: 1px;
     border-color: Theme.violet.with-alpha(0.12);
     touch := TouchArea {
@@ -418,7 +427,7 @@ export component QuickTile inherits Rectangle {
                 width: 36px; height: 36px; y: (parent.height - self.height) / 2;
                 border-radius: 18px;
                 opacity: touch.has-hover ? 1 : 0;
-                animate opacity { duration: 150ms; }
+                animate opacity { duration: Motion.fast; easing: Motion.ease; }
                 background: @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
                 // M7 4v16l13-8z, not lucide's rounded one
                 Path {

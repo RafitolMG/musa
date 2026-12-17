@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { TrackItem, CardItem, Rows } from "../state.slint";
@@ -6,6 +6,7 @@ import { Icon, IconButton, GlyphText } from "base.slint";
 import { Cover } from "cover.slint";
 import { CardArt, Skeleton } from "cards.slint";
 import { TrackRow } from "tracks.slint";
+import { Run } from "motion.slint";
 
 // A collection's art, with "RADIO" over the seed's cover.
 component HeaderArt inherits Rectangle {
@@ -280,13 +281,13 @@ component ReorderRow inherits Rectangle {
     height: 60px;
     body := Rectangle {
         y: root.offset;
-        animate y { duration: 150ms; easing: ease; }
+        animate y { duration: Motion.fast; easing: Motion.ease; }
         height: root.height;
         border-radius: 6px;
         background: root.ghost ? Theme.page-mid
             : root.lifted ? Theme.cool.with-alpha(0.06)
             : !root.dragging && touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
-        animate background { duration: 120ms; easing: ease; }
+        animate background { duration: Motion.fast; easing: Motion.ease; }
         border-width: root.ghost || root.lifted ? 1px : 0px;
         border-color: Theme.cool.with-alpha(root.ghost ? 0.45 : 0.3);
         drop-shadow-blur: root.ghost ? 24px : 0px;
@@ -457,17 +458,39 @@ export component RowList inherits Rectangle {
     in property <int> number-from: -1;
     in property <bool> adds;
     in property <string> added-tip;
+    // Bumped for a new batch (Recomendadas): the rows come in 30 ms apart,
+    // each up 8px and clear in 200 ms; with reduced motion all at once,
+    // only clearing. Without it they're just there.
+    in property <int> batch: -1;
     callback add(int);
+    enter := Run { length: Motion.mid + 9 * 30ms; fades: true; }
+    init => { if root.batch >= 0 { enter.go += 1; } }
+    changed batch => { enter.go += 1; }
+    property <duration> at: (Motion.mid + 9 * 30ms) * enter.t;
     height: lay.preferred-height;
     lay := VerticalLayout {
         x: -8px;
         width: root.width + 16px;
-        for r[i] in root.rows: TrackRow {
-            item: r; list: root.list; index: i;
-            number: root.number-from >= 0 ? root.number-from + i + 1 : 0;
-            adds: root.adds;
-            added-tip: root.added-tip;
-            add => { root.add(i); }
+        for r[i] in root.rows: Rectangle {
+            property <float> t: clamp((root.at - (Motion.reduce ? 0ms : min(i, 9) * 30ms)) / Motion.mid, 0, 1);
+            // Added (AnadirPlaylist): it folds away in 200 ms, going left
+            // 16px and clear by 40 % of it; with reduced motion it only
+            // clears.
+            property <float> fold: root.adds && r.dl == 2 ? 1 : 0;
+            animate fold { duration: Motion.mid; easing: linear; }
+            property <float> out: min(1, self.fold / 0.4);
+            height: Motion.reduce ? 60px : 60px * (1 - Motion.eased(self.fold));
+            clip: self.fold > 0;
+            TrackRow {
+                x: Motion.reduce ? 0px : -16px * Motion.eased(parent.out);
+                y: Motion.reduce ? 0px : 8px * (1 - Motion.eased(parent.t));
+                opacity: parent.t * (1 - (Motion.reduce ? parent.fold : parent.out));
+                item: r; list: root.list; index: i;
+                number: root.number-from >= 0 ? root.number-from + i + 1 : 0;
+                adds: root.adds;
+                added-tip: root.added-tip;
+                add => { root.add(i); }
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, CardItem, TrackItem, Nav } from "../state.slint";
@@ -86,7 +86,7 @@ component SeeAll inherits Rectangle {
         y: (Theme.md ? (33.6px - 1.21 * 22.4px) / 2 + 0.969 * 22.4px : (30px - 1.21 * 20px) / 2 + 0.969 * 20px) - 0.8 * 14px;
         text: T.tr("common.seeAll").to-uppercase(); font-family: Theme.pixel; font-size: 14px; letter-spacing: 1.4px;
         color: touch.has-hover ? Theme.cool : Theme.ink-lo;
-        animate color { duration: 150ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+        animate color { duration: Motion.fast; easing: Motion.ease; }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { Srch.pick-tab(root.to); } }
 }
@@ -97,7 +97,7 @@ component SearchBar inherits Rectangle {
     background: #241240f5;
     border-width: 1px;
     border-color: input.has-focus ? Theme.cool : #b537f259;
-    animate border-color { duration: 150ms; easing: ease; }
+    animate border-color { duration: Motion.fast; easing: Motion.ease; }
     drop-shadow-blur: 24px; drop-shadow-offset-y: 8px; drop-shadow-color: #00000059;
     // the focus ring (box-shadow 0 0 0 3px), around the border
     Rectangle {
@@ -106,7 +106,7 @@ component SearchBar inherits Rectangle {
         border-radius: 5px;
         border-width: 3px;
         border-color: input.has-focus ? #00f0ff24 : #00f0ff00;
-        animate border-color { duration: 150ms; easing: ease; }
+        animate border-color { duration: Motion.fast; easing: Motion.ease; }
     }
     HorizontalLayout {
         padding-left: 16px; padding-right: 8px; spacing: 12px;
@@ -132,8 +132,8 @@ component SearchBar inherits Rectangle {
             width: 32px; height: 32px; y: (parent.height - self.height) / 2;
             border-radius: 2px;
             background: clear.has-hover ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
-            animate background { duration: 150ms; easing: ease; }
-            Icon { source: Icons.x; size: 20px; tint: clear.has-hover ? Theme.ink-hi : Theme.ink-mid; animate tint { duration: 150ms; easing: ease; } }
+            animate background { duration: Motion.fast; easing: Motion.ease; }
+            Icon { source: Icons.x; size: 20px; tint: clear.has-hover ? Theme.ink-hi : Theme.ink-mid; animate tint { duration: Motion.fast; easing: Motion.ease; } }
             clear := TouchArea { mouse-cursor: pointer; clicked => { Srch.text = ""; Srch.edited(""); input.focus(); } }
         }
     }
@@ -149,14 +149,14 @@ component TextChip inherits Rectangle {
     border-radius: 2px;
     border-width: 1px;
     border-color: touch.has-hover ? Theme.cool.with-alpha(0.6) : Theme.border;
-    animate border-color { duration: 150ms; easing: ease; }
+    animate border-color { duration: Motion.fast; easing: Motion.ease; }
     background: #2d1b4e59;
     row := HorizontalLayout {
         padding-left: 13px; padding-right: 13px; spacing: 8px;
         Icon { y: (parent.height - 14px) / 2; source: Icons.search; size: 14px; tint: label.color; }
         label := Text {
             text: root.text; font-size: 14px; font-weight: 600; color: touch.has-hover ? Theme.ink-hi : Theme.ink-mid; vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
-            animate color { duration: 150ms; easing: ease; }
+            animate color { duration: Motion.fast; easing: Motion.ease; }
         }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
@@ -224,7 +224,7 @@ component VideoRow inherits Rectangle {
     border-radius: 6px;
     // .track-row: lit while it plays, violet under the mouse
     background: root.current ? Theme.hot.with-alpha(0.08) : touch.has-hover ? Theme.violet.with-alpha(0.1) : Theme.violet.with-alpha(0);
-    animate background { duration: 120ms; easing: ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { Srch.play-video(root.index); } }
     row := HorizontalLayout {
         padding-left: 8px; padding-right: 4px; padding-top: 14px; padding-bottom: 14px;
@@ -310,7 +310,7 @@ export component SearchPage inherits Page {
             height: 48px;
             border-radius: 6px;
             background: rt.has-hover ? Theme.violet.with-alpha(0.1) : Theme.violet.with-alpha(0);
-            animate background { duration: 120ms; easing: ease; }
+            animate background { duration: Motion.fast; easing: Motion.ease; }
             rt := TouchArea { mouse-cursor: pointer; clicked => { Srch.pick(r); } }
             HorizontalLayout {
                 padding-left: 8px; padding-right: 4px; spacing: 12px;

@@ -735,6 +735,28 @@ impl App {
         });
     }
 
+    /// Songs went into playlist `id`: its count goes up now and the sidebar
+    /// lights it (AnadirPlaylist). True when that's on screen to say it, so
+    /// no toast has to.
+    pub fn playlist_lit(&self, id: &str, added: i64) -> bool {
+        let ui = self.ui();
+        let g = ui.global::<Lists>();
+        let mine = g.get_mine();
+        let mut there = false;
+        for i in 0..mine.row_count() {
+            let Some(mut p) = mine.row_data(i) else { continue };
+            if p.id == id {
+                p.tracks += added as i32;
+                mine.set_row_data(i, p);
+                there = true;
+            }
+        }
+        g.set_lit(id.into());
+        g.set_lit_gen(g.get_lit_gen() + 1);
+        let theme = ui.global::<Theme>();
+        there && theme.get_md() && !theme.get_short() && !theme.get_reduce_motion() && !ui.global::<Player>().get_now_open()
+    }
+
     /// A request failed: offline flag, sign-out on 401, a toast otherwise.
     pub fn api_error(self: &Rc<Self>, e: &ApiError) {
         if e.offline() || e.unavailable() {
@@ -815,6 +837,7 @@ impl App {
         let route = Route { page: page.into(), arg: arg.into() };
         self.keep_scroll();
         if self.history.borrow_mut().push(route) {
+            self.ui().global::<Nav>().set_backward(false);
             self.sync_nav();
             self.show_scroll(false);
         }
@@ -823,6 +846,7 @@ impl App {
     /// Swap the page on screen for another (after deleting what it showed).
     pub fn replace_route(self: &Rc<Self>, route: Route) {
         self.history.borrow_mut().replace(route);
+        self.ui().global::<Nav>().set_backward(false);
         self.sync_nav();
         self.show_scroll(false);
     }
@@ -830,6 +854,7 @@ impl App {
     pub fn back(self: &Rc<Self>) {
         self.keep_scroll();
         self.history.borrow_mut().back();
+        self.ui().global::<Nav>().set_backward(true);
         self.sync_nav();
         self.show_scroll(true);
     }
@@ -837,6 +862,7 @@ impl App {
     pub fn forward(self: &Rc<Self>) {
         self.keep_scroll();
         if self.history.borrow_mut().forward() {
+            self.ui().global::<Nav>().set_backward(false);
             self.sync_nav();
             self.show_scroll(true);
         }

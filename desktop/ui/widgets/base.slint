@@ -1,7 +1,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
-import { LyreMark } from "lyre.slint";
+import { LyreMark, Intro } from "lyre.slint";
 
 // A lucide glyph tinted like the web's `currentColor`.
 export component Icon inherits Image {
@@ -48,20 +48,28 @@ export component ChromaText inherits Rectangle {
 }
 
 // The lyre and "MUSA". `compact` for the rail: the word alone. `hero` for
-// login: a bigger lyre over the word, the word glowing magenta
-// (`.text-chromatic-strong`) and the whole of it jolted by `.vhs-tracking`.
+// the start screen and login: a bigger lyre over the word, the word glowing
+// magenta (`.text-chromatic-strong`) and the whole of it jolted by
+// `.vhs-tracking`. The hero's word comes in once its lyre is lit, its
+// letters closing up.
 export component Logo inherits Rectangle {
     in property <bool> compact;
     in property <bool> hero;
     property <length> mark: hero ? 96px : 28px;
     property <length> gap: hero ? 20px : 8px;
+    // Only the hero reads the clock, so the sidebar's logo never repaints.
+    property <bool> jolts: hero && !Motion.reduce;
+    // as the lyre's (Intro): in from 1 s, in 320 ms
+    property <float> ms: !jolts ? 9999 : Intro.start < 0ms ? 0 : (animation-tick() - Intro.start) / 1ms;
+    property <float> settle: Motion.eased((root.ms - 1000) / 320);
+    property <length> spread: (1 - root.settle) * 0.2 * word.font-size;
     // Monoton's letter spacing comes after the last letter too; a box that
-    // took it in would centre the word a little to the left.
-    property <length> word-w: word.preferred-width - word.letter-spacing;
-    // Every 8 s, over its last 3 %: up 2px, down 1px, back. Only the hero
-    // reads the clock, so the sidebar's logo never repaints.
-    property <float> vhs: mod(animation-tick() / 1ms, 8000) / 80;
-    property <length> jolt: !hero || vhs < 97 ? 0px
+    // took it in would centre the word a little to the left. Laid out as it
+    // ends, with its letters together.
+    property <length> word-w: word.preferred-width - word.letter-spacing - 4 * root.spread;
+    // Every 8 s, over its last 3 %: up 2px, down 1px, back.
+    property <float> vhs: jolts ? mod(animation-tick() / 1ms, 8000) / 80 : 0;
+    property <length> jolt: !jolts || vhs < 97 ? 0px
         : vhs < 98 ? -2px * (vhs - 97)
         : vhs < 99 ? -2px + 3px * (vhs - 98)
         : 1px - 1px * (vhs - 99);
@@ -79,6 +87,7 @@ export component Logo inherits Rectangle {
         // of the word in rings around it make the haze, hugging the letters.
         if root.hero: Rectangle {
             x: word.x; y: word.y; width: word.width; height: word.height;
+            opacity: root.settle;
             for o in [
                 { x: 3, y: 0, a: 0.07 }, { x: -3, y: 0, a: 0.07 }, { x: 0, y: 3, a: 0.07 }, { x: 0, y: -3, a: 0.07 },
                 { x: 2, y: 2, a: 0.07 }, { x: -2, y: 2, a: 0.07 }, { x: 2, y: -2, a: 0.07 }, { x: -2, y: -2, a: 0.07 },
@@ -92,15 +101,16 @@ export component Logo inherits Rectangle {
         }
         // `leading-none`: the word's box is one font-size tall, glyphs centred in it.
         word := ChromaText {
-            x: root.hero ? (root.width - root.word-w) / 2 : root.compact ? 0 : root.mark + root.gap;
+            x: root.hero ? (root.width - self.preferred-width + self.letter-spacing) / 2 : root.compact ? 0 : root.mark + root.gap;
             y: (root.hero ? root.mark + root.gap : (root.height - self.font-size) / 2) + (self.font-size - self.preferred-height) / 2;
             width: self.preferred-width;
             height: self.preferred-height;
             text: "MUSA";
             font-family: Theme.display;
             font-size: hero ? (Theme.md ? 72px : 56px) : compact ? 16px : 24px;
-            letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size;
+            letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size + root.spread;
             split: hero ? 3px : 2px;
+            opacity: root.settle;
         }
     }
     @children
@@ -133,7 +143,7 @@ export component GlyphText inherits FlexboxLayout {
     }
 }
 
-// lucide LoaderCircle, spinning.
+// lucide LoaderCircle, spinning (still, with reduced motion).
 export component Spinner inherits Rectangle {
     in property <length> size: 16px;
     in property <color> tint: Theme.ink-mid;
@@ -144,7 +154,7 @@ export component Spinner inherits Rectangle {
         colorize: root.tint;
         width: root.size;
         height: root.size;
-        transform-rotation: mod(animation-tick() / 1ms, 1000) / 1000 * 360deg;
+        transform-rotation: Motion.reduce ? 0deg : mod(animation-tick() / 1ms, 1000) / 1000 * 360deg;
     }
 }
 
@@ -226,7 +236,7 @@ export component TipLayer inherits Rectangle {
         drop-shadow-blur: 12px; drop-shadow-offset-y: 4px; drop-shadow-color: #00000080;
         opacity: 0;
         init => { self.opacity = 1; }
-        animate opacity { duration: 120ms; easing: ease-out; }
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
         label := Text {
             x: 8px; width: parent.width - 16px; height: self.preferred-height;
             text: Tip.text; font-size: 13px; color: Theme.ink-hi; wrap: word-wrap;
@@ -348,7 +358,7 @@ export component Button inherits Rectangle {
     opacity: !enabled && !busy && !unlit ? 0.4 : unlit || busy ? 0.8 : 1;
     preferred-width: row.preferred-width;
     min-width: row.min-width;
-    animate background, border-color, drop-shadow-color { duration: Theme.fast; easing: Motion.ease; }
+    animate background, border-color, drop-shadow-color { duration: Motion.fast; easing: Motion.ease; }
     row := HorizontalLayout {
         padding-left: size == "sm" ? 10px : size == "lg" ? 20px : 14px;
         padding-right: self.padding-left;
@@ -362,7 +372,7 @@ export component Button inherits Rectangle {
             text: root.text.to-uppercase(); color: root.fg; font-family: Theme.pixel; vertical-alignment: center;
             font-size: size == "sm" ? 14px : size == "lg" ? 18px : 16px;
             letter-spacing: 0.1 * self.font-size;
-            animate color { duration: Theme.fast; easing: Motion.ease; }
+            animate color { duration: Motion.fast; easing: Motion.ease; }
         }
         if !busy && root.icon-after.width > 0: Icon {
             source: root.icon-after; tint: root.fg; size: 16px; y: (parent.height - self.height) / 2;
@@ -396,10 +406,10 @@ export component IconButton inherits Rectangle {
     drop-shadow-blur: Theme.glow-cool-blur;
     drop-shadow-color: variant == "active" ? Theme.glow-cool : transparent;
     opacity: enabled ? 1 : 0.3;
-    animate background, border-color, drop-shadow-color { duration: Theme.fast; easing: Motion.ease; }
+    animate background, border-color, drop-shadow-color { duration: Motion.fast; easing: Motion.ease; }
     Icon {
         source: root.icon; tint: root.tint; size: root.icon-size;
-        animate tint { duration: Theme.fast; easing: Motion.ease; }
+        animate tint { duration: Motion.fast; easing: Motion.ease; }
     }
     kf := KeyFocus { enabled: root.enabled; activate => { root.clicked(); } }
     if kf.ring: FocusRing { }
@@ -407,6 +417,38 @@ export component IconButton inherits Rectangle {
         tip: root.label;
         mouse-cursor: enabled ? pointer : not-allowed;
         clicked => { if enabled { root.clicked(); } }
+    }
+}
+
+// The play key's glyph (PlayPausa): the triangle splits in two and each
+// half turns into a bar of the pause sign. `size` is the box a lucide glyph
+// would take; the triangle sits a hair right of centre, where it looks
+// centred.
+export component PlayGlyph inherits Rectangle {
+    in property <bool> playing;
+    in property <length> size: 20px;
+    in property <color> ink: Theme.page;
+    property <float> p: playing ? 1 : 0;
+    animate p { duration: Motion.fast; easing: Motion.ease; enabled: !Motion.reduce; }
+    width: size;
+    height: size;
+    // the prototype's 44 × 48 box; its corners in hundredths of it
+    property <length> h: size * 0.75;
+    property <length> w: h * 44 / 48;
+    for half[i] in 2: Path {
+        x: (root.width - root.w) / 2 + root.w * 0.09 * (1 - root.p);
+        y: (root.height - root.h) / 2;
+        width: root.w;
+        height: root.h;
+        viewbox-width: 44;
+        viewbox-height: 48;
+        fill: root.ink;
+        // the left half reaches a hair past the middle: no seam between them
+        MoveTo { x: 0.44 * (i == 0 ? 4 * root.p : 50 + 14 * root.p); y: 0.48 * (i == 0 ? 0 : 25 - 25 * root.p); }
+        LineTo { x: 0.44 * (i == 0 ? 51 - 15 * root.p : 100 - 4 * root.p); y: 0.48 * (i == 0 ? 25 - 25 * root.p : 50 - 50 * root.p); }
+        LineTo { x: 0.44 * (i == 0 ? 51 - 15 * root.p : 100 - 4 * root.p); y: 0.48 * (i == 0 ? 75 + 25 * root.p : 50 + 50 * root.p); }
+        LineTo { x: 0.44 * (i == 0 ? 4 * root.p : 50 + 14 * root.p); y: 0.48 * (i == 0 ? 100 : 75 + 25 * root.p); }
+        Close { }
     }
 }
 
@@ -428,17 +470,13 @@ export component PlayFab inherits Rectangle {
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.hot.with-alpha(0.45);
     transform-scale: touch.pressed ? 0.95 : touch.has-hover ? 1.04 : 1;
-    animate background, transform-scale { duration: Theme.fast; easing: Motion.ease; }
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; enabled: !Motion.reduce; }
     property <length> glyph: size == "md" ? 20px : 24px;
     // the inset 1px white/12 ring of `.play-fab`
     Rectangle { border-radius: parent.border-radius; border-width: 1px; border-color: #ffffff1f; }
     if busy: Spinner { size: glyph; tint: Theme.page; }
-    if !busy: Icon {
-        source: playing ? Icons.pause-filled : Icons.play-filled;
-        tint: Theme.page;
-        size: glyph;
-        x: (parent.width - self.width) / 2 + (playing ? 0px : 1px);
-    }
+    if !busy: PlayGlyph { playing: root.playing; size: root.glyph; }
     kf := KeyFocus { activate => { root.clicked(); } }
     if kf.ring: FocusRing { radius: root.width / 2; }
     touch := TipTouch { tip: root.tip; mouse-cursor: pointer; clicked => { root.clicked(); } }
@@ -463,7 +501,7 @@ export component Chip inherits Rectangle {
     preferred-width: row.preferred-width;
     min-width: row.min-width;
     horizontal-stretch: 0;
-    animate background, border-color, drop-shadow-color { duration: Theme.fast; easing: Motion.ease; }
+    animate background, border-color, drop-shadow-color { duration: Motion.fast; easing: Motion.ease; }
     row := HorizontalLayout {
         padding-left: 13px; padding-right: 13px; spacing: 8px; alignment: center;
         if root.icon.width > 0: Icon { source: root.icon; size: 16px; tint: label.color; y: (parent.height - self.height) / 2; }
@@ -475,7 +513,7 @@ export component Chip inherits Rectangle {
             font-weight: root.plain ? 600 : 400;
             letter-spacing: root.plain ? 0px : 1.8px;
             vertical-alignment: center;
-            animate color { duration: Theme.fast; easing: Motion.ease; }
+            animate color { duration: Motion.fast; easing: Motion.ease; }
         }
         if root.count != "": Text {
             text: root.count; color: label.color; opacity: 0.7;
@@ -511,14 +549,14 @@ export component Field inherits Rectangle {
     border-width: 1px;
     border-color: input.has-focus ? Theme.cool : Theme.border;
     background: #0d042099;
-    animate border-color { duration: Theme.fast; easing: Motion.ease; }
+    animate border-color { duration: Motion.fast; easing: Motion.ease; }
     Rectangle {
         x: -3px; y: -3px;
         width: parent.width + 6px; height: parent.height + 6px;
         border-radius: Theme.r-sm + 3px;
         border-width: 3px;
         border-color: input.has-focus ? Theme.cool.with-alpha(0.15) : Theme.cool.with-alpha(0);
-        animate border-color { duration: Theme.fast; easing: Motion.ease; }
+        animate border-color { duration: Motion.fast; easing: Motion.ease; }
     }
     Rectangle {
         clip: true;
