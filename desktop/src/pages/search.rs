@@ -457,12 +457,15 @@ impl App {
         let items = self.coll_items(&shown, true);
         g.set_songs_count(items.len() as i32);
         g.set_songs_list(SONGS.into());
-        // Rows play the songs here; a YouTube Music one previews alone.
+        // Results aren't one list: a YouTube Music one previews by itself,
+        // and the queue goes on from it.
         let model = self.set_rows(SONGS, shown.clone(), items, label.clone(), from.clone());
+        self.set_alone(SONGS);
         g.set_songs(model);
         let items = self.coll_items(&remote_rest, false);
         g.set_remote_list(REMOTE.into());
         g.set_remote(self.set_rows(REMOTE, remote_rest, items, label, from));
+        self.set_alone(REMOTE);
         g.set_remote_loading(external.is_none() && !ext_failed);
         g.set_remote_failed(ext_failed);
         let alt: Vec<String> = suggest.unwrap_or_default().into_iter().filter(|s| norm(s) != nq).take(6).collect();

@@ -67,6 +67,13 @@ class Params:
     session_reach: bool = True  # the session's songs and artists count as theirs
     preview_share: float = 0.3  # of a cold listener's queue, previews when asked for
     fill_from: float = 0.25     # coldness from which previews replace foreign picks
+    # A song the graph knows nothing of (a preview, or one with no neighbours
+    # at all): its own radio stands for its neighbours, at this much a rank-1
+    # item, and the queue takes previews of it by its share of the session,
+    # for anyone.
+    unseen_radio: float = 0.5
+    unseen_share: float = 0.8
+    unseen_proxies: int = 5
 
 
 DEFAULT = Params()
@@ -93,7 +100,8 @@ def _unit(*parts) -> float:
 
 def _radio_rel(snap: Snapshot, lists: dict[str, list[dict]]):
     """seed → {catalog vid: relatedness}, plus unmatched upstream items with
-    their best relatedness and how many seeds proposed them."""
+    their best relatedness, its sum over the seeds and how many seeds proposed
+    them."""
     rel: dict[str, dict[str, float]] = {}
     ext: dict[str, dict] = {}
     for seed, items in lists.items():
@@ -109,10 +117,11 @@ def _radio_rel(snap: Snapshot, lists: dict[str, list[dict]]):
                 continue
             e = ext.get(it["video_id"])
             if e is None:
-                ext[it["video_id"]] = {"item": it, "rel": r, "votes": 1}
+                ext[it["video_id"]] = {"item": it, "rel": r, "votes": 1, "sum": r}
             else:
                 e["rel"] = max(e["rel"], r)
                 e["votes"] += 1
+                e["sum"] += r
         rel[seed] = m
     return rel, ext
 
@@ -156,9 +165,11 @@ def continue_queue(
             w *= p.recency_decay
     wsum = sum(x for _, x in positives) or 1.0
 
+    unseen = {v for v, _ in positives if v not in snap.tracks or not g.neighbors(v)}
     seeds = [v for v, _ in positives[: p.radio_seeds]]
     # Cached radio only for these: they must not add a wait to the request.
     extra = [v for v, _ in positives[len(seeds): len(seeds) + round(p.cold_seeds * cold)]]
+    extra += [v for v, _ in positives[len(seeds):] if v in unseen and v not in extra]
     if radio_lists is None:
         radio_lists = related_mod.related_many(seeds) if seeds else {}
         for v in extra:
@@ -176,6 +187,13 @@ def continue_queue(
     cands: set[str] = set()
     for vid, _ in positives[:5]:
         cands |= g.neighbors(vid)
+    # An unseen song is like the catalog songs its radio leads to first, and
+    # like what is like them.
+    proxies = {v: sorted(rel.get(v, {}).items(), key=lambda kv: kv[1], reverse=True)[: p.unseen_proxies]
+               for v in unseen}
+    for v in list(unseen)[:5]:
+        for m, _r in proxies[v]:
+            cands |= g.neighbors(m)
     for m in rel.values():
         cands.update(m)
     favourites = sorted(t.track, key=t.track.get, reverse=True)[:40]
@@ -198,7 +216,11 @@ def continue_queue(
         local = 0.0
         best_seed, best_contrib = None, 0.0
         for vid, wi in positives:
-            s = g.sim(vid, c) * wi
+            s = g.sim(vid, c)
+            if vid in unseen:
+                s = max(s, p.unseen_radio * rel.get(vid, {}).get(c, 0.0),
+                        max((r * g.sim(m, c) for m, r in proxies[vid]), default=0.0))
+            s *= wi
             local += s
             if s > best_contrib:
                 best_seed, best_contrib = vid, s
@@ -240,22 +262,24 @@ def continue_queue(
         ranked = sorted(ext.values(), key=up_score, reverse=True)
         externals = _dedup_external(snap, [e["item"] for e in ranked], banned)
         fill = 0
-        if previews > 0 and cold >= p.fill_from:
-            picks, fill = _make_room(snap, rc, picks, count, min(previews, len(externals)), cold, p)
+        away = sum(wi for v, wi in positives if v in unseen) / wsum
+        share = max(p.preview_share * cold, p.unseen_share * away)
+        if previews > 0 and (cold >= p.fill_from or away >= p.fill_from):
+            picks, fill = _make_room(snap, rc, picks, count, min(previews, len(externals)), share)
         externals = externals[: max(external, fill)]
     return Result(picks=picks, external=externals)
 
 
-def _make_room(snap, rc, picks: list[Pick], count: int, available: int, cold: float,
-               p: Params) -> tuple[list[Pick], int]:
+def _make_room(snap, rc, picks: list[Pick], count: int, available: int,
+               share: float) -> tuple[list[Pick], int]:
     """Previews take the place of picks nothing of the listener's leads to,
-    then of the weakest ones, up to a share that grows with coldness, and of
-    whatever the catalog could not fill."""
+    then of the weakest ones, up to `share` of the queue, and of whatever the
+    catalog could not fill."""
     if available <= 0:
         return picks, 0
     foreign = [pk for pk in picks if rc.of(snap.tracks[pk.video_id]) < reach_mod.FLOOR]
     missing = max(0, count - len(picks))
-    want = min(available, max(round(count * p.preview_share * cold), len(foreign)) + missing)
+    want = min(available, max(round(count * share), len(foreign)) + missing)
     drop = want - missing
     if drop <= 0:
         return picks, want

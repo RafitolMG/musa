@@ -1,9 +1,11 @@
 # iPhone app with SideStore
 
 There's no App Store build: Apple doesn't take apps that download from
-YouTube. The `mobile` workflow builds an unsigned `YTDL-ios.ipa` from the same
-Capacitor project as the APK, and [SideStore](https://sidestore.io) signs it on
-the phone with the user's own Apple ID. A free Apple ID is enough.
+YouTube. The mobile workflow in
+[RafitolMG/musa-releases](https://github.com/RafitolMG/musa-releases) builds an
+unsigned `YTDL-ios.ipa` from the same Capacitor project as the APK and
+publishes it in the release there, and [SideStore](https://sidestore.io) signs
+it on the phone with the user's own Apple ID. A free Apple ID is enough.
 
 ## Installing
 

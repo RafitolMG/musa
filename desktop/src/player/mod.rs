@@ -8,7 +8,7 @@ pub mod output;
 pub mod stream;
 pub mod view;
 
-use crate::model::Track;
+use crate::model::{QueueNext, Track};
 use rand::seq::SliceRandom;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -233,6 +233,24 @@ pub fn spread_previews<T>(items: Vec<T>, previews: Vec<T>) -> Vec<T> {
     out
 }
 
+/// What the engine's answer adds to the queue, in play order: as `order`
+/// says when it's set (a playlist's recommendations, catalog and previews
+/// mixed); else more of an artist comes in order, the catalog's first, and
+/// the radio's previews spread among its picks.
+pub fn picks(feed: &QueueNext) -> Vec<Track> {
+    let catalog = feed.items.iter().filter(|t| t.playable()).cloned();
+    let previews = feed.external.iter().filter(|t| !t.video_id.is_empty() && !t.playable()).cloned();
+    if feed.order.is_empty() {
+        let of_artist = feed.items.first().is_some_and(|t| t.reason == "artist");
+        return if of_artist { catalog.chain(previews).collect() } else { spread_previews(catalog.collect(), previews.collect()) };
+    }
+    let mut left: Vec<Option<Track>> = catalog.chain(previews).map(Some).collect();
+    let mut out: Vec<Track> = feed.order.iter().filter_map(|id| left.iter_mut().find(|t| t.as_ref().is_some_and(|t| t.video_id == *id))?.take()).collect();
+    // one the order leaves out still comes, after
+    out.extend(left.into_iter().flatten());
+    out
+}
+
 /// How a track ended: a skip is leaving before 30 s (or half a short song).
 pub fn classify(listened: f64, duration: Option<f64>, ended: bool) -> &'static str {
     if ended {
@@ -347,6 +365,39 @@ mod tests {
         let mut out = spread_previews(vec!["a"], vec!["p0", "p1", "p2"]);
         out.sort();
         assert_eq!(out, ["a", "p0", "p1", "p2"]);
+    }
+
+    fn feed(v: serde_json::Value) -> Vec<String> {
+        picks(&serde_json::from_value(v).unwrap()).into_iter().map(|t| t.video_id).collect()
+    }
+
+    #[test]
+    fn a_playlists_recommendations_come_in_the_order_given() {
+        let c = |id: &str| serde_json::json!({ "video_id": id, "codec": "mp3", "bitrate": "320", "reason": "similar", "seed": null, "source": "catalog" });
+        let x = |id: &str| serde_json::json!({ "video_id": id, "title": id, "artist": "A", "source": "external" });
+        let got = feed(serde_json::json!({
+            "items": [c("c1"), c("c2"), c("c3")],
+            "external": [x("x1"), x("x2")],
+            "order": ["x1", "c1", "x2", "c2", "c3"],
+        }));
+        assert_eq!(got, ["x1", "c1", "x2", "c2", "c3"]);
+        // an id named twice or never sent is passed over; one left out still comes
+        let got = feed(serde_json::json!({ "items": [c("c1"), c("c2")], "external": [x("x1")], "order": ["x1", "gone", "x1", "c2"] }));
+        assert_eq!(got, ["x1", "c2", "c1"]);
+    }
+
+    #[test]
+    fn without_an_order_an_artist_comes_catalog_first_and_the_radio_spread() {
+        let c = |id: &str, reason: &str| serde_json::json!({ "video_id": id, "codec": "mp3", "bitrate": "320", "reason": reason });
+        let x = |id: &str| serde_json::json!({ "video_id": id });
+        let got = feed(serde_json::json!({ "items": [c("c1", "artist"), c("c2", "artist")], "external": [x("x1"), x("x2")] }));
+        assert_eq!(got, ["c1", "c2", "x1", "x2"]);
+        let items: Vec<_> = (0..11).map(|i| c(&format!("c{i}"), "similar")).collect();
+        let got = feed(serde_json::json!({ "items": items, "external": [x("p0"), x("p1"), x("p2"), x("p3")], "order": null }));
+        let at: Vec<usize> = got.iter().enumerate().filter(|(_, id)| id.starts_with('p')).map(|(i, _)| i).collect();
+        assert_eq!(at, [3, 6, 9, 12]);
+        // a preview without an id, or one already in the catalog, isn't one
+        assert_eq!(feed(serde_json::json!({ "external": [x(""), c("c9", "")] })), Vec::<String>::new());
     }
 
     #[test]

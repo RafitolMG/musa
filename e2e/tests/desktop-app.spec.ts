@@ -4,7 +4,7 @@ import { expect, test } from './fixtures'
 // The browser offers the apps at /app: pages/DesktopAppPage.tsx. The desktop
 // builds have fixed links; the phone ones come from /api/app/releases.
 
-const RELEASES = 'https://github.com/RafitolMG/musa/releases/latest/download/'
+const RELEASES = 'https://github.com/RafitolMG/musa-releases/releases/latest/download/'
 const BUILDS = {
   Windows: { 'Download .exe': 'YTDL-windows-x64-setup.exe' },
   macOS: { 'Download .dmg': 'YTDL-macos-universal.dmg' },
@@ -15,12 +15,12 @@ const BUILDS = {
   },
 }
 
-const MOBILE_DL = 'https://github.com/RafitolMG/ytDownloader/releases/download/mobile-v1.1.0/'
+const MOBILE_DL = 'https://github.com/RafitolMG/musa-releases/releases/download/mobile-v1.1.0/'
 const MOBILE = {
   version: '1.1.0',
   build: 10100,
   published_at: '2026-12-12T10:00:00Z',
-  page: 'https://github.com/RafitolMG/ytDownloader/releases/tag/mobile-v1.1.0',
+  page: 'https://github.com/RafitolMG/musa-releases/releases/tag/mobile-v1.1.0',
   notes: '',
   files: {
     'YTDL-android.apk': { url: MOBILE_DL + 'YTDL-android.apk', size: 2000000, sha256: null },

@@ -1,10 +1,18 @@
 # App releases and updates
 
 Every app finds out about new versions from its own server, never from GitHub
-directly: the backend reads the repo's releases once in a while and hands the
-apps a small JSON with what's current. One request every few hours per app.
+directly: the backend reads the releases once in a while and hands the apps a
+small JSON with what's current. One request every few hours per app.
 
 ## Releases
+
+The releases live in [RafitolMG/musa-releases](https://github.com/RafitolMG/musa-releases),
+a public repo with only the binaries; the code repo, RafitolMG/musa, is
+private. Pushing a tag to the code repo sends a `repository_dispatch` to
+musa-releases, whose workflows check out the code at that tag with a read-only
+deploy key, build it and publish the release there under the same tag
+([releases.md](releases.md)). The server reads the releases of
+`YTDL_APP_RELEASES_REPO` (default `RafitolMG/musa-releases`).
 
 | Tag | Workflow | Files | Marked Latest |
 |---|---|---|---|
@@ -35,11 +43,11 @@ reads it natively.
   "desktop": {
     "version": "1.0.5",
     "published_at": "2026-12-11T18:43:21Z",
-    "page": "https://github.com/RafitolMG/ytDownloader/releases/tag/desktop-v1.0.5",
+    "page": "https://github.com/RafitolMG/musa-releases/releases/tag/desktop-v1.0.5",
     "notes": "release body, markdown",
     "files": {
       "YTDL-windows-x64-setup.exe": {
-        "url": "https://github.com/RafitolMG/ytDownloader/releases/download/desktop-v1.0.5/YTDL-windows-x64-setup.exe",
+        "url": "https://github.com/RafitolMG/musa-releases/releases/download/desktop-v1.0.5/YTDL-windows-x64-setup.exe",
         "size": 10485760,
         "sha256": "64 hex chars, or null"
       }
@@ -58,7 +66,8 @@ reads it natively.
 
 `desktop` or `mobile` is `null` when there's no release of that kind yet. Each
 one is the newest published (not draft, not prerelease) release whose tag has
-that prefix. `sha256` comes from the `digest` GitHub keeps for each asset.
+that prefix. `url` is the asset's download URL exactly as GitHub gives it, and
+`sha256` comes from the `digest` GitHub keeps for each asset.
 
 ## `GET /api/app/sidestore.json`
 
@@ -92,13 +101,24 @@ the installed one.
 ## Clients
 
 All of them check at start and then at most every 6 hours, keeping the last
-answer. They only download from the repo's release
-downloads, and check the file's sha256 when the server gives one. The repo was
-renamed from RafitolMG/ytDownloader to RafitolMG/musa: current builds accept
-both prefixes, and the server keeps handing out the old one (GitHub redirects
-it) because the builds from before the rename only accept that one. They also
-accept RafitolMG/musa-releases, a public repo with only the binaries, where the
-releases go once the code repo is private.
+answer. They only download files under a release download prefix they
+trust, and check the file's sha256 when the server gives one. Since desktop
+1.0.9 and mobile 1.0.3 they trust three:
+
+- `https://github.com/RafitolMG/musa-releases/releases/download/`, where the
+  releases are now.
+- `https://github.com/RafitolMG/musa/releases/download/` and
+  `https://github.com/RafitolMG/ytDownloader/releases/download/`, the code
+  repo under its current and its old name, which had the releases before.
+
+Older installs only trust the `RafitolMG/ytDownloader` one. The server used to
+rewrite the URLs to that prefix for them and GitHub redirected it to the
+renamed repo, but that repo is private now, so the redirect ends in a 404 and
+the server hands out the musa-releases URLs as they are. Those installs can't
+update by themselves anymore: the new version has to be installed once by hand
+from https://ytdl.rafitolmg.dev/app. On iPhone SideStore still offers the
+update from the source, which doesn't go through that check; only the notice
+inside the app is missing.
 
 - **Desktop**: compares `desktop.version` with its own. The AppImage downloads
   the new one next to itself and swaps it in, so the next start is already the

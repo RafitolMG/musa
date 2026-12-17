@@ -41,26 +41,13 @@ def build_number(major: int, minor: int, patch: int) -> int:
     return major * 10000 + minor * 100 + patch
 
 
-# The repo was called RafitolMG/ytDownloader and the apps installed before the
-# rename only download from there. GitHub redirects the old URLs, so keep
-# handing them out until those installs have updated.
-LEGACY_DOWNLOADS = "https://github.com/RafitolMG/ytDownloader/releases/download/"
-
-
-def _download_url(url: str) -> str:
-    current = f"https://github.com/{config.APP_RELEASES_REPO}/releases/download/"
-    if url.startswith(current):
-        return LEGACY_DOWNLOADS + url[len(current):]
-    return url
-
-
 def _files(release: dict) -> dict:
     out = {}
     for a in release.get("assets") or []:
         if a.get("state") not in (None, "uploaded"):
             continue
         m = _DIGEST.match(a.get("digest") or "")
-        out[a["name"]] = {"url": _download_url(a["browser_download_url"]), "size": a.get("size"), "sha256": m.group(1) if m else None}
+        out[a["name"]] = {"url": a["browser_download_url"], "size": a.get("size"), "sha256": m.group(1) if m else None}
     return out
 
 
@@ -102,7 +89,8 @@ def sidestore_source(history: list[dict]) -> dict:
     No `buildVersion`: when present it has to match CFBundleVersion exactly,
     and leaving it out can't go wrong."""
     repo = config.APP_RELEASES_REPO
-    icon = f"https://raw.githubusercontent.com/{repo}/main/desktop/assets/icons/icon.png"
+    # kept next to the releases: the code repo is private
+    icon = f"https://raw.githubusercontent.com/{repo}/main/icon.png"
     versions = []
     for r in history:
         ipa = r["files"].get(IPA)

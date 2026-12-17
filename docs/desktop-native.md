@@ -56,9 +56,10 @@ backend for behaviour) and committed.
 6. **Rest** — stats (charts), settings, admin.
 7. **Ship** — packaging, CI matrix, `/app` texts, release `desktop-vX.Y.Z`.
    cargo-packager makes the .deb, AppImage, NSIS installer and .dmg (universal,
-   signed ad hoc), cargo-generate-rpm the .rpm; the `desktop` workflow renames
-   them to the fixed names `/app` links to. The binary is ~27 MB, the
-   installers 9–12 MB.
+   signed ad hoc), cargo-generate-rpm the .rpm; the desktop workflow in
+   RafitolMG/musa-releases builds them from a tag pushed here, renames them to
+   the fixed names `/app` links to and publishes them there. The binary is
+   ~27 MB, the installers 9–12 MB.
 
 ## Cost while playing
 

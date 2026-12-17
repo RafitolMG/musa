@@ -159,11 +159,11 @@ impl App {
     /// Drop the recommendations already in the playlist and draw the rest;
     /// with `refill`, ask for more once none are left.
     pub fn recs_trim(self: &Rc<Self>, refill: bool) {
-        let (recs, adding, label) = {
+        let (recs, adding, label, id) = {
             let mut c = self.coll.borrow_mut();
             let have: std::collections::HashSet<String> = c.tracks.iter().map(|t| t.video_id.clone()).collect();
             c.recs.retain(|t| !have.contains(&t.video_id));
-            (c.recs.clone(), c.recs_adding.clone(), c.label.clone())
+            (c.recs.clone(), c.recs_adding.clone(), c.label.clone(), c.playlist.as_ref().map(|p| p.id.clone()))
         };
         let mut items = self.coll_items(&recs, false);
         for (it, t) in items.iter_mut().zip(&recs) {
@@ -172,7 +172,9 @@ impl App {
             }
         }
         let empty = recs.is_empty();
-        let model = self.set_rows(RECS, recs, items, label, None);
+        let model = self.set_rows(RECS, recs.clone(), items, label, None);
+        // played from here, the queue goes on with more of them
+        self.set_plays(RECS, crate::lists::Plays { queue: recs, playlist_id: id, ..Default::default() });
         let ui = self.ui();
         let g = ui.global::<Coll>();
         g.set_recs_list(RECS.into());

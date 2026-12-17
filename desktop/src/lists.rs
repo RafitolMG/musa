@@ -37,13 +37,18 @@ pub struct List {
     pub cards: Option<Rc<VecModel<CardItem>>>,
     /// Track-menu extras for this list.
     pub menu: MenuOpts,
-    /// What a click on a row plays, when it isn't this list's songs.
+    /// What a click on a row plays, when it isn't this list's songs as they
+    /// are.
     pub plays: Option<Plays>,
+    /// Its rows aren't one list (search results): one still on YouTube
+    /// Music plays by itself, a song here with the others here.
+    pub alone: bool,
 }
 
 /// A queue that several lists on a page share, previews and all (an
-/// artist's popular songs, then the rest of their catalog): a row plays it
-/// from its own place, `offset` plus its index.
+/// artist's popular songs, then the rest of their catalog), or that goes on
+/// in its own way: a row plays it from its own place, `offset` plus its
+/// index.
 #[derive(Clone, Default)]
 pub struct Plays {
     pub queue: Vec<Track>,
@@ -51,6 +56,9 @@ pub struct Plays {
     /// The artist the queue keeps to once it runs out (their YouTube Music
     /// channel, when known).
     pub artist_id: Option<String>,
+    /// The playlist whose recommendations these are: the queue goes on with
+    /// more of them.
+    pub playlist_id: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -59,6 +67,35 @@ pub struct MenuOpts {
     pub hide_artist: Option<String>,
     /// "Remove from this playlist" (playlist id).
     pub remove_from: Option<String>,
+}
+
+impl List {
+    /// What a click on row `i` plays, and where in it: the list as it shows
+    /// it, the songs here and the ones still on YouTube Music alike, or its
+    /// `plays`; see `alone` for search results.
+    pub fn queue_from(&self, i: usize) -> Option<(Vec<Track>, usize)> {
+        if let Some(p) = &self.plays {
+            return Some((p.queue.clone(), p.offset + i));
+        }
+        let t = resolved(self.tracks.get(i)?);
+        if !self.alone {
+            return Some((self.tracks.clone(), i));
+        }
+        if !t.playable() {
+            return Some((vec![t], 0));
+        }
+        let mut at = 0;
+        let mut queue = Vec::with_capacity(self.tracks.len());
+        for (j, x) in self.tracks.iter().map(resolved).enumerate() {
+            if x.playable() {
+                if j == i {
+                    at = queue.len();
+                }
+                queue.push(x);
+            }
+        }
+        Some((queue, at))
+    }
 }
 
 /// Rows built at a time for a long list (`TrackRows`): about two screens.
@@ -184,6 +221,12 @@ impl App {
         }
     }
 
+    pub fn set_alone(&self, name: &str) {
+        if let Some(l) = self.lists.borrow_mut().get_mut(name) {
+            l.alone = true;
+        }
+    }
+
     /// Register cards; `tracks` holds the songs `Target::Track` points at.
     pub fn set_cards(&self, name: &str, tracks: Vec<Track>, cards: Vec<(CardItem, Target)>, label: String, from: Option<Route>) -> ModelRc<CardItem> {
         let (items, targets): (Vec<_>, Vec<_>) = cards.into_iter().unzip();
@@ -276,4 +319,44 @@ impl App {
 
 pub fn strings(v: &[String]) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(v.iter().map(SharedString::from).collect::<Vec<_>>()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(id: &str, codec: &str) -> Track {
+        Track { video_id: id.into(), codec: codec.into(), bitrate: if codec.is_empty() { "" } else { "320" }.into(), ..Default::default() }
+    }
+
+    /// What plays, as the player resolves it.
+    fn keys(queue: &[Track]) -> Vec<String> {
+        queue.iter().map(|x| key(&resolved(x))).collect()
+    }
+
+    #[test]
+    fn a_row_plays_its_whole_list_previews_and_all() {
+        let twin = Track { catalog: Some(Box::new(t("c", "mp3"))), ..t("y", "") };
+        let l = List { tracks: vec![t("a", "mp3"), t("x", ""), twin, t("b", "opus")], ..Default::default() };
+        let (queue, at) = l.queue_from(1).unwrap();
+        assert_eq!(at, 1);
+        assert_eq!(keys(&queue), ["a/mp3/320", "x/preview", "c/mp3/320", "b/opus/320"]);
+        assert!(l.queue_from(4).is_none());
+    }
+
+    #[test]
+    fn a_search_result_from_youtube_music_plays_by_itself() {
+        let l = List { tracks: vec![t("a", "mp3"), t("x", ""), t("b", "mp3")], alone: true, ..Default::default() };
+        let (queue, at) = l.queue_from(2).unwrap();
+        assert_eq!((keys(&queue), at), (vec!["a/mp3/320".to_string(), "b/mp3/320".to_string()], 1));
+        assert_eq!(keys(&l.queue_from(1).unwrap().0), ["x/preview"]);
+    }
+
+    #[test]
+    fn lists_sharing_a_queue_play_it_from_their_own_place() {
+        let queue = vec![t("a", "mp3"), t("b", "mp3"), t("x", ""), t("y", "")];
+        let l = List { tracks: vec![t("x", ""), t("y", "")], plays: Some(Plays { queue, offset: 2, ..Default::default() }), ..Default::default() };
+        let (queue, at) = l.queue_from(1).unwrap();
+        assert_eq!((keys(&queue).len(), at), (4, 3));
+    }
 }

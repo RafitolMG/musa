@@ -2,9 +2,10 @@
 //! YouTube Music, which download into the catalog rather than your library.
 
 use crate::app::{App, Route};
+use crate::lists::Plays;
 use crate::model::{DailyMix, Discover, Track, YtmPlaylistDetail};
 use serde_json::json;
-use crate::pages::collection::LIST;
+use crate::pages::collection::{LIST, REMOTE};
 use crate::*;
 use slint::{ComponentHandle, SharedString};
 use std::rc::Rc;
@@ -56,10 +57,7 @@ impl App {
             meta.push(self.tp("common.tracks", &[("n", &m.tracks.len().to_string())]));
         }
         meta.push(self.total_duration(&m.tracks).unwrap_or_default());
-        let queue = m.queue();
         self.feed_shown(title, meta, m.tracks, m.external, true, |_| None);
-        self.coll.borrow_mut().queue = Some(queue);
-        self.coll_sync_playing();
     }
 
     pub fn load_radio(self: &Rc<Self>, route: &Route, roll: u32) {
@@ -143,7 +141,8 @@ impl App {
         let meta: Vec<String> = meta.into_iter().filter(|m| !m.is_empty()).collect();
         g.set_meta(crate::lists::strings(&meta));
         g.set_meta_cool(if external.is_empty() { SharedString::default() } else { self.tp("mix.toDiscover", &[("n", &external.len().to_string())]).into() });
-        let queue = if local.is_empty() { external.clone() } else { local.clone() };
+        // the songs here and those to discover are one list, numbered on
+        let queue: Vec<Track> = local.iter().chain(&external).cloned().collect();
         {
             let mut c = self.coll.borrow_mut();
             c.label = label.clone();
@@ -172,7 +171,10 @@ impl App {
         g.set_can_play(!queue.is_empty());
         g.set_preview(local.is_empty());
         g.set_loading(false);
+        let n = local.len();
         self.coll_remote(external, self.t("radio.toDownload"), self.t("search.onYtmNote"));
+        self.set_plays(LIST, Plays { queue: queue.clone(), ..Default::default() });
+        self.set_plays(REMOTE, Plays { queue, offset: n, ..Default::default() });
         self.coll_sync_playing();
     }
 

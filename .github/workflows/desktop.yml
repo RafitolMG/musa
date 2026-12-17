@@ -1,153 +1,36 @@
 name: desktop
 
-# Builds the native desktop app (desktop/, Rust and Slint) for Windows, macOS
-# and Linux. A change to it
-# on any branch gets a build to check; a `desktop-vX.Y.Z` tag also publishes the
-# release whose files the site's /app page links to.
+# The desktop builds (Windows, macOS, Linux) run in RafitolMG/musa-releases,
+# which is public: Actions minutes are free there, and macOS counts tenfold in a
+# private repo. This only asks it for a build of the commit; for a
+# `desktop-vX.Y.Z` tag it also gets published there. The runs are in that
+# repo's Actions (docs/releases.md).
 on:
   push:
     branches: ['**']
     tags: ['desktop-v*']
     paths: ['desktop/**', '.github/workflows/desktop.yml']
-  pull_request:
-    paths: ['desktop/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
 
-permissions:
-  contents: read
-
-concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+permissions: {}
 
 jobs:
-  build:
-    name: build · ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # 22.04: the oldest glibc still on offer, so the AppImage runs on more distros.
-          - { name: linux, os: ubuntu-22.04, tools: 'cargo-packager@0.11.8,cargo-generate-rpm@0.21.1' }
-          - { name: windows, os: windows-latest, tools: cargo-packager@0.11.8 }
-          - { name: macos, os: macos-latest, tools: cargo-packager@0.11.8 }
-    defaults:
-      run:
-        working-directory: desktop
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Tag matches the app version
-        if: startsWith(github.ref, 'refs/tags/desktop-v')
-        run: |
-          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          [ "${GITHUB_REF_NAME#desktop-v}" = "$v" ] || { echo "tag $GITHUB_REF_NAME but Cargo.toml says $v"; exit 1; }
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop
-
-      # rust-cache keeps ~/.cargo/bin, so this compiles once
-      - name: Packaging tools
-        run: |
-          IFS=, read -ra tools <<< "${{ matrix.tools }}"
-          for t in "${tools[@]}"; do cargo install --locked "$t"; done
-
-      - name: Linux libraries
-        if: matrix.name == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfontconfig1-dev
-
-      # aws-lc (TLS) assembles its x86 code with NASM on Windows
-      - uses: ilammy/setup-nasm@v1
-        if: matrix.name == 'windows'
-
-      - name: Tests
-        if: matrix.name == 'linux'
-        run: cargo test --locked
-
-      - name: Build
-        run: |
-          if [ "${{ matrix.name }}" = macos ]; then
-            # one binary for Apple Silicon and Intel
-            cargo build --release --locked --target aarch64-apple-darwin
-            cargo build --release --locked --target x86_64-apple-darwin
-            mkdir -p target/universal-apple-darwin/release
-            lipo -create -output target/universal-apple-darwin/release/ytdl \
-              target/aarch64-apple-darwin/release/ytdl target/x86_64-apple-darwin/release/ytdl
-          else
-            cargo build --release --locked
-          fi
-
-      - name: Package
-        run: |
-          case "${{ matrix.name }}" in
-            linux)
-              # cargo-packager saves AppRun as 0764 and appimagetool wants 0755;
-              # an AppRun already there isn't downloaded again
-              tools=~/.cache/.cargo-packager/AppImage
-              mkdir -p $tools
-              curl -fsSL -o $tools/AppRun-x86_64 https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
-              chmod 755 $tools/AppRun-x86_64
-              cargo packager --release --formats deb,appimage
-              cargo generate-rpm ;;
-            windows)
-              cargo packager --release --formats nsis ;;
-            macos)
-              cargo packager --release --target universal-apple-darwin --formats dmg ;;
-          esac
-
-      - name: Collect under stable names
-        # The site links to releases/latest/download/<name>: names must not change.
-        run: |
-          out=../dist-desktop
-          mkdir -p $out
-          case "${{ matrix.name }}" in
-            linux)
-              cp target/release/ytdl_*_x86_64.AppImage $out/YTDL-linux-x86_64.AppImage
-              cp target/release/ytdl_*_amd64.deb $out/YTDL-linux-amd64.deb
-              cp target/generate-rpm/ytdl-*.x86_64.rpm $out/YTDL-linux-x86_64.rpm ;;
-            windows)
-              cp target/release/*_x64-setup.exe $out/YTDL-windows-x64-setup.exe ;;
-            macos)
-              cp target/universal-apple-darwin/release/*_universal.dmg $out/YTDL-macos-universal.dmg ;;
-          esac
-          ls -la $out
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ytdl-${{ matrix.name }}
-          path: dist-desktop/*
-          if-no-files-found: error
-
-  release:
-    name: release
-    if: startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: build
+  dispatch:
+    name: build in musa-releases
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Publish
+      - name: Ask for the build
         env:
-          GH_TOKEN: ${{ github.token }}
+          # fine-grained token for RafitolMG/musa-releases with Contents: write
+          GH_TOKEN: ${{ secrets.RELEASES_DISPATCH_TOKEN }}
         run: |
-          v=${GITHUB_REF_NAME#desktop-v}
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "MUSA para escritorio $v" \
-            --latest \
-            --notes "MUSA en su propia ventana para Windows, macOS y Linux. Las descargas y las instrucciones de instalación están en https://ytdl.rafitolmg.dev/app"
+          tag=""
+          if [[ $GITHUB_REF == refs/tags/desktop-v* ]]; then tag=$GITHUB_REF_NAME; fi
+          if [ -z "$GH_TOKEN" ]; then
+            # Dependabot's runs don't get the repo's secrets
+            [ -z "$tag" ] || { echo "::error::a release needs the RELEASES_DISPATCH_TOKEN secret"; exit 1; }
+            echo "::warning::no RELEASES_DISPATCH_TOKEN, nothing gets built"; exit 0
+          fi
+          gh api repos/RafitolMG/musa-releases/dispatches -f event_type=desktop \
+            -f "client_payload[sha]=$GITHUB_SHA" -f "client_payload[ref]=$GITHUB_REF_NAME" -f "client_payload[tag]=$tag"
+          echo "Build of \`$GITHUB_REF_NAME\`: https://github.com/RafitolMG/musa-releases/actions/workflows/desktop.yml" >> "$GITHUB_STEP_SUMMARY"

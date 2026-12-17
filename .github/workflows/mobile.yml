@@ -1,9 +1,10 @@
 name: mobile
 
-# Builds the phone apps (frontend/ through Capacitor): the signed APK and an
-# unsigned .ipa that SideStore signs on the phone. A `mobile-vX.Y.Z` tag also
-# publishes both as a release, which /api/app/releases and the SideStore source
-# pick up (docs/app-updates.md).
+# The phone builds (signed APK and the .ipa for SideStore) run in
+# RafitolMG/musa-releases, which is public: Actions minutes are free there, and
+# macOS counts tenfold in a private repo. This only asks it for a build of the
+# commit; for a `mobile-vX.Y.Z` tag it also gets published there. The runs are
+# in that repo's Actions (docs/releases.md).
 on:
   push:
     branches: ['**']
@@ -17,247 +18,27 @@ on:
       - 'frontend/package.json'
       - 'frontend/package-lock.json'
       - '.github/workflows/mobile.yml'
-  pull_request:
-    paths:
-      - 'frontend/android/**'
-      - 'frontend/ios/**'
-      - 'frontend/capacitor.config.ts'
-      - 'frontend/package.json'
-      - 'frontend/package-lock.json'
-      - '.github/workflows/mobile.yml'
   workflow_dispatch:
 
-permissions:
-  contents: read
-
-concurrency:
-  group: mobile-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+permissions: {}
 
 jobs:
-  version:
-    name: version
+  dispatch:
+    name: build in musa-releases
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.v.outputs.version }}
-      build: ${{ steps.v.outputs.build }}
     steps:
-      - uses: actions/checkout@v7
-      - id: v
-        run: |
-          v=$(node -p "require('./frontend/package.json').version")
-          if [[ "$GITHUB_REF" == refs/tags/mobile-v* ]] && [ "${GITHUB_REF_NAME#mobile-v}" != "$v" ]; then
-            echo "tag $GITHUB_REF_NAME but frontend/package.json says $v"; exit 1
-          fi
-          IFS=. read -r major minor patch <<< "$v"
-          [ "$minor" -lt 100 ] && [ "$patch" -lt 100 ] || { echo "$v: minor and patch have to stay under 100"; exit 1; }
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "build=$((major * 10000 + minor * 100 + patch))" >> "$GITHUB_OUTPUT"
-
-  android:
-    name: build · android
-    needs: version
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: setup node 26
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      # Capacitor 8 compiles for Java 21. The capacitor-android module comes from
-      # node_modules, hence the lockfile in the cache key.
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-          cache-dependency-path: |
-            frontend/android/**/*.gradle*
-            frontend/android/gradle/wrapper/gradle-wrapper.properties
-            frontend/package-lock.json
-
-      - name: npm ci
-        run: npm ci
-
-      # Not `npm run build`: only the capacitor mode points the app at the public backend.
-      - name: web assets
-        run: npm run build:mobile
-
-      - name: cap sync
-        run: npx cap sync android
-
-      # PRs from forks get no secrets: their APK stays unsigned, which still
-      # checks that it builds. A release can't go out like that.
-      - name: Signing key
-        id: signing
+      - name: Ask for the build
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # fine-grained token for RafitolMG/musa-releases with Contents: write
+          GH_TOKEN: ${{ secrets.RELEASES_DISPATCH_TOKEN }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            if [[ "$GITHUB_REF" == refs/tags/mobile-v* ]]; then
-              echo "::error::a release needs the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD secrets"
-              exit 1
-            fi
-            echo "no signing secrets, the APK stays unsigned"
-            exit 0
+          tag=""
+          if [[ $GITHUB_REF == refs/tags/mobile-v* ]]; then tag=$GITHUB_REF_NAME; fi
+          if [ -z "$GH_TOKEN" ]; then
+            # Dependabot's runs don't get the repo's secrets
+            [ -z "$tag" ] || { echo "::error::a release needs the RELEASES_DISPATCH_TOKEN secret"; exit 1; }
+            echo "::warning::no RELEASES_DISPATCH_TOKEN, nothing gets built"; exit 0
           fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          # keystore.properties is read as a Java properties file: \ escapes
-          esc() { printf '%s' "${1//\\/\\\\}"; }
-          {
-            echo "storeFile=$RUNNER_TEMP/release.jks"
-            echo "storePassword=$(esc "$KEYSTORE_PASSWORD")"
-            echo "keyAlias=$(esc "$KEY_ALIAS")"
-            echo "keyPassword=$(esc "$KEY_PASSWORD")"
-          } > android/keystore.properties
-          echo "signed=true" >> "$GITHUB_OUTPUT"
-
-      - name: assembleRelease
-        working-directory: frontend/android
-        run: ./gradlew assembleRelease
-
-      - name: Check the signature
-        if: steps.signing.outputs.signed == 'true'
-        working-directory: frontend/android/app/build/outputs/apk/release
-        run: |
-          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
-          "$apksigner" verify --print-certs app-release.apk
-          mkdir -p "$GITHUB_WORKSPACE/dist-android"
-          cp app-release.apk "$GITHUB_WORKSPACE/dist-android/YTDL-android.apk"
-
-      - uses: actions/upload-artifact@v7
-        if: steps.signing.outputs.signed == 'true'
-        with:
-          name: ytdl-android
-          path: dist-android/YTDL-android.apk
-          if-no-files-found: error
-
-  ios:
-    name: build · ios
-    needs: version
-    runs-on: macos-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: frontend
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-      BUILD: ${{ needs.version.outputs.build }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: setup node 26
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: npm ci
-        run: npm ci
-
-      # The mobile build: a plain `npm run build` talks to the wrong origin.
-      - name: web assets
-        run: |
-          npm run build:mobile
-          npx cap sync ios
-
-      - run: xcodebuild -version
-
-      # No signing here: SideStore signs the app on the phone with the user's
-      # own Apple ID. The version comes from the tag, so SideStore's check
-      # (source version == CFBundleShortVersionString) holds.
-      - name: archive
-        run: |
-          xcodebuild archive \
-            -project ios/App/App.xcodeproj -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            -derivedDataPath "$RUNNER_TEMP/dd" \
-            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-
-      - name: package .ipa
-        run: |
-          app="$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app"
-          for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion; do
-            echo "$k: $(/usr/libexec/PlistBuddy -c "Print $k" "$app/Info.plist")"
-          done
-          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" = "$VERSION" ]
-          mkdir -p "$RUNNER_TEMP/ipa/Payload" ../dist-mobile
-          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
-          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/dist-mobile/YTDL-ios.ipa" Payload)
-          ls -la ../dist-mobile
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ytdl-ios
-          path: dist-mobile/YTDL-ios.ipa
-          if-no-files-found: error
-
-      # Nothing here runs on an iPhone, so outside releases the app is at least
-      # started in the simulator: it has to stay up and draw the sign-in page.
-      - name: simulator smoke
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: |
-          xcodebuild build \
-            -project ios/App/App.xcodeproj -scheme App -configuration Debug \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/dd-sim" CODE_SIGNING_ALLOWED=NO -quiet
-          udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devs = [d for rt, ds in json.load(sys.stdin)["devices"].items() if "iOS" in rt for d in ds if d["name"].startswith("iPhone")]
-          print(devs[-1]["udid"])')
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
-          xcrun simctl install "$udid" "$RUNNER_TEMP/dd-sim/Build/Products/Debug-iphonesimulator/App.app"
-          xcrun simctl launch "$udid" com.rafitol.ytdownloader
-          sleep 25
-          mkdir -p ../smoke
-          xcrun simctl io "$udid" screenshot ../smoke/ios-launch.png
-          xcrun simctl spawn "$udid" launchctl list | grep -q com.rafitol.ytdownloader || { echo "the app isn't running"; exit 1; }
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !startsWith(github.ref, 'refs/tags/') && !cancelled() }}
-        with:
-          name: ios-smoke
-          path: smoke/
-          if-no-files-found: ignore
-
-  release:
-    name: release
-    if: startsWith(github.ref, 'refs/tags/mobile-v')
-    needs: [version, android, ios]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          pattern: ytdl-*
-          merge-multiple: true
-
-      # Not Latest: /app links to releases/latest/download/ for the desktop files.
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          ls -la dist
-          gh release create "$GITHUB_REF_NAME" dist/YTDL-android.apk dist/YTDL-ios.ipa \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "MUSA para móvil $VERSION" \
-            --latest=false \
-            --notes "MUSA para Android e iPhone. Las apps instaladas avisan solas de esta versión; para instalarla desde cero, https://ytdl.rafitolmg.dev/app"
+          gh api repos/RafitolMG/musa-releases/dispatches -f event_type=mobile \
+            -f "client_payload[sha]=$GITHUB_SHA" -f "client_payload[ref]=$GITHUB_REF_NAME" -f "client_payload[tag]=$tag"
+          echo "Build of \`$GITHUB_REF_NAME\`: https://github.com/RafitolMG/musa-releases/actions/workflows/mobile.yml" >> "$GITHUB_STEP_SUMMARY"
