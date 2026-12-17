@@ -244,6 +244,10 @@ pub struct Discover {
 pub struct QueueNext {
     pub items: Vec<Track>,
     pub external: Vec<Track>,
+    /// The play order across both, by video id, when it's set (a
+    /// playlist's recommendations).
+    #[serde(deserialize_with = "null_default")]
+    pub order: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]

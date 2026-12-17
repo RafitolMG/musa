@@ -323,7 +323,7 @@ impl App {
             c.menu = menu.clone();
             c.rest = laid.missing.clone();
         }
-        let plays = |offset| Plays { queue: laid.queue.clone(), offset, artist_id: channel.clone() };
+        let plays = |offset| Plays { queue: laid.queue.clone(), offset, artist_id: channel.clone(), ..Default::default() };
 
         let pop: Vec<Track> = if st.more_popular { laid.popular.clone() } else { laid.popular.iter().take(POPULAR).cloned().collect() };
         let items = self.coll_items(&pop, true);

@@ -324,7 +324,7 @@ impl App {
             use rand::seq::SliceRandom;
             tracks.shuffle(&mut rand::rng());
         }
-        self.play_tracks_from(tracks, 0, label, from, artist_id);
+        self.play_tracks_from(tracks, 0, label, from, artist_id, None);
     }
 
     fn coll_download_rest(self: &Rc<Self>) {

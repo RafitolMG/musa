@@ -90,6 +90,8 @@ pub struct PlayerState {
     pub from: Option<Route>,
     /// The YouTube Music channel of the artist the queue came from.
     pub artist_id: Option<String>,
+    /// The playlist whose recommendations the queue came from.
+    pub playlist_id: Option<String>,
     volume: f32,
     muted: bool,
     /// The volume to go back to when unmuting from 0.
@@ -137,6 +139,7 @@ struct Snapshot {
     label: String,
     from: Option<Route>,
     artist_id: Option<String>,
+    playlist_id: Option<String>,
     order: Vec<usize>,
     pos: usize,
     shuffle: bool,
@@ -534,12 +537,13 @@ impl App {
 
     /// Replace the queue and play from `i`; the playing track toggles instead.
     pub fn play_tracks(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>) {
-        self.play_tracks_from(tracks, i, label, from, None);
+        self.play_tracks_from(tracks, i, label, from, None, None);
     }
 
     /// `play_tracks`, for a queue from an artist whose YouTube Music
-    /// channel is known: their page asks for more of them by it.
-    pub fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>) {
+    /// channel is known (their page asks for more of them by it), or from a
+    /// playlist's recommendations (it goes on with more of them).
+    pub fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>, playlist_id: Option<String>) {
         let tracks: Vec<Track> = tracks.iter().map(crate::lists::resolved).collect();
         if tracks.is_empty() {
             return;
@@ -557,6 +561,7 @@ impl App {
             p.label = label;
             p.from = from;
             p.artist_id = artist_id;
+            p.playlist_id = playlist_id;
         }
         if same && self.player.borrow().loaded {
             if !self.player.borrow().playing {
@@ -1192,12 +1197,13 @@ impl App {
 
     /// Ask the engine to continue from this session; appends what it picks:
     /// catalog songs; for a queue played from an artist, more of theirs
-    /// before the radio, those not downloaded as previews; and for someone
-    /// with little history of their own, YouTube Music songs as previews
-    /// where the catalog has nothing of theirs.
+    /// before the radio, those not downloaded as previews; for one played
+    /// from a playlist's recommendations, more of them, previews and all;
+    /// and for someone with little history of their own, YouTube Music
+    /// songs as previews where the catalog has nothing of theirs.
     /// `then_play`: the queue has run out, so what comes plays.
     fn auto_radio(self: &Rc<Self>, then_play: bool) {
-        let (exclude, context, queue_id, artist) = {
+        let (exclude, context, queue_id, artist, playlist_id) = {
             let mut p = self.player.borrow_mut();
             if then_play {
                 p.radio_play = true;
@@ -1216,7 +1222,7 @@ impl App {
                 let name = if p.label.is_empty() { r.arg.split('\n').next().unwrap_or_default().to_string() } else { p.label.clone() };
                 (name, p.artist_id.clone())
             });
-            (ex.into_iter().collect::<Vec<_>>(), ctx, p.queue_id, artist)
+            (ex.into_iter().collect::<Vec<_>>(), ctx, p.queue_id, artist, p.playlist_id.clone())
         };
         let api = self.api();
         let mut body = json!({ "context": context, "exclude": exclude, "count": 15, "previews": 15 });
@@ -1225,6 +1231,9 @@ impl App {
             if let Some(id) = id {
                 body["artist_id"] = json!(id);
             }
+        }
+        if let Some(id) = playlist_id {
+            body["playlist_id"] = json!(id);
         }
         self.fetch(
             async move {
@@ -1266,15 +1275,7 @@ impl App {
                     let play = std::mem::take(&mut p.radio_play) && p.queue.pos == p.radio_from && !p.loaded;
                     let existing: HashSet<String> = p.queue.tracks.iter().map(crate::lists::key).collect();
                     let fresh: Vec<Track> = match &r {
-                        Ok(feed) => {
-                            let catalog: Vec<Track> = feed.items.iter().filter(|t| t.playable()).cloned().collect();
-                            let previews: Vec<Track> = feed.external.iter().filter(|t| !t.video_id.is_empty() && !t.playable()).cloned().collect();
-                            // more of an artist comes in order, the catalog's
-                            // first; the radio's previews spread among its picks
-                            let of_artist = feed.items.first().is_some_and(|t| t.reason == "artist");
-                            let all = if of_artist { catalog.into_iter().chain(previews).collect() } else { super::spread_previews(catalog, previews) };
-                            all.into_iter().filter(|t| !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id)).collect()
-                        }
+                        Ok(feed) => super::picks(feed).into_iter().filter(|t| !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id)).collect(),
                         Err(_) => vec![],
                     };
                     if fresh.is_empty() {
@@ -1526,6 +1527,7 @@ impl App {
             label: p.label.clone(),
             from: p.from.clone(),
             artist_id: p.artist_id.clone(),
+            playlist_id: p.playlist_id.clone(),
             queue: keep.iter().map(|i| p.queue.tracks[*i].clone()).collect(),
             order,
             pos,
@@ -1575,6 +1577,7 @@ impl App {
             p.label = snap.label;
             p.from = snap.from;
             p.artist_id = snap.artist_id;
+            p.playlist_id = snap.playlist_id;
             p.duration = p.queue.current().and_then(|t| t.duration_sec).unwrap_or(0.0);
         }
         if let Some(t) = self.player.borrow().queue.current().cloned() {

@@ -37,7 +37,8 @@ pub struct List {
     pub cards: Option<Rc<VecModel<CardItem>>>,
     /// Track-menu extras for this list.
     pub menu: MenuOpts,
-    /// What a click on a row plays, when it isn't this list's songs.
+    /// What a click on a row plays, when it isn't this list's songs as they
+    /// are.
     pub plays: Option<Plays>,
     /// Its rows aren't one list (search results): a click plays that song
     /// by itself.
@@ -45,8 +46,9 @@ pub struct List {
 }
 
 /// A queue that several lists on a page share, previews and all (an
-/// artist's popular songs, then the rest of their catalog): a row plays it
-/// from its own place, `offset` plus its index.
+/// artist's popular songs, then the rest of their catalog), or that goes on
+/// in its own way: a row plays it from its own place, `offset` plus its
+/// index.
 #[derive(Clone, Default)]
 pub struct Plays {
     pub queue: Vec<Track>,
@@ -54,6 +56,9 @@ pub struct Plays {
     /// The artist the queue keeps to once it runs out (their YouTube Music
     /// channel, when known).
     pub artist_id: Option<String>,
+    /// The playlist whose recommendations these are: the queue goes on with
+    /// more of them.
+    pub playlist_id: Option<String>,
 }
 
 #[derive(Default, Clone)]

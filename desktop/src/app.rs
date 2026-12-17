@@ -975,10 +975,11 @@ impl App {
     pub fn play_list(self: &Rc<Self>, list: &str, i: usize) {
         let found = self.lists.borrow().get(list).and_then(|l| {
             let (queue, at) = l.queue_from(i)?;
-            Some((queue, at, l.label.clone(), l.from.clone(), l.plays.as_ref().and_then(|p| p.artist_id.clone())))
+            let p = l.plays.as_ref();
+            Some((queue, at, l.label.clone(), l.from.clone(), p.and_then(|p| p.artist_id.clone()), p.and_then(|p| p.playlist_id.clone())))
         });
-        let Some((queue, at, label, from, artist_id)) = found else { return };
-        self.play_tracks_from(queue, at, label, from, artist_id);
+        let Some((queue, at, label, from, artist_id, playlist_id)) = found else { return };
+        self.play_tracks_from(queue, at, label, from, artist_id, playlist_id);
     }
 
     pub fn toggle_like(self: &Rc<Self>, t: &Track) {
