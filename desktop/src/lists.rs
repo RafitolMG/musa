@@ -40,8 +40,8 @@ pub struct List {
     /// What a click on a row plays, when it isn't this list's songs as they
     /// are.
     pub plays: Option<Plays>,
-    /// Its rows aren't one list (search results): a click plays that song
-    /// by itself.
+    /// Its rows aren't one list (search results): one still on YouTube
+    /// Music plays by itself, a song here with the others here.
     pub alone: bool,
 }
 
@@ -72,13 +72,29 @@ pub struct MenuOpts {
 impl List {
     /// What a click on row `i` plays, and where in it: the list as it shows
     /// it, the songs here and the ones still on YouTube Music alike, or its
-    /// `plays`; a search result by itself.
+    /// `plays`; see `alone` for search results.
     pub fn queue_from(&self, i: usize) -> Option<(Vec<Track>, usize)> {
         if let Some(p) = &self.plays {
             return Some((p.queue.clone(), p.offset + i));
         }
-        let t = self.tracks.get(i)?;
-        Some(if self.alone { (vec![t.clone()], 0) } else { (self.tracks.clone(), i) })
+        let t = resolved(self.tracks.get(i)?);
+        if !self.alone {
+            return Some((self.tracks.clone(), i));
+        }
+        if !t.playable() {
+            return Some((vec![t], 0));
+        }
+        let mut at = 0;
+        let mut queue = Vec::with_capacity(self.tracks.len());
+        for (j, x) in self.tracks.iter().map(resolved).enumerate() {
+            if x.playable() {
+                if j == i {
+                    at = queue.len();
+                }
+                queue.push(x);
+            }
+        }
+        Some((queue, at))
     }
 }
 
@@ -329,10 +345,10 @@ mod tests {
     }
 
     #[test]
-    fn a_search_result_plays_by_itself() {
+    fn a_search_result_from_youtube_music_plays_by_itself() {
         let l = List { tracks: vec![t("a", "mp3"), t("x", ""), t("b", "mp3")], alone: true, ..Default::default() };
         let (queue, at) = l.queue_from(2).unwrap();
-        assert_eq!((keys(&queue), at), (vec!["b/mp3/320".to_string()], 0));
+        assert_eq!((keys(&queue), at), (vec!["a/mp3/320".to_string(), "b/mp3/320".to_string()], 1));
         assert_eq!(keys(&l.queue_from(1).unwrap().0), ["x/preview"]);
     }
 
