@@ -659,6 +659,33 @@ body::after {
 }
 
 /* ============================================================
+   Shell motion (page changes are animated from script, in
+   app/shell/PageTransition.tsx)
+   ============================================================ */
+
+/* Sheets rise and dialogs pop, both with the tokens. On the way out a copy
+   of them goes (Overlay.tsx): it must not move or take a click itself. */
+.sheet {
+  animation: sheet-in var(--motion-mid) var(--motion-ease);
+}
+@media (min-width: 768px) {
+  .sheet {
+    animation-name: pop-in;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    animation-name: fade-in;
+  }
+}
+.overlay-ghost,
+.overlay-ghost * {
+  animation: none !important;
+  transition: none !important;
+  pointer-events: none !important;
+}
+
+/* ============================================================
    Type
    ============================================================ */
 .page-kicker {
