@@ -276,7 +276,12 @@ impl App {
                     Ok(added) => {
                         a.set_open(false);
                         let text = app.tp(if added > 0 { "track.addedTo" } else { "track.alreadyIn" }, &[("name", &name)]);
-                        if added > 0 { app.toast(&text) } else { app.toast_info(&text) }
+                        // the playlist lighting up in the sidebar says it
+                        if added == 0 {
+                            app.toast_info(&text);
+                        } else if !app.playlist_lit(&id, added) {
+                            app.toast(&text);
+                        }
                         app.refresh_lists();
                         app.playlist_changed(&id);
                     }

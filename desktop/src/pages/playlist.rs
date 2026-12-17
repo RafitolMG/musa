@@ -221,7 +221,10 @@ impl App {
             match r {
                 Ok(r) => {
                     let added = r.get("added").and_then(|v| v.as_bool()).unwrap_or(true);
-                    app.toast(&app.tp(if added { "track.addedTo" } else { "track.alreadyIn" }, &[("name", &name)]));
+                    // the playlist lighting up in the sidebar says it
+                    if !added || !app.playlist_lit(&id, 1) {
+                        app.toast(&app.tp(if added { "track.addedTo" } else { "track.alreadyIn" }, &[("name", &name)]));
+                    }
                     if here {
                         // its row folds away first (RowList), then goes
                         app.recs_mark(&t.video_id, 2);

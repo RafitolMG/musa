@@ -4,6 +4,7 @@ import { Icons } from "icons.slint";
 import { Session, Nav, Face } from "state.slint";
 import { Logo, Icon, Button, Variant, Hairline, VHairline, Halo, TipTouch, Kbd, KeyFocus, FocusRing } from "widgets/base.slint";
 import { Cover, Collage, CoverPlaceholder, Covers } from "widgets/cover.slint";
+import { Run } from "widgets/motion.slint";
 
 export struct PlaylistCard {
     id: string,
@@ -21,6 +22,9 @@ export global Lists {
     in property <int> liked-count: -1;
     in property <int> active-jobs;
     in property <bool> offline;
+    // A song just went into this one: bumping `lit-gen` lights it.
+    in property <string> lit;
+    in property <int> lit-gen;
     callback new-playlist();
 }
 
@@ -46,12 +50,30 @@ export component SideLink inherits Rectangle {
     in property <bool> active;
     in property <bool> full: Theme.lg;
     in property <string> tip;
+    // A song just went in (AnadirPlaylist): over `flash` going 0 to 1 it
+    // lights three times like a tube, a neon edge and its glow, dimming
+    // between.
+    in property <float> flash: 1;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
     min-height: 44px;
     border-radius: Theme.r-md;
     background: active ? Theme.hot.with-alpha(0.12) : touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
+    property <float> f: root.flash;
+    // lit at 10, 30 and 55 %, down to the dim edge at 20 and 42 %
+    property <float> glow: f >= 1 ? 0
+        : f < 0.1 ? f / 0.1
+        : f < 0.2 ? 1 - (f - 0.1) / 0.1
+        : f < 0.3 ? (f - 0.2) / 0.1
+        : f < 0.42 ? 1 - (f - 0.3) / 0.12
+        : f < 0.55 ? (f - 0.42) / 0.13
+        : 1 - (f - 0.55) / 0.45;
+    property <float> edge: f >= 1 ? 0 : f < 0.1 || f >= 0.55 ? root.glow : 0.4 + 0.6 * root.glow;
+    border-width: root.edge > 0 ? 1px : 0px;
+    border-color: Theme.hot.with-alpha(root.edge);
+    drop-shadow-blur: root.glow > 0 ? 12px : 0px;
+    drop-shadow-color: Theme.hot.with-alpha(0.6 * root.glow);
     Rectangle { visible: root.active; x: 0; width: 3px; background: Theme.hot; border-top-left-radius: Theme.r-md; border-bottom-left-radius: Theme.r-md; }
     kf := KeyFocus { activate => { root.clicked(); } }
     if kf.ring: FocusRing { }
@@ -273,6 +295,11 @@ component RowText inherits VerticalLayout {
 export component Sidebar inherits Rectangle {
     callback shortcuts();
     property <bool> full: Theme.lg;
+    // the playlist a song just went into lights up (SideLink's flash), not
+    // with reduced motion
+    light := Run { length: 450ms; }
+    property <int> lit-gen: Lists.lit-gen;
+    changed lit-gen => { light.go += 1; }
     width: Theme.sidebar-w;
     background: @linear-gradient(180deg, #0d0420eb 0%, #140826eb 100%);
     VHairline { x: parent.width - 1px; height: parent.height; ink: Theme.violet.with-alpha(0.22); }
@@ -336,6 +363,7 @@ export component Sidebar inherits Rectangle {
                 }
                 for p in Lists.mine: pl-link := SideLink {
                     active: Nav.page == "playlist" && Nav.arg == p.id;
+                    flash: p.id == Lists.lit ? light.t : 1;
                     tip: p.name;
                     clicked => { Nav.go("playlist", p.id); }
                     HorizontalLayout {
