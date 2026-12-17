@@ -25,7 +25,22 @@ the same inputs, so the home page, the radio card and autoplay agree on taste.
   − recent skips. A greedy pick then enforces an artist cap, no artist twice in
   a row, a redundancy penalty and a "discovery" slot (never-played track) every
   few picks. Each pick carries a `reason`: `similar`, `radio`, `favorite`,
-  `discovery`.
+  `discovery`. A song of the session the graph knows nothing of (a preview,
+  or one with no neighbours at all) has its own radio stand for its
+  neighbours: what it leads to, and what is like its first catalog matches.
+  While such a song weighs in the session (its share of the recency weights,
+  over `fill_from`) the queue takes previews of its radio for anyone, up to
+  `unseen_share` of that share, not only for a new listener.
+- **Playlist recommendations** (`recommend.for_playlist`,
+  `/api/playlists/{id}/recommendations`). Catalog and YouTube Music songs in
+  one ranking by how well they fit the playlist: the summed relatedness in
+  the radio of its songs (all those cached, up to 120, plus five more asked
+  for on each call), over how many have one, with the graph and the artist
+  taste only as tie-breakers. Each further song of an artist counts 0.6 less,
+  one of an artist skipped there half. `refresh` is the page of that ranking.
+  A queue started from them sends `playlist_id` to `/api/queue/next`: it goes
+  on with the best ones not offered yet, in `order`, and falls back to the
+  normal continuation when there are none.
 - **Radio** (`recommend.radio`, `/api/catalog/radio/{id}`): the same engine
   seeded with one track, plus not-yet-downloaded upstream tracks.
 - **Artist** (`artist.page`, `/api/artists/page`; `artist.continue_artist`).
@@ -178,6 +193,35 @@ asked for as the player does, they are 2.5 of her first ten and none of his.
 songs only he owns to 13% (60% hers, 27% previews); her mixes have nothing
 foreign left, and 14 of her 187 mix songs are also in his mixes, against 21
 of 169 before.
+
+## Previews and playlist recommendations (2026-12-17)
+
+Playing a recommendation of a playlist to hear whether it fit was followed by
+songs of the library. On the copy of 2026-12-17, the playlist of 90s dance
+(27 songs, 16 with cached radio) got this, before:
+
+- recommendations: one of each, the catalog half Spanish rap and trap (radio
+  relatedness 0, graph fit ≤ 0.01: picked by taste in general), the YouTube
+  Music half 90s dance;
+- the queue after a preview of «Pump Up The Jam»: its radio's catalog songs
+  first, then the session before it and favourites, and no previews (the
+  listener isn't new).
+
+After: the first page is the two catalog songs that fit (radio relatedness
+0.32 and 0.27) and eight YouTube Music ones (0.29 to 0.17); the rap
+playlists stay 68-100% catalog, because the catalog is what their radio
+leads to. Four pages never repeat a song; an ask takes 9-57 ms. The queue
+after the preview: 8 catalog songs, 6 of them dance or electronic and 2 rap, and 7 previews of
+its radio, spread among them.
+
+`replay --previews 15`, cut 2026-11-25 to 2026-12-17: the heavy listener goes
+from HR@10 0.372 to 0.368 (one hit of 250, on a song with no neighbours in the
+graph of the cut) with 9.8 catalog slots of 10, the new one stays at 0.515.
+Treating every song without co-listening as unknown cost 0.06 and was dropped.
+
+The players also play a list as a list: a row of a list that mixes catalog
+and YouTube Music songs starts a queue with all of them in order, not that
+song alone (search results excepted).
 
 ## Client side
 
