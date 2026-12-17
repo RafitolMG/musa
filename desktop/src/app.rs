@@ -815,6 +815,7 @@ impl App {
         let route = Route { page: page.into(), arg: arg.into() };
         self.keep_scroll();
         if self.history.borrow_mut().push(route) {
+            self.ui().global::<Nav>().set_backward(false);
             self.sync_nav();
             self.show_scroll(false);
         }
@@ -823,6 +824,7 @@ impl App {
     /// Swap the page on screen for another (after deleting what it showed).
     pub fn replace_route(self: &Rc<Self>, route: Route) {
         self.history.borrow_mut().replace(route);
+        self.ui().global::<Nav>().set_backward(false);
         self.sync_nav();
         self.show_scroll(false);
     }
@@ -830,6 +832,7 @@ impl App {
     pub fn back(self: &Rc<Self>) {
         self.keep_scroll();
         self.history.borrow_mut().back();
+        self.ui().global::<Nav>().set_backward(true);
         self.sync_nav();
         self.show_scroll(true);
     }
@@ -837,6 +840,7 @@ impl App {
     pub fn forward(self: &Rc<Self>) {
         self.keep_scroll();
         if self.history.borrow_mut().forward() {
+            self.ui().global::<Nav>().set_backward(false);
             self.sync_nav();
             self.show_scroll(true);
         }
