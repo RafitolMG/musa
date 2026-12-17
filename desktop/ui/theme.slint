@@ -67,6 +67,9 @@ export global Theme {
     out property <bool> short: md && height <= 520px;
     out property <length> sidebar-w: lg ? 264px : md ? 76px : 0px;
     out property <length> page-pad: xl ? 44px : md ? 32px : 16px;
+
+    // The system asks for less motion (src/motion.rs, read at start).
+    in property <bool> reduce-motion;
 }
 
 // The web's motion tokens (frontend/src/index.css, «Motion»): fast for
@@ -78,4 +81,7 @@ export global Motion {
     out property <duration> mid: 200ms;
     out property <duration> slow: 320ms;
     out property <easing> ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    // Reduced motion, as the web's: nothing loops, and what would move
+    // only fades.
+    out property <bool> reduce: Theme.reduce-motion;
 }

@@ -345,7 +345,8 @@ export component Notice inherits Rectangle {
 export component Skeleton inherits Rectangle {
     property <color> dim: #3d236673;
     property <color> lit: #5b378e8c;
-    property <float> t: mod(animation-tick() / 1ms, 1400) / 1400;
+    // still, with reduced motion
+    property <float> t: Motion.reduce ? 0 : mod(animation-tick() / 1ms, 1400) / 1400;
     property <float> u: mod(4 * t * t * (3 - 2 * t) + 1, 2);
     property <float> trough: u - 1;
     border-radius: 4px;

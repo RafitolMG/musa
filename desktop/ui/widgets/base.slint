@@ -60,8 +60,9 @@ export component Logo inherits Rectangle {
     property <length> word-w: word.preferred-width - word.letter-spacing;
     // Every 8 s, over its last 3 %: up 2px, down 1px, back. Only the hero
     // reads the clock, so the sidebar's logo never repaints.
-    property <float> vhs: mod(animation-tick() / 1ms, 8000) / 80;
-    property <length> jolt: !hero || vhs < 97 ? 0px
+    property <bool> jolts: hero && !Motion.reduce;
+    property <float> vhs: jolts ? mod(animation-tick() / 1ms, 8000) / 80 : 0;
+    property <length> jolt: !jolts || vhs < 97 ? 0px
         : vhs < 98 ? -2px * (vhs - 97)
         : vhs < 99 ? -2px + 3px * (vhs - 98)
         : 1px - 1px * (vhs - 99);
@@ -133,7 +134,7 @@ export component GlyphText inherits FlexboxLayout {
     }
 }
 
-// lucide LoaderCircle, spinning.
+// lucide LoaderCircle, spinning (still, with reduced motion).
 export component Spinner inherits Rectangle {
     in property <length> size: 16px;
     in property <color> tint: Theme.ink-mid;
@@ -144,7 +145,7 @@ export component Spinner inherits Rectangle {
         colorize: root.tint;
         width: root.size;
         height: root.size;
-        transform-rotation: mod(animation-tick() / 1ms, 1000) / 1000 * 360deg;
+        transform-rotation: Motion.reduce ? 0deg : mod(animation-tick() / 1ms, 1000) / 1000 * 360deg;
     }
 }
 

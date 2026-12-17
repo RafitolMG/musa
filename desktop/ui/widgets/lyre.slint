@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Motion } from "../theme.slint";
 import { Player } from "../state.slint";
 
 // One string of the lyre, in the mark's 120-unit grid (scripts/icons.py): a
@@ -32,7 +32,7 @@ export component LyreMark inherits Rectangle {
     in property <length> size: hero ? 96px : 28px;
     property <length> unit: size / 120;
     // 1.3 s a round; only the hero reads it, so only the hero animates
-    property <float> t: mod(animation-tick() / 1ms, 1300) / 1300;
+    property <float> t: Motion.reduce ? 0 : mod(animation-tick() / 1ms, 1300) / 1300;
     width: size;
     height: size;
     if !root.hero: Rectangle {
@@ -82,7 +82,7 @@ export component NowPlayingTick inherits Rectangle {
     // cells off the top of each string, beat by beat
     property <[int]> steps: [0, 2, 4, 2];
     for s[i] in [{ x: 5, w: 1, bottom: 13 }, { x: 7, w: 2, bottom: 14 }, { x: 10, w: 1, bottom: 13 }]: Rectangle {
-        property <int> off: root.playing ? root.steps[mod(Player.beat + i * 3, 4)] : 0;
+        property <int> off: root.playing && !Motion.reduce ? root.steps[mod(Player.beat + i * 3, 4)] : 0;
         x: s.x * root.cell;
         width: s.w * root.cell;
         height: (s.bottom - 5 - self.off) * root.cell;

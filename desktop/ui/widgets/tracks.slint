@@ -20,7 +20,7 @@ export component EqualizerTick inherits Rectangle {
         for i in 3: Rectangle {
             width: 3px;
             Rectangle {
-                property <float> h: root.playing ? a[mod(Player.beat * (i + 2) + i * 3, 8)] : 0.35;
+                property <float> h: root.playing && !Motion.reduce ? a[mod(Player.beat * (i + 2) + i * 3, 8)] : 0.35;
                 y: parent.height * (1 - h);
                 height: parent.height * h;
                 border-radius: 1px;
