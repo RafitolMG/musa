@@ -1,4 +1,5 @@
 """Engine v2: text keys, library search, queue continuation, related cache."""
+import dataclasses
 import json
 import math
 import threading
@@ -210,6 +211,30 @@ def test_upstream_radio_matches_other_uploads_of_owned_songs():
     res = queue.continue_queue(USER, [("engC0000001", False)], count=5, external=5, radio_lists=upstream)
     assert res.picks[0].video_id == "engC0000002"
     assert [e["video_id"] for e in res.external] == ["zzBrandNew1"]
+
+
+def test_a_preview_leads_the_queue_with_its_own_radio():
+    _seed_catalog()
+    # Someone with a long history (no previews for being new) heard their
+    # usual scene, then picked a song that isn't in the catalog.
+    warm = dataclasses.replace(taste.taste(model.snapshot(), USER), n_plays=100_000)
+    context = [("engA0000001", False), ("engB0000001", False), ("ytmOnly0001", False)]
+    upstream = {"ytmOnly0001": [
+        {"video_id": "engD0000001", "title": "Polka Rápida", "artist": "Banda Lejana"},
+        {"video_id": "ytmOnly0002", "title": "Polka Nueva", "artist": "Otra Banda", "duration_sec": 180},
+        {"video_id": "ytmOnly0003", "title": "Mazurca", "artist": "Otra Banda", "duration_sec": 200},
+    ]}
+    res = queue.continue_queue(USER, context, count=6, previews=6, taste=warm, radio_lists=upstream)
+    vids = [p.video_id for p in res.picks]
+    # its radio's song first, and what is like that one gets in too
+    assert vids[0] == "engD0000001" and "engD0000002" in vids
+    assert [e["video_id"] for e in res.external] == ["ytmOnly0002", "ytmOnly0003"]
+
+    # A song of the catalog brings no previews to the same listener.
+    upstream = {"engD0000001": upstream["ytmOnly0001"][1:]}
+    res = queue.continue_queue(USER, context[:2] + [("engD0000001", False)], count=6, previews=6,
+                               taste=warm, radio_lists=upstream)
+    assert res.external == []
 
 
 def test_cold_user_still_gets_a_queue():
