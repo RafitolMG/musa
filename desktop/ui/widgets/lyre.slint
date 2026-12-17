@@ -23,10 +23,11 @@ component MarkString inherits Rectangle {
     drop-shadow-color: glow ? Theme.hot.with-alpha(0.6) : transparent;
 }
 
-// The lyre: a white frame and strings from the crossbar into the bowl, in
-// the voice's colour. `hero` is the login's: the frame a double neon tube
-// split magenta and cyan, and five strings that rise and fall, one after
-// another.
+// The lyre, as the web's LyreMark (frontend/src/shared/ui/Lyre.tsx): the
+// frame cut in cyan and magenta like the wordmark, strings from the crossbar
+// into the bowl in the voice's colour, and the white frame over them. `hero`
+// is the login's: the frame a double neon tube split magenta and cyan, and
+// five strings that rise and fall, one after another.
 export component LyreMark inherits Rectangle {
     in property <bool> hero;
     in property <length> size: hero ? 96px : 28px;
@@ -36,6 +37,14 @@ export component LyreMark inherits Rectangle {
     width: size;
     height: size;
     if !root.hero: Rectangle {
+        // the frame alone (scripts/icons.py), tinted for the cut's copies
+        for c in [{ dx: -4, ink: Theme.cool }, { dx: 4, ink: Theme.magenta }]: Image {
+            x: c.dx * root.unit;
+            width: root.size;
+            height: root.size;
+            source: @image-url("../img/lyre-frame-small.svg");
+            colorize: c.ink;
+        }
         for s in [{ cx: 46, bottom: 103.5 }, { cx: 60, bottom: 105 }, { cx: 74, bottom: 103.5 }]: MarkString {
             unit: root.unit; cx: s.cx; top: 30; bottom: s.bottom; thick: 8.5;
         }

@@ -214,8 +214,9 @@ def tube_frame():
 
 def app_logos():
     img = ROOT / 'desktop/ui/img'
-    # the strings are drawn apart, under this
-    (img / 'lyre-frame-small.svg').write_text(svg(''.join(frame(c, 11, dx) for c, dx in ON_PAGE) + frame(INK, 11)))
+    # The frame alone: lyre.slint draws it three times, the cut's copies
+    # tinted under the strings and the white one over them.
+    (img / 'lyre-frame-small.svg').write_text(svg(frame(INK, 11)))
     (img / 'lyre-frame.svg').write_text(tube_frame())
     (ROOT / 'frontend/public/favicon.svg').write_text(pixel(HOT))
 
