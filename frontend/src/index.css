@@ -1402,6 +1402,46 @@ svg.lucide {
 /* ============================================================
    Player motion
    ============================================================ */
+/* "Now playing" opens out of the bar's cover (features/player/coverFlight.ts):
+   the cover travels while the sheet comes up, and the rest of the sheet
+   follows 120 ms later. Closing, it all fades at once. The bar steps back
+   behind the sheet meanwhile. */
+.np-ghost {
+  position: fixed;
+  z-index: 61;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-page-mid);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.np-late {
+  animation: np-late var(--motion-mid) var(--motion-ease) var(--motion-fast) backwards;
+}
+@keyframes np-late {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.now-playing.is-closing {
+  pointer-events: none;
+}
+.now-playing.is-closing .np-late {
+  animation: fade-out var(--motion-fast) linear forwards;
+}
+.player-desktop,
+.player-mini {
+  transition: opacity var(--motion-mid) linear;
+}
+.player-desktop.is-behind,
+.player-mini.is-behind {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--motion-fast);
+}
+
 /* Play and pause are one shape in two halves: the triangle splits and each
    half becomes a bar. Pressed, the button sinks a little. */
 .pp-btn {
@@ -1480,6 +1520,9 @@ svg.lucide {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .np-late {
+    animation: none;
+  }
   .pp-btn,
   .pp-glyph,
   .pp-glyph > span {
