@@ -84,4 +84,21 @@ export global Motion {
     // Reduced motion, as the web's: nothing loops, and what would move
     // only fades.
     out property <bool> reduce: Theme.reduce-motion;
+
+    // `ease` for a clock read by hand, within 2.5 % of it.
+    public pure function eased(x: float) -> float {
+        1 - pow(1 - clamp(x, 0, 1), 5)
+    }
+
+    // The web's neon-ignite: how lit a tube coming on is, two flickers, at
+    // `t` of its run.
+    public pure function ignite(t: float) -> float {
+        t <= 0 ? 0
+            : t < 0.12 ? t / 0.12
+            : t < 0.2 ? 1 - 0.85 * (t - 0.12) / 0.08
+            : t < 0.34 ? 0.15 + 0.85 * (t - 0.2) / 0.14
+            : t < 0.42 ? 1 - 0.6 * (t - 0.34) / 0.08
+            : t < 0.55 ? 0.4 + 0.6 * (t - 0.42) / 0.13
+            : 1
+    }
 }

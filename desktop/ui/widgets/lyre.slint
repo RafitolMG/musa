@@ -1,66 +1,70 @@
 import { Theme, Motion } from "../theme.slint";
 import { Player } from "../state.slint";
 
-// One string of the lyre, in the mark's 120-unit grid (scripts/icons.py): a
-// round-capped line from `top` down to `bottom`, `thick` wide, in the voice's
-// colour. `scale` shortens it from the top. The login's glow and fade to the
-// lighter ink come with `glow`.
-component MarkString inherits Rectangle {
-    in property <length> unit;
-    in property <float> cx;
-    in property <float> top;
-    in property <float> bottom;
-    in property <float> thick;
-    in property <float> scale: 1;
-    in property <bool> glow;
-    x: (cx - thick / 2) * unit;
-    width: thick * unit;
-    height: (bottom - top + thick) * scale * unit;
-    y: (bottom + thick / 2) * unit - self.height;
-    border-radius: self.width / 2;
-    background: glow ? @linear-gradient(180deg, Theme.hot-ink 0%, Theme.hot 100%) : Theme.hot;
-    drop-shadow-blur: glow ? 4px : 0px;
-    drop-shadow-color: glow ? Theme.hot.with-alpha(0.6) : transparent;
+// When the big lyre began to come on. Rust arms it once the window has
+// drawn its first frame, so the start screen's lyre comes on in sight; the
+// login's goes on from where that one was, and app.slint clears it once
+// signed in, so a later login lights it again.
+export global Intro {
+    in property <bool> armed;
+    in-out property <duration> start: -1ms;
 }
 
 // The lyre, as the web's LyreMark (frontend/src/shared/ui/Lyre.tsx): the
-// frame cut in cyan and magenta like the wordmark, strings from the crossbar
-// into the bowl in the voice's colour, and the white frame over them. `hero`
-// is the login's: the frame a double neon tube split magenta and cyan, and
-// five strings that rise and fall, one after another.
+// frame cut in cyan and magenta like the wordmark, three strings from the
+// crossbar into the bowl in the voice's colour, and the white frame over
+// them. `hero`, the start screen's and the login's, comes on like a neon
+// tube: the copies meet at their place while the frame flickers on, then
+// the strings, which go on being plucked one after another.
 export component LyreMark inherits Rectangle {
     in property <bool> hero;
     in property <length> size: hero ? 96px : 28px;
     property <length> unit: size / 120;
-    // 1.3 s a round; only the hero reads it, so only the hero animates
-    property <float> t: Motion.reduce ? 0 : mod(animation-tick() / 1ms, 1300) / 1300;
+    // ms since it began to come on; only the hero reads the clock, and with
+    // reduced motion it's lit and still
+    property <bool> moving: hero && !Motion.reduce;
+    property <float> ms: !moving ? 9999 : Intro.start < 0ms ? 0 : (animation-tick() - Intro.start) / 1ms;
+    init => {
+        if root.hero && Intro.armed && Intro.start < 0ms { Intro.start = animation-tick(); }
+    }
+    // the copies come from 26 units further out, clear, in 420 ms; the
+    // frame flickers on from 250 ms, the strings fade in at 900
+    property <float> meet: Motion.eased(root.ms / 420);
+    property <float> lit: Motion.ignite((root.ms - 250) / 800);
+    property <float> strung: clamp((root.ms - 900) / 200, 0, 1);
     width: size;
     height: size;
-    if !root.hero: Rectangle {
-        // the frame alone (scripts/icons.py), tinted for the cut's copies
-        for c in [{ dx: -4, ink: Theme.cool }, { dx: 4, ink: Theme.magenta }]: Image {
-            x: c.dx * root.unit;
-            width: root.size;
-            height: root.size;
-            source: @image-url("../img/lyre-frame-small.svg");
-            colorize: c.ink;
-        }
-        for s in [{ cx: 46, bottom: 103.5 }, { cx: 60, bottom: 105 }, { cx: 74, bottom: 103.5 }]: MarkString {
-            unit: root.unit; cx: s.cx; top: 30; bottom: s.bottom; thick: 8.5;
-        }
+    // the frame alone (scripts/icons.py), tinted for the copies
+    for c in [{ side: -1, ink: Theme.cool }, { side: 1, ink: Theme.magenta }]: Image {
+        x: c.side * (4 + 26 * (1 - root.meet)) * root.unit;
+        width: root.size;
+        height: root.size;
+        source: @image-url("../img/lyre-frame.svg");
+        colorize: c.ink;
+        opacity: root.meet;
     }
-    if root.hero: Rectangle {
-        // inside the tube; `ahead`: how far into its round each one starts, in seconds
-        for s in [{ cx: 45, bottom: 94, ahead: 0.15 }, { cx: 52.5, bottom: 95.5, ahead: 0.85 }, { cx: 60, bottom: 96, ahead: 0.45 }, { cx: 67.5, bottom: 95.5, ahead: 1.1 }, { cx: 75, bottom: 94, ahead: 0.6 }]: MarkString {
-            unit: root.unit; cx: s.cx; top: 40; bottom: s.bottom; thick: 5.5; glow: true;
-            // 1 → 0.55 → 1, eased at both ends
-            scale: 1 - 0.225 * (1 - cos(360deg * (root.t + s.ahead / 1.3)));
-        }
+    // A pluck every 1.8 s, `at` its time in the round: a small shake across
+    // that dies out in 0.7 s, the ends held at the crossbar and the bowl.
+    for s in [{ cx: 46, bottom: 103.5, at: 600 }, { cx: 60, bottom: 105, at: 0 }, { cx: 74, bottom: 103.5, at: 1200 }]: wire := Path {
+        property <float> since: mod(root.ms - 1100 - s.at + 3600, 1800);
+        property <float> shake: !root.moving || root.ms < 1100 || self.since >= 700 ? 0
+            : 7 * pow(1 - self.since / 700, 2) * sin(self.since * 3.24deg);
+        width: root.size;
+        height: root.size;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        stroke: Theme.hot;
+        stroke-width: 8.5 * root.unit;
+        stroke-line-cap: round;
+        opacity: root.strung;
+        MoveTo { x: s.cx; y: 30; }
+        QuadraticTo { control-x: s.cx + wire.shake; control-y: (30 + s.bottom) / 2; x: s.cx; y: s.bottom; }
     }
     Image {
-        width: parent.width;
-        height: parent.height;
-        source: root.hero ? @image-url("../img/lyre-frame.svg") : @image-url("../img/lyre-frame-small.svg");
+        width: root.size;
+        height: root.size;
+        source: @image-url("../img/lyre-frame.svg");
+        opacity: root.lit;
     }
 }
 

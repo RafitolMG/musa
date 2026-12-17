@@ -5,6 +5,7 @@ import { Session, Nav, Toasts, Toast, ToastKind, Player, Act, Cards, CardItem, T
 import { Backdrop, Sunset, Scanlines } from "widgets/backdrop.slint";
 import { Covers } from "widgets/cover.slint";
 import { Logo, Icon, Spinner, Tip, TipTouch, TipLayer, TextLimit } from "widgets/base.slint";
+import { Intro } from "widgets/lyre.slint";
 import { Sidebar, TopBar, MobileTopBar, BottomNav, Lists, PlaylistCard } from "shell.slint";
 import { LoginPage } from "pages/login.slint";
 import { HomePage, HomeState } from "pages/home.slint";
@@ -27,7 +28,7 @@ import { MenuAnchor } from "widgets/menu.slint";
 import { PlEdit, PlaylistEditSheet, PlaylistDeleteSheet } from "playlist.slint";
 import { Upd, UpdateNotice } from "update.slint";
 
-export { Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
+export { Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
 
 // `.toast`: what kind it is, the text, its action and an ✕. It pops in, and
 // its clock stops while the pointer is over it.
@@ -112,7 +113,11 @@ export component AppWindow inherits Window {
     // A field that had the keys can go with its page or sheet, and nothing
     // gets them then: they come back here.
     property <bool> signed-in: Session.signed-in;
-    changed signed-in => { if self.signed-in { keys.focus(); } }
+    // a later login's lyre comes on again
+    changed signed-in => { if self.signed-in { keys.focus(); Intro.start = -1ms; } }
+    // The window is up: the start screen's lyre comes on now.
+    property <bool> armed: Intro.armed;
+    changed armed => { if Intro.start < 0ms { Intro.start = animation-tick(); } }
     property <int> refocus-asked: Nav.refocus;
     changed refocus-asked => { keys.focus(); }
 

@@ -1,7 +1,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
-import { LyreMark } from "lyre.slint";
+import { LyreMark, Intro } from "lyre.slint";
 
 // A lucide glyph tinted like the web's `currentColor`.
 export component Icon inherits Image {
@@ -48,19 +48,26 @@ export component ChromaText inherits Rectangle {
 }
 
 // The lyre and "MUSA". `compact` for the rail: the word alone. `hero` for
-// login: a bigger lyre over the word, the word glowing magenta
-// (`.text-chromatic-strong`) and the whole of it jolted by `.vhs-tracking`.
+// the start screen and login: a bigger lyre over the word, the word glowing
+// magenta (`.text-chromatic-strong`) and the whole of it jolted by
+// `.vhs-tracking`. The hero's word comes in once its lyre is lit, its
+// letters closing up.
 export component Logo inherits Rectangle {
     in property <bool> compact;
     in property <bool> hero;
     property <length> mark: hero ? 96px : 28px;
     property <length> gap: hero ? 20px : 8px;
-    // Monoton's letter spacing comes after the last letter too; a box that
-    // took it in would centre the word a little to the left.
-    property <length> word-w: word.preferred-width - word.letter-spacing;
-    // Every 8 s, over its last 3 %: up 2px, down 1px, back. Only the hero
-    // reads the clock, so the sidebar's logo never repaints.
+    // Only the hero reads the clock, so the sidebar's logo never repaints.
     property <bool> jolts: hero && !Motion.reduce;
+    // as the lyre's (Intro): in from 1 s, in 320 ms
+    property <float> ms: !jolts ? 9999 : Intro.start < 0ms ? 0 : (animation-tick() - Intro.start) / 1ms;
+    property <float> settle: Motion.eased((root.ms - 1000) / 320);
+    property <length> spread: (1 - root.settle) * 0.2 * word.font-size;
+    // Monoton's letter spacing comes after the last letter too; a box that
+    // took it in would centre the word a little to the left. Laid out as it
+    // ends, with its letters together.
+    property <length> word-w: word.preferred-width - word.letter-spacing - 4 * root.spread;
+    // Every 8 s, over its last 3 %: up 2px, down 1px, back.
     property <float> vhs: jolts ? mod(animation-tick() / 1ms, 8000) / 80 : 0;
     property <length> jolt: !jolts || vhs < 97 ? 0px
         : vhs < 98 ? -2px * (vhs - 97)
@@ -80,6 +87,7 @@ export component Logo inherits Rectangle {
         // of the word in rings around it make the haze, hugging the letters.
         if root.hero: Rectangle {
             x: word.x; y: word.y; width: word.width; height: word.height;
+            opacity: root.settle;
             for o in [
                 { x: 3, y: 0, a: 0.07 }, { x: -3, y: 0, a: 0.07 }, { x: 0, y: 3, a: 0.07 }, { x: 0, y: -3, a: 0.07 },
                 { x: 2, y: 2, a: 0.07 }, { x: -2, y: 2, a: 0.07 }, { x: 2, y: -2, a: 0.07 }, { x: -2, y: -2, a: 0.07 },
@@ -93,15 +101,16 @@ export component Logo inherits Rectangle {
         }
         // `leading-none`: the word's box is one font-size tall, glyphs centred in it.
         word := ChromaText {
-            x: root.hero ? (root.width - root.word-w) / 2 : root.compact ? 0 : root.mark + root.gap;
+            x: root.hero ? (root.width - self.preferred-width + self.letter-spacing) / 2 : root.compact ? 0 : root.mark + root.gap;
             y: (root.hero ? root.mark + root.gap : (root.height - self.font-size) / 2) + (self.font-size - self.preferred-height) / 2;
             width: self.preferred-width;
             height: self.preferred-height;
             text: "MUSA";
             font-family: Theme.display;
             font-size: hero ? (Theme.md ? 72px : 56px) : compact ? 16px : 24px;
-            letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size;
+            letter-spacing: (hero || !compact ? 0.12 : 0.04) * self.font-size + root.spread;
             split: hero ? 3px : 2px;
+            opacity: root.settle;
         }
     }
     @children
