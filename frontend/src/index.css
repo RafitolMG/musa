@@ -1399,6 +1399,66 @@ svg.lucide {
   }
 }
 
+/* ============================================================
+   Player motion
+   ============================================================ */
+/* Play and pause are one shape in two halves: the triangle splits and each
+   half becomes a bar. Pressed, the button sinks a little. */
+.pp-btn {
+  transition:
+    transform var(--motion-fast) var(--motion-ease),
+    scale var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast),
+    border-color var(--motion-fast),
+    box-shadow var(--motion-fast),
+    filter var(--motion-fast);
+}
+.pp-btn:active {
+  scale: 0.94;
+}
+.pp-glyph {
+  position: relative;
+  display: block;
+  width: 0.92em;
+  height: 1em;
+  font-size: 15px;
+  /* The triangle's weight sits left of its box. */
+  transform: translateX(0.16em);
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+.pp-glyph.is-lg {
+  font-size: 24px;
+}
+.pp-glyph > span {
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  transition: clip-path var(--motion-fast) var(--motion-ease);
+}
+.pp-glyph > span:first-child {
+  clip-path: polygon(0 0, 50% 25%, 50% 75%, 0 100%);
+}
+.pp-glyph > span:last-child {
+  clip-path: polygon(50% 25%, 100% 50%, 100% 50%, 50% 75%);
+}
+.pp-glyph.is-pause {
+  transform: none;
+}
+.pp-glyph.is-pause > span:first-child {
+  clip-path: polygon(4% 0, 36% 0, 36% 100%, 4% 100%);
+}
+.pp-glyph.is-pause > span:last-child {
+  clip-path: polygon(64% 0, 96% 0, 96% 100%, 64% 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pp-btn,
+  .pp-glyph,
+  .pp-glyph > span {
+    transition: none;
+  }
+}
+
 /* A daily mix's colour, drawn as a static equalizer along the bottom of its
    cover. The bar heights come from the mix (MixCard). */
 .mix-eq {

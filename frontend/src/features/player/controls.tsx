@@ -2,8 +2,6 @@ import { useRef, useState } from 'react'
 import {
   Heart,
   LoaderCircle,
-  Pause,
-  Play,
   Repeat,
   Repeat1,
   Shuffle,
@@ -99,25 +97,22 @@ export function PlayPauseButton({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) 
   const loading = (p.isBuffering && p.isPlaying) || p.loadingNext
   const label = loading ? t('player.buffering') : p.isPlaying ? t('common.pause') : t('common.play')
   const dims = size === 'lg' ? 'size-[4.5rem]' : size === 'md' ? 'size-11 short:size-10' : 'size-10'
-  const icon = size === 'lg' ? 'size-8' : 'size-5'
-  const cls =
-    size === 'sm'
-      ? 'text-ink-hi hover:text-white'
-      : 'play-fab text-page'
+  const cls = size === 'sm' ? 'text-ink-hi hover:text-white' : 'play-fab text-page'
   return (
     <button
       type="button"
       onClick={p.togglePlay}
       aria-label={label}
       title={label}
-      className={`focus-vis ${dims} shrink-0 rounded-full inline-flex items-center justify-center transition active:scale-95 ${cls}`}
+      className={`focus-vis pp-btn ${dims} shrink-0 rounded-full inline-flex items-center justify-center ${cls}`}
     >
       {loading ? (
-        <LoaderCircle className={`${icon} animate-spin`} />
-      ) : p.isPlaying ? (
-        <Pause className={`${icon} fill-current`} />
+        <LoaderCircle className={`${size === 'lg' ? 'size-8' : 'size-5'} animate-spin`} />
       ) : (
-        <Play className={`${icon} fill-current translate-x-[1px]`} />
+        <span className={`pp-glyph ${size === 'lg' ? 'is-lg' : ''} ${p.isPlaying ? 'is-pause' : ''}`} aria-hidden>
+          <span />
+          <span />
+        </span>
       )}
     </button>
   )
