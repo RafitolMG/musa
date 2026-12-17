@@ -148,3 +148,51 @@ test('a recommendation from YouTube Music plays the batch on from there', async 
   await expectNowPlaying(page, items[from].title)
   await expect.poll(() => queueTitles(page)).toEqual(items.slice(from).map((x) => x.title))
 })
+
+test('at the end of the batch the queue goes on with more recommendations, in their order', async ({ page }) => {
+  const items = await openGym(page)
+  const asked: { body: { playlist_id?: string; exclude: string[] }; res: { items: Rec[]; external: Rec[]; order?: string[] } }[] = []
+  page.on('response', async (r) => {
+    if (r.url().endsWith('/api/queue/next') && r.ok()) asked.push({ body: r.request().postDataJSON(), res: await r.json() })
+  })
+
+  // A few songs from the end the player asks for what follows.
+  const last = items.at(-1)!
+  await recRow(page, last).click()
+  await expectNowPlaying(page, last.title)
+  await expect.poll(() => asked.length).toBe(1)
+  const [{ body, res }] = asked
+  expect(body.playlist_id).toBe('pl-gym')
+  expect(res.order, 'more recommendations of the playlist').toBeTruthy()
+  expect(res.items.length).toBeGreaterThan(0)
+  expect(res.external.length).toBeGreaterThan(0)
+  for (const x of items) expect(res.order).not.toContain(x.video_id)
+  for (const id of seedPlaylist('gym').track_ids) expect(res.order).not.toContain(id)
+
+  const titleOf = new Map([...res.items, ...res.external].map((x) => [x.video_id, x.title]))
+  await playerBar(page).queueButton.click()
+  await expect.poll(() => queueTitles(page)).toEqual([last.title, ...res.order!.map((id) => titleOf.get(id))])
+  await playerBar(page).next.click()
+  await expectNowPlaying(page, titleOf.get(res.order![0])!)
+  await expectAudible(page)
+})
+
+test('the queue of recommendations keeps asking for them after a reload', async ({ page }) => {
+  let reloaded = false
+  const asked: { playlist_id?: string; reloaded: boolean }[] = []
+  await page.route('**/api/queue/next', (r) => {
+    asked.push({ playlist_id: r.request().postDataJSON().playlist_id, reloaded })
+    return r.fulfill({ json: { items: [], external: [] } })
+  })
+  const items = await openGym(page)
+  const last = items.findLast((x) => x.source === 'catalog')!
+  await recRow(page, last).click()
+  await expectNowPlaying(page, last.title)
+
+  // The previews don't survive it, so the song playing is the last one left.
+  reloaded = true
+  await page.reload()
+  await expectNowPlaying(page, last.title)
+  await expect.poll(() => asked.filter((x) => x.reloaded).length).toBeGreaterThan(0)
+  expect(asked.map((x) => x.playlist_id)).toEqual(asked.map(() => 'pl-gym'))
+})
