@@ -4,7 +4,7 @@ import { Icons } from "icons.slint";
 import { Player } from "state.slint";
 import { Icon, TipTouch, PlayGlyph } from "widgets/base.slint";
 import { NowPlayingTick } from "widgets/lyre.slint";
-import { CoverCut, Tracking } from "widgets/motion.slint";
+import { CoverCut, Tracking, Run } from "widgets/motion.slint";
 import { Cover } from "widgets/cover.slint";
 
 // The web's `filter: drop-shadow(0 0 Npx …)` round a lit icon: a soft halo
@@ -54,9 +54,40 @@ export component LikeButton inherits Rectangle {
     animate background { duration: Motion.fast; easing: Motion.ease; }
     property <color> ink: Player.liked ? Theme.hot : touch.has-hover ? Theme.ink-hi : Theme.ink-lo;
     animate ink { duration: Motion.fast; easing: Motion.ease; }
-    if Player.liked: Halo { size: root.icon-size + 12px; glow: Theme.hot.with-alpha(0.5); }
-    Icon { source: Player.liked ? Icons.heart-filled : Icons.heart; size: root.icon-size; tint: root.ink; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { Player.like(); } }
+    // MeGusta: liked, the heart comes on like a neon tube, swelling, and
+    // lets a ring go; unliked, it only dims in. Neither with reduced motion.
+    lit := Run { length: Motion.slow; }
+    unlit := Run { length: Motion.fast; }
+    property <float> lt: lit.t;
+    property <float> swell: lt < 0.2 ? 0.8 + 0.35 * lt / 0.2 : lt < 0.75 ? 1.15 - 0.15 * (lt - 0.2) / 0.55 : 1;
+    property <float> glow: lt < 0.2 ? 0.3 + 0.7 * lt / 0.2
+        : lt < 0.35 ? 1 - 0.65 * (lt - 0.2) / 0.15
+        : lt < 0.5 ? 0.35 + 0.65 * (lt - 0.35) / 0.15
+        : lt < 0.62 ? 1 - 0.4 * (lt - 0.5) / 0.12
+        : lt < 0.75 ? 0.6 + 0.4 * (lt - 0.62) / 0.13
+        : 1;
+    property <float> ring: Motion.eased(lt);
+    if lt < 1: Rectangle {
+        width: root.icon-size + 12px; height: self.width;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.hot;
+        transform-scale: 0.6 + 0.9 * root.ring;
+        opacity: 0.9 * (1 - root.ring);
+    }
+    Rectangle {
+        transform-scale: root.swell;
+        opacity: root.glow * (0.4 + 0.6 * unlit.t);
+        if Player.liked: Halo { size: root.icon-size + 12px; glow: Theme.hot.with-alpha(0.5); }
+        Icon { source: Player.liked ? Icons.heart-filled : Icons.heart; size: root.icon-size; tint: root.ink; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if Player.liked { unlit.go += 1; } else { lit.go += 1; }
+            Player.like();
+        }
+    }
 }
 
 // A link over its part of an ArtistLinks line, found by measuring the text
