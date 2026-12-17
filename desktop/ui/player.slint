@@ -303,7 +303,11 @@ export component VolumeControl inherits HorizontalLayout {
 }
 
 export component PlayerBar inherits Rectangle {
+    // the cover is away in Now Playing, or on its way there or back
+    in property <bool> art-away;
     height: Theme.short ? 68px : 92px;
+    opacity: Player.now-open ? 0 : 1;
+    animate opacity { duration: Motion.fast; easing: linear; }
     background: @linear-gradient(180deg, #1a0a2ef5 0%, #0d0420fc 100%);
     drop-shadow-blur: 40px; drop-shadow-offset-y: -10px; drop-shadow-color: #0000008c;
     Rectangle { y: 0; height: 1px; background: Theme.violet.with-alpha(0.3); }
@@ -324,7 +328,7 @@ export component PlayerBar inherits Rectangle {
             spacing: 12px;
             art := Rectangle {
                 width: Theme.short ? 44px : 56px; height: self.width; y: (parent.height - self.height) / 2;
-                Cover { url: Player.cover; px: 56; }
+                Cover { url: Player.cover; px: 56; visible: !root.art-away; }
                 TouchArea { mouse-cursor: pointer; clicked => { Player.open-now(true); } }
             }
             VerticalLayout {
@@ -386,7 +390,11 @@ export component PlayerBar inherits Rectangle {
 // The phone layout's player (`.player-mini`), floating over the tabs: the
 // song opens the full player; like, play/pause, and a thin progress line.
 export component MiniPlayer inherits Rectangle {
+    // as the bar's
+    in property <bool> art-away;
     height: 60px;
+    opacity: Player.now-open ? 0 : 1;
+    animate opacity { duration: Motion.fast; easing: linear; }
     border-radius: 6px;
     background: @linear-gradient(90deg, #3d1654fa 0%, #260e40fa 100%);
     border-width: 1px;
@@ -404,7 +412,7 @@ export component MiniPlayer inherits Rectangle {
                 spacing: 12px;
                 Rectangle {
                     width: 40px; height: 40px; y: (parent.height - self.height) / 2;
-                    Cover { url: Player.cover; px: 40; }
+                    Cover { url: Player.cover; px: 40; visible: !root.art-away; }
                 }
                 VerticalLayout {
                     alignment: center;

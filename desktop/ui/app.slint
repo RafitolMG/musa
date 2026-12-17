@@ -3,7 +3,7 @@ import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Session, Nav, Toasts, Toast, ToastKind, Player, Act, Cards, CardItem, TrackItem, QueueState, QueueRow, Rows } from "state.slint";
 import { Backdrop, Sunset, Scanlines } from "widgets/backdrop.slint";
-import { Covers } from "widgets/cover.slint";
+import { Covers, Cover } from "widgets/cover.slint";
 import { Logo, Icon, Spinner, Tip, TipTouch, TipLayer, TextLimit } from "widgets/base.slint";
 import { Intro } from "widgets/lyre.slint";
 import { Sidebar, TopBar, MobileTopBar, BottomNav, Lists, PlaylistCard } from "shell.slint";
@@ -11,7 +11,7 @@ import { LoginPage } from "pages/login.slint";
 import { HomePage, HomeState } from "pages/home.slint";
 import { PlayerBar, MiniPlayer } from "player.slint";
 import { QueuePanel } from "queue.slint";
-import { NowPlaying } from "nowplaying.slint";
+import { NowPlaying, NowArt } from "nowplaying.slint";
 import { CollectionPage, Coll, ShelfData } from "pages/collection.slint";
 import { ArtistPage, Art } from "pages/artist.slint";
 import { LibraryPage, Lib } from "pages/library.slint";
@@ -180,9 +180,22 @@ export component AppWindow inherits Window {
         // the mini player and the 6px between it and the tabs
         property <length> mini-h: phone && Player.active ? 66px : 0px;
         property <length> body-h: self.height - self.bar-h - self.tabs-h - self.mini-h;
+        // Now Playing (Sonando) comes up over all this while the bar's cover
+        // flies to its place in it, and goes back down the same way: 320 ms,
+        // clear in 200. With reduced motion it only fades.
+        property <float> rise: Player.now-open ? 1 : 0;
+        animate rise { duration: Motion.slow; easing: Motion.ease; enabled: !Motion.reduce; }
+        property <float> np-clear: Player.now-open ? 1 : 0;
+        animate np-clear { duration: Motion.mid; easing: linear; }
+        property <bool> flying: !Motion.reduce && self.rise > 0 && self.rise < 1;
+        // what it covers stays until it's all up
+        property <bool> np-covers: Player.now-open && self.rise >= 1 && self.np-clear >= 1;
+        // the bar's cover, where it flies from
+        property <length> bar-art: phone ? 40px : Theme.short ? 44px : 56px;
+        property <length> bar-art-y: phone ? self.height - self.tabs-h - 6px - 50px : self.height - self.bar-h + (self.bar-h - self.bar-art) / 2;
         // Both kept in GPU layers: while music plays only the bar changes, and
         // the full-window player hides them (it's opaque; they'd still be drawn).
-        if !main.phone: Sidebar { x: 0; y: 0; height: parent.body-h; cache-rendering-hint: true; visible: !Player.now-open; shortcuts => { Nav.shortcuts-open = true; } }
+        if !main.phone: Sidebar { x: 0; y: 0; height: parent.body-h; cache-rendering-hint: true; visible: !main.np-covers; shortcuts => { Nav.shortcuts-open = true; } }
         Rectangle {
             x: Theme.sidebar-w;
             y: 0;
@@ -191,7 +204,7 @@ export component AppWindow inherits Window {
             // a page never draws over the bars around it
             clip: true;
             cache-rendering-hint: true;
-            visible: !Player.now-open;
+            visible: !main.np-covers;
             VerticalLayout {
                 if !main.phone && Nav.can-back: TopBar { }
                 if main.phone: MobileTopBar { shortcuts => { Nav.shortcuts-open = true; } }
@@ -217,10 +230,19 @@ export component AppWindow inherits Window {
             y: 8px;
             height: parent.height - parent.bar-h - 16px;
         }
-        if Player.active && !Player.now-open && !main.phone: PlayerBar { y: parent.height - self.height; width: parent.width; }
-        if Player.active && !Player.now-open && main.phone: MiniPlayer { x: 8px; y: parent.height - parent.tabs-h - 6px - self.height; width: parent.width - 16px; }
-        if main.phone && !Player.now-open: BottomNav { y: parent.height - self.height; width: parent.width; }
-        if Player.active && Player.now-open: NowPlaying { }
+        if Player.active && !main.np-covers && !main.phone: PlayerBar { y: parent.height - self.height; width: parent.width; art-away: main.rise > 0; }
+        if Player.active && !main.np-covers && main.phone: MiniPlayer { x: 8px; y: parent.height - parent.tabs-h - 6px - self.height; width: parent.width - 16px; art-away: main.rise > 0; }
+        if main.phone && !main.np-covers: BottomNav { y: parent.height - self.height; width: parent.width; }
+        if Player.active && (Player.now-open || main.rise > 0 || main.np-clear > 0): NowPlaying { rise: main.rise; clear: main.np-clear; flying: main.flying; }
+        if Player.active && main.flying: Cover {
+            x: 16px + (NowArt.x - 16px) * main.rise;
+            y: main.bar-art-y + (NowArt.y - main.bar-art-y) * main.rise;
+            width: main.bar-art + (NowArt.size - main.bar-art) * main.rise;
+            height: self.width;
+            url: Player.cover;
+            px: 480;
+            radius: 2px + 4px * main.rise;
+        }
         if AddTo.open: AddToSheet { }
         if PlEdit.open: PlaylistEditSheet { }
         if PlEdit.deleting: PlaylistDeleteSheet { }

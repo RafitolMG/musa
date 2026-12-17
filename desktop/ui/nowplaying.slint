@@ -34,8 +34,28 @@ component SleepMenu inherits PopupWindow {
 }
 
 
-// The song's art, square.
+// Where the big art rests, from Now Playing's corner: the bar's cover flies
+// there when it opens, and back from there when it closes (app.slint).
+export global NowArt {
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> size;
+}
+
+// The song's art, square. `origin` is Now Playing's corner; `hidden` while
+// the flying cover stands in for it.
 component Art inherits Rectangle {
+    in property <length> origin-x;
+    in property <length> origin-y;
+    in property <bool> hidden;
+    property <length> at-x: self.absolute-position.x - root.origin-x;
+    property <length> at-y: self.absolute-position.y - root.origin-y;
+    function report() { NowArt.x = root.at-x; NowArt.y = root.at-y; NowArt.size = root.width; }
+    init => { root.report(); }
+    changed at-x => { root.report(); }
+    changed at-y => { root.report(); }
+    changed width => { root.report(); }
+    opacity: root.hidden ? 0 : 1;
     border-radius: 6px;
     background: Theme.page-mid;
     drop-shadow-blur: 60px; drop-shadow-offset-y: 24px; drop-shadow-color: #00000099;
@@ -45,7 +65,7 @@ component Art inherits Rectangle {
 }
 
 // Title and links, position, transport, sleep timer and volume.
-component Controls inherits VerticalLayout {
+component ControlsBody inherits VerticalLayout {
     in property <length> gap;
     spacing: 0;
     HorizontalLayout {
@@ -94,6 +114,18 @@ component Controls inherits VerticalLayout {
     }
 }
 
+// The controls, `drop` below their place while they come in.
+component Controls inherits Rectangle {
+    in property <length> gap;
+    in property <LayoutAlignment> alignment: stretch;
+    in property <length> drop;
+    VerticalLayout {
+        alignment: root.alignment;
+        padding-top: root.drop;
+        ControlsBody { gap: root.gap; }
+    }
+}
+
 // `.now-playing-queue`: as tall as the queue, up to what `height-cap` allows
 component QueueBox inherits Rectangle {
     in property <length> height-cap;
@@ -106,14 +138,24 @@ component QueueBox inherits Rectangle {
 // Full-window player: big art over its own blurred colours, where the
 // queue came from, transport, sleep timer and the queue.
 export component NowPlaying inherits Rectangle {
+    // From app.slint (Sonando): how far up it has come and how clear it is,
+    // and whether the bar's cover is on its way to the art.
+    in property <float> rise: 1;
+    in property <float> clear: 1;
+    in property <bool> flying;
     background: @linear-gradient(180deg, #1d0b33 0%, #0d0420 70%);
     clip: true;
-    // animate-sheet-in: up 24px and in
-    property <bool> shown;
-    init => { self.shown = true; }
-    y: self.shown ? 0px : 24px;
-    opacity: self.shown ? 1 : 0;
-    animate y, opacity { duration: Motion.mid; easing: Motion.ease; }
+    y: Motion.reduce ? 0px : (1 - root.rise) * root.height;
+    opacity: root.clear;
+    // where it came from, the controls and the queue come in 120 ms behind
+    // the rest, the controls and the queue from 12px below
+    property <bool> in-view;
+    init => { self.in-view = true; }
+    property <float> late: root.in-view && Player.now-open ? 1 : 0;
+    animate late { duration: Motion.mid; delay: Motion.fast; easing: linear; }
+    property <float> sink: root.in-view && Player.now-open ? 0 : 1;
+    animate sink { duration: Motion.mid; delay: Motion.fast; easing: Motion.ease; enabled: !Motion.reduce; }
+    property <length> drop: Motion.reduce ? 0px : 12px * root.sink;
     TouchArea { scroll-event(e) => { reject } }
     // ~ `filter: blur(70px)`: the art shrunk to a few pixels, smoothly
     // stretched back; faded under a dark wash.
@@ -153,6 +195,7 @@ export component NowPlaying inherits Rectangle {
             horizontal-stretch: 1;
             alignment: center;
             if Player.context != "": Rectangle {
+                opacity: root.late;
                 height: from.preferred-height;
                 from := Text { width: parent.width; text: T.tr("player.playingFrom"); font-size: 12px; font-weight: 500; color: Theme.ink-lo; horizontal-alignment: center; }
                 // hangs off to the left: the label stays centred
@@ -166,6 +209,7 @@ export component NowPlaying inherits Rectangle {
             if Player.context != "": HorizontalLayout {
                 alignment: center;
                 LinkText {
+                    opacity: root.late;
                     text: Player.context; link: Player.context-link;
                     font-size: 14px; font-weight: 600; color: Theme.ink-hi;
                     clicked => { if Player.context-link { Player.go-context(); } }
@@ -200,23 +244,25 @@ export component NowPlaying inherits Rectangle {
                     VerticalLayout {
                         width: root.art-w;
                         padding-top: 8px;
-                        Art { width: root.art-w; height: root.art-w; }
+                        Art { width: root.art-w; height: root.art-w; origin-x: root.absolute-position.x; origin-y: root.absolute-position.y; hidden: root.flying; }
                         Rectangle { height: 28px; }
-                        Controls { gap: Theme.sm ? 28px : 20px; }
+                        Controls { gap: Theme.sm ? 28px : 20px; drop: root.drop; opacity: root.late; }
                     }
                 }
                 if root.side: HorizontalLayout {
                     spacing: 32px;
-                    Art { width: root.art-w; height: root.art-w; }
-                    Controls { alignment: center; gap: 20px; }
+                    Art { width: root.art-w; height: root.art-w; origin-x: root.absolute-position.x; origin-y: root.absolute-position.y; hidden: root.flying; }
+                    Controls { alignment: center; gap: 20px; drop: 2 * root.drop; opacity: root.late; }
                 }
                 if !root.wide: Rectangle { height: 32px; }
-                if !root.wide: QueueBox { height-cap: min(480px, root.height - 88px); }
+                if !root.wide: QueueBox { height-cap: min(480px, root.height - 88px); opacity: root.late; }
             }
             // lg:items-start: at the top, not stretched to the column
             if root.wide: VerticalLayout {
                 alignment: start;
+                padding-top: root.drop;
                 QueueBox {
+                    opacity: root.late;
                     width: 384px;
                     height-cap: root.side ? root.art-w : root.height - 128px;
                 }
