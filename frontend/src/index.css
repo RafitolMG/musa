@@ -1451,11 +1451,43 @@ svg.lucide {
   clip-path: polygon(64% 0, 96% 0, 96% 100%, 64% 100%);
 }
 
+/* Waiting for the next song or a preview: the button empties to its outline
+   and the pixel lyre plays inside, twice as fast as in the lists. */
+.pp-btn.is-waiting {
+  background: transparent;
+  border: 2px solid var(--color-hot);
+  box-shadow: none;
+}
+.pp-wait,
+.pp-back {
+  animation: pp-swap var(--motion-fast) linear;
+}
+.pp-wait .lyre-string {
+  animation: lyre-squares 1s steps(1, end) infinite;
+}
+.pp-wait .lyre-string:nth-child(2) {
+  animation-name: lyre-squares-9;
+  animation-delay: -0.75s;
+}
+.pp-wait .lyre-string:nth-child(3) {
+  animation-delay: -0.5s;
+}
+@keyframes pp-swap {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pp-btn,
   .pp-glyph,
   .pp-glyph > span {
     transition: none;
+  }
+  .pp-wait,
+  .pp-back {
+    animation: fade-in var(--motion-fast) linear;
   }
 }
 

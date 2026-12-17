@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react'
 import {
   Heart,
-  LoaderCircle,
   Repeat,
   Repeat1,
   Shuffle,
@@ -17,6 +16,7 @@ import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useIsLiked, useToggleLike } from '@/features/tracks/likes'
 import { fmtTime } from '@/shared/lib/format'
 import { useT } from '@/shared/i18n'
+import { PixelLyre } from '@/shared/ui/Lyre'
 
 /** Draggable progress bar. Its own component so the ≥4 Hz clock re-renders
  *  only this, never the bar or the queue hanging off it. */
@@ -98,18 +98,21 @@ export function PlayPauseButton({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) 
   const label = loading ? t('player.buffering') : p.isPlaying ? t('common.pause') : t('common.play')
   const dims = size === 'lg' ? 'size-[4.5rem]' : size === 'md' ? 'size-11 short:size-10' : 'size-10'
   const cls = size === 'sm' ? 'text-ink-hi hover:text-white' : 'play-fab text-page'
+  // The glyph pops back in only after a wait, not on every mount.
+  const waited = useRef(false)
+  if (loading) waited.current = true
   return (
     <button
       type="button"
       onClick={p.togglePlay}
       aria-label={label}
       title={label}
-      className={`focus-vis pp-btn ${dims} shrink-0 rounded-full inline-flex items-center justify-center ${cls}`}
+      className={`focus-vis pp-btn ${dims} shrink-0 rounded-full inline-flex items-center justify-center ${cls} ${loading ? 'is-waiting' : ''}`}
     >
       {loading ? (
-        <LoaderCircle className={`${size === 'lg' ? 'size-8' : 'size-5'} animate-spin`} />
+        <PixelLyre className={`pp-wait ${size === 'lg' ? 'size-8' : 'size-4'}`} />
       ) : (
-        <span className={`pp-glyph ${size === 'lg' ? 'is-lg' : ''} ${p.isPlaying ? 'is-pause' : ''}`} aria-hidden>
+        <span className={`pp-glyph ${size === 'lg' ? 'is-lg' : ''} ${p.isPlaying ? 'is-pause' : ''} ${waited.current ? 'pp-back' : ''}`} aria-hidden>
           <span />
           <span />
         </span>
