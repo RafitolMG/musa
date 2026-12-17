@@ -970,30 +970,15 @@ impl App {
         self.play_tracks(m.queue(), 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() }));
     }
 
-    /// A row clicked: a song that's here plays along with the others here
-    /// in the list; one still on YouTube Music is previewed on its own.
+    /// A row clicked: its list plays from it (`List::queue_from`), the songs
+    /// still on YouTube Music as previews.
     pub fn play_list(self: &Rc<Self>, list: &str, i: usize) {
-        let found = self.lists.borrow().get(list).map(|l| (l.tracks.clone(), l.label.clone(), l.from.clone(), l.plays.clone()));
-        let Some((tracks, label, from, plays)) = found else { return };
-        if let Some(p) = plays {
-            return self.play_tracks_from(p.queue, p.offset + i, label, from, p.artist_id);
-        }
-        let Some(t) = tracks.get(i).map(crate::lists::resolved) else { return };
-        if !t.playable() {
-            return self.play_tracks(vec![t], 0, label, from);
-        }
-        let mut at = 0;
-        let mut queue = Vec::with_capacity(tracks.len());
-        for (j, x) in tracks.iter().enumerate() {
-            let x = crate::lists::resolved(x);
-            if x.playable() {
-                if j == i {
-                    at = queue.len();
-                }
-                queue.push(x);
-            }
-        }
-        self.play_tracks(queue, at, label, from);
+        let found = self.lists.borrow().get(list).and_then(|l| {
+            let (queue, at) = l.queue_from(i)?;
+            Some((queue, at, l.label.clone(), l.from.clone(), l.plays.as_ref().and_then(|p| p.artist_id.clone())))
+        });
+        let Some((queue, at, label, from, artist_id)) = found else { return };
+        self.play_tracks_from(queue, at, label, from, artist_id);
     }
 
     pub fn toggle_like(self: &Rc<Self>, t: &Track) {

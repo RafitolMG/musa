@@ -140,11 +140,11 @@ impl App {
         g.set_rows_more_top(true);
         g.set_rows_more(self.fold_text(st.open_lib, lib.len(), d.library_total.max(0) as usize));
 
-        // popular now, numbered from one
+        // popular now, numbered from one; a row plays it all, folded or not
         let now_shown: Vec<Track> = if st.open_now { now.clone() } else { now.iter().take(FOLDED).cloned().collect() };
         let items = self.coll_items(&now_shown, true);
-        let model = self.set_rows(REMOTE, now_shown.clone(), items, title.clone(), from.clone());
-        self.coll.borrow_mut().remote = now_shown;
+        let model = self.set_rows(REMOTE, now.clone(), items, title.clone(), from.clone());
+        self.coll.borrow_mut().remote = now.clone();
         g.set_remote_list(REMOTE.into());
         g.set_remote_rows(model);
         g.set_remote_title(self.t("explore.now").into());
