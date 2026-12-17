@@ -71,10 +71,15 @@ export component LyreMark inherits Rectangle {
 // The playing song's mark (NowPlayingTick): the lyre on a 16×16 grid. Its
 // strings step through three heights with Player.beat while it plays,
 // instead of animating: a tween would repaint the whole window at 60 fps
-// for as long as music plays.
+// for as long as music plays. `waiting`, in the play key while a song is on
+// its way (Esperando): one string at a time stands whole, the others a third
+// shorter, three steps every 0.65 s.
 export component NowPlayingTick inherits Rectangle {
     in property <bool> playing;
+    in property <bool> waiting;
     in property <length> cell: 1px;
+    property <int> step;
+    Timer { interval: 217ms; running: root.waiting && !Motion.reduce; triggered => { root.step += 1; } }
     width: 16 * cell;
     height: 16 * cell;
     // the frame, run by run (PIXEL_FRAME in scripts/icons.py)
@@ -92,10 +97,13 @@ export component NowPlayingTick inherits Rectangle {
         width: r.w * root.cell; height: r.h * root.cell;
         background: Theme.ink-hi;
     }
-    // cells off the top of each string, beat by beat
+    // cells off the top of each string, beat by beat (or step by step)
     property <[int]> steps: [0, 2, 4, 2];
+    property <[int]> lag: [0, 2, 1];
     for s[i] in [{ x: 5, w: 1, bottom: 13 }, { x: 7, w: 2, bottom: 14 }, { x: 10, w: 1, bottom: 13 }]: Rectangle {
-        property <int> off: root.playing && !Motion.reduce ? root.steps[mod(Player.beat + i * 3, 4)] : 0;
+        property <int> off: Motion.reduce ? 0
+            : root.waiting ? (mod(root.step + root.lag[i], 3) == 0 ? 0 : 3)
+            : root.playing ? root.steps[mod(Player.beat + i * 3, 4)] : 0;
         x: s.x * root.cell;
         width: s.w * root.cell;
         height: (s.bottom - 5 - self.off) * root.cell;

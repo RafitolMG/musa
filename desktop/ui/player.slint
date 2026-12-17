@@ -2,7 +2,8 @@ import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
 import { Player } from "state.slint";
-import { Icon, Spinner, TipTouch, PlayGlyph } from "widgets/base.slint";
+import { Icon, TipTouch, PlayGlyph } from "widgets/base.slint";
+import { NowPlayingTick } from "widgets/lyre.slint";
 import { Cover } from "widgets/cover.slint";
 
 // The web's `filter: drop-shadow(0 0 Npx …)` round a lit icon: a soft halo
@@ -119,21 +120,46 @@ export component ArtistLinks inherits Rectangle {
     }
 }
 
-// "sm" is the mini player's: a bare glyph, no disc.
+// "sm" is the mini player's: a bare glyph, no disc. Waiting for a song or
+// a preview (Esperando), the disc empties to its rim and the pixel lyre
+// plays inside it; either glyph comes in from 80 % and clear.
 export component PlayPause inherits Rectangle {
     in property <string> size: "md";
     property <bool> bare: size == "sm";
+    property <bool> waiting: Player.loading;
     width: size == "lg" ? 72px : size == "sm" || Theme.short ? 40px : 44px;
     height: self.width;
     border-radius: self.width / 2;
-    background: bare ? transparent : @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
-    drop-shadow-blur: bare ? 0px : 18px; drop-shadow-offset-y: 6px; drop-shadow-color: bare ? transparent : Theme.hot.with-alpha(0.45);
+    background: bare || waiting ? transparent : @linear-gradient(135deg, Theme.hot-hi 0%, Theme.hot 45%, Theme.hot-lo 100%);
+    border-width: bare || !waiting ? 0px : 2px;
+    border-color: Theme.hot;
+    drop-shadow-blur: bare || waiting ? 0px : 18px; drop-shadow-offset-y: 6px; drop-shadow-color: bare || waiting ? transparent : Theme.hot.with-alpha(0.45);
     property <length> glyph: size == "lg" ? 32px : 20px;
     property <color> ink: !bare ? Theme.page : touch.has-hover ? #ffffff : Theme.ink-hi;
     animate ink { duration: Motion.fast; easing: Motion.ease; }
-    if Player.loading: Spinner { size: glyph; tint: root.ink; }
-    if !Player.loading: PlayGlyph { playing: Player.playing; size: root.glyph; ink: root.ink; }
-    if !bare: Rectangle {
+    if root.waiting: Rectangle {
+        property <float> shown: 0;
+        init => { self.shown = 1; }
+        animate shown { duration: Motion.fast; easing: linear; enabled: !Motion.reduce; }
+        opacity: self.shown;
+        transform-scale: 0.8 + 0.2 * self.shown;
+        // half the disc, whole device pixels a cell
+        NowPlayingTick {
+            waiting: true;
+            cell: max(1phx, round((root.bare ? root.glyph : root.width / 2) / 16 / 1phx) * 1phx);
+            x: round((parent.absolute-position.x + (parent.width - self.width) / 2) / 1phx) * 1phx - parent.absolute-position.x;
+            y: round((parent.absolute-position.y + (parent.height - self.height) / 2) / 1phx) * 1phx - parent.absolute-position.y;
+        }
+    }
+    if !root.waiting: Rectangle {
+        property <float> shown: 0;
+        init => { self.shown = 1; }
+        animate shown { duration: Motion.fast; easing: linear; enabled: !Motion.reduce; }
+        opacity: self.shown;
+        transform-scale: 0.8 + 0.2 * self.shown;
+        PlayGlyph { playing: Player.playing; size: root.glyph; ink: root.ink; }
+    }
+    if !bare && !waiting: Rectangle {
         border-radius: parent.border-radius;
         background: touch.has-hover ? #ffffff1a : #ffffff00;
         animate background { duration: Motion.fast; easing: Motion.ease; }
