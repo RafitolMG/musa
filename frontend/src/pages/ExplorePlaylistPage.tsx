@@ -6,7 +6,7 @@ import { ApiError, api } from '@/shared/api/client'
 import type { YtmPlaylistDetail } from '@/shared/api/types'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
-import { useCollectionPlayback, useDurationText, usePlayFrom } from '@/features/tracks/play'
+import { useDurationText, useListPlay } from '@/features/tracks/play'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
@@ -47,13 +47,11 @@ export default function ExplorePlaylistPage() {
 function PlaylistView({ detail }: { detail: YtmPlaylistDetail }) {
   const t = useT()
   const player = usePlayerActions()
-  const playFrom = usePlayFrom()
   const duration = useDurationText()
   const { playlist, tracks } = detail
   const items = useMemo(() => tracks.map((x) => (x.catalog ? catalogToLibrary(x.catalog) : toPreviewItem(x))), [tracks])
   const have = tracks.filter((x) => x.catalog).length
-  const pb = useCollectionPlayback(items)
-  const ctx = { label: playlist.title, to: pb.here, kind: 'playlist' }
+  const list = useListPlay(items, { label: playlist.title, kind: 'playlist' })
 
   return (
     <div>
@@ -74,10 +72,10 @@ function PlaylistView({ detail }: { detail: YtmPlaylistDetail }) {
             <PlayFab
               size="xl"
               label={have ? t('common.play') : t('track.preview')}
-              playing={pb.isPlaying}
-              onClick={() => (pb.isCurrent ? player.togglePlay() : playFrom(items, 0, ctx))}
+              playing={list.isPlaying}
+              onClick={() => (list.isCurrent ? player.togglePlay() : list.playAt(0))}
             />
-            <IconButton label={t('common.shuffle')} size="lg" disabled={items.length < 2} onClick={() => playFrom(items, 0, ctx, true)}>
+            <IconButton label={t('common.shuffle')} size="lg" disabled={items.length < 2} onClick={() => list.playAt(0, true)}>
               <Shuffle className="size-6" />
             </IconButton>
             <ImportButton url={playlist.url} title={playlist.title} />
@@ -87,9 +85,9 @@ function PlaylistView({ detail }: { detail: YtmPlaylistDetail }) {
       <TrackList>
         {tracks.map((x, i) =>
           x.catalog ? (
-            <TrackRow key={`${i}/${x.video_id}`} track={items[i]} index={i + 1} owned={!!x.catalog.is_owned} onPlay={() => playFrom(items, i, ctx)} />
+            <TrackRow key={`${i}/${x.video_id}`} track={items[i]} index={i + 1} owned={!!x.catalog.is_owned} onPlay={() => list.playAt(i)} />
           ) : (
-            <RemoteTrackRow key={`${i}/${x.video_id}`} item={x} index={i + 1} />
+            <RemoteTrackRow key={`${i}/${x.video_id}`} item={x} index={i + 1} onPlay={() => list.playAt(i)} />
           ),
         )}
       </TrackList>

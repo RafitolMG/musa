@@ -41,6 +41,12 @@ async function firstSuggestion(request: APIRequestContext, apiURL: string): Prom
   return (await res.json()).external[0].title
 }
 
+/** What is playing and what comes after it. */
+const queueTitles = (page: Page) => page.getByTestId('play-queue').locator('.track-title').allInnerTexts()
+/** A song not downloaded yet: its row previews it. */
+const previewButton = (page: Page, title: string) =>
+  main(page).getByRole('button', { name: `Listen without downloading: ${title}`, exact: true })
+
 const byTitle = [...library].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
 const rowButtons = (page: Page) => main(page).getByRole('button', { name: /^Play: / })
 const libraryTitles = new Set(library.map((t) => t.title))
@@ -154,6 +160,24 @@ test.describe('daily mixes', () => {
     const rows = page.getByTestId('play-queue').getByRole('listitem')
     await expect(rows).toHaveCount(mix!.tracks.length + mix!.external.length)
     await expect(rows.last()).toContainText(mix!.external.at(-1)!.title)
+  })
+
+  test('a song of a mix plays the mix on from it, the ones to discover included', async ({ page, request, apiURL }) => {
+    await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+    const mix = (await dailyMixes(request, apiURL)).find((m) => m.tracks.length > 1 && m.external.length > 1)
+    expect(mix, 'a mix with songs here and songs to discover').toBeTruthy()
+    const all = [...mix!.tracks, ...mix!.external].map((x) => x.title)
+    await page.goto(`/mixes/${encodeURIComponent(mix!.id)}`)
+
+    await catalogRow(page, all[1]).click()
+    await expectNowPlaying(page, all[1])
+    await playerBar(page).queueButton.click()
+    await expect.poll(() => queueTitles(page)).toEqual(all.slice(1))
+
+    const at = mix!.tracks.length
+    await previewButton(page, all[at]).click()
+    await expectNowPlaying(page, all[at])
+    await expect.poll(() => queueTitles(page)).toEqual(all.slice(at))
   })
 
   test('re-rolling asks the server for a new set', async ({ page }) => {
@@ -271,6 +295,35 @@ test.describe('explore', () => {
     await expect(page.getByText('Too many requests. Wait a moment.')).toBeVisible()
   })
 
+  test('a song of a featured playlist or of a genre plays the list on from it, downloaded or not', async ({ page }) => {
+    // Just the list: near the tail the player would top it up.
+    await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+    type Song = { title: string; catalog: unknown }
+    const fromHere = (songs: Song[]) => songs.findIndex((x, i) => !x.catalog && i < songs.length - 1)
+
+    const playlist = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/explore/playlists/RDCLAK5uy_e2elofi' && r.ok())
+    await page.goto('/explore/playlists/RDCLAK5uy_e2elofi')
+    const { tracks } = (await (await playlist).json()) as { tracks: Song[] }
+    const at = fromHere(tracks)
+    expect(tracks.slice(0, at).some((x) => x.catalog), 'downloaded songs before it').toBe(true)
+    await previewButton(page, tracks[at].title).click()
+    await expectNowPlaying(page, tracks[at].title)
+    await playerBar(page).queueButton.click()
+    await expect.poll(() => queueTitles(page)).toEqual(tracks.slice(at).map((x) => x.title))
+    await playerBar(page).next.click()
+    await expectNowPlaying(page, tracks[at + 1].title)
+    await expectAudible(page)
+
+    const genre = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/explore/jazz' && r.ok())
+    await page.goto('/explore/jazz')
+    const { songs } = (await (await genre).json()) as { songs: Song[] }
+    const from = fromHere(songs)
+    await previewButton(page, songs[from].title).click()
+    await expectNowPlaying(page, songs[from].title)
+    await playerBar(page).queueButton.click()
+    await expect.poll(() => queueTitles(page)).toEqual(songs.slice(from).map((x) => x.title))
+  })
+
   test('an old genre link lands on Search', async ({ page }) => {
     await page.goto('/categories/lofi')
     await expect(page).toHaveURL(/\/search$/)
@@ -322,6 +375,20 @@ test.describe('suggestions', () => {
     await stream
     await expectNowPlaying(page, title)
     await expectAudible(page)
+  })
+
+  test('a suggestion plays the rest of them after it', async ({ page }) => {
+    await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+    const shown = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/catalog/suggestions' && r.ok())
+    await page.goto('/')
+    const titles = ((await (await shown).json()) as { external: { title: string }[] }).external.map((x) => x.title)
+    expect(titles.length).toBeGreaterThan(2)
+    await section(page, SUGGESTIONS).getByRole('button', { name: `Listen without downloading: ${titles[1]}`, exact: true }).click()
+    await expectNowPlaying(page, titles[1])
+    await playerBar(page).queueButton.click()
+    await expect.poll(() => queueTitles(page)).toEqual(titles.slice(1))
+    await playerBar(page).next.click()
+    await expectNowPlaying(page, titles[2])
   })
 })
 

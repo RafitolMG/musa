@@ -1,5 +1,5 @@
 import type { Page, Response } from '@playwright/test'
-import { byId, expect, expectNowPlaying, playlistRows, seedPlaylist, test, toast } from './fixtures'
+import { byId, expect, expectAudible, expectNowPlaying, playerBar, playlistRows, seedPlaylist, test, toast } from './fixtures'
 
 type Rec = { video_id: string; title: string; source: 'catalog' | 'external' }
 
@@ -11,6 +11,11 @@ const recs = (page: Page) => main(page).getByRole('region', { name: 'Recommended
 const addButton = (page: Page, title: string) => recs(page).getByRole('button', { name: `Add ${title} to the playlist`, exact: true })
 const songCount = (page: Page, n: number) => main(page).getByText(new RegExp(`^(?:·\\s*)?${n} songs$`))
 const isRecs = (id: string) => (r: Response) => r.url().includes(`/api/playlists/${id}/recommendations`) && r.ok()
+/** A recommendation's row: downloaded ones play, the others are previewed. */
+const recRow = (page: Page, r: Rec) =>
+  recs(page).getByRole('button', { name: `${r.source === 'catalog' ? 'Play' : 'Listen without downloading'}: ${r.title}`, exact: true })
+/** What is playing and what comes after it. */
+const queueTitles = (page: Page) => page.getByTestId('play-queue').locator('.track-title').allInnerTexts()
 
 /** Open Gym Rotation and return the recommendations the page asked for. */
 async function openGym(page: Page): Promise<Rec[]> {
@@ -120,4 +125,74 @@ test("no recommendations on someone else's playlist or an empty one", async ({ p
   await expect(main(page).getByText('This playlist is empty')).toBeVisible()
   await expect(recs(page)).toHaveCount(0)
   expect(asked).toBe(0)
+})
+
+test('a recommendation from YouTube Music plays the batch on from there', async ({ page }) => {
+  // Just the batch: near the tail the player would top it up.
+  await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+  const items = await openGym(page)
+  const at = items.findIndex((x, i) => x.source === 'external' && i < items.length - 1)
+  expect(at, 'a YouTube Music recommendation with more after it').toBeGreaterThanOrEqual(0)
+
+  await recRow(page, items[at]).click()
+  await expectNowPlaying(page, items[at].title)
+  await expectAudible(page)
+  await playerBar(page).queueButton.click()
+  await expect.poll(() => queueTitles(page)).toEqual(items.slice(at).map((x) => x.title))
+  await playerBar(page).next.click()
+  await expectNowPlaying(page, items[at + 1].title)
+
+  // A downloaded one takes the previews along too.
+  const from = items.findIndex((x, i) => x.source === 'catalog' && items.slice(i).some((y) => y.source === 'external'))
+  await recRow(page, items[from]).click()
+  await expectNowPlaying(page, items[from].title)
+  await expect.poll(() => queueTitles(page)).toEqual(items.slice(from).map((x) => x.title))
+})
+
+test('at the end of the batch the queue goes on with more recommendations, in their order', async ({ page }) => {
+  const items = await openGym(page)
+  const asked: { body: { playlist_id?: string; exclude: string[] }; res: { items: Rec[]; external: Rec[]; order?: string[] } }[] = []
+  page.on('response', async (r) => {
+    if (r.url().endsWith('/api/queue/next') && r.ok()) asked.push({ body: r.request().postDataJSON(), res: await r.json() })
+  })
+
+  // A few songs from the end the player asks for what follows.
+  const last = items.at(-1)!
+  await recRow(page, last).click()
+  await expectNowPlaying(page, last.title)
+  await expect.poll(() => asked.length).toBe(1)
+  const [{ body, res }] = asked
+  expect(body.playlist_id).toBe('pl-gym')
+  expect(res.order, 'more recommendations of the playlist').toBeTruthy()
+  expect(res.items.length).toBeGreaterThan(0)
+  expect(res.external.length).toBeGreaterThan(0)
+  for (const x of items) expect(res.order).not.toContain(x.video_id)
+  for (const id of seedPlaylist('gym').track_ids) expect(res.order).not.toContain(id)
+
+  const titleOf = new Map([...res.items, ...res.external].map((x) => [x.video_id, x.title]))
+  await playerBar(page).queueButton.click()
+  await expect.poll(() => queueTitles(page)).toEqual([last.title, ...res.order!.map((id) => titleOf.get(id))])
+  await playerBar(page).next.click()
+  await expectNowPlaying(page, titleOf.get(res.order![0])!)
+  await expectAudible(page)
+})
+
+test('the queue of recommendations keeps asking for them after a reload', async ({ page }) => {
+  let reloaded = false
+  const asked: { playlist_id?: string; reloaded: boolean }[] = []
+  await page.route('**/api/queue/next', (r) => {
+    asked.push({ playlist_id: r.request().postDataJSON().playlist_id, reloaded })
+    return r.fulfill({ json: { items: [], external: [] } })
+  })
+  const items = await openGym(page)
+  const last = items.findLast((x) => x.source === 'catalog')!
+  await recRow(page, last).click()
+  await expectNowPlaying(page, last.title)
+
+  // The previews don't survive it, so the song playing is the last one left.
+  reloaded = true
+  await page.reload()
+  await expectNowPlaying(page, last.title)
+  await expect.poll(() => asked.filter((x) => x.reloaded).length).toBeGreaterThan(0)
+  expect(asked.map((x) => x.playlist_id)).toEqual(asked.map(() => 'pl-gym'))
 })

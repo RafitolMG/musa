@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useLocation } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, RefreshCw } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import type { CatalogItem, PlaylistDetail } from '@/shared/api/types'
+import { toPreviewItem } from '@/features/catalog/lib'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
-import { usePlayFrom } from '@/features/tracks/play'
+import { useListPlay } from '@/features/tracks/play'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
@@ -16,7 +16,8 @@ const COUNT = 10
 
 /** Songs like the ones in a playlist of yours, under it. Catalog songs go in
  *  with one tap; YouTube Music ones are downloaded straight into it. Whatever
- *  you add leaves the list; it isn't refetched under your finger. */
+ *  you add leaves the list; it isn't refetched under your finger. Tapping one
+ *  plays them all from there, and the queue then goes on with more of them. */
 export function PlaylistRecommendations({
   playlist,
   inPlaylist,
@@ -31,8 +32,6 @@ export function PlaylistRecommendations({
   const t = useT()
   const qc = useQueryClient()
   const toast = useToast()
-  const playFrom = usePlayFrom()
-  const here = useLocation()
   const id = playlist.id
   const [roll, setRoll] = useState(0)
   // Added from here: hidden right away, before the playlist has refetched.
@@ -64,7 +63,8 @@ export function PlaylistRecommendations({
     () => (recs.data?.items ?? []).filter((x) => !inPlaylist.has(x.video_id) && !added.has(x.video_id)),
     [recs.data, inPlaylist, added],
   )
-  const playable = useMemo(() => items.flatMap((x) => (x.source === 'catalog' ? [catalogToLibrary(x)] : [])), [items])
+  const queue = useMemo(() => items.map((x) => (x.source === 'catalog' ? catalogToLibrary(x) : toPreviewItem(x))), [items])
+  const list = useListPlay(queue, { label: t('playlist.recommended'), kind: 'playlist-recs', id })
   const into = useMemo(() => ({ id, name: playlist.name }), [id, playlist.name])
 
   // Everything added: bring the next batch.
@@ -99,7 +99,6 @@ export function PlaylistRecommendations({
   })
 
   if (hide || items.length === 0) return null
-  const ctx = { label: t('playlist.recommended'), kind: 'playlist', to: `${here.pathname}${here.search}` }
 
   return (
     <Section
@@ -113,16 +112,16 @@ export function PlaylistRecommendations({
       }
     >
       <TrackList>
-        {items.map((it) => {
-          if (it.source === 'external') return <RemoteTrackRow key={`yt/${it.video_id}`} item={it} into={into} own={false} />
-          const track = catalogToLibrary(it)
+        {items.map((it, i) => {
+          if (it.source === 'external')
+            return <RemoteTrackRow key={`yt/${it.video_id}`} item={it} into={into} own={false} onPlay={() => list.playAt(i)} />
           const title = it.title ?? it.video_id
           return (
             <TrackRow
               key={`${it.video_id}/${it.codec}/${it.bitrate}`}
-              track={track}
+              track={queue[i]}
               owned={!!it.is_owned}
-              onPlay={() => playFrom(playable, playable.findIndex((p) => p.video_id === it.video_id), ctx)}
+              onPlay={() => list.playAt(i)}
               action={
                 <button
                   type="button"

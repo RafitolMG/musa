@@ -38,15 +38,24 @@ export const TrackCard = memo(function TrackCard({ track, onPlay, subtitle }: { 
   )
 })
 
-/** A YouTube Music suggestion: tap to preview, the corner button downloads it. */
-export const RemoteTrackCard = memo(function RemoteTrackCard({ item, own }: { item: ExternalCatalogItem; own?: boolean }) {
+/** A YouTube Music suggestion: tap to preview (within `onPlay`'s list when
+ *  given), the corner button downloads it. */
+export const RemoteTrackCard = memo(function RemoteTrackCard({
+  item,
+  own,
+  onPlay,
+}: {
+  item: ExternalCatalogItem
+  own?: boolean
+  onPlay?: () => void
+}) {
   const t = useT()
   const player = usePlayerActions()
   const dl = useExternalDownload(item, { own })
   const { isCurrent, isPlaying } = usePreviewPlayback(item.video_id)
   const cardRef = useRef<HTMLDivElement>(null)
   usePreviewWarm(cardRef, item.video_id)
-  const play = () => (isCurrent ? player.togglePlay() : player.play([toPreviewItem(item)]))
+  const play = () => (isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))
   return (
     <div ref={cardRef} className="relative">
       <MediaCard

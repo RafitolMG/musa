@@ -37,6 +37,16 @@ export function useCollectionPlayback(items: LibraryItem[]) {
   return { isCurrent, isPlaying: isCurrent && np.playing, here: `${here.pathname}${here.search}` }
 }
 
+/** A list whose rows play as one queue, in the order they show, from the row
+ *  tapped: downloaded songs and, as previews, the ones still on YouTube Music.
+ *  Row i plays `queue[i]`. */
+export function useListPlay(queue: LibraryItem[], ctx: Omit<PlayContext, 'to'>) {
+  const playFrom = usePlayFrom()
+  const pb = useCollectionPlayback(queue)
+  const playAt = (at: number, shuffle = false) => playFrom(queue, at, { ...ctx, to: pb.here }, shuffle)
+  return { ...pb, playAt }
+}
+
 export function useDurationText() {
   const t = useT()
   return (secs: (number | null | undefined)[]) => {

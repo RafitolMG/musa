@@ -6,7 +6,7 @@ import type { DailyMix } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { activityQuery, dailyMixesQuery, exploreQuery, recentQuery, statsQuery } from '@/features/catalog/queries'
 import { YourGenres } from '@/features/explore/ExploreSections'
-import { mixQueue, mixText } from '@/features/catalog/lib'
+import { mixQueue, mixText, toPreviewItem } from '@/features/catalog/lib'
 import { ArtistCard, MixCard, QuickTile, RemoteTrackCard, TrackCard } from '@/features/tracks/cards'
 import { TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { playlistPath } from '@/features/tracks/links'
@@ -47,6 +47,7 @@ export default function HomePage() {
 
   const recentItems = useMemo(() => (recent.data?.items ?? []).map(catalogToLibrary), [recent.data])
   const topItems = useMemo(() => (stats.data?.top_tracks ?? []).map(catalogToLibrary), [stats.data])
+  const suggestedItems = useMemo(() => (suggestions.data?.external ?? []).map(toPreviewItem), [suggestions.data])
   const activityItems = activity.data?.items ?? []
   const mine = (playlists.data?.items ?? [])
     .filter((p) => p.is_owner)
@@ -167,7 +168,13 @@ export default function HomePage() {
             {suggestions.isLoading ? (
               <CardSkeletons />
             ) : (
-              suggestions.data!.external.map((e) => <RemoteTrackCard key={e.video_id} item={e} />)
+              suggestions.data!.external.map((e, i) => (
+                <RemoteTrackCard
+                  key={e.video_id}
+                  item={e}
+                  onPlay={() => playFrom(suggestedItems, i, { label: t('home.suggestions'), to: '/' })}
+                />
+              ))
             )}
           </Shelf>
         </Section>
