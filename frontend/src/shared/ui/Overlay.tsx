@@ -293,9 +293,16 @@ export function Popover({
 
   useEffect(() => {
     // The page moving leaves the menu pointing at nothing; the menu scrolling
-    // its own items (a long one in a short window) is just reading it.
+    // its own items (a long one in a short window) is just reading it. A
+    // scroll that ended before the menu opened can still be reported a frame
+    // later: the page is where it was, so the menu stays.
+    const x = window.scrollX
+    const y = window.scrollY
     const close = (e: Event) => {
-      if (e.type === 'scroll' && e.target instanceof Node && ref.current?.contains(e.target)) return
+      if (e.type === 'scroll') {
+        if (e.target instanceof Node && ref.current?.contains(e.target)) return
+        if (e.target === document && window.scrollX === x && window.scrollY === y) return
+      }
       onClose()
     }
     window.addEventListener('resize', close)
