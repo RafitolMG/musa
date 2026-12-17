@@ -57,7 +57,7 @@ export const RemoteTrackCard = memo(function RemoteTrackCard({
   usePreviewWarm(cardRef, item.video_id)
   const play = () => (isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))
   return (
-    <div ref={cardRef} className="relative">
+    <div ref={cardRef}>
       <MediaCard
         art={<Cover src={item.thumbnail_url} size="md" />}
         title={item.title ?? item.video_id}
@@ -70,23 +70,25 @@ export const RemoteTrackCard = memo(function RemoteTrackCard({
           e.preventDefault()
           openTrackMenu({ anchor: { x: e.clientX, y: e.clientY }, track: { remote: item } })
         }}
+        corner={
+          <button
+            type="button"
+            onClick={dl.start}
+            disabled={dl.isPending || dl.isDone}
+            aria-label={`${dl.isDone ? t('track.downloaded') : t('track.download')}: ${item.title ?? item.video_id}`}
+            title={dl.isDone ? t('track.downloaded') : t('track.download')}
+            className="focus-vis absolute left-2 top-2 size-8 rounded-sm inline-flex items-center justify-center bg-page/80 text-cool border border-cool/40 backdrop-blur-sm hover:bg-page disabled:opacity-100"
+          >
+            {dl.isDone ? (
+              <Check className="size-4" />
+            ) : dl.isPending ? (
+              <span className="font-pixel text-sm tabular-nums">{dl.pct > 0 ? Math.round(dl.pct) : <LoaderCircle className="size-4 animate-spin" />}</span>
+            ) : (
+              <CloudDownload className="size-4" />
+            )}
+          </button>
+        }
       />
-      <button
-        type="button"
-        onClick={dl.start}
-        disabled={dl.isPending || dl.isDone}
-        aria-label={`${dl.isDone ? t('track.downloaded') : t('track.download')}: ${item.title ?? item.video_id}`}
-        title={dl.isDone ? t('track.downloaded') : t('track.download')}
-        className="focus-vis absolute left-2 top-2 size-8 rounded-sm inline-flex items-center justify-center bg-page/80 text-cool border border-cool/40 backdrop-blur-sm hover:bg-page disabled:opacity-100"
-      >
-        {dl.isDone ? (
-          <Check className="size-4" />
-        ) : dl.isPending ? (
-          <span className="font-pixel text-sm tabular-nums">{dl.pct > 0 ? Math.round(dl.pct) : <LoaderCircle className="size-4 animate-spin" />}</span>
-        ) : (
-          <CloudDownload className="size-4" />
-        )}
-      </button>
     </div>
   )
 })

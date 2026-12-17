@@ -5,8 +5,9 @@ Run from the repo root: python3 scripts/icons.py. Needs rsvg-convert and
 Pillow. frontend/assets keeps the 1024 px sources, should capacitor-assets be
 wanted again.
 
-The same frame and strings are written by hand in desktop/ui/widgets/lyre.slint
-and frontend/src/shared/ui/Lyre.tsx: change them there too.
+The same frame and strings are written by hand in desktop/ui/widgets/lyre.slint,
+frontend/src/shared/ui/Lyre.tsx and frontend/index.html (the app's first frame,
+which has to match the splash): change them there too.
 """
 import io
 import subprocess

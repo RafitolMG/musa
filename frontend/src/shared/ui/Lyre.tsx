@@ -101,3 +101,27 @@ export function PixelLyre({ className = '' }: { className?: string }) {
     </svg>
   )
 }
+
+/** The splash's lyre (scripts/icons.py), as the app starts: the regular
+ *  weight, as for anything over 64px, in groups that light up one after the
+ *  other (.boot in index.css). Its twin in index.html is the first frame. */
+export function LyreBoot({ className = '' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 120 120" aria-hidden className={className}>
+      <g className="boot-cool">
+        <Frame stroke="#00f0ff" width={9} dx={-4} />
+      </g>
+      <g className="boot-hot">
+        <Frame stroke="#ff2975" width={9} dx={4} />
+      </g>
+      <g className="boot-strings" style={{ stroke: 'var(--color-hot)' }} strokeWidth={6} strokeLinecap="round">
+        <line x1="46" y1="30" x2="46" y2="103.5" />
+        <line x1="60" y1="30" x2="60" y2="105" />
+        <line x1="74" y1="30" x2="74" y2="103.5" />
+      </g>
+      <g className="boot-frame">
+        <Frame stroke="#fdf4ff" width={9} />
+      </g>
+    </svg>
+  )
+}

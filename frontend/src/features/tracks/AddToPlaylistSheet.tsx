@@ -8,6 +8,7 @@ import { Sheet } from '@/shared/ui/Overlay'
 import { Button } from '@/shared/ui/Button'
 import { PlaylistArt } from '@/features/playlists/PlaylistArt'
 import { PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
+import { notePlaylistAdd } from '@/features/playlists/addedFlash'
 import { useToast } from '@/shared/ui/ToastProvider'
 
 type Key = { video_id: string; codec: string; bitrate: string }
@@ -38,6 +39,7 @@ export function AddToPlaylistSheet({ tracks, onClose }: { tracks: Key[]; onClose
       return (await api.addTracksToPlaylist(id, tracks)).added
     },
     onSuccess: (added, { id, name }) => {
+      notePlaylistAdd(qc, id, added)
       void qc.invalidateQueries({ queryKey: ['playlists'] })
       void qc.invalidateQueries({ queryKey: ['playlist', id] })
       toast({

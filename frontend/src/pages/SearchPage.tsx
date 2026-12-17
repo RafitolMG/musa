@@ -235,7 +235,7 @@ function Idle({
           <ul className="-mx-2">
             {recent.slice(0, 8).map((r) => (
               <li key={r} className="track-row !min-h-12">
-                <button type="button" className="track-main focus-vis" onClick={() => onPick(r)}>
+                <button type="button" className="track-main" onClick={() => onPick(r)}>
                   <History className="size-5 shrink-0 text-ink-lo" />
                   <span className="truncate text-ink-hi">{r}</span>
                 </button>
@@ -641,7 +641,7 @@ function VideoRow({ v, onOptions }: { v: SearchResultItem; onOptions: () => void
     <li ref={rowRef} className={`track-row !items-start !py-2 ${isCurrent ? 'is-current' : ''}`}>
       <button
         type="button"
-        className="track-main focus-vis !items-start"
+        className="track-main !items-start"
         onClick={() => (isCurrent ? player.togglePlay() : player.play([toPreviewItem(item)]))}
         aria-label={`${t('track.preview')}: ${v.title}`}
       >
