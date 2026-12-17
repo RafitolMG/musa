@@ -1046,9 +1046,24 @@ body::after {
 
 /* ============================================================
    Motion
+   Three durations and one curve for everything that moves: fast for
+   hover, focus and colour changes, mid for pages, sheets, menus and rows,
+   slow for what travels (the cover into Now Playing). Exits use fast.
+   Only transform and opacity move; with reduced motion, only fades.
    ============================================================ */
+:root {
+  --motion-fast: 120ms;
+  --motion-mid: 200ms;
+  --motion-slow: 320ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
 @keyframes fade-in {
   from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
     opacity: 0;
   }
 }
@@ -1060,19 +1075,43 @@ body::after {
 }
 @keyframes pop-in {
   from {
-    transform: scale(0.97);
+    transform: scale(0.96);
     opacity: 0;
   }
 }
 .animate-fade-in {
-  animation: fade-in 0.16s ease-out;
+  animation: fade-in var(--motion-mid) var(--motion-ease);
 }
 .animate-sheet-in {
-  animation: sheet-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: sheet-in var(--motion-mid) var(--motion-ease);
 }
 .animate-pop-in {
-  animation: pop-in 0.12s ease-out;
+  animation: pop-in var(--motion-mid) var(--motion-ease);
   transform-origin: top;
+}
+
+/* The brand's own gestures. Neon ignition: two flickers, like the login's
+   tube. Split: the cyan and magenta copies of the logo meet at their place.
+   Tracking: a VHS jump that settles, for text that changes. */
+@keyframes neon-ignite {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  20% { opacity: 0.15; }
+  34% { opacity: 1; }
+  42% { opacity: 0.4; }
+  55%, 100% { opacity: 1; }
+}
+@keyframes split-in-cool {
+  from { transform: translateX(-22px); opacity: 0; }
+}
+@keyframes split-in-hot {
+  from { transform: translateX(22px); opacity: 0; }
+}
+@keyframes tracking-in {
+  0% { opacity: 0; transform: translate(-6px, -3px); text-shadow: -3px 0 var(--color-cool), 3px 0 var(--color-hot); }
+  40% { opacity: 1; transform: translate(4px, 2px); text-shadow: -2px 0 var(--color-cool), 2px 0 var(--color-hot); }
+  70% { transform: translate(-2px, 0); text-shadow: -1px 0 var(--color-cool), 1px 0 var(--color-hot); }
+  100% { transform: none; text-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
