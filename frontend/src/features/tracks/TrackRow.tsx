@@ -83,7 +83,7 @@ export const TrackRow = memo(function TrackRow({
       }}
     >
       {lead}
-      <button type="button" className="track-main focus-vis" onClick={onPlay} aria-label={`${t('common.play')}: ${title}`}>
+      <button type="button" className="track-main" onClick={onPlay} aria-label={`${t('common.play')}: ${title}`}>
         <Lead index={index} current={isCurrent} playing={isPlaying} />
         <Cover src={track.thumbnail_url} size="sm" className="size-11 sm:size-12 shrink-0" />
         <span className="min-w-0 flex-1">
@@ -181,7 +181,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
     >
       <button
         type="button"
-        className="track-main focus-vis"
+        className="track-main"
         onClick={() => (isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))}
         aria-label={`${t('track.preview')}: ${title}`}
       >

@@ -1116,6 +1116,36 @@ body::after {
     height: 2.5rem;
   }
 }
+/* A card lifts 2px with a cyan edge, under the mouse or with the keyboard on
+   it. The lift is on the wrapper so the buttons over the art go along. */
+.media-card-wrap {
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+.media-card {
+  transition: box-shadow var(--motion-fast) var(--motion-ease);
+}
+@media (hover: hover) {
+  .media-card-wrap:hover {
+    transform: translateY(-2px);
+  }
+  .media-card-wrap:hover > .media-card {
+    box-shadow: 0 0 0 1px rgba(0, 240, 255, 0.7);
+  }
+}
+.media-card-wrap:has(> .media-card:focus-visible) {
+  transform: translateY(-2px);
+}
+.media-card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px rgba(0, 240, 255, 0.7);
+}
+@media (prefers-reduced-motion: reduce) {
+  .media-card-wrap,
+  .media-card-wrap:hover,
+  .media-card-wrap:has(> .media-card:focus-visible) {
+    transform: none;
+  }
+}
 
 .shelf {
   scrollbar-width: none;
@@ -1192,10 +1222,27 @@ body::after {
   border-radius: var(--radius-md);
   -webkit-touch-callout: none;
   user-select: none;
-  transition: background-color 0.12s;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
 }
-.track-row:hover {
+/* A neon edge in the voice, under the mouse or with the keyboard on it. */
+@media (hover: hover) {
+  .track-row:hover {
+    background: rgba(181, 55, 242, 0.1);
+    box-shadow:
+      inset 0 0 0 1px --alpha(var(--color-hot) / 70%),
+      0 0 0 1px --alpha(var(--color-hot) / 25%);
+  }
+}
+.track-row:has(> .track-main:focus-visible) {
   background: rgba(181, 55, 242, 0.1);
+  box-shadow:
+    inset 0 0 0 1px --alpha(var(--color-hot) / 70%),
+    0 0 0 1px --alpha(var(--color-hot) / 25%);
+}
+.track-main:focus-visible {
+  outline: none;
 }
 .track-row.is-current {
   background: --alpha(var(--color-hot) / 8%);
