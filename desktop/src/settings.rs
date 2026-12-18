@@ -43,11 +43,13 @@ pub struct Settings {
     /// The accent colour: "magenta", "cian" or "violeta" (the web's
     /// `ytdl.voice`). Only on this computer.
     pub voice: String,
+    /// This install among the account's devices (MUSA Connect), made once.
+    pub device_id: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, account: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new(), voice: "magenta".into() }
+        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, account: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new(), voice: "magenta".into(), device_id: String::new() }
     }
 }
 

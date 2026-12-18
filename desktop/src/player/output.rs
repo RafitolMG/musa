@@ -149,6 +149,12 @@ impl<S: Source> Controlled<S> {
         Controlled { inner, ctl, at: 0.0, played: 0, left: 0 }
     }
 
+    /// One whose decoder was already taken to `at`.
+    pub fn starting_at(inner: S, ctl: Arc<Ctl>, at: f64) -> Self {
+        ctl.at_ms.store((at * 1000.0) as u64, Ordering::Relaxed);
+        Controlled { inner, ctl, at, played: 0, left: 0 }
+    }
+
     fn check(&mut self) {
         let per_sec = self.inner.sample_rate().get() as f64 * self.inner.channels().get() as f64;
         self.at += self.played as f64 / per_sec;

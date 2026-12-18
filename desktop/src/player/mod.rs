@@ -3,6 +3,7 @@
 
 pub mod cmd;
 pub mod control;
+mod handoff;
 pub mod keep;
 pub mod media;
 pub mod output;
@@ -280,6 +281,12 @@ impl Session {
         Session { id: new_id(), last: std::time::Instant::now(), history: vec![] }
     }
 
+    /// One that went on on another device: its id and what it heard.
+    pub fn adopt(id: String, mut history: Vec<(String, bool)>) -> Session {
+        history.drain(..history.len().saturating_sub(50));
+        Session { id, last: std::time::Instant::now(), history }
+    }
+
     pub fn record(&mut self, video_id: &str, outcome: &str) {
         if self.last.elapsed().as_secs() > 30 * 60 {
             self.id = new_id();
@@ -302,7 +309,7 @@ impl Session {
     }
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     use rand::Rng;
     let mut r = rand::rng();
     format!("{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}", r.random::<u32>(), r.random::<u16>(), r.random::<u16>() & 0xfff, (r.random::<u16>() & 0x3fff) | 0x8000, r.random::<u64>() & 0xffff_ffff_ffff)

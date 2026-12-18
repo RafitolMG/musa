@@ -286,7 +286,9 @@ impl App {
     /// resume key while the player is in it (its song is one of these,
     /// played from here), as the web's useCollectionPlayback.
     pub fn coll_sync_playing(&self) {
-        let current = {
+        // another device's queue isn't known to have come from here
+        let elsewhere = self.elsewhere();
+        let current = !elsewhere && {
             let c = self.coll.borrow();
             let p = self.player.borrow();
             match (p.queue.current(), &c.route) {

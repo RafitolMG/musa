@@ -38,7 +38,7 @@ impl App {
         let app = Rc::downgrade(self);
         g.on_go_album(move || {
             if let Some(app) = app.upgrade() {
-                let t = app.player.borrow().queue.current().cloned();
+                let t = app.shown_track();
                 if let Some(t) = t.filter(|t| !t.album.is_empty()) {
                     app.ui().global::<Player>().set_now_open(false);
                     let artist = if t.album_artist.is_empty() { &t.artist } else { &t.album_artist };
@@ -49,7 +49,7 @@ impl App {
         let app = Rc::downgrade(self);
         g.on_menu(move |x, y| {
             if let Some(app) = app.upgrade() {
-                let t = app.player.borrow().queue.current().cloned();
+                let t = app.shown_track();
                 if let Some(t) = t.filter(|t| t.playable()) {
                     app.open_menu(t, Default::default(), x, y);
                 }
@@ -80,11 +80,15 @@ impl App {
         let cur = p.queue.pos;
         let mut upcoming = vec![];
         let mut current = None;
-        for (op, t) in p.queue.upcoming() {
-            match cur {
-                Some(c) if op == c => current = Some(row(op, t)),
-                Some(c) if op > c => upcoming.push(row(op, t)),
-                _ => {}
+        // another device's queue stays there
+        let elsewhere = self.elsewhere();
+        if !elsewhere {
+            for (op, t) in p.queue.upcoming() {
+                match cur {
+                    Some(c) if op == c => current = Some(row(op, t)),
+                    Some(c) if op > c => upcoming.push(row(op, t)),
+                    _ => {}
+                }
             }
         }
         q.set_has_current(current.is_some());
@@ -101,7 +105,7 @@ impl App {
             }
             _ => q.set_upcoming(ModelRc::new(VecModel::from(upcoming))),
         }
-        q.set_can_save(p.queue.tracks.iter().filter(|t| t.playable()).count() >= 2);
+        q.set_can_save(!elsewhere && p.queue.tracks.iter().filter(|t| t.playable()).count() >= 2);
     }
 
     fn save_queue(self: &Rc<Self>, name: &str) {

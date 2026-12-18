@@ -122,6 +122,7 @@ pub struct App {
     pub mix_roll: Cell<u32>,
     pub suggest_roll: Cell<u32>,
     pub player: RefCell<crate::player::control::PlayerState>,
+    pub connect: RefCell<crate::connect::Connect>,
     pub media: RefCell<Option<crate::player::media::Media>>,
     /// What the OS controls last got (track key | cover), to send it once.
     pub media_key: RefCell<String>,
@@ -192,6 +193,7 @@ impl App {
             mix_roll: Cell::new(0),
             suggest_roll: Cell::new(0),
             player: RefCell::default(),
+            connect: RefCell::default(),
             media: RefCell::new(None),
             media_key: RefCell::default(),
             media_cover: RefCell::default(),
@@ -243,6 +245,7 @@ impl App {
         app.wire_stats(ui);
         app.wire_admin(ui);
         app.wire_update(ui);
+        app.wire_connect(ui);
         app.player_init();
         app.check_session();
         app
@@ -500,6 +503,7 @@ impl App {
         if last.is_some_and(|u| u != me.username) {
             // what the last one was hearing isn't this one's to count
             self.forget_listen();
+            self.connect_stop();
             self.reset_account();
         }
         self.signed_in_blind.set(false);
@@ -536,6 +540,7 @@ impl App {
         if self.downloads.borrow().by_video.values().any(|d| d.phase == 1) {
             self.poll_jobs();
         }
+        self.connect_start();
     }
 
     fn show_account(&self, me: &model::WhoAmI) {
@@ -597,6 +602,7 @@ impl App {
         if was_in {
             self.pause_for_login();
         }
+        self.connect_stop();
         let api = self.api();
         let w = self.ui.clone();
         let _ = slint::spawn_local(async move {

@@ -532,9 +532,12 @@ impl App {
 
     /// The top result's play key and the playing video follow the player.
     pub fn search_sync_playing(&self) {
-        let (key, playing) = {
-            let p = self.player.borrow();
-            (p.queue.current().map(|t| t.video_id.clone()), p.is_playing())
+        let (key, playing) = match self.remote_state() {
+            Some(st) => (st.track.map(|t| t.video_id), st.playing),
+            None => {
+                let p = self.player.borrow();
+                (p.queue.current().map(|t| t.video_id.clone()), p.is_playing())
+            }
         };
         let ui = self.ui();
         let g = ui.global::<Srch>();

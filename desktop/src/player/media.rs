@@ -66,7 +66,8 @@ impl App {
             MediaControlEvent::Raise => return self.raise(),
             _ => return,
         };
-        self.player_cmd(cmd);
+        // it shows this device's player, so it drives this one
+        self.player_cmd_here(cmd);
     }
 
     /// Push what's playing to the OS: metadata on a new track, state always.

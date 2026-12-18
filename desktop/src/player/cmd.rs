@@ -1,5 +1,8 @@
 //! Everything asked of the player goes through `player_cmd`: the bar and the
-//! now-playing view, the keys, the OS media controls, menus and pages.
+//! now-playing view, the keys, the OS media controls, menus and pages, and
+//! commands from another device. While another device plays, what's asked
+//! here goes to it instead (connect), but for the OS media controls: they
+//! show this device's player.
 
 use super::Repeat;
 use crate::app::{App, Route};
@@ -73,7 +76,15 @@ impl CmdError {
 
 impl App {
     pub fn player_cmd(self: &Rc<Self>, cmd: PlayerCmd) {
+        if !self.connect_forward(&cmd) {
+            self.player_cmd_here(cmd);
+        }
+    }
+
+    /// On this device whichever plays; playing here makes it the one.
+    pub fn player_cmd_here(self: &Rc<Self>, cmd: PlayerCmd) {
         let _ = self.run_cmd(cmd);
+        self.connect_after_cmd();
     }
 
     /// The command on this device's player.
