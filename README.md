@@ -106,12 +106,17 @@ In Coolify:
    private: create a key under Keys & Tokens → Private Keys in Coolify and add
    its public half as a read-only deploy key in the repo settings.
 2. **Build Pack:** Dockerfile. **Base Directory:** `/` (the root `Dockerfile`).
-3. **Exposed Port:** `9877`. (HomeAuth lives on `:9876` in the same Coolify
+3. **Domains:** `https://musa.rafitolmg.dev,https://ytdl.rafitolmg.dev`. MUSA
+   lives on the first. Keep the second: the apps installed before the move
+   still talk to it (desktop keeps its server in its settings, older mobile
+   builds have it baked in, and so does the SideStore source added on iPhones).
+   Who still comes in through it: `python -m src.legacy_host` in the container.
+4. **Exposed Port:** `9877`. (HomeAuth lives on `:9876` in the same Coolify
    instance — this is the next port in the pair. Override with `PORT` env if
    needed.)
-4. **Persistent Storage** (so the SQLite queue survives redeploys):
+5. **Persistent Storage** (so the SQLite queue survives redeploys):
    - Mount path: `/app/data` → any host path or Coolify volume.
-5. **Environment Variables** (everything that's not listed defaults sensibly):
+6. **Environment Variables** (everything that's not listed defaults sensibly):
 
    | Key | Example | Notes |
    |---|---|---|
@@ -123,7 +128,7 @@ In Coolify:
    | `SESSION_COOKIE_SAMESITE` | `lax` | `strict` if you don't need cross-site embeds. |
    | `FRONTEND_ORIGIN` | *(leave empty)* | Same-origin in this topology; CORS disabled. |
 
-6. **Health Check:** the image declares one on `GET /api/auth/config` (public).
+7. **Health Check:** the image declares one on `GET /api/auth/config` (public).
    No extra config needed.
 
 After the first deploy, hit `GET /api/auth/ping` from anywhere

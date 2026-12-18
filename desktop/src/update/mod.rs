@@ -27,7 +27,7 @@ const RELEASES: [&str; 3] = [
     "https://github.com/RafitolMG/ytDownloader/releases/download/",
 ];
 /// Where an install that can't replace itself sends you for the new one.
-const PAGE: &str = "https://ytdl.rafitolmg.dev/app";
+const PAGE: &str = "https://musa.rafitolmg.dev/app";
 /// Once the first screen has had its requests.
 const FIRST: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_secs(6 * 3600);

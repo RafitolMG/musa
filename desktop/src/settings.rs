@@ -4,7 +4,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const DEFAULT_SERVER: &str = "https://ytdl.rafitolmg.dev";
+pub const DEFAULT_SERVER: &str = "https://musa.rafitolmg.dev";
+
+/// The same server under the name it had before MUSA moved to its own domain.
+/// Installs from then have it saved; they move over with their session, which
+/// the server takes under either name.
+const OLD_SERVERS: [&str; 1] = ["https://ytdl.rafitolmg.dev"];
+
+fn moved(server: String) -> String {
+    if OLD_SERVERS.contains(&server.trim_end_matches('/')) { DEFAULT_SERVER.into() } else { server }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -59,6 +68,7 @@ impl Settings {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        s.server = moved(s.server);
         if let Some(url) = override_url() {
             if url != s.server {
                 s.server = url;
@@ -84,5 +94,18 @@ impl Settings {
             }
             let _ = std::fs::rename(&tmp, &p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_domain_moves_to_the_new_one() {
+        assert_eq!(moved("https://ytdl.rafitolmg.dev".into()), DEFAULT_SERVER);
+        assert_eq!(moved("https://ytdl.rafitolmg.dev/".into()), DEFAULT_SERVER);
+        assert_eq!(moved("http://localhost:9877".into()), "http://localhost:9877");
+        assert_eq!(moved(DEFAULT_SERVER.into()), DEFAULT_SERVER);
     }
 }
