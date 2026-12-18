@@ -116,7 +116,7 @@ rewrite the URLs to that prefix for them and GitHub redirected it to the
 renamed repo, but that repo is private now, so the redirect ends in a 404 and
 the server hands out the musa-releases URLs as they are. Those installs can't
 update by themselves anymore: the new version has to be installed once by hand
-from https://ytdl.rafitolmg.dev/app. On iPhone SideStore still offers the
+from https://musa.rafitolmg.dev/app. On iPhone SideStore still offers the
 update from the source, which doesn't go through that check; only the notice
 inside the app is missing.
 

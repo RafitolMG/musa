@@ -61,7 +61,7 @@ raw-window-handle = "0.6"
 productName = "MUSA"
 identifier = "dev.rafitolmg.ytdl"
 publisher = "RafitolMG"
-homepage = "https://ytdl.rafitolmg.dev"
+homepage = "https://musa.rafitolmg.dev"
 description = "Your music library, playlists and downloads"
 longDescription = "MUSA as a native program: your library, playlists, mixes and downloads from your own MUSA server, using very little memory."
 authors = ["RafitolMG"]
@@ -116,7 +116,7 @@ SectionEnd
 [package.metadata.generate-rpm]
 name = "ytdl"
 summary = "Your music library, playlists and downloads"
-url = "https://ytdl.rafitolmg.dev"
+url = "https://musa.rafitolmg.dev"
 assets = [
     { source = "target/release/ytdl", dest = "/usr/bin/ytdl", mode = "755" },
     { source = "packaging/ytdl.desktop", dest = "/usr/share/applications/ytdl.desktop", mode = "644" },
