@@ -392,9 +392,11 @@ The format of `handoff` and `prepare`:
 - **Connection id on the web:** taken out of `sessionStorage` while the tab is open and written back on `pagehide`, so a reload keeps it but a duplicated tab, which copies `sessionStorage`, makes its own.
 
 **Desktop** (`desktop/`):
-- The same behaviour, in Slint.
-- A single `PlayerCmd` dispatcher is needed first: today shuffle, repeat, jump and remove change the state in place.
-- It sends the session cookie on the socket, as `/ws/progress` does.
+- The same behaviour, in Slint, and the web client's choices above: what the OS media controls (MPRIS, media keys) do stays local, a `load` answered `offline` plays here, and transfers hold back the 20 s play, carry the source's last seconds, and answer `ready` by 6 s.
+- Every action goes through one `PlayerCmd` dispatcher, which forwards it in remote mode.
+- It sends the session cookie on the socket, as `/ws/progress` does. Its device id is a UUID kept in its settings; `conn` is new on every run.
+- A server without Connect (404 on the handshake) leaves it local, with no retries, until the next sign-in.
+- As a target it loads the song paused 1 s before where it will be at the switch, not 0.5 s after: its stream downloads again from the start on a seek back past where the download began, so the seek at the switch has to go forward. Still loading at the switch, it goes on loading and starts from the switch position.
 
 **Background on mobile:**
 - **Android:** reachable while it plays (the foreground service keeps the WebView alive), and for a few minutes after a pause.

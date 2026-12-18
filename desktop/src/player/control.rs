@@ -2,6 +2,7 @@
 //! output, follows the queue, reports plays and listens, continues with the
 //! engine's picks at the tail, and keeps the queue across restarts.
 
+use super::cmd::PlayerCmd;
 use super::output::{Controlled, Ctl, Device};
 use super::stream;
 use super::{classify, Advance, Queue, Repeat, Session};
@@ -32,10 +33,10 @@ pub fn with_app(f: impl FnOnce(Rc<App>)) {
 }
 
 /// The loaded track: its player, where it is, and its download.
-struct Loaded {
-    out: rodio::Player,
-    ctl: Arc<Ctl>,
-    stream: stream::Handle,
+pub(super) struct Loaded {
+    pub(super) out: rodio::Player,
+    pub(super) ctl: Arc<Ctl>,
+    pub(super) stream: stream::Handle,
 }
 
 impl Drop for Loaded {
@@ -50,50 +51,58 @@ pub struct PlayerState {
     pub queue: Queue,
     // The track before the device: fields drop in this order, and the
     // device's close waits for an audio thread the track may be holding.
-    track: Option<Loaded>,
+    pub(super) track: Option<Loaded>,
+    /// A queue arriving from another device, loaded until it's its turn.
+    pub(super) stage: Option<super::handoff::Stage>,
     /// The download of the track being loaded, to stop when another comes.
-    building: Option<stream::Handle>,
-    device: Option<Device>,
+    pub(super) building: Option<stream::Handle>,
+    pub(super) device: Option<Device>,
     devices: u64,
     /// The device's count when paused: still the same on resume, it's gone.
-    paused_beat: Option<(u64, std::time::Instant)>,
+    pub(super) paused_beat: Option<(u64, std::time::Instant)>,
     /// Bumped per load: late results of an older load are dropped.
-    gen: u64,
+    pub(super) gen: u64,
     /// Bumped when the queue is replaced: an answer for the old one is dropped.
-    queue_id: u64,
-    loaded: bool,
+    pub(super) queue_id: u64,
+    pub(super) loaded: bool,
     /// A load (or the engine's picks at the tail) is on its way.
-    loading: bool,
-    playing: bool,
-    duration: f64,
-    listened_ms: u64,
-    play_recorded: bool,
+    pub(crate) loading: bool,
+    pub(crate) playing: bool,
+    pub(super) duration: f64,
+    /// Heard of this song, as the 20-second play counts it.
+    pub(super) listened_ms: u64,
+    pub(super) play_recorded: bool,
+    /// What its listen counts on top of where it got to: what was heard
+    /// before it came from another device, less where it came in.
+    pub(super) heard_adjust: f64,
+    /// Its listen was cut by another device taking over: not a skip.
+    interrupted: bool,
     pub(super) prev: Option<(Track, f64, f64)>,
-    ended_naturally: bool,
-    failures: u32,
+    pub(super) ended_naturally: bool,
+    pub(super) failures: u32,
     /// Times the playing track was opened again after its download broke.
-    resumes: u32,
+    pub(super) resumes: u32,
     /// Times in a row it was opened again at the same spot after its output
     /// went, and that spot.
-    reopens: u32,
+    pub(super) reopens: u32,
     reopened_at: f64,
-    pending_seek: Option<f64>,
-    session: Option<Session>,
-    radio_busy: bool,
+    pub(super) pending_seek: Option<f64>,
+    pub(super) session: Option<Session>,
+    pub(super) radio_busy: bool,
     /// The picks on their way go straight to playing: the queue ran out
     /// at `radio_from`.
-    radio_play: bool,
+    pub(super) radio_play: bool,
     radio_from: Option<usize>,
-    dry_at: Option<usize>,
-    seen: HashSet<String>,
+    pub(super) dry_at: Option<usize>,
+    pub(super) seen: HashSet<String>,
     pub label: String,
     pub from: Option<Route>,
     /// The YouTube Music channel of the artist the queue came from.
     pub artist_id: Option<String>,
     /// The playlist whose recommendations the queue came from.
     pub playlist_id: Option<String>,
-    volume: f32,
-    muted: bool,
+    pub(crate) volume: f32,
+    pub(crate) muted: bool,
     /// The volume to go back to when unmuting from 0.
     loud: f32,
     since_save: u64,
@@ -163,6 +172,57 @@ pub fn track_url(t: &Track) -> String {
     }
 }
 
+type Decoded = (rodio::Decoder<stream::HttpStream>, stream::Handle);
+
+/// Opens a track's stream and builds its decoder, on the network runtime;
+/// with `at`, seeks it there too, reading what that takes. The handle comes
+/// as soon as the download starts, to stop it.
+pub(super) fn open_decoder(api: crate::api::Api, track: &Track, at: Option<f64>) -> (tokio::sync::oneshot::Receiver<stream::Handle>, tokio::task::JoinHandle<Result<Decoded, ApiError>>) {
+    let url = api.url(&track_url(track));
+    let preview = !track.playable();
+    let hint = if preview { "m4a".to_string() } else { track.codec.clone() };
+    let (tx, rx) = tokio::sync::oneshot::channel::<stream::Handle>();
+    let job = rt().spawn(async move {
+        let opened = stream::open(api, url, preview).await?;
+        let handle = opened.stream.handle();
+        let _ = tx.send(handle.clone());
+        let spare = preview.then(|| opened.stream.again());
+        tokio::task::spawn_blocking(move || {
+            let build = |data: stream::HttpStream| {
+                let mut b = rodio::Decoder::builder().with_data(data).with_seekable(true).with_coarse_seek(true).with_hint(&hint).with_gapless(true);
+                if let Some(len) = opened.len {
+                    b = b.with_byte_len(len);
+                }
+                if !opened.mime.is_empty() {
+                    b = b.with_mime_type(&opened.mime);
+                }
+                b.build()
+            };
+            let built = build(opened.stream);
+            handle.probed();
+            let built = match (built, spare) {
+                // the shortcut didn't work for this file: the long way
+                (Err(e), Some(spare)) => {
+                    eprintln!("load: {e}, probing it whole");
+                    build(spare)
+                }
+                (r, _) => r,
+            };
+            let mut decoder = built.map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })?;
+            if let Some(at) = at.filter(|a| *a > 0.0) {
+                use rodio::Source;
+                if let Err(e) = decoder.try_seek(Duration::from_secs_f64(at)) {
+                    eprintln!("seek: {e}");
+                }
+            }
+            Ok((decoder, handle))
+        })
+        .await
+        .map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })?
+    });
+    (rx, job)
+}
+
 /// Each artist of a song with the text before it in "A, B, C", so the line
 /// can show as one text with a link over each name, like the web's.
 fn artist_links(artist: &str) -> Vec<ArtistLink> {
@@ -201,21 +261,8 @@ impl App {
                 });
             }};
         }
-        on!(on_toggle, |a: &Rc<App>| a.toggle_play());
-        on!(on_stop, |a: &Rc<App>| a.stop_player());
-        on!(on_next, |a: &Rc<App>| a.next_track());
-        on!(on_prev, |a: &Rc<App>| a.prev_track());
-        on!(on_mute, |a: &Rc<App>| a.toggle_mute());
-        on!(on_toggle_shuffle, |a: &Rc<App>| {
-            a.player.borrow_mut().queue.toggle_shuffle();
-            a.player_changed();
-        });
-        on!(on_cycle_repeat, |a: &Rc<App>| {
-            a.player.borrow_mut().queue.cycle_repeat();
-            a.player_changed();
-        });
         on!(on_like, |a: &Rc<App>| {
-            let t = a.player.borrow().queue.current().cloned();
+            let t = a.shown_track();
             if let Some(t) = t.filter(|t| t.playable()) {
                 a.toggle_like(&t);
                 a.sync_player();
@@ -228,18 +275,6 @@ impl App {
                     a.ui().global::<Player>().set_now_open(false);
                     a.go("artist", &name);
                 }
-            }
-        });
-        let app = Rc::downgrade(self);
-        g.on_seek(move |secs| {
-            if let Some(app) = app.upgrade() {
-                app.seek(secs as f64);
-            }
-        });
-        let app = Rc::downgrade(self);
-        g.on_set_volume(move |v| {
-            if let Some(app) = app.upgrade() {
-                app.set_volume(v);
             }
         });
         let app = Rc::downgrade(self);
@@ -260,6 +295,7 @@ impl App {
                 }
             }
         });
+        self.wire_player_cmds();
         self.wire_queue();
         self.apply_volume();
         self.restore_snapshot();
@@ -268,7 +304,7 @@ impl App {
         #[cfg(debug_assertions)]
         {
             if std::env::var_os("YTDL_AUTOPLAY").is_some() {
-                self.toggle_play();
+                self.player_cmd(PlayerCmd::Toggle);
             }
             match std::env::var("YTDL_OPEN").as_deref() {
                 Ok("now") => {
@@ -359,9 +395,20 @@ impl App {
             // play:N plays the list on screen from its Nth; next skips
             "play" => {
                 let shown = self.coll.borrow().shown.clone();
-                self.play_tracks(shown, arg.parse().unwrap_or(0), String::new(), None);
+                self.player_cmd(PlayerCmd::load(shown, arg.parse().unwrap_or(0), String::new(), None));
             }
-            "next" => self.next_track(),
+            "next" => self.player_cmd(PlayerCmd::Next),
+            "toggle" => self.player_cmd(PlayerCmd::Toggle),
+            "vol" => self.player_cmd(PlayerCmd::Volume(arg.parse().unwrap_or(1.0))),
+            // a device of the picker, by its id or how its name starts
+            "device" => {
+                let ui = self.ui();
+                let g = ui.global::<Devices>();
+                let row = slint::Model::iter(&g.get_devices()).find(|d| d.id == arg || d.name.starts_with(arg));
+                if let Some(d) = row {
+                    g.invoke_pick(d.id);
+                }
+            }
             // shot:/path.png, the window as it renders now (works with the
             // monitors off, unlike grim)
             "shot" => match self.ui().window().take_snapshot() {
@@ -457,7 +504,7 @@ impl App {
     }
 
     /// The default device, opened if it isn't (or was lost without a word).
-    fn device(self: &Rc<Self>) -> bool {
+    pub(super) fn device(self: &Rc<Self>) -> bool {
         let dead = self.player.borrow().device.as_ref().is_some_and(|d| !d.alive());
         if dead {
             eprintln!("audio output: the device stopped playing");
@@ -537,15 +584,12 @@ impl App {
         p.track.as_ref().map(|t| t.ctl.position()).unwrap_or(0.0)
     }
 
-    /// Replace the queue and play from `i`; the playing track toggles instead.
-    pub fn play_tracks(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>) {
-        self.play_tracks_from(tracks, i, label, from, None, None);
-    }
-
-    /// `play_tracks`, for a queue from an artist whose YouTube Music
-    /// channel is known (their page asks for more of them by it), or from a
-    /// playlist's recommendations (it goes on with more of them).
-    pub fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>, playlist_id: Option<String>) {
+    /// Replace the queue and play from `i`; the playing track toggles
+    /// instead. `artist_id`: the queue is an artist's whose YouTube Music
+    /// channel is known (their page asks for more of them by it);
+    /// `playlist_id`, a playlist's recommendations (it goes on with more of
+    /// them).
+    pub(super) fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>, playlist_id: Option<String>) {
         let tracks: Vec<Track> = tracks.iter().map(crate::lists::resolved).collect();
         if tracks.is_empty() {
             return;
@@ -575,9 +619,9 @@ impl App {
         }
     }
 
-    pub fn enqueue(self: &Rc<Self>, t: &Track, next: bool) {
+    pub(super) fn enqueue(self: &Rc<Self>, t: &Track, next: bool) {
         if self.player.borrow().queue.pos.is_none() {
-            self.play_tracks(vec![t.clone()], 0, String::new(), None);
+            self.play_tracks_from(vec![t.clone()], 0, String::new(), None, None, None);
             return;
         }
         self.player.borrow_mut().queue.insert(crate::lists::resolved(t), next);
@@ -585,7 +629,7 @@ impl App {
         self.toast_for(&self.t(if next { "track.playingNext" } else { "track.queued" }), ToastKind::Success, crate::app::TOAST_QUICK_MS);
     }
 
-    fn report_previous(self: &Rc<Self>) {
+    pub(super) fn report_previous(self: &Rc<Self>) {
         drop(self.send_previous());
     }
 
@@ -600,8 +644,17 @@ impl App {
         self.player.borrow_mut().prev = None;
     }
 
+    /// The listen ends here because another device took over: as far as it
+    /// got, never a skip.
+    pub(crate) fn end_listen_interrupted(self: &Rc<Self>) {
+        self.player.borrow_mut().interrupted = true;
+        self.close_listen();
+        self.report_previous();
+        self.player.borrow_mut().interrupted = false;
+    }
+
     /// The listen of the loaded song ends where it is now.
-    fn close_listen(&self) {
+    pub(super) fn close_listen(&self) {
         if !self.player.borrow().loaded {
             return;
         }
@@ -614,8 +667,15 @@ impl App {
     fn send_previous(self: &Rc<Self>) -> Option<tokio::task::JoinHandle<crate::api::Result<serde_json::Value>>> {
         let prev = self.player.borrow_mut().prev.take();
         let (t, listened, dur) = prev?;
-        let ended = self.player.borrow().ended_naturally;
-        let outcome = classify(listened, if dur > 0.0 { Some(dur) } else { t.duration_sec }, ended);
+        let (ended, interrupted, adjust) = {
+            let p = self.player.borrow();
+            (p.ended_naturally, p.interrupted, p.heard_adjust)
+        };
+        let listened = (listened + adjust).max(0.0);
+        let outcome = match classify(listened, if dur > 0.0 { Some(dur) } else { t.duration_sec }, ended) {
+            "skip" if interrupted => "partial",
+            o => o,
+        };
         let session_id = {
             let mut p = self.player.borrow_mut();
             let s = p.session.get_or_insert_with(Session::new);
@@ -667,6 +727,7 @@ impl App {
             p.duration = track.duration_sec.unwrap_or(0.0);
             p.listened_ms = 0;
             p.play_recorded = false;
+            p.heard_adjust = 0.0;
             p.kept = None;
             p.ended_naturally = false;
             p.resumes = 0;
@@ -692,7 +753,7 @@ impl App {
         self.start_load(track);
     }
 
-    fn start_load(self: &Rc<Self>, track: Track) {
+    pub(super) fn start_load(self: &Rc<Self>, track: Track) {
         let gen = {
             let mut p = self.player.borrow_mut();
             p.gen += 1;
@@ -706,42 +767,7 @@ impl App {
         self.player_changed();
         self.ui().global::<Player>().set_loading(true);
 
-        let api = self.api();
-        let url = api.url(&track_url(&track));
-        let preview = !track.playable();
-        let hint = if preview { "m4a".to_string() } else { track.codec.clone() };
-        let (tx, rx) = tokio::sync::oneshot::channel::<stream::Handle>();
-        let job = rt().spawn(async move {
-            let opened = stream::open(api, url, preview).await?;
-            let handle = opened.stream.handle();
-            let _ = tx.send(handle.clone());
-            let spare = preview.then(|| opened.stream.again());
-            tokio::task::spawn_blocking(move || {
-                let build = |data: stream::HttpStream| {
-                    let mut b = rodio::Decoder::builder().with_data(data).with_seekable(true).with_coarse_seek(true).with_hint(&hint).with_gapless(true);
-                    if let Some(len) = opened.len {
-                        b = b.with_byte_len(len);
-                    }
-                    if !opened.mime.is_empty() {
-                        b = b.with_mime_type(&opened.mime);
-                    }
-                    b.build()
-                };
-                let built = build(opened.stream);
-                handle.probed();
-                let built = match (built, spare) {
-                    // the shortcut didn't work for this file: the long way
-                    (Err(e), Some(spare)) => {
-                        eprintln!("load: {e}, probing it whole");
-                        build(spare)
-                    }
-                    (r, _) => r,
-                };
-                built.map(|d| (d, handle)).map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })
-            })
-            .await
-            .map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })?
-        });
+        let (rx, job) = open_decoder(self.api(), &track, None);
         let app = self.clone();
         let _ = slint::spawn_local(async move {
             if let Ok(handle) = rx.await {
@@ -775,7 +801,7 @@ impl App {
         });
     }
 
-    fn loaded(self: &Rc<Self>, gen: u64, decoder: rodio::Decoder<stream::HttpStream>, handle: stream::Handle, track: Track) {
+    pub(super) fn loaded(self: &Rc<Self>, gen: u64, decoder: rodio::Decoder<stream::HttpStream>, handle: stream::Handle, track: Track) {
         use rodio::Source;
         if !self.device() {
             {
@@ -903,7 +929,7 @@ impl App {
         self.advance(autoplay);
     }
 
-    fn ended(self: &Rc<Self>, gen: u64) {
+    pub(super) fn ended(self: &Rc<Self>, gen: u64) {
         if self.player.borrow().gen != gen {
             return;
         }
@@ -994,14 +1020,14 @@ impl App {
         }
     }
 
-    pub fn next_track(self: &Rc<Self>) {
+    pub(super) fn next_track(self: &Rc<Self>) {
         if self.player.borrow().queue.pos.is_none() {
             return;
         }
         self.advance(true);
     }
 
-    pub fn prev_track(self: &Rc<Self>) {
+    pub(super) fn prev_track(self: &Rc<Self>) {
         if self.position() > 3.0 {
             self.seek(0.0);
             return;
@@ -1010,7 +1036,7 @@ impl App {
         self.load_current(true);
     }
 
-    pub fn toggle_play(self: &Rc<Self>) {
+    pub(super) fn toggle_play(self: &Rc<Self>) {
         let (loaded, loading, playing, has) = {
             let p = self.player.borrow();
             (p.loaded, p.loading, p.playing, p.queue.current().is_some())
@@ -1059,6 +1085,19 @@ impl App {
                 return;
             }
         }
+        // its listen went with another device, or ended when one took
+        // over: a new one starts here
+        let fresh = !playing && self.player.borrow().prev.is_none();
+        if fresh {
+            let at = self.position();
+            let mut p = self.player.borrow_mut();
+            if let Some(cur) = p.queue.current().cloned() {
+                p.prev = Some((cur, at, p.duration));
+                p.heard_adjust = -at;
+                p.listened_ms = 0;
+                p.play_recorded = false;
+            }
+        }
         {
             let mut p = self.player.borrow_mut();
             if let Some(t) = &p.track {
@@ -1078,13 +1117,28 @@ impl App {
         self.tick();
     }
 
-    pub fn pause_player(self: &Rc<Self>) {
+    pub(crate) fn pause_player(self: &Rc<Self>) {
         if self.player.borrow().playing {
             self.toggle_play();
         }
     }
 
-    pub fn seek(self: &Rc<Self>, secs: f64) {
+    /// Paused, however the track is: unlike a pause, one that isn't in
+    /// isn't opened to be paused.
+    pub(crate) fn hold(self: &Rc<Self>) {
+        let (playing, loaded) = {
+            let p = self.player.borrow();
+            (p.playing, p.loaded)
+        };
+        if loaded {
+            self.pause_player();
+        } else if playing {
+            self.player.borrow_mut().playing = false;
+            self.player_changed();
+        }
+    }
+
+    pub(super) fn seek(self: &Rc<Self>, secs: f64) {
         {
             let mut p = self.player.borrow_mut();
             let dur = p.duration;
@@ -1096,9 +1150,10 @@ impl App {
         }
         self.sync_position();
         self.media_sync();
+        self.connect_state(true);
     }
 
-    pub fn seek_by(self: &Rc<Self>, delta: f64) {
+    pub(super) fn seek_by(self: &Rc<Self>, delta: f64) {
         let at = self.position() + delta;
         self.seek(at.max(0.0));
     }
@@ -1137,6 +1192,7 @@ impl App {
             p.radio_play = false;
             p.timer = None;
         }
+        self.connect_release();
         let ui = self.ui();
         let g = ui.global::<Player>();
         g.set_active(false);
@@ -1146,14 +1202,14 @@ impl App {
         self.player_changed();
     }
 
-    fn apply_volume(&self) {
+    pub(super) fn apply_volume(&self) {
         let p = self.player.borrow();
         if let Some(t) = &p.track {
             t.out.set_volume(if p.muted { 0.0 } else { p.volume });
         }
     }
 
-    pub fn set_volume(self: &Rc<Self>, v: f32) {
+    pub(super) fn set_volume(self: &Rc<Self>, v: f32) {
         let v = v.clamp(0.0, 1.0);
         {
             let mut p = self.player.borrow_mut();
@@ -1166,8 +1222,19 @@ impl App {
         self.volume_changed();
     }
 
+    pub(super) fn set_muted(self: &Rc<Self>, muted: bool) {
+        {
+            let mut p = self.player.borrow_mut();
+            if !muted && p.volume == 0.0 {
+                p.volume = if p.loud > 0.0 { p.loud } else { 1.0 };
+            }
+            p.muted = muted;
+        }
+        self.volume_changed();
+    }
+
     /// Mute keeps the volume, and unmuting goes back to it.
-    fn toggle_mute(self: &Rc<Self>) {
+    pub(super) fn toggle_mute(self: &Rc<Self>) {
         {
             let mut p = self.player.borrow_mut();
             if p.muted || p.volume == 0.0 {
@@ -1191,10 +1258,13 @@ impl App {
         let ui = self.ui();
         ui.global::<Player>().set_volume(v);
         ui.global::<Player>().set_muted(muted || v == 0.0);
-        let mut s = self.settings.borrow_mut();
-        s.volume = v;
-        s.muted = muted;
-        s.save();
+        {
+            let mut s = self.settings.borrow_mut();
+            s.volume = v;
+            s.muted = muted;
+            s.save();
+        }
+        self.connect_state(false);
     }
 
     /// Ask the engine to continue from this session; appends what it picks:
@@ -1327,22 +1397,28 @@ impl App {
     }
 
     /// Square YT Music art for the playing track; the thumbnail until then.
-    fn find_cover(self: &Rc<Self>, t: &Track) {
+    /// Also for the song another device plays, shown here; the OS media
+    /// controls only ever get this device's.
+    pub(crate) fn find_cover(self: &Rc<Self>, t: &Track) {
+        self.connect_cover_for(t);
+        let key = crate::lists::key(t);
         let ui = self.ui();
         ui.global::<Player>().set_cover(t.thumbnail_url.clone().into());
-        *self.media_cover.borrow_mut() = t.thumbnail_url.clone();
+        if self.is_current(&key) {
+            *self.media_cover.borrow_mut() = t.thumbnail_url.clone();
+        }
         let api = self.api();
         let id = t.video_id.clone();
-        let key = crate::lists::key(t);
         self.fetch(
             async move { api.get::<serde_json::Value>(&format!("/api/track/{}/cover", api::enc(&id))).await },
             move |app, r| {
-                let cur = app.player.borrow().queue.current().map(crate::lists::key);
-                if cur.as_deref() != Some(key.as_str()) {
-                    return;
-                }
-                if let Some(url) = r.ok().and_then(|v| v.get("cover_url").and_then(|u| u.as_str()).map(str::to_string)) {
+                let shown = app.shown_track().is_some_and(|t| crate::lists::key(&t) == key);
+                let here = app.is_current(&key);
+                let Some(url) = r.ok().and_then(|v| v.get("cover_url").and_then(|u| u.as_str()).map(str::to_string)) else { return };
+                if shown {
                     app.ui().global::<Player>().set_cover(url.clone().into());
+                }
+                if here {
                     *app.media_cover.borrow_mut() = url;
                     app.media_sync();
                 }
@@ -1350,9 +1426,13 @@ impl App {
         );
     }
 
+    fn is_current(&self, key: &str) -> bool {
+        self.player.borrow().queue.current().is_some_and(|c| crate::lists::key(c) == key)
+    }
+
     /// The 2 Hz clock while playing: position, the equalizer beat, the
     /// 20-second play report, the engine prefetch and the resume point.
-    fn tick(self: &Rc<Self>) {
+    pub(super) fn tick(self: &Rc<Self>) {
         let playing = self.player.borrow().playing && self.player.borrow().loaded;
         if !playing {
             self.player.borrow_mut().timer = None;
@@ -1393,33 +1473,22 @@ impl App {
         if g.get_beat() % 10 == 0 {
             self.media_sync();
         }
-        let (record, cur, radio, save) = {
+        let (radio, save) = {
             let mut p = self.player.borrow_mut();
             p.listened_ms += TICK_MS;
             p.since_save += TICK_MS;
-            let cur = p.queue.current().cloned();
-            let record = !p.play_recorded && p.listened_ms >= 20_000 && cur.is_some();
-            if record {
-                p.play_recorded = true;
-            }
             let left = p.queue.pos.map(|x| p.queue.order.len() - x).unwrap_or(0);
             let radio = p.queue.repeat == Repeat::Off && left <= 3 && p.dry_at != Some(p.queue.order.len()) && !p.radio_busy;
             let save = p.since_save >= 15_000;
             if save {
                 p.since_save = 0;
             }
-            (record, cur, radio, save)
+            (radio, save)
         };
-        match (record, cur) {
-            (true, Some(t)) if t.playable() => {
-                let api = self.api();
-                let body = json!({ "video_id": t.video_id, "codec": t.codec, "bitrate": t.bitrate });
-                rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/play", Some(body)).await });
-            }
-            // a preview isn't in the catalog, where a play has to point:
-            // the server keeps the song and counts the play once it's in
-            (true, Some(t)) => self.keep_preview(&t.video_id),
-            _ => {}
+        // handing the song to another device, the play is that one's to
+        // count, unless it stays here
+        if !self.connect_handing() {
+            self.count_play();
         }
         if radio {
             self.auto_radio(false);
@@ -1429,24 +1498,49 @@ impl App {
         }
     }
 
-    fn sync_position(&self) {
-        let pos = self.position();
-        let dur = self.player.borrow().duration;
+    /// The 20-second play of the song, once it's due.
+    pub(crate) fn count_play(self: &Rc<Self>) {
+        let due = {
+            let mut p = self.player.borrow_mut();
+            let due = if !p.play_recorded && p.listened_ms >= 20_000 { p.queue.current().cloned() } else { None };
+            if due.is_some() {
+                p.play_recorded = true;
+            }
+            due
+        };
+        match due {
+            Some(t) if t.playable() => {
+                let api = self.api();
+                let body = json!({ "video_id": t.video_id, "codec": t.codec, "bitrate": t.bitrate });
+                rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/play", Some(body)).await });
+            }
+            // a preview isn't in the catalog, where a play has to point:
+            // the server keeps the song and counts the play once it's in
+            Some(t) => self.keep_preview(&t.video_id),
+            None => {}
+        }
+    }
+
+    pub(crate) fn sync_position(&self) {
+        let (pos, dur, can_prev) = match self.remote_state() {
+            Some(st) => (st.position_at(self.server_now()), st.track.as_ref().and_then(|t| t.duration_sec).unwrap_or(0.0), st.can_prev),
+            None => {
+                let p = self.player.borrow();
+                (self.position(), p.duration, p.queue.can_prev())
+            }
+        };
         let ui = self.ui();
         let g = ui.global::<Player>();
         g.set_position(pos as f32);
         g.set_duration(dur as f32);
         g.set_position_text(fmt::duration(pos.floor()).into());
         g.set_duration_text(fmt::duration(dur).into());
-        g.set_has_prev(self.player.borrow().queue.can_prev() || pos >= 3.0);
+        g.set_has_prev(can_prev || pos >= 3.0);
     }
 
-    /// Everything the bar shows, after any change to the queue or state.
-    pub fn sync_player(&self) {
-        let ui = self.ui();
-        let g = ui.global::<Player>();
-        let p = self.player.borrow();
-        match p.queue.current() {
+    /// The song's lines: the one here, or the one another device plays.
+    fn show_track(&self, g: &Player, t: Option<&Track>) {
+        match t {
             Some(t) => {
                 g.set_active(true);
                 g.set_key(crate::lists::key(t).into());
@@ -1468,15 +1562,40 @@ impl App {
                 g.set_vid(SharedString::default());
             }
         }
-        g.set_playing(p.playing);
-        g.set_context(p.label.clone().into());
-        g.set_context_link(p.from.is_some());
-        g.set_shuffle(p.queue.shuffle);
-        g.set_repeat(match p.queue.repeat {
+    }
+
+    /// Everything the bar shows, after any change to the queue or state.
+    pub fn sync_player(&self) {
+        let ui = self.ui();
+        let g = ui.global::<Player>();
+        let repeat = |r: Repeat| match r {
             Repeat::Off => 0,
             Repeat::All => 1,
             Repeat::One => 2,
-        });
+        };
+        if let Some(st) = self.remote_state() {
+            self.show_track(&g, st.track.as_ref());
+            g.set_playing(st.playing);
+            g.set_loading(st.buffering);
+            g.set_context(SharedString::default());
+            g.set_context_link(false);
+            g.set_shuffle(st.shuffle);
+            g.set_repeat(repeat(st.repeat));
+            g.set_has_next(st.can_next);
+            g.set_volume(st.volume);
+            g.set_muted(st.muted || st.volume == 0.0);
+            g.set_counter(SharedString::default());
+            self.sync_position();
+            return;
+        }
+        let p = self.player.borrow();
+        self.show_track(&g, p.queue.current());
+        g.set_playing(p.playing);
+        g.set_loading(p.loading);
+        g.set_context(p.label.clone().into());
+        g.set_context_link(p.from.is_some());
+        g.set_shuffle(p.queue.shuffle);
+        g.set_repeat(repeat(p.queue.repeat));
         g.set_has_next(p.queue.can_next());
         g.set_volume(p.volume);
         g.set_muted(p.muted || p.volume == 0.0);
@@ -1498,6 +1617,7 @@ impl App {
         }
         self.media_sync();
         self.schedule_save();
+        self.connect_state(false);
     }
 
     fn schedule_save(self: &Rc<Self>) {

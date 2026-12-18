@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::lists::{MenuOpts, Target};
 use crate::model::Track;
+use crate::player::cmd::PlayerCmd;
 use crate::*;
 use serde_json::json;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -206,8 +207,8 @@ impl App {
         };
         let (Some(t), Some(action)) = (t, action) else { return };
         match action {
-            Action::PlayNext => self.enqueue(&t, true),
-            Action::Queue => self.enqueue(&t, false),
+            Action::PlayNext => self.player_cmd(PlayerCmd::Enqueue { track: Box::new(t), next: true }),
+            Action::Queue => self.player_cmd(PlayerCmd::Enqueue { track: Box::new(t), next: false }),
             Action::Like => self.toggle_like(&t),
             Action::AddTo => self.open_add_to(vec![t]),
             Action::Artist(a) => self.go("artist", &a),
@@ -220,7 +221,7 @@ impl App {
                 self.go("radio", &t.video_id);
             }
             Action::Share => self.copy_link(&format!("https://music.youtube.com/watch?v={}", t.video_id)),
-            Action::Preview => self.play_tracks(vec![t], 0, String::new(), None),
+            Action::Preview => self.player_cmd(PlayerCmd::load(vec![t], 0, String::new(), None)),
             Action::Download => self.download_track(&t, self.owns_downloads()),
             Action::Remove(id) => self.remove_from_playlist(&id, &t),
         }

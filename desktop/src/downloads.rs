@@ -17,8 +17,9 @@ use std::time::Duration;
 /// The `type` of the event `job_socket` sends when the connection fails.
 pub const SOCKET_LOST: &str = "socket-lost";
 
-/// TLS for the progress socket, with the provider and verifier reqwest uses.
-fn tls() -> Option<Arc<rustls::ClientConfig>> {
+/// TLS for the progress and connect sockets, with the provider and verifier
+/// reqwest uses.
+pub(crate) fn tls() -> Option<Arc<rustls::ClientConfig>> {
     use rustls_platform_verifier::BuilderVerifierExt;
     let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()

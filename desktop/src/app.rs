@@ -8,6 +8,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use slint::winit_030::winit::event::{MouseButton, WindowEvent};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use crate::lists::{List, Target};
+use crate::player::cmd::{Load, PlayerCmd};
 use crate::model::{DailyMix, ExploreOverview, PlaylistSummary, Track};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -121,6 +122,7 @@ pub struct App {
     pub mix_roll: Cell<u32>,
     pub suggest_roll: Cell<u32>,
     pub player: RefCell<crate::player::control::PlayerState>,
+    pub connect: RefCell<crate::connect::Connect>,
     pub media: RefCell<Option<crate::player::media::Media>>,
     /// What the OS controls last got (track key | cover), to send it once.
     pub media_key: RefCell<String>,
@@ -191,6 +193,7 @@ impl App {
             mix_roll: Cell::new(0),
             suggest_roll: Cell::new(0),
             player: RefCell::default(),
+            connect: RefCell::default(),
             media: RefCell::new(None),
             media_key: RefCell::default(),
             media_cover: RefCell::default(),
@@ -242,6 +245,7 @@ impl App {
         app.wire_stats(ui);
         app.wire_admin(ui);
         app.wire_update(ui);
+        app.wire_connect(ui);
         app.player_init();
         app.check_session();
         app
@@ -499,6 +503,7 @@ impl App {
         if last.is_some_and(|u| u != me.username) {
             // what the last one was hearing isn't this one's to count
             self.forget_listen();
+            self.connect_stop();
             self.reset_account();
         }
         self.signed_in_blind.set(false);
@@ -535,6 +540,7 @@ impl App {
         if self.downloads.borrow().by_video.values().any(|d| d.phase == 1) {
             self.poll_jobs();
         }
+        self.connect_start();
     }
 
     fn show_account(&self, me: &model::WhoAmI) {
@@ -596,6 +602,7 @@ impl App {
         if was_in {
             self.pause_for_login();
         }
+        self.connect_stop();
         let api = self.api();
         let w = self.ui.clone();
         let _ = slint::spawn_local(async move {
@@ -985,7 +992,7 @@ impl App {
             Some(Target::Mix(m)) => self.play_mix(&m),
             Some(Target::LocalAlbum { title, artist, first, len }) => {
                 let tracks: Vec<Track> = self.lists.borrow().get(list).map(|l| l.tracks.iter().skip(first).take(len).cloned().collect()).unwrap_or_default();
-                self.play_tracks(tracks, 0, title.clone(), Some(Route { page: "album".into(), arg: format!("find\n{title}\n{artist}") }));
+                self.player_cmd(PlayerCmd::load(tracks, 0, title.clone(), Some(Route { page: "album".into(), arg: format!("find\n{title}\n{artist}") })));
             }
             _ => self.open_card(list, i),
         }
@@ -993,7 +1000,7 @@ impl App {
 
     pub fn play_mix(self: &Rc<Self>, m: &DailyMix) {
         let (label, _) = self.mix_text(m);
-        self.play_tracks(m.queue(), 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() }));
+        self.player_cmd(PlayerCmd::load(m.queue(), 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() })));
     }
 
     /// A row clicked: its list plays from it (`List::queue_from`), the songs
@@ -1005,7 +1012,7 @@ impl App {
             Some((queue, at, l.label.clone(), l.from.clone(), p.and_then(|p| p.artist_id.clone()), p.and_then(|p| p.playlist_id.clone())))
         });
         let Some((queue, at, label, from, artist_id, playlist_id)) = found else { return };
-        self.play_tracks_from(queue, at, label, from, artist_id, playlist_id);
+        self.player_cmd(PlayerCmd::Load(Load { tracks: queue, start: at, label, from, artist_id, playlist_id }));
     }
 
     pub fn toggle_like(self: &Rc<Self>, t: &Track) {

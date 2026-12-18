@@ -174,6 +174,28 @@ export global Player {
     callback menu(length, length);
 }
 
+export struct DeviceRow {
+    id: string,
+    name: string,
+    kind: string,
+    active: bool,
+    enabled: bool,
+}
+
+// MUSA Connect: the account's devices, this one first, and where it plays
+// while that's another one (the player then shows and drives that one).
+export global Devices {
+    // connected, with another device to choose
+    in property <bool> shown;
+    in property <[DeviceRow]> devices;
+    in property <bool> elsewhere;
+    in property <string> where;
+    in property <string> where-kind;
+    // false for a device whose volume is its own (an iPhone)
+    in property <bool> volume-ok: true;
+    callback pick(/* id */ string);
+}
+
 // What a row or card asks for. `list` names the collection it was drawn from
 // (Rust keeps the full tracks per list), `index` its place in it.
 export global Act {

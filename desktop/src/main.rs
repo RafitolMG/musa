@@ -3,6 +3,7 @@
 mod api;
 mod app;
 mod backdrop;
+mod connect;
 mod covers;
 mod downloads;
 mod fmt;
