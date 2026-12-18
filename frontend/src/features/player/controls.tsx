@@ -212,11 +212,14 @@ export function VolumeControl({ className = '' }: { className?: string }) {
   const t = useT()
   const p = useAudioPlayer()
   const Icon = p.volume === 0 ? VolumeX : p.volume < 0.5 ? Volume1 : Volume2
+  // An iPhone's volume belongs to the phone.
+  const fixed = !!p.remote && !p.remote.caps.volume
   return (
     <div className={`flex items-center gap-2 ${className}`}>
       <button
         type="button"
         onClick={p.toggleMute}
+        disabled={fixed}
         aria-label={p.volume > 0 ? t('player.mute') : t('player.unmute')}
         title={p.volume > 0 ? t('player.mute') : t('player.unmute')}
         className={`focus-vis transport-btn ${p.volume === 0 ? '!text-crit' : ''}`}
@@ -230,6 +233,7 @@ export function VolumeControl({ className = '' }: { className?: string }) {
         step={0.01}
         value={p.volume}
         onChange={(e) => p.setVolume(Number(e.target.value))}
+        disabled={fixed}
         aria-label={t('player.volume')}
         className="volume-range flex-1 min-w-0"
         style={{ ['--vol' as string]: `${p.volume * 100}%` }}
