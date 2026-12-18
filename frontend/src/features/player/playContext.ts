@@ -16,10 +16,10 @@ let ctx: PlayContext | null = (() => {
 const listeners = new Set<() => void>()
 // Set for the queue about to start: the player's play() takes it.
 let claimed = false
+// The context of the queue here before that one was set.
+let before: PlayContext | null = ctx
 
-/** Call right before player.play(); a queue started without one shows none. */
-export function setPlayContext(next: PlayContext | null) {
-  claimed = true
+function put(next: PlayContext | null) {
   ctx = next
   try {
     if (next) localStorage.setItem(KEY, JSON.stringify(next))
@@ -30,10 +30,34 @@ export function setPlayContext(next: PlayContext | null) {
   listeners.forEach((l) => l())
 }
 
+/** Call right before player.play(); a queue started without one shows none. */
+export function setPlayContext(next: PlayContext | null) {
+  if (!claimed) before = ctx
+  claimed = true
+  put(next)
+}
+
 /** For play(): keep the context set for this queue, or drop the last one's. */
 export function takePlayContext() {
   if (!claimed) setPlayContext(null)
   claimed = false
+}
+
+/** For a queue sent to play on another device: the context set for it, while
+ *  the queue here gets its own back. */
+export function takeRemotePlayContext(): PlayContext | null {
+  if (!claimed) return null
+  const sent = ctx
+  claimed = false
+  put(before)
+  return sent
+}
+
+/** The context of a queue that came from another device, or the one put back
+ *  when that's called off. Not a play() of its own: nothing to take. */
+export function restorePlayContext(next: PlayContext | null) {
+  claimed = false
+  put(next)
 }
 
 /** The context of the queue now, for code outside React. */

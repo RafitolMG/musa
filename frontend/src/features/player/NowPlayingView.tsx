@@ -19,6 +19,7 @@ import { QueueList } from './QueueList'
 import { setSleepTimer, useSleepTimer } from './sleepTimer'
 import { closeNowPlaying, openNowPlaying } from './coverFlight'
 import { CoverSplit, useSongChange } from './songChange'
+import { DeviceButton, PlayingOn } from '@/features/connect/DevicePicker'
 
 /** Full-screen player: big art, links to artist / album / where the queue
  *  came from, transport, sleep timer and the queue. Swipe the art to skip,
@@ -106,7 +107,9 @@ export default function NowPlayingView({
           {desktop ? <X className="size-6" /> : <ChevronDown className="size-7" />}
         </button>
         <div className="min-w-0 flex-1 text-center">
-          {ctx && (
+          {p.remote ? (
+            <PlayingOn className="justify-center text-sm font-medium" />
+          ) : ctx && (
             <>
               <div className="text-xs font-medium text-ink-lo">
                 <span className="eq-tick" data-playing={p.isPlaying ? 'true' : 'false'} aria-hidden>
@@ -210,16 +213,19 @@ export default function NowPlayingView({
               {sleep && <SleepLabel />}
             </button>
             {desktop && <VolumeControl className="w-44" />}
-            {cur.album && !desktop && (
-              <Link
-                to={albumPath(cur.album, cur.album_artist ?? cur.artist)}
-                onClick={close}
-                className="focus-vis inline-flex h-10 items-center gap-2 rounded-sm px-2 text-sm text-ink-lo hover:text-ink-hi"
-              >
-                <Disc3 className="size-[18px]" />
-                {t('entity.album')}
-              </Link>
-            )}
+            <div className="flex items-center gap-1">
+              {cur.album && !desktop && (
+                <Link
+                  to={albumPath(cur.album, cur.album_artist ?? cur.artist)}
+                  onClick={close}
+                  className="focus-vis inline-flex h-10 items-center gap-2 rounded-sm px-2 text-sm text-ink-lo hover:text-ink-hi"
+                >
+                  <Disc3 className="size-[18px]" />
+                  {t('entity.album')}
+                </Link>
+              )}
+              <DeviceButton />
+            </div>
           </div>
         </div>
 

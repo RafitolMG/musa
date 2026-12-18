@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useIsLiked, useToggleLike } from '@/features/tracks/likes'
 import { useAudioPlayer } from './AudioPlayerProvider'
-import { getPlaybackTime } from './playbackStore'
+import { getShownTime } from './playbackStore'
 
 /**
  * Global playback keyboard shortcuts, mounted once (from PlayerBar). Pure
@@ -57,11 +57,11 @@ export function useGlobalPlayerHotkeys() {
           break
         case 'ArrowLeft':
           if (e.shiftKey) p.prev()
-          else p.seek(Math.max(0, getPlaybackTime().position - 5))
+          else p.seek(Math.max(0, getShownTime().position - 5))
           break
         case 'ArrowRight':
           if (e.shiftKey) p.next()
-          else p.seek(getPlaybackTime().position + 5)
+          else p.seek(getShownTime().position + 5)
           break
         case 'ArrowUp':
           if (!e.shiftKey) return

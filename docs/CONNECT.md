@@ -118,7 +118,7 @@ The client's first message, within 10 s:
 
 **`name`:** chosen by the client.
 - Web: browser · OS.
-- Android: "Android", or the model when the app knows it.
+- Android: "Android", or the model when the app knows it (from the WebView's user agent).
 - iOS: "iPhone" or "iPad".
 - Desktop: the hostname.
 
@@ -376,12 +376,20 @@ The format of `handoff` and `prepare`:
 - **Remote mode:** another *device* is active, meaning `active.device` is set and differs from this device's id. Another tab of the same browser does not count: that stays local, and playing there claims, as tabs do today.
 - **In remote mode, the proxy turns actions into commands** for that device: play, pause, next, prev, seek, volume, shuffle, repeat, play a list (`load`), play next and enqueue.
   - Queue editing (remove, jump) is not remote yet. The queue panel says the queue is on that device.
-  - **Android Auto always plays on the phone**: the car is plugged into it. Its actions stay local and claim.
+  - **Android Auto always plays on the phone**: the car is plugged into it. Its actions stay local and claim. So do the device's own media session (lock screen, notification, headphone and media keys), since it shows this device's player.
   - Without a live socket (offline, server down), everything stays local.
+  - While the active device is in its grace, commands to it answer `offline`. A `load` that comes back `offline` plays here instead, and claims.
 - **Player bar and the mobile now-playing view:**
   - they show the remote state;
-  - a device button opens the picker, where choosing a device sends `transfer`;
+  - a device button opens the picker, where choosing a device sends `transfer`. With no device active and a paused queue here, the client claims first (paused), so that queue is the one that moves, and arrives paused;
   - while another device is active, a line says where it plays.
+- **State:** `track.duration_sec` is the element's real length once it's known, so a controller's bar matches what plays.
+- **Transfer, in the web client:**
+  - the source holds back its 20 s play while it waits for the switch; the target records it if it comes due there, and the source does if the transfer fails;
+  - the source plays on between its handoff and `at`, so the target adds `(at - snapshot.at) / 1000` to `listen.sec` when the source was playing, as it does to the position;
+  - a target that can't load the song answers `ready` with `unsupported`; one still buffering after 6 s answers `ready` all the same;
+  - a source with nothing loaded answers `handoff` with `ok: false` and `nothing_loaded`.
+- **Connection id on the web:** taken out of `sessionStorage` while the tab is open and written back on `pagehide`, so a reload keeps it but a duplicated tab, which copies `sessionStorage`, makes its own.
 
 **Desktop** (`desktop/`):
 - The same behaviour, in Slint.

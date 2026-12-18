@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { ListMusic, Maximize2, X } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { DeviceButton, PlayingOn } from '@/features/connect/DevicePicker'
 import { ArtistLinks } from '@/features/tracks/ArtistLinks'
 import { useT } from '@/shared/i18n'
 import { useBackClose } from '@/shared/lib/backStack'
@@ -91,6 +92,7 @@ function DesktopBar({
             <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
             <ArtistLinks artist={cur.artist} className="block min-w-0 truncate text-[13px] text-ink-lo" />
           </div>
+          <PlayingOn className="text-xs" />
         </div>
         <LikeCurrentButton />
       </div>
@@ -116,13 +118,16 @@ function DesktopBar({
         >
           <ListMusic className="size-5" />
         </button>
+        <DeviceButton />
         <VolumeControl className="w-36" />
         <button type="button" onClick={onExpand} aria-label={t('player.openNowPlaying')} title={t('player.openNowPlaying')} className="focus-vis transport-btn">
           <Maximize2 className="size-[18px]" />
         </button>
-        <button type="button" onClick={p.stop} aria-label={t('player.stop')} title={t('player.stop')} className="focus-vis transport-btn">
-          <X className="size-[18px]" />
-        </button>
+        {!p.remote && (
+          <button type="button" onClick={p.stop} aria-label={t('player.stop')} title={t('player.stop')} className="focus-vis transport-btn">
+            <X className="size-[18px]" />
+          </button>
+        )}
       </div>
     </div>
   )
@@ -170,10 +175,14 @@ function MiniPlayer({ onExpand, behind }: { onExpand: () => void; behind: boolea
           <span key={changed} data-testid="np-title" className={`block truncate text-sm font-semibold text-ink-hi ${changed ? 'title-in' : ''}`}>
             {cur.title ?? cur.video_id}
           </span>
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-lo">
-            <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
-            <span className="truncate">{cur.artist ?? t('common.unknownArtist')}</span>
-          </span>
+          {p.remote ? (
+            <PlayingOn className="text-xs" />
+          ) : (
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-lo">
+              <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
+              <span className="truncate">{cur.artist ?? t('common.unknownArtist')}</span>
+            </span>
+          )}
         </span>
       </button>
       <LikeCurrentButton />
