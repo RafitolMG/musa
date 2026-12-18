@@ -1,5 +1,6 @@
 """MUSA Connect hub (/ws/connect, docs/CONNECT.md): several devices of one
 account on real sockets through TestClient, with the timeouts shrunk."""
+import asyncio
 import json
 import threading
 import time
@@ -748,3 +749,53 @@ def test_reset_closes_every_socket_and_forgets_the_hub(hub):
     fresh = hub.join("fresh")
     assert ids(fresh.welcome) == ["fresh"]
     assert fresh.welcome["active"] == {"device": None, "conn": None, "epoch": 0}
+
+
+def test_active_device_stays_listed_through_its_grace_when_its_other_tab_goes(hub, monkeypatch):
+    monkeypatch.setattr(connect, "GRACE", 0.4)
+    b = hub.join("b")
+    with hub.socket() as raw2:
+        with hub.socket() as raw:
+            a = Sock(raw).hello("a", "a-conn")
+            b.expect("devices")
+            tab2 = Sock(raw2).hello("a", "a-tab2")
+            claim(a, b, tab2)
+    b.quiet()  # the active device is not unlisted while its grace lasts
+    assert b.expect("active", timeout=1)["device"] is None
+    assert ids(b.expect("devices")) == ["b"]
+
+
+def test_a_socket_that_stops_reading_leaves_the_hub(hub, monkeypatch):
+    monkeypatch.setattr(connect, "GRACE", 5)
+    a, b = hub.devices("a", "b")
+    claim(a, b)
+    user = next(iter(connect._users.values()))
+    stalled = user.conns["a-conn"]
+
+    async def never_drains(text):
+        await asyncio.Event().wait()
+
+    def flood():
+        stalled.ws.send_text = never_drains
+        for _ in range(connect.OUTBOX_MAX + 2):
+            stalled.send('{"type":"noise"}')
+
+    b.ws.portal.call(flood)
+    # Out of the hub at once, not when TCP gives up: as the primary, it is in
+    # its grace, so commands to it answer offline instead of timing out.
+    b.send(type="cmd", id="k1", to="a", action="pause")
+    assert b.expect("ack", timeout=1)["error"] == "offline"
+    assert "a-conn" not in user.conns and user.active_device == "a"
+
+
+def test_play_here_prepares_in_the_tab_that_asked(hub):
+    src, dst = playing(hub, "src", "dst")
+    newer = hub.join("dst", conn="dst-tab2")  # connected last
+    dst.send(type="transfer", id="x1", to="dst", play=True)
+    src.expect("handoff_req")
+    src.send(type="handoff", xfer="x1", snapshot=SNAPSHOT)
+    assert dst.expect("prepare")["xfer"] == "x1"
+    newer.quiet()
+    dst.send(type="ready", xfer="x1")
+    dst.expect("switch")
+    assert dst.expect("active")["conn"] == "dst-conn"

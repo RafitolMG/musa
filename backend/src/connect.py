@@ -114,9 +114,15 @@ class _Conn:
         if self.closed:
             return
         if self.outbox.qsize() >= OUTBOX_MAX:
-            # Only close: dropping it from the hub here could change the
-            # dict a broadcast is walking. Its reader drops it when it ends.
+            # A client that stopped reading: its writer is stuck on the socket,
+            # so not even the close frame goes out, and its reader may wait
+            # until TCP gives up. It leaves the hub now, though not from here:
+            # a broadcast may be walking the dict it is in.
             self.close(CLOSE_IDLE)
+            if self.writer is not None:
+                self.writer.cancel()
+            if _loop is not None:
+                _loop.call_soon(_kick, self, CLOSE_IDLE)
             return
         self.outbox.put_nowait(text)
 
@@ -208,7 +214,7 @@ class _Pending:
 class _Transfer:
     __slots__ = (
         "id", "requester", "source_device", "source_conn", "target_device",
-        "target_conn", "play", "timer",
+        "target_conn", "play", "timer", "here",
     )
 
     def __init__(self, xfer_id: str, requester: str, source_device: str, source_conn: str,
@@ -223,6 +229,9 @@ class _Transfer:
         self.target_conn: str | None = None
         self.play = play
         self.timer: asyncio.TimerHandle | None = None
+        # Asked from the target device itself ("play here"): the tab that asked
+        # is where it should play, not whichever tab of it connected last.
+        self.here: str | None = None
 
 
 class _User:
@@ -365,7 +374,8 @@ class _User:
 
         if self._is_primary(conn):
             self.grace = _loop.call_later(GRACE, self.grace_over)
-        elif not dev.conns:
+        elif not dev.conns and not (self.grace is not None and dev.id == self.active_device):
+            # The active device in its grace stays listed until the grace ends.
             del self.devices[dev.id]
             self.broadcast(self._devices_msg())
 
@@ -471,6 +481,8 @@ class _User:
             conn.send(_dumps(_nack(xfer_id, "offline")))
             return
         x = self.xfer = _Transfer(xfer_id, conn.id, self.active_device, source.id, to, play)
+        if conn.device_id == to:
+            x.here = conn.id
         x.timer = _loop.call_later(HANDOFF_TIMEOUT, self.xfer_timeout, x)
         source.send(_dumps({"type": "handoff_req", "xfer": xfer_id}))
 
@@ -483,7 +495,9 @@ class _User:
             self.end_xfer(_error(data.get("error"), "bad_arg"))
             return
         dev = self.devices.get(x.target_device)
-        target = dev.latest() if dev is not None else None
+        target = dev.conns.get(x.here) if dev is not None and x.here is not None else None
+        if target is None and dev is not None:
+            target = dev.latest()
         if target is None:
             self.end_xfer("offline")
             return
