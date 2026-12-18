@@ -207,8 +207,8 @@ impl App {
         };
         let (Some(t), Some(action)) = (t, action) else { return };
         match action {
-            Action::PlayNext => self.player_cmd(PlayerCmd::Enqueue { track: t, next: true }),
-            Action::Queue => self.player_cmd(PlayerCmd::Enqueue { track: t, next: false }),
+            Action::PlayNext => self.player_cmd(PlayerCmd::Enqueue { track: Box::new(t), next: true }),
+            Action::Queue => self.player_cmd(PlayerCmd::Enqueue { track: Box::new(t), next: false }),
             Action::Like => self.toggle_like(&t),
             Action::AddTo => self.open_add_to(vec![t]),
             Action::Artist(a) => self.go("artist", &a),

@@ -1140,6 +1140,17 @@ impl App {
         self.volume_changed();
     }
 
+    pub(super) fn set_muted(self: &Rc<Self>, muted: bool) {
+        {
+            let mut p = self.player.borrow_mut();
+            if !muted && p.volume == 0.0 {
+                p.volume = if p.loud > 0.0 { p.loud } else { 1.0 };
+            }
+            p.muted = muted;
+        }
+        self.volume_changed();
+    }
+
     /// Mute keeps the volume, and unmuting goes back to it.
     pub(super) fn toggle_mute(self: &Rc<Self>) {
         {

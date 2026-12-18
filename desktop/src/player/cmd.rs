@@ -1,6 +1,7 @@
 //! Everything asked of the player goes through `player_cmd`: the bar and the
 //! now-playing view, the keys, the OS media controls, menus and pages.
 
+use super::Repeat;
 use crate::app::{App, Route};
 use crate::model::Track;
 use crate::*;
@@ -33,10 +34,14 @@ pub enum PlayerCmd {
     SeekBy(f64),
     Volume(f32),
     ToggleMute,
+    /// Either or both, as another device sets them.
+    Sound { volume: Option<f32>, muted: Option<bool> },
     ToggleShuffle,
+    Shuffle(bool),
     CycleRepeat,
+    Repeat(Repeat),
     Load(Load),
-    Enqueue { track: Track, next: bool },
+    Enqueue { track: Box<Track>, next: bool },
     /// A play-order position of the queue.
     Jump(usize),
     Remove(usize),
@@ -55,6 +60,15 @@ impl PlayerCmd {
 pub enum CmdError {
     NothingLoaded,
     BadArg,
+}
+
+impl CmdError {
+    pub fn code(self) -> &'static str {
+        match self {
+            CmdError::NothingLoaded => "nothing_loaded",
+            CmdError::BadArg => "bad_arg",
+        }
+    }
 }
 
 impl App {
@@ -97,12 +111,31 @@ impl App {
             PlayerCmd::SeekBy(by) => self.seek_by(by),
             PlayerCmd::Volume(v) => self.set_volume(v),
             PlayerCmd::ToggleMute => self.toggle_mute(),
+            PlayerCmd::Sound { volume, muted } => {
+                if let Some(v) = volume {
+                    self.set_volume(v);
+                }
+                if let Some(m) = muted {
+                    self.set_muted(m);
+                }
+            }
             PlayerCmd::ToggleShuffle => {
                 self.player.borrow_mut().queue.toggle_shuffle();
                 self.player_changed();
             }
+            PlayerCmd::Shuffle(on) => {
+                let changed = self.player.borrow().queue.shuffle != on;
+                if changed {
+                    self.player.borrow_mut().queue.toggle_shuffle();
+                    self.player_changed();
+                }
+            }
             PlayerCmd::CycleRepeat => {
                 self.player.borrow_mut().queue.cycle_repeat();
+                self.player_changed();
+            }
+            PlayerCmd::Repeat(r) => {
+                self.player.borrow_mut().queue.repeat = r;
                 self.player_changed();
             }
             PlayerCmd::Load(l) => {
