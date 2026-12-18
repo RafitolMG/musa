@@ -1,0 +1,369 @@
+# Devices (MUSA Connect)
+
+Choose where the music plays, and control it from any other device of the same
+account: the web app, the Android and iOS apps and the desktop app.
+
+The model is Spotify Connect's, with a different transport. Spotify pushes the
+whole account state to every device on each change and rebuilds the
+destination's queue on transfer, so the destination starts cold. Here:
+
+- there is one socket per device, used both ways;
+- small events carry the state, and position is an anchor on a shared clock;
+- the destination loads before the source stops.
+
+The backend is a single process, so the hub lives in memory (`src/connect.py`).
+Nothing is written to SQLite in this version.
+
+Scope of this version:
+
+1. **Core:**
+   - the device list;
+   - remote control: play, pause, next, prev, seek, volume, shuffle, repeat, play a list, add to the queue;
+   - seeing what plays elsewhere.
+2. **Transfer:** queue, position and the listen in progress move to another device, with preloading.
+
+Left for later: the remote queue view and editing (reorder, remove, jump), and
+"continue listening" (keeping the last state of a device that went away).
+
+## Terms
+
+- **Device**: one app install.
+  - **Web**: one per browser, not per tab. Its id lives in `localStorage` (`musa.device`), shared by every tab.
+  - **Android and iOS apps**: they keep their id the same way, since the WebView has its own storage.
+  - **Desktop**: keeps its id in its settings file.
+- The "most recent connection" of a device is the one whose `hello` came last.
+  - The id is a random UUID, created once. Ids are scoped by user on the server, so they never collide across accounts.
+- **Connection** (`conn`): one socket.
+  - **Web**: a tab is one connection; its id is the tab id kept in `sessionStorage`, so a reload keeps it.
+  - **Other devices**: one connection, with an id that is random per app run.
+  - A device may have several connections (several tabs). It is listed while it has at least one.
+- **Active device**: the one whose player owns playback for the account, playing or paused. There is at most one per user.
+  - Its **primary connection** is the one that took it: the tab that plays.
+  - `epoch` counts changes of active device. It starts at 0 and only goes up while the server runs.
+- **Controller**: any connection that is not the active device's primary one.
+
+## Connection
+
+`GET /ws/connect` (WebSocket).
+
+**Authentication.** As `/ws/progress`, the server accepts either credential:
+- the `ytdl_session` cookie (web, desktop);
+- a stream-scoped media token in `?mt=` (Android and iOS apps, through `wsUrl()`).
+
+**Origin.** A cookie-authenticated socket with an `Origin` header must come from:
+- the same host as the request, or
+- `FRONTEND_ORIGIN`.
+
+Anything else closes with **4403**. A connection without `Origin` (desktop) and
+an `mt` connection are not checked, since the token itself is the proof.
+
+**Session.** The server looks up the session again every 5 minutes; if it is gone, it
+closes with **4401**. A client closed with 4401 or 4403 does not reconnect until
+the user signs in again.
+
+**Close codes:**
+
+| Code | Meaning | Client |
+|---|---|---|
+| 4401 | not signed in / session gone | stop; reconnect after a new sign-in |
+| 4403 | origin refused | stop |
+| 4400 | protocol error (no `hello` in 10 s, bad message) | reconnect with backoff |
+| 4408 | idle: nothing received for 50 s | reconnect with backoff |
+| 4409 | the same `conn` opened another socket | stop (that other one is it) |
+
+**Reconnecting.** Clients reconnect with backoff of 1, 2, 4, 8, 16 and then 30
+seconds, plus up to 20% of random jitter, and reset it after a `welcome`.
+
+**Messages.** All messages are JSON text frames with a `type`. Unknown types,
+and unknown fields, are ignored, which keeps the protocol open to additions.
+`proto` is 1.
+
+**Size limits:**
+- 2 MiB for a frame that carries a snapshot (`handoff`, a `cmd` with `load`);
+- 32 KiB for any other frame.
+
+Larger frames close the socket with 4400.
+
+### hello → welcome
+
+The client's first message, within 10 s:
+
+```json
+{"type": "hello", "proto": 1, "conn": "c1f…",
+ "device": {"id": "8b2…", "name": "Firefox · Linux", "kind": "web"},
+ "caps": {"volume": true, "transfer": true}}
+```
+
+**`kind`:** one of `web`, `android`, `ios` or `desktop`.
+
+**`name`:** chosen by the client.
+- Web: browser · OS.
+- Android: "Android", or the model when the app knows it.
+- iOS: "iPhone" or "iPad".
+- Desktop: the hostname.
+
+If a device id comes with a different name or kind, the newest one wins.
+
+**`caps`:** what the device can do.
+- `volume: false` for a device whose volume can't be set from the app (iOS: the system owns it).
+- `transfer: false` for a client that can't receive transfers.
+
+The server answers:
+
+```json
+{"type": "welcome", "proto": 1, "now": 1797600000123,
+ "devices": [ … see "devices" … ],
+ "active": {"device": "8b2…", "conn": "c1f…", "epoch": 7},
+ "state": { … the active device's last state, see "state" … }}
+```
+
+When nothing plays, `active.device` and `active.conn` are null and `state` is null.
+
+### Clock
+
+All times on the wire are **server epoch milliseconds**.
+
+**Offset.**
+- Every 20 s the client sends `{"type": "ping", "t": <client ms>}` and the server answers `{"type": "pong", "t": <same t>, "now": <server ms>}`.
+- On each pong, rtt = `client_now - t` and the sample offset = `now - (t + rtt / 2)`.
+- Of the last 8 samples, the client keeps the one with the lowest rtt.
+- Right after `welcome` it sends 3 pings 300 ms apart, for a first estimate.
+
+**Presence.** The ping is also the heartbeat. The server closes a socket with
+4408 after 50 s without any message.
+
+## Devices
+
+The server sends this to every connection of the user whenever a device joins,
+leaves or changes:
+
+```json
+{"type": "devices",
+ "devices": [{"id": "8b2…", "name": "Firefox · Linux", "kind": "web",
+              "caps": {"volume": true, "transfer": true}}],
+ "active": {"device": "8b2…", "conn": "c1f…", "epoch": 7}}
+```
+
+**Order.** The list is in order of arrival. Clients put their own device first
+and call it "This browser" (web) or "This device".
+
+## Active device
+
+### claim
+Whenever playback starts on a device **because of something done on it**, the
+device sends `{"type": "claim"}`. That covers pressing play, playing a list or
+playing next, and also a command executed there.
+
+The server then:
+- makes that connection's device active, with that connection as primary;
+- bumps `epoch`;
+- sends `active` to every connection of the user:
+
+```json
+{"type": "active", "device": "8b2…", "conn": "c1f…", "epoch": 8}
+```
+
+A claim always wins: the last device touched plays.
+
+A connection that receives `active` naming another device, or its own device
+with another `conn`, and that is playing, pauses at once. The pause makes it
+lose the active role, so it ends its listen as it does today when another tab
+takes over (an interrupted listen, not a transfer). Tabs of one browser already
+do this among themselves over `BroadcastChannel('musa-player')`; the message
+from the server is what makes it work across devices.
+
+### release
+`{"type": "release"}` means the active device's player has nothing loaded any
+more: it stopped, its queue was cleared, or the user signed out. The server
+sets `active` to null, bumps `epoch` and broadcasts `active`.
+
+Pausing is not releasing: a paused device stays active, as in Spotify.
+
+### Primary disconnect
+If the active device's primary connection closes, the server waits 10 s.
+
+- If a socket with the same `conn` sends `hello` within that time (a reload, a network blip), it is primary again: the epoch is unchanged and it is told so in its `welcome`. If it is playing, it sends `state` again.
+- Otherwise `active` becomes null: the epoch is bumped, `active` is broadcast and the last state is dropped.
+
+A connection that reconnects and finds in `welcome` another device active pauses if it is playing.
+
+## State
+
+Only the active device's primary connection sends state. The server drops state
+from any other connection.
+
+State is sent whole and small (well under 1 KiB), **on every change only**:
+- track change;
+- play, pause, or buffering start or end;
+- seek;
+- volume or mute;
+- shuffle or repeat;
+- the queue's length or order around the current track (`can_prev`, `can_next`);
+- reconnecting as primary.
+
+**Never on a timer**: controllers extrapolate the position.
+
+```json
+{"type": "state", "seq": 41,
+ "track": {"video_id": "dQw4w9WgXcQ", "codec": "mp3", "bitrate": "320",
+           "title": "…", "artist": "…", "album": "…", "duration_sec": 213,
+           "thumbnail_url": "…"},
+ "playing": true, "buffering": false,
+ "position": 83.25, "at": 1797600001234,
+ "volume": 0.8, "muted": false,
+ "shuffle": false, "repeat": "off",
+ "can_prev": true, "can_next": true}
+```
+
+- `track` follows the client's track shape (the library item fields above). A preview has `codec: "preview"`. `track` is null when nothing is loaded.
+- `seq` goes up by one with every state a connection sends. Receivers drop a state whose `seq` is not above the last one from that same `device` and `conn`.
+- `position` is in seconds, read at server time `at`.
+- **Controllers** show `position + (server_now - at) / 1000` while `playing && !buffering`, capped at `duration_sec`. Otherwise they show `position`.
+- **Server.** It stamps `device` and `conn` and keeps the message as the last state, which goes in later `welcome` messages. It relays it to every other connection of the user.
+
+## Commands
+
+From any connection, addressed to a device:
+
+```json
+{"type": "cmd", "id": "5f0…", "to": "8b2…", "action": "seek", "arg": {"position": 120}}
+```
+
+| action | arg | effect on the device |
+|---|---|---|
+| `play` | – | resume (no-op if already playing) |
+| `pause` | – | pause (no-op if already paused) |
+| `next` / `prev` | – | as the local buttons (prev rewinds past 3 s, as today) |
+| `seek` | `{"position": s}` | seek to that second |
+| `volume` | `{"volume": 0..1}` and/or `{"muted": bool}` | set it (only if `caps.volume`) |
+| `shuffle` | `{"on": bool}` | set shuffle |
+| `repeat` | `{"mode": "off" \| "all" \| "one"}` | set repeat |
+| `load` | `{"queue": [track, …], "start": i, "label": "…"}` | replace the queue and play it from `start`, as `play(queue, startAt)`: the device applies its own shuffle and repeat |
+| `play_next` / `enqueue` | `{"track": track}` | as the local actions |
+
+There is no remote `toggle`. Controllers send `play` or `pause` from the state
+they show, so a command that is late or repeated does not flip twice.
+
+**Server.**
+- If the target device is offline, it answers at once with `{"type": "ack", "id": …, "ok": false, "error": "offline"}`.
+- Otherwise it sends `{"type": "cmd", "id", "from": <device>, "action", "arg"}` to the target's primary connection, or to the most recent connection when the device is not active.
+- It relays the target's `ack` to the sender.
+- If no ack comes within 5 s, it answers `error: "timeout"`.
+
+**Device.**
+- It runs the command, answers `{"type": "ack", "id": "5f0…", "ok": true}`, or `ok: false` with an `error`, and then sends its new `state`.
+- A command that starts playback on a device that wasn't active (`load`, `play` with something loaded) also makes it `claim`.
+
+Errors are short machine codes:
+- `offline`
+- `timeout`
+- `bad_arg`
+- `nothing_loaded`
+- `unsupported`
+- `busy` (a transfer to or from it is under way)
+
+## Transfer
+
+Any connection may ask to move playback to a device, including that device's
+own ("play here"):
+
+```json
+{"type": "transfer", "id": "9a1…", "to": "<target device>", "play": null}
+```
+
+`play`: `true` to start playing there, `false` to arrive paused, and `null` to keep what the source was doing.
+
+The server runs it as follows.
+
+1. **Checks.** No active device: ack `error: "nothing_playing"`. The target is the active device: ack `ok`, nothing else. Target offline: `"offline"`. A transfer already under way for this user: `"busy"`.
+2. **Snapshot.** The server sends the source (the active device's primary connection) `{"type": "handoff_req", "xfer": "9a1…"}`. The source answers within 3 s with `{"type": "handoff", "xfer", "snapshot": {…}}` **and keeps playing**. With no answer, the transfer fails with `timeout`.
+3. **Prepare.** The server sends the target's most recent connection `{"type": "prepare", "xfer", "from": <source device>, "snapshot": {…}, "play": <true|false>}`, where `play` is resolved from the request and the snapshot. The target:
+   - loads the queue, so its player now holds that queue;
+   - buffers the current track at `snapshot.position + (server_now - snapshot.at) / 1000 + 0.5` if the source plays, or at `snapshot.position` if not, without being heard;
+   - answers `{"type": "ready", "xfer"}`.
+
+   If it can't, it answers `{"type": "ready", "xfer", "ok": false, "error": …}`. With no answer in 8 s, the server sends it `{"type": "abort", "xfer"}`, and it drops what it prepared and goes back to how it was.
+4. **Switch.** The server picks `at = now + 250 ms`:
+   - it makes the target active, with the connection that prepared as primary;
+   - it bumps `epoch`;
+   - it sends `{"type": "switch", "xfer", "at", "epoch"}` to the source and the target, then `active` to all;
+   - it acks the requester.
+
+   At `at`, by their clock offsets:
+   - **Source:** pauses, and **does not end the listen**: no listen report, since the listen moved. Its queue stays loaded but its listen is dropped; a later local play starts a fresh one.
+   - **Target:** seeks to `snapshot.position + (at - snapshot.at) / 1000` if the source was playing, or to `snapshot.position` if not. It plays if `play`, carries the listen over (below), and sends `state`.
+5. **If the source goes away after its handoff**, the transfer still completes.
+
+   **If the target goes away before `ready`**, it fails with `offline`.
+
+   **During a transfer**, commands to the source or the target answer `busy`. A `claim` from any other device cancels it: the target gets `abort`, and the requester gets `error: "cancelled"`.
+
+### Snapshot
+
+The format of `handoff` and `prepare`:
+
+```json
+{"queue": [track, …],
+ "order": [0, 1, 2, …],
+ "pos": 3,
+ "position": 83.25, "at": 1797600001234, "playing": true,
+ "shuffle": false, "repeat": "off",
+ "label": "Daily Mix 1",
+ "listen": {"sec": 81.9, "played": true,
+            "session": {"id": "4e9…", "history": [{"video_id": "…", "skipped": false}]}}}
+```
+
+- **`queue`** is in its original order, with full track objects: the library item fields, previews included.
+- **`order`** is the play order, a permutation of queue indices, as in both players.
+- **`pos`** is the index into `order` of the current track.
+
+  Receivers validate `queue`, `order` and `pos`: `order` must be a permutation of the queue indices, and `pos` must be in range. If not, they ack `bad_arg`.
+- **`label`** is what the queue is, if the client has it. It is shown, never parsed.
+- **`listen`** belongs to the current track, and is null if nothing of it was heard yet. It carries:
+  - **`sec`:** seconds actually heard so far;
+  - **`played`:** whether the 20 s play has already been recorded;
+  - **`session`:** the listening session (its id and recent history, as `ListeningSession`), which the engine continues from.
+
+  The target adopts all of it. The song ends as a **single listen** with the seconds heard on both devices: one play, no skip. The radio continuation goes on from the same session.
+- **Volume does not travel.** Each device keeps its own, as in Spotify.
+
+## Clients
+
+**Web, Android and iOS** (one codebase, `frontend/`):
+- Every player action goes through the `actions` proxy of `AudioPlayerProvider`: today some take other paths.
+- **Remote mode:** another *device* is active, meaning `active.device` is set and differs from this device's id. Another tab of the same browser does not count: that stays local, and playing there claims, as tabs do today.
+- **In remote mode, the proxy turns actions into commands** for that device: play, pause, next, prev, seek, volume, shuffle, repeat, play a list (`load`), play next and enqueue.
+  - Queue editing (remove, jump) is not remote yet. The queue panel says the queue is on that device.
+  - **Android Auto always plays on the phone**: the car is plugged into it. Its actions stay local and claim.
+  - Without a live socket (offline, server down), everything stays local.
+- **Player bar and the mobile now-playing view:**
+  - they show the remote state;
+  - a device button opens the picker, where choosing a device sends `transfer`;
+  - while another device is active, a line says where it plays.
+
+**Desktop** (`desktop/`):
+- The same behaviour, in Slint.
+- A single `PlayerCmd` dispatcher is needed first: today shuffle, repeat, jump and remove change the state in place.
+- It sends the session cookie on the socket, as `/ws/progress` does.
+
+**Background on mobile:**
+- **Android:** reachable while it plays (the foreground service keeps the WebView alive), and for a few minutes after a pause.
+- **iOS:** suspends the app soon after it stops playing, so it drops off the list. That is expected: Spotify does the same.
+
+## Tests
+
+- **Backend** (`backend/tests/test_connect.py`): several sockets with `TestClient`. It covers:
+  - presence and the idle close;
+  - claim and epoch;
+  - command routing, the ack and its timeout;
+  - the transfer sequence and its failure paths;
+  - the primary's 10 s grace;
+  - the origin check;
+  - session revalidation.
+- **End to end** (`e2e/tests/connect.spec.ts`): two browser contexts signed in as the same user, so two devices. It covers:
+  - device listing;
+  - remote pause, resume and seek;
+  - playing a list from the other device (`load`);
+  - a transfer: the position carries over within a second, and the song counts as one play;
+  - play here;
+  - a device that closes disappears.
