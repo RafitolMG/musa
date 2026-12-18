@@ -2,6 +2,7 @@
 //! output, follows the queue, reports plays and listens, continues with the
 //! engine's picks at the tail, and keeps the queue across restarts.
 
+use super::cmd::PlayerCmd;
 use super::output::{Controlled, Ctl, Device};
 use super::stream;
 use super::{classify, Advance, Queue, Repeat, Session};
@@ -201,19 +202,6 @@ impl App {
                 });
             }};
         }
-        on!(on_toggle, |a: &Rc<App>| a.toggle_play());
-        on!(on_stop, |a: &Rc<App>| a.stop_player());
-        on!(on_next, |a: &Rc<App>| a.next_track());
-        on!(on_prev, |a: &Rc<App>| a.prev_track());
-        on!(on_mute, |a: &Rc<App>| a.toggle_mute());
-        on!(on_toggle_shuffle, |a: &Rc<App>| {
-            a.player.borrow_mut().queue.toggle_shuffle();
-            a.player_changed();
-        });
-        on!(on_cycle_repeat, |a: &Rc<App>| {
-            a.player.borrow_mut().queue.cycle_repeat();
-            a.player_changed();
-        });
         on!(on_like, |a: &Rc<App>| {
             let t = a.player.borrow().queue.current().cloned();
             if let Some(t) = t.filter(|t| t.playable()) {
@@ -228,18 +216,6 @@ impl App {
                     a.ui().global::<Player>().set_now_open(false);
                     a.go("artist", &name);
                 }
-            }
-        });
-        let app = Rc::downgrade(self);
-        g.on_seek(move |secs| {
-            if let Some(app) = app.upgrade() {
-                app.seek(secs as f64);
-            }
-        });
-        let app = Rc::downgrade(self);
-        g.on_set_volume(move |v| {
-            if let Some(app) = app.upgrade() {
-                app.set_volume(v);
             }
         });
         let app = Rc::downgrade(self);
@@ -260,6 +236,7 @@ impl App {
                 }
             }
         });
+        self.wire_player_cmds();
         self.wire_queue();
         self.apply_volume();
         self.restore_snapshot();
@@ -268,7 +245,7 @@ impl App {
         #[cfg(debug_assertions)]
         {
             if std::env::var_os("YTDL_AUTOPLAY").is_some() {
-                self.toggle_play();
+                self.player_cmd(PlayerCmd::Toggle);
             }
             match std::env::var("YTDL_OPEN").as_deref() {
                 Ok("now") => {
@@ -359,9 +336,9 @@ impl App {
             // play:N plays the list on screen from its Nth; next skips
             "play" => {
                 let shown = self.coll.borrow().shown.clone();
-                self.play_tracks(shown, arg.parse().unwrap_or(0), String::new(), None);
+                self.player_cmd(PlayerCmd::load(shown, arg.parse().unwrap_or(0), String::new(), None));
             }
-            "next" => self.next_track(),
+            "next" => self.player_cmd(PlayerCmd::Next),
             // shot:/path.png, the window as it renders now (works with the
             // monitors off, unlike grim)
             "shot" => match self.ui().window().take_snapshot() {
@@ -537,15 +514,12 @@ impl App {
         p.track.as_ref().map(|t| t.ctl.position()).unwrap_or(0.0)
     }
 
-    /// Replace the queue and play from `i`; the playing track toggles instead.
-    pub fn play_tracks(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>) {
-        self.play_tracks_from(tracks, i, label, from, None, None);
-    }
-
-    /// `play_tracks`, for a queue from an artist whose YouTube Music
-    /// channel is known (their page asks for more of them by it), or from a
-    /// playlist's recommendations (it goes on with more of them).
-    pub fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>, playlist_id: Option<String>) {
+    /// Replace the queue and play from `i`; the playing track toggles
+    /// instead. `artist_id`: the queue is an artist's whose YouTube Music
+    /// channel is known (their page asks for more of them by it);
+    /// `playlist_id`, a playlist's recommendations (it goes on with more of
+    /// them).
+    pub(super) fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>, playlist_id: Option<String>) {
         let tracks: Vec<Track> = tracks.iter().map(crate::lists::resolved).collect();
         if tracks.is_empty() {
             return;
@@ -575,9 +549,9 @@ impl App {
         }
     }
 
-    pub fn enqueue(self: &Rc<Self>, t: &Track, next: bool) {
+    pub(super) fn enqueue(self: &Rc<Self>, t: &Track, next: bool) {
         if self.player.borrow().queue.pos.is_none() {
-            self.play_tracks(vec![t.clone()], 0, String::new(), None);
+            self.play_tracks_from(vec![t.clone()], 0, String::new(), None, None, None);
             return;
         }
         self.player.borrow_mut().queue.insert(crate::lists::resolved(t), next);
@@ -994,14 +968,14 @@ impl App {
         }
     }
 
-    pub fn next_track(self: &Rc<Self>) {
+    pub(super) fn next_track(self: &Rc<Self>) {
         if self.player.borrow().queue.pos.is_none() {
             return;
         }
         self.advance(true);
     }
 
-    pub fn prev_track(self: &Rc<Self>) {
+    pub(super) fn prev_track(self: &Rc<Self>) {
         if self.position() > 3.0 {
             self.seek(0.0);
             return;
@@ -1010,7 +984,7 @@ impl App {
         self.load_current(true);
     }
 
-    pub fn toggle_play(self: &Rc<Self>) {
+    pub(super) fn toggle_play(self: &Rc<Self>) {
         let (loaded, loading, playing, has) = {
             let p = self.player.borrow();
             (p.loaded, p.loading, p.playing, p.queue.current().is_some())
@@ -1078,13 +1052,13 @@ impl App {
         self.tick();
     }
 
-    pub fn pause_player(self: &Rc<Self>) {
+    pub(crate) fn pause_player(self: &Rc<Self>) {
         if self.player.borrow().playing {
             self.toggle_play();
         }
     }
 
-    pub fn seek(self: &Rc<Self>, secs: f64) {
+    pub(super) fn seek(self: &Rc<Self>, secs: f64) {
         {
             let mut p = self.player.borrow_mut();
             let dur = p.duration;
@@ -1098,7 +1072,7 @@ impl App {
         self.media_sync();
     }
 
-    pub fn seek_by(self: &Rc<Self>, delta: f64) {
+    pub(super) fn seek_by(self: &Rc<Self>, delta: f64) {
         let at = self.position() + delta;
         self.seek(at.max(0.0));
     }
@@ -1153,7 +1127,7 @@ impl App {
         }
     }
 
-    pub fn set_volume(self: &Rc<Self>, v: f32) {
+    pub(super) fn set_volume(self: &Rc<Self>, v: f32) {
         let v = v.clamp(0.0, 1.0);
         {
             let mut p = self.player.borrow_mut();
@@ -1167,7 +1141,7 @@ impl App {
     }
 
     /// Mute keeps the volume, and unmuting goes back to it.
-    fn toggle_mute(self: &Rc<Self>) {
+    pub(super) fn toggle_mute(self: &Rc<Self>) {
         {
             let mut p = self.player.borrow_mut();
             if p.muted || p.volume == 0.0 {

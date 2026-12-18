@@ -23,23 +23,6 @@ impl App {
         let ui = self.ui();
         let q = ui.global::<QueueState>();
         let app = Rc::downgrade(self);
-        q.on_jump(move |at| {
-            if let Some(app) = app.upgrade() {
-                let ok = (at as usize) < app.player.borrow().queue.order.len();
-                if ok {
-                    app.player.borrow_mut().queue.pos = Some(at as usize);
-                    app.load_current(true);
-                }
-            }
-        });
-        let app = Rc::downgrade(self);
-        q.on_remove(move |at| {
-            if let Some(app) = app.upgrade() {
-                app.player.borrow_mut().queue.remove_at(at as usize);
-                app.player_changed();
-            }
-        });
-        let app = Rc::downgrade(self);
         q.on_save(move |name| {
             if let Some(app) = app.upgrade() {
                 app.save_queue(name.trim());
@@ -198,7 +181,7 @@ impl App {
 
     pub fn sleep_now(self: &Rc<Self>) {
         self.player.borrow_mut().sleep = Sleep::Off;
-        self.pause_player();
+        self.player_cmd(super::cmd::PlayerCmd::Pause);
         self.sync_sleep();
     }
 

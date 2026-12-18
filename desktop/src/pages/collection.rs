@@ -4,6 +4,7 @@
 use crate::app::{App, Route};
 use crate::lists::MenuOpts;
 use crate::model::{PlaylistDetail, Track};
+use crate::player::cmd::{Load, PlayerCmd};
 use crate::*;
 use slint::{ComponentHandle, ModelRc, SharedString};
 use std::rc::Rc;
@@ -324,7 +325,7 @@ impl App {
             use rand::seq::SliceRandom;
             tracks.shuffle(&mut rand::rng());
         }
-        self.play_tracks_from(tracks, 0, label, from, artist_id, None);
+        self.player_cmd(PlayerCmd::Load(Load { tracks, start: 0, label, from, artist_id, playlist_id: None }));
     }
 
     fn coll_download_rest(self: &Rc<Self>) {

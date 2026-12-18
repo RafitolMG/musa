@@ -8,6 +8,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use slint::winit_030::winit::event::{MouseButton, WindowEvent};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use crate::lists::{List, Target};
+use crate::player::cmd::{Load, PlayerCmd};
 use crate::model::{DailyMix, ExploreOverview, PlaylistSummary, Track};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -985,7 +986,7 @@ impl App {
             Some(Target::Mix(m)) => self.play_mix(&m),
             Some(Target::LocalAlbum { title, artist, first, len }) => {
                 let tracks: Vec<Track> = self.lists.borrow().get(list).map(|l| l.tracks.iter().skip(first).take(len).cloned().collect()).unwrap_or_default();
-                self.play_tracks(tracks, 0, title.clone(), Some(Route { page: "album".into(), arg: format!("find\n{title}\n{artist}") }));
+                self.player_cmd(PlayerCmd::load(tracks, 0, title.clone(), Some(Route { page: "album".into(), arg: format!("find\n{title}\n{artist}") })));
             }
             _ => self.open_card(list, i),
         }
@@ -993,7 +994,7 @@ impl App {
 
     pub fn play_mix(self: &Rc<Self>, m: &DailyMix) {
         let (label, _) = self.mix_text(m);
-        self.play_tracks(m.queue(), 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() }));
+        self.player_cmd(PlayerCmd::load(m.queue(), 0, label, Some(Route { page: "mix".into(), arg: m.id.clone() })));
     }
 
     /// A row clicked: its list plays from it (`List::queue_from`), the songs
@@ -1005,7 +1006,7 @@ impl App {
             Some((queue, at, l.label.clone(), l.from.clone(), p.and_then(|p| p.artist_id.clone()), p.and_then(|p| p.playlist_id.clone())))
         });
         let Some((queue, at, label, from, artist_id, playlist_id)) = found else { return };
-        self.play_tracks_from(queue, at, label, from, artist_id, playlist_id);
+        self.player_cmd(PlayerCmd::Load(Load { tracks: queue, start: at, label, from, artist_id, playlist_id }));
     }
 
     pub fn toggle_like(self: &Rc<Self>, t: &Track) {

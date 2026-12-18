@@ -1,6 +1,7 @@
 //! Playback: the queue and its play order (AudioPlayerProvider.tsx), the
 //! audio output, and the listening session the engine continues from.
 
+pub mod cmd;
 pub mod control;
 pub mod keep;
 pub mod media;

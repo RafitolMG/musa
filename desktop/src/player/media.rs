@@ -1,6 +1,7 @@
 //! The OS media controls: media keys, the MPRIS player on Linux, the
 //! Windows overlay and macOS "Now Playing", through souvlaki.
 
+use super::cmd::PlayerCmd;
 use crate::app::App;
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
 use std::rc::Rc;
@@ -48,25 +49,24 @@ impl App {
     }
 
     fn media_event(self: &Rc<Self>, event: MediaControlEvent) {
-        // what was asked for, also while a track loads
-        let playing = self.player.borrow().wants_play();
-        match event {
-            MediaControlEvent::Play if !playing => self.toggle_play(),
-            MediaControlEvent::Pause if playing => self.toggle_play(),
-            MediaControlEvent::Toggle => self.toggle_play(),
-            MediaControlEvent::Next => self.next_track(),
-            MediaControlEvent::Previous => self.prev_track(),
-            MediaControlEvent::Stop => self.stop_player(),
-            MediaControlEvent::Seek(d) => self.seek_by(if d == SeekDirection::Forward { 10.0 } else { -10.0 }),
+        let cmd = match event {
+            MediaControlEvent::Play => PlayerCmd::Play,
+            MediaControlEvent::Pause => PlayerCmd::Pause,
+            MediaControlEvent::Toggle => PlayerCmd::Toggle,
+            MediaControlEvent::Next => PlayerCmd::Next,
+            MediaControlEvent::Previous => PlayerCmd::Prev,
+            MediaControlEvent::Stop => PlayerCmd::Stop,
+            MediaControlEvent::Seek(d) => PlayerCmd::SeekBy(if d == SeekDirection::Forward { 10.0 } else { -10.0 }),
             MediaControlEvent::SeekBy(d, by) => {
                 let s = by.as_secs_f64();
-                self.seek_by(if d == SeekDirection::Forward { s } else { -s });
+                PlayerCmd::SeekBy(if d == SeekDirection::Forward { s } else { -s })
             }
-            MediaControlEvent::SetPosition(MediaPosition(at)) => self.seek(at.as_secs_f64()),
-            MediaControlEvent::SetVolume(v) => self.set_volume(v as f32),
-            MediaControlEvent::Raise => self.raise(),
-            _ => {}
-        }
+            MediaControlEvent::SetPosition(MediaPosition(at)) => PlayerCmd::Seek(at.as_secs_f64()),
+            MediaControlEvent::SetVolume(v) => PlayerCmd::Volume(v as f32),
+            MediaControlEvent::Raise => return self.raise(),
+            _ => return,
+        };
+        self.player_cmd(cmd);
     }
 
     /// Push what's playing to the OS: metadata on a new track, state always.
