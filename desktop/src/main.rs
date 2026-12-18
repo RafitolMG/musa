@@ -129,5 +129,8 @@ fn main() {
     #[cfg(windows)]
     drop(rt().spawn_blocking(|| fmt::timezone()));
     ui.run().expect("event loop");
+    // Closed before those two seconds: it did start, and the next one isn't
+    // to undo it.
+    update::swap_ok();
     instance::release();
 }

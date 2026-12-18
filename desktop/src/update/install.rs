@@ -220,7 +220,8 @@ pub fn after_swap() {
     crate::instance::claim();
 }
 
-/// The window is up: the new version works here and the old file can go.
+/// The window is up, or was closed by the user: the new version works here
+/// and the old file can go.
 pub fn swap_ok() {
     let Some(s) = read_swap() else { return };
     if s.version == env!("CARGO_PKG_VERSION") && s.tries > 0 {

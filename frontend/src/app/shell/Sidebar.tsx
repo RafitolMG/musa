@@ -1,10 +1,11 @@
-import { lazy, Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Download, Heart, House, Library, ListMusic, Plus, RotateCcw, Search, WifiOff } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import { countActive, useJobs } from '@/shared/api/useJobs'
 import { useT } from '@/shared/i18n'
+import { lazyView } from '@/shared/lib/lazyView'
 import { useOnlineStatus } from '@/shared/lib/useOnlineStatus'
 import { isOfflineSupported } from '@/features/offline/storage'
 import { LyreHero, LyreMark } from '@/shared/ui/Lyre'
@@ -13,7 +14,7 @@ import { useLitPlaylist } from '@/features/playlists/addedFlash'
 import { playlistPath } from '@/features/tracks/links'
 import { ProfileButton } from './ProfileMenu'
 
-const CreatePlaylistSheet = lazy(() => import('@/features/playlists/CreatePlaylistSheet').then((m) => ({ default: m.CreatePlaylistSheet })))
+const CreatePlaylist = lazyView(() => import('@/features/playlists/CreatePlaylistSheet').then((m) => m.CreatePlaylistSheet))
 
 /** The lyre and the wordmark. `hero` is the big one of the login screen, not a
  *  link; `compact` (the icon rail) is the word alone. */
@@ -55,6 +56,7 @@ export function Sidebar() {
   const t = useT()
   const online = useOnlineStatus()
   const [creating, setCreating] = useState(false)
+  useEffect(CreatePlaylist.preload, [])
   const active = countActive(useJobs().data)
   const lists = useQuery({
     queryKey: ['playlists', 'mine'],
@@ -172,7 +174,7 @@ export function Sidebar() {
       </div>
       {creating && (
         <Suspense fallback={null}>
-          <CreatePlaylistSheet onClose={() => setCreating(false)} />
+          <CreatePlaylist.View onClose={() => setCreating(false)} />
         </Suspense>
       )}
     </aside>

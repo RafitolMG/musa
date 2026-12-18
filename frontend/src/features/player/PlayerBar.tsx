@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { ListMusic, Maximize2, X } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { ArtistLinks } from '@/features/tracks/ArtistLinks'
 import { useT } from '@/shared/i18n'
 import { useBackClose } from '@/shared/lib/backStack'
+import { lazyView } from '@/shared/lib/lazyView'
 import { Cover } from '@/shared/ui/Cover'
 import { useIsDesktop } from '@/shared/ui/Overlay'
 import { useAudioPlayer } from './AudioPlayerProvider'
@@ -13,7 +14,7 @@ import { QueueList } from './QueueList'
 import { CoverSplit, useSongChange } from './songChange'
 import { useGlobalPlayerHotkeys } from './useGlobalPlayerHotkeys'
 
-const NowPlayingView = lazy(() => import('./NowPlayingView'))
+const NowPlaying = lazyView(() => import('./NowPlayingView').then((m) => m.default))
 
 export function PlayerBar() {
   const { user } = useAuth()
@@ -30,7 +31,7 @@ export function PlayerBar() {
 
   // Fetched ahead, so the first tap opens it straight away.
   useEffect(() => {
-    if (visible) void import('./NowPlayingView')
+    if (visible) NowPlaying.preload()
   }, [visible])
 
   // Pages reserve bottom padding for the bar through `.pb-bottombars`.
@@ -50,7 +51,7 @@ export function PlayerBar() {
       {desktop && queueOpen && <QueuePanel onClose={() => setQueueOpen(false)} />}
       {expanded && (
         <Suspense fallback={null}>
-          <NowPlayingView onOpen={() => setBehind(true)} onClosing={() => setBehind(false)} onClose={() => setExpanded(false)} />
+          <NowPlaying.View onOpen={() => setBehind(true)} onClosing={() => setBehind(false)} onClose={() => setExpanded(false)} />
         </Suspense>
       )}
     </>

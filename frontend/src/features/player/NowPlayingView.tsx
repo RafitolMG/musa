@@ -10,6 +10,7 @@ import { hiResThumbnail, thumbnailFallback } from '@/shared/lib/thumbnail'
 import { MenuItem, Popover, Sheet, useIsDesktop, type Anchor } from '@/shared/ui/Overlay'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useAudioPlayer } from './AudioPlayerProvider'
+import { CoverGlow } from './CoverGlow'
 import { LikeCurrentButton, Scrubber, Transport, VolumeControl } from './controls'
 import { ArtistLinks } from '@/features/tracks/ArtistLinks'
 import { usePlayContext } from './playContext'
@@ -97,7 +98,7 @@ export default function NowPlayingView({
       onTouchEnd={(e) => onTouchEnd(e, false)}
       onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)}
     >
-      {art && <div className="now-playing-bg" style={{ backgroundImage: `url("${art}")` }} aria-hidden />}
+      {art && <CoverGlow src={art} original={cur.thumbnail_url} />}
       <div className={`now-playing-status ${scrolled ? 'is-scrolled' : ''}`} aria-hidden />
 
       <header className="np-late relative flex items-center gap-2 px-3 sm:px-6 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2">
