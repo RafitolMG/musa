@@ -66,6 +66,9 @@ export type ConnectHost = {
   abort(xfer: string): void
   activeChanged(active: Active, previous: Active): void
   welcomed(active: Active): void
+  /** The socket is gone, and with it any transfer it was the target of: the
+   *  server ends those as `offline` without an `abort`. */
+  dropped(): void
 }
 
 const PROTO = 1
@@ -299,6 +302,7 @@ class ConnectClient {
     for (const done of this.pending.values()) done({ ok: false, error: 'offline' })
     this.pending.clear()
     if (this.view.live) this.set({ live: false })
+    if (ws) this.host?.dropped()
   }
 
   private scheduleRetry() {

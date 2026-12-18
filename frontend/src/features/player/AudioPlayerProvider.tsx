@@ -182,6 +182,7 @@ type Transfer =
       xfer: string
       snap: Snapshot
       play: boolean
+      switching?: boolean
       /** How this device was, to go back to on an abort. */
       before: {
         queue: LibraryItem[]
@@ -1687,6 +1688,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       }, wait)
       return
     }
+    x.switching = true
     window.setTimeout(() => {
       if (xferRef.current !== x) return
       xferRef.current = null
@@ -1756,8 +1758,29 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     yieldPlayback()
   }
 
+  function dropped() {
+    // With the switch already here, it plays here all the same: the server
+    // made this device the active one when it sent it.
+    const x = xferRef.current
+    if (x?.role === 'target' && !x.switching) abortTransfer(x.xfer)
+  }
+
   function welcomed(active: Active) {
-    if (active.device === cx.device && active.conn === cx.conn) return
+    dropped()
+    const here = active.device === cx.device && active.conn === cx.conn
+    const x = xferRef.current
+    if (x?.role === 'source' && active.device && !here) {
+      // The switch went out while the socket was down: the song is on the
+      // other device now, listen included.
+      if (!x.switching) {
+        window.clearTimeout(x.timer)
+        xferRef.current = null
+        pause()
+        startListen()
+      }
+      return
+    }
+    if (here) return
     if (active.device) {
       yieldPlayback()
       return
@@ -1768,7 +1791,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const hostRef = useRef<ConnectHost | null>(null)
-  hostRef.current = { command: runCommand, handoff, prepare, switchAt, abort: abortTransfer, activeChanged, welcomed }
+  hostRef.current = { command: runCommand, handoff, prepare, switchAt, abort: abortTransfer, activeChanged, welcomed, dropped }
   useEffect(() => {
     const host = (): ConnectHost => hostRef.current!
     connect.setHost({
@@ -1779,6 +1802,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       abort: (xfer) => host().abort(xfer),
       activeChanged: (active, previous) => host().activeChanged(active, previous),
       welcomed: (active) => host().welcomed(active),
+      dropped: () => host().dropped(),
     })
     return () => connect.setHost(null)
   }, [])
