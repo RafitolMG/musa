@@ -1,5 +1,6 @@
 import asyncio
 import concurrent.futures
+import functools
 import hashlib
 import httpx
 import os
@@ -28,7 +29,9 @@ from starlette.concurrency import run_in_threadpool
 
 from src import (
     artists,
+    auth,
     config,
+    connect,
     covers,
     db,
     explore,
@@ -1691,6 +1694,40 @@ async def progress_ws(websocket: WebSocket, job_id: str):
             await websocket.close()
         except Exception:
             pass
+
+
+async def _session_alive(session_id: str) -> bool:
+    return await asyncio.to_thread(auth._get_live_session, session_id) is not None
+
+
+@app.websocket("/ws/connect")
+async def connect_ws(websocket: WebSocket):
+    """MUSA Connect: one socket per device, used both ways (docs/CONNECT.md).
+    Authenticated as /ws/progress; the hub itself is src/connect.py."""
+    mt = websocket.query_params.get("mt")
+    # Refusals are sent after accept(): a browser only sees the close code of
+    # an accepted socket, and 4401/4403 are what tell the client to stop.
+    if not mt and not config.DEV_AUTH_BYPASS and not connect.origin_allowed(
+        websocket.headers.get("origin"), websocket.headers.get("host"), config.FRONTEND_ORIGIN,
+    ):
+        await websocket.accept()
+        await websocket.close(code=connect.CLOSE_ORIGIN)
+        return
+    try:
+        user = await asyncio.to_thread(
+            media_user,
+            mt=mt,
+            ytdl_session=websocket.cookies.get(config.SESSION_COOKIE_NAME),
+        )
+    except HTTPException as e:
+        await websocket.accept()
+        # A 503 is HomeAuth being down, which says nothing about the session.
+        code = connect.CLOSE_UNAUTHORIZED if e.status_code == 401 else connect.CLOSE_TRY_LATER
+        await websocket.close(code=code)
+        return
+    await websocket.accept()
+    check = None if config.DEV_AUTH_BYPASS else functools.partial(_session_alive, user.session_id)
+    await connect.serve(websocket, user.user_id, check)
 
 
 @app.get("/api/file/{job_id}")

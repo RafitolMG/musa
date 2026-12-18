@@ -57,7 +57,7 @@ pub struct AuthConfig {
     pub account_url: Option<String>,
 }
 
-#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Track {
     #[serde(alias = "id")]

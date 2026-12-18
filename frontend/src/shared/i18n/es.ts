@@ -138,6 +138,15 @@ export const es = {
   'player.trackFailed': 'No se ha podido reproducir «{title}»',
   'player.offlineStopped': 'Sin conexión: reproducción detenida',
 
+  // ── devices ──
+  'connect.devices': 'Dispositivos',
+  'connect.thisBrowser': 'Este navegador',
+  'connect.thisDevice': 'Este dispositivo',
+  'connect.playingOn': 'Sonando en {device}',
+  'connect.queueThere': 'La cola está en {device}',
+  'connect.commandFailed': 'No se ha podido controlar {device}',
+  'connect.transferFailed': 'No se ha podido pasar la música a {device}',
+
   // ── home ──
   'home.morning': 'Buenos días',
   'home.afternoon': 'Buenas tardes',

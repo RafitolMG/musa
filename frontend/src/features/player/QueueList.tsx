@@ -17,6 +17,7 @@ import { useAudioPlayer } from './AudioPlayerProvider'
 export function QueueList({ onNavigate }: { onNavigate?: () => void }) {
   const t = useT()
   const p = useAudioPlayer()
+  if (p.remote) return <p className="px-1 py-3 text-sm text-ink-lo">{t('connect.queueThere', { device: p.remote.name })}</p>
   const current = p.orderedQueue.find((q) => q.isCurrent)
   const upcoming = p.orderedQueue.filter((q) => q.orderPos > p.orderPos)
 

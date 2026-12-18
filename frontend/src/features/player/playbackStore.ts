@@ -13,10 +13,24 @@ import { useSyncExternalStore } from 'react'
 export type PlaybackTime = { position: number; duration: number }
 
 let state: PlaybackTime = { position: 0, duration: NaN }
+// While another device plays, the bar shows its time instead of this one's.
+let remote: PlaybackTime | null = null
 const listeners = new Set<() => void>()
 
+/** This device's player. */
 export function getPlaybackTime(): PlaybackTime {
   return state
+}
+
+/** What the controls show: this player's time, or the device that plays. */
+export function getShownTime(): PlaybackTime {
+  return remote ?? state
+}
+
+export function setRemoteTime(t: PlaybackTime | null): void {
+  if (t === remote || (t && remote && Object.is(t.position, remote.position) && Object.is(t.duration, remote.duration))) return
+  remote = t
+  listeners.forEach((l) => l())
 }
 
 export function setPlaybackTime(patch: Partial<PlaybackTime>): void {
@@ -37,10 +51,10 @@ function subscribe(cb: () => void): () => void {
   }
 }
 
-/** Subscribe a component to live position/duration. Returns the latest value;
- *  re-renders the caller only when these change. */
+/** Subscribe a component to the live position/duration it shows. Returns the
+ *  latest value; re-renders the caller only when these change. */
 export function usePlaybackTime(): PlaybackTime {
-  return useSyncExternalStore(subscribe, getPlaybackTime, getPlaybackTime)
+  return useSyncExternalStore(subscribe, getShownTime, getShownTime)
 }
 
 export { subscribe as subscribePlaybackTime }

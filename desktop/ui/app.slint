@@ -1,7 +1,7 @@
 import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
-import { Session, Nav, Toasts, Toast, ToastKind, Player, Act, Cards, CardItem, TrackItem, QueueState, QueueRow, Rows } from "state.slint";
+import { Session, Nav, Toasts, Toast, ToastKind, Player, Act, Cards, CardItem, TrackItem, QueueState, QueueRow, Rows, Devices, DeviceRow } from "state.slint";
 import { Backdrop, Sunset, Scanlines } from "widgets/backdrop.slint";
 import { Covers, Cover } from "widgets/cover.slint";
 import { Logo, Icon, Spinner, Tip, TipTouch, TipLayer, TextLimit } from "widgets/base.slint";
@@ -29,7 +29,7 @@ import { MenuAnchor } from "widgets/menu.slint";
 import { PlEdit, PlaylistEditSheet, PlaylistDeleteSheet } from "playlist.slint";
 import { Upd, UpdateNotice } from "update.slint";
 
-export { Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
+export { Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
 
 // `.toast`: what kind it is, the text, its action and an ✕. It pops in, and
 // its clock stops while the pointer is over it.

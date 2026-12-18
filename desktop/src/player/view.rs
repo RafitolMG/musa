@@ -23,23 +23,6 @@ impl App {
         let ui = self.ui();
         let q = ui.global::<QueueState>();
         let app = Rc::downgrade(self);
-        q.on_jump(move |at| {
-            if let Some(app) = app.upgrade() {
-                let ok = (at as usize) < app.player.borrow().queue.order.len();
-                if ok {
-                    app.player.borrow_mut().queue.pos = Some(at as usize);
-                    app.load_current(true);
-                }
-            }
-        });
-        let app = Rc::downgrade(self);
-        q.on_remove(move |at| {
-            if let Some(app) = app.upgrade() {
-                app.player.borrow_mut().queue.remove_at(at as usize);
-                app.player_changed();
-            }
-        });
-        let app = Rc::downgrade(self);
         q.on_save(move |name| {
             if let Some(app) = app.upgrade() {
                 app.save_queue(name.trim());
@@ -55,7 +38,7 @@ impl App {
         let app = Rc::downgrade(self);
         g.on_go_album(move || {
             if let Some(app) = app.upgrade() {
-                let t = app.player.borrow().queue.current().cloned();
+                let t = app.shown_track();
                 if let Some(t) = t.filter(|t| !t.album.is_empty()) {
                     app.ui().global::<Player>().set_now_open(false);
                     let artist = if t.album_artist.is_empty() { &t.artist } else { &t.album_artist };
@@ -66,7 +49,7 @@ impl App {
         let app = Rc::downgrade(self);
         g.on_menu(move |x, y| {
             if let Some(app) = app.upgrade() {
-                let t = app.player.borrow().queue.current().cloned();
+                let t = app.shown_track();
                 if let Some(t) = t.filter(|t| t.playable()) {
                     app.open_menu(t, Default::default(), x, y);
                 }
@@ -97,11 +80,15 @@ impl App {
         let cur = p.queue.pos;
         let mut upcoming = vec![];
         let mut current = None;
-        for (op, t) in p.queue.upcoming() {
-            match cur {
-                Some(c) if op == c => current = Some(row(op, t)),
-                Some(c) if op > c => upcoming.push(row(op, t)),
-                _ => {}
+        // another device's queue stays there
+        let elsewhere = self.elsewhere();
+        if !elsewhere {
+            for (op, t) in p.queue.upcoming() {
+                match cur {
+                    Some(c) if op == c => current = Some(row(op, t)),
+                    Some(c) if op > c => upcoming.push(row(op, t)),
+                    _ => {}
+                }
             }
         }
         q.set_has_current(current.is_some());
@@ -118,7 +105,7 @@ impl App {
             }
             _ => q.set_upcoming(ModelRc::new(VecModel::from(upcoming))),
         }
-        q.set_can_save(p.queue.tracks.iter().filter(|t| t.playable()).count() >= 2);
+        q.set_can_save(!elsewhere && p.queue.tracks.iter().filter(|t| t.playable()).count() >= 2);
     }
 
     fn save_queue(self: &Rc<Self>, name: &str) {
@@ -196,10 +183,20 @@ impl App {
         self.toast_for(&text, ToastKind::Info, 1800);
     }
 
+    /// It pauses this device: the timer goes when another one plays, but
+    /// this one never pauses that.
     pub fn sleep_now(self: &Rc<Self>) {
         self.player.borrow_mut().sleep = Sleep::Off;
-        self.pause_player();
+        self.player_cmd_here(super::cmd::PlayerCmd::Pause);
         self.sync_sleep();
+    }
+
+    /// Clears the timer, without a word.
+    pub fn sleep_off(&self) {
+        let was = std::mem::replace(&mut self.player.borrow_mut().sleep, Sleep::Off);
+        if !matches!(was, Sleep::Off) {
+            self.sync_sleep();
+        }
     }
 
     /// True (and clears it) when the timer is set to the end of the song.

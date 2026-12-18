@@ -1,7 +1,7 @@
 import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
-import { Player, QueueState, QueueRow, Nav } from "state.slint";
+import { Player, QueueState, QueueRow, Nav, Devices } from "state.slint";
 import { Icon, Button, TextLimit } from "widgets/base.slint";
 import { Cover } from "widgets/cover.slint";
 import { NowPlayingTick } from "widgets/lyre.slint";
@@ -74,16 +74,22 @@ export component QueueList inherits VerticalLayout {
     property <bool> naming;
     property <string> draft;
     // all of it laid out: where the now-playing view's card stops growing
-    out property <length> natural:
+    out property <length> natural: Devices.elsewhere ? root.empty-h :
         (QueueState.has-current ? 40px + 60px + 16px : 0px) + 40px
         + (QueueState.upcoming.length == 0 ? empty-h : QueueState.upcoming.length * 60px);
     property <length> empty-h: 12px + 20px + 12px;
     spacing: 0;
+    // another device's queue stays there
+    if Devices.elsewhere: HorizontalLayout {
+        padding-left: 4px; padding-right: 4px; padding-top: 12px; padding-bottom: 12px;
+        Text { text: T.p("connect.queueThere", "device", Devices.where); font-size: 14px; color: Theme.ink-lo; wrap: word-wrap; vertical-alignment: center; }
+    }
+    if Devices.elsewhere: Rectangle { vertical-stretch: 1; }
     if QueueState.has-current: HorizontalLayout { padding-left: 4px; padding-right: 4px; Heading { text: T.tr("player.nowPlaying"); height: 40px; } }
     if QueueState.has-current: Bleed { height: 60px; QueueItem { entry: QueueState.current; current: true; } }
     // mb-4 under the current one
     if QueueState.has-current: Rectangle { height: 16px; }
-    HorizontalLayout {
+    if !Devices.elsewhere: HorizontalLayout {
         height: 40px;
         padding-left: 4px; padding-right: 4px;
         spacing: 8px;
@@ -128,7 +134,7 @@ export component QueueList inherits VerticalLayout {
         }
     }
     // px-1 py-3 text-sm
-    if QueueState.upcoming.length == 0: HorizontalLayout {
+    if QueueState.upcoming.length == 0 && !Devices.elsewhere: HorizontalLayout {
         padding-left: 4px; padding-right: 4px; padding-top: 12px; padding-bottom: 12px;
         Text {
             text: T.tr("player.queueEmpty");
@@ -137,7 +143,7 @@ export component QueueList inherits VerticalLayout {
             vertical-alignment: center;
         }
     }
-    if QueueState.upcoming.length == 0: Rectangle { vertical-stretch: 1; }
+    if QueueState.upcoming.length == 0 && !Devices.elsewhere: Rectangle { vertical-stretch: 1; }
     if QueueState.upcoming.length > 0: Rectangle {
         vertical-stretch: 1;
         min-height: 60px;
