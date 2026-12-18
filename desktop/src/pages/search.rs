@@ -7,6 +7,7 @@ use crate::lists::Target;
 use crate::menu::split_artists;
 use crate::model::{AlbumCard, Discover, SearchResult, Track};
 use crate::pages::collection::fold;
+use crate::player::cmd::PlayerCmd;
 use crate::*;
 use serde::Deserialize;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -126,9 +127,9 @@ impl App {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
             if let Some(t) = t {
                 if app.ui().global::<Srch>().get_playing_video() == t.video_id.as_str() {
-                    app.toggle_play();
+                    app.player_cmd(PlayerCmd::Toggle);
                 } else {
-                    app.play_tracks(vec![t], 0, String::new(), None);
+                    app.player_cmd(PlayerCmd::load(vec![t], 0, String::new(), None));
                 }
             }
         });
@@ -531,9 +532,12 @@ impl App {
 
     /// The top result's play key and the playing video follow the player.
     pub fn search_sync_playing(&self) {
-        let (key, playing) = {
-            let p = self.player.borrow();
-            (p.queue.current().map(|t| t.video_id.clone()), p.is_playing())
+        let (key, playing) = match self.remote_state() {
+            Some(st) => (st.track.map(|t| t.video_id), st.playing),
+            None => {
+                let p = self.player.borrow();
+                (p.queue.current().map(|t| t.video_id.clone()), p.is_playing())
+            }
         };
         let ui = self.ui();
         let g = ui.global::<Srch>();
@@ -558,7 +562,7 @@ impl App {
             return;
         }
         if g.get_top_playing() {
-            return self.toggle_play();
+            return self.player_cmd(PlayerCmd::Toggle);
         }
         let (q, songs) = {
             let s = self.search.borrow();
@@ -567,11 +571,11 @@ impl App {
         self.remember_search(&q);
         let from = Some(Route { page: "search".into(), arg: q.clone() });
         if songs.first().map(|t| t.video_id.as_str()) == Some(top.id.as_str()) {
-            self.play_tracks(songs, 0, format!("«{q}»"), from);
+            self.player_cmd(PlayerCmd::load(songs, 0, format!("«{q}»"), from));
         } else {
             let t = self.search.borrow().external.as_ref().and_then(|d| d.external.iter().find(|e| e.video_id == top.id.as_str()).cloned());
             if let Some(t) = t {
-                self.play_tracks(vec![t], 0, String::new(), None);
+                self.player_cmd(PlayerCmd::load(vec![t], 0, String::new(), None));
             }
         }
     }

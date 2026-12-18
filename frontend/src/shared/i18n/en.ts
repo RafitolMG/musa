@@ -135,6 +135,15 @@ export const en: Dict = {
   'player.trackFailed': 'Couldn\'t play "{title}"',
   'player.offlineStopped': 'No connection: playback stopped',
 
+  // ── devices ──
+  'connect.devices': 'Devices',
+  'connect.thisBrowser': 'This browser',
+  'connect.thisDevice': 'This device',
+  'connect.playingOn': 'Playing on {device}',
+  'connect.queueThere': 'The queue is on {device}',
+  'connect.commandFailed': "Couldn't control {device}",
+  'connect.transferFailed': "Couldn't move the music to {device}",
+
   'home.morning': 'Good morning',
   'home.afternoon': 'Good afternoon',
   'home.evening': 'Good evening',

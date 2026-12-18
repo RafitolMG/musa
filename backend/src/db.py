@@ -35,6 +35,35 @@ _write_lock = threading.Lock()
 # notice this process's changes immediately instead of waiting for a poll.
 generation = 0
 
+# Tables the engine snapshot is built from. Temp triggers on every connection
+# note which of them a write touched (cached statements and FK cascades
+# included), so a listener knows exactly what changed without re-reading.
+WATCHED_TABLES = ("tracks", "track_owners", "playlists", "playlist_tracks", "plays", "listen_events")
+_touched = threading.local()
+# Called after each commit, under the write lock and before `generation` moves:
+# fn(touched: frozenset[str], event: dict | None, new_generation: int).
+_write_listeners: list = []
+
+
+def add_write_listener(fn) -> None:
+    if fn not in _write_listeners:
+        _write_listeners.append(fn)
+
+
+def _note_touch(table: str) -> None:
+    seen = getattr(_touched, "tables", None)
+    if seen is None:
+        seen = _touched.tables = set()
+    seen.add(table)
+
+
+def _take_touched() -> frozenset[str]:
+    seen = getattr(_touched, "tables", None)
+    if not seen:
+        return frozenset()
+    _touched.tables = set()
+    return frozenset(seen)
+
 
 # ── Connection / schema ───────────────────────────────────────────────────────
 
@@ -68,7 +97,25 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.create_function("fold", 1, _fold, deterministic=True)
+    conn.create_function("musa_touch", 1, _note_touch)
     return conn
+
+
+def _ensure_triggers(conn: sqlite3.Connection) -> None:
+    """Once per connection, after the schema exists (a missing table leaves it
+    for the next write)."""
+    if getattr(_local, "triggers", None) is conn:
+        return
+    try:
+        for table in WATCHED_TABLES:
+            for op in ("INSERT", "UPDATE", "DELETE"):
+                conn.execute(
+                    f"CREATE TEMP TRIGGER IF NOT EXISTS musa_{table}_{op.lower()} AFTER {op} ON main.{table}"
+                    f" BEGIN SELECT musa_touch('{table}'); END"
+                )
+    except sqlite3.OperationalError:
+        return
+    _local.triggers = conn
 
 
 def _get_conn() -> sqlite3.Connection:
@@ -80,18 +127,32 @@ def _get_conn() -> sqlite3.Connection:
 
 
 @contextmanager
-def _write() -> Iterator[sqlite3.Connection]:
-    """Serialize writes across threads. SQLite handles concurrent readers."""
+def _write(event: dict | None = None) -> Iterator[sqlite3.Connection]:
+    """Serialize writes across threads. SQLite handles concurrent readers.
+
+    `event`, filled in by the caller inside the block, describes the write for
+    the listeners (the engine applies a play or a listen in place instead of
+    re-reading everything)."""
     global generation
     conn = _get_conn()
     with _write_lock:
+        _ensure_triggers(conn)
+        _take_touched()  # whatever a failed or outside write left behind
         try:
             yield conn
             conn.commit()
-            generation += 1
         except Exception:
             conn.rollback()
+            _take_touched()
             raise
+        touched = _take_touched()
+        for fn in _write_listeners:
+            try:
+                fn(touched, event or None, generation + 1)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("write listener failed")
+        generation += 1
 
 
 _SCHEMA = """
@@ -537,6 +598,7 @@ def init() -> None:
             f"WHERE status IN ({','.join('?' * len(ACTIVE_STATUSES))})",
             ("interrupted by backend restart", *ACTIVE_STATUSES),
         )
+    _local.triggers = None  # a migration may have rebuilt a watched table
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -1420,12 +1482,15 @@ def record_play(user_id: str, video_id: str, codec: str, bitrate: str, at: str |
     """Append a playback to the listening log. No-op safety: the FK to `tracks`
     means a play for a track that no longer exists raises — callers swallow it.
     `at` is when it was heard, for one logged later; now by default."""
-    with _write() as conn:
-        conn.execute(
+    when = at or _now()
+    event: dict = {}
+    with _write(event) as conn:
+        cur = conn.execute(
             "INSERT INTO plays (user_id, video_id, codec, bitrate, played_at)"
             " VALUES (?, ?, ?, ?, ?)",
-            (user_id, video_id, codec, bitrate, at or _now()),
+            (user_id, video_id, codec, bitrate, when),
         )
+        event.update(kind="play", rowid=cur.lastrowid, user_id=user_id, video_id=video_id, at=when)
 
 
 def list_recent_plays(viewer_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
@@ -2077,13 +2142,17 @@ def record_listen(
     session_id: str | None, at: str | None = None,
 ) -> None:
     """`at` is when the listen ended, for one reported late; now by default."""
-    with _write() as conn:
-        conn.execute(
+    when = at or _now()
+    event: dict = {}
+    with _write(event) as conn:
+        cur = conn.execute(
             "INSERT INTO listen_events (user_id, video_id, at, listened_sec,"
             " listened_frac, outcome, context, session_id) VALUES (?,?,?,?,?,?,?,?)",
-            (user_id, video_id, at or _now(), listened_sec, listened_frac, outcome,
+            (user_id, video_id, when, listened_sec, listened_frac, outcome,
              context, session_id),
         )
+        event.update(kind="listen", rowid=cur.lastrowid, user_id=user_id, video_id=video_id,
+                     at=when, listened_frac=listened_frac, outcome=outcome)
 
 
 def related_cache_get(seed: str) -> tuple[float, str] | None:

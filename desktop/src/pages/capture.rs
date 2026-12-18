@@ -4,6 +4,7 @@
 
 use crate::app::App;
 use crate::model::Track;
+use crate::player::cmd::PlayerCmd;
 use crate::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -163,7 +164,7 @@ impl App {
         });
         on!(on_play_now, |app| {
             if let Some(t) = app.cap_landed() {
-                app.play_tracks(vec![t], 0, String::new(), None);
+                app.player_cmd(PlayerCmd::load(vec![t], 0, String::new(), None));
             }
         });
         on!(on_open_liked, |app| app.go("liked", ""));

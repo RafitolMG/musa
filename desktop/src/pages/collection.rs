@@ -4,6 +4,7 @@
 use crate::app::{App, Route};
 use crate::lists::MenuOpts;
 use crate::model::{PlaylistDetail, Track};
+use crate::player::cmd::{Load, PlayerCmd};
 use crate::*;
 use slint::{ComponentHandle, ModelRc, SharedString};
 use std::rc::Rc;
@@ -285,7 +286,9 @@ impl App {
     /// resume key while the player is in it (its song is one of these,
     /// played from here), as the web's useCollectionPlayback.
     pub fn coll_sync_playing(&self) {
-        let current = {
+        // another device's queue isn't known to have come from here
+        let elsewhere = self.elsewhere();
+        let current = !elsewhere && {
             let c = self.coll.borrow();
             let p = self.player.borrow();
             match (p.queue.current(), &c.route) {
@@ -324,7 +327,7 @@ impl App {
             use rand::seq::SliceRandom;
             tracks.shuffle(&mut rand::rng());
         }
-        self.play_tracks_from(tracks, 0, label, from, artist_id, None);
+        self.player_cmd(PlayerCmd::Load(Load { tracks, start: 0, label, from, artist_id, playlist_id: None }));
     }
 
     fn coll_download_rest(self: &Rc<Self>) {

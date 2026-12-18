@@ -22,7 +22,7 @@ import { dailyMixesQuery, exploreQuery, findCachedMix, recentQuery, statsQuery }
 import { exploreTitle, ytmPlaylistPath } from '@/features/explore/lib'
 import { libraryQuery } from '@/features/tracks/likes'
 import { albumPath, artistPath, splitArtists } from '@/features/tracks/links'
-import { usePlayerActions, type PlayerActions } from './AudioPlayerProvider'
+import { useLocalPlayerActions, type PlayerActions } from './AudioPlayerProvider'
 import { NativeMedia, type CarFailure, type CarIcon, type CarItem } from './mediaSession'
 import {
   CarError,
@@ -725,7 +725,8 @@ export function AndroidAuto() {
   const qc = useQueryClient()
   const t = useT()
   const offline = useOffline()
-  const player = usePlayerActions()
+  // The car is plugged into this phone: it plays here, whatever plays elsewhere.
+  const player = useLocalPlayerActions()
   const { user, loading } = useAuth()
   const signedIn = !!user || loading
   const userId = user?.user_id

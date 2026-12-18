@@ -27,7 +27,7 @@ import { knownTrackArt, trackArt, type TrackArt } from './trackArt'
 import { cancelCarRequest, withTimeout } from './carLogic'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useOffline } from '@/features/offline/OfflineProvider'
-import { getPlaybackTime, setPlaybackTime } from './playbackStore'
+import { getPlaybackTime, setPlaybackTime, setRemoteTime } from './playbackStore'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useToast } from '@/shared/ui/ToastProvider'
@@ -38,9 +38,20 @@ import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { keepPreview, onPreviewKept } from './previewKeep'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
-import { getPlayContext, setPlayContext, takePlayContext } from './playContext'
+import { getPlayContext, restorePlayContext, setPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
 import { mergeContinuation } from './continuation'
 import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
+import {
+  connect,
+  useConnect,
+  type Ack,
+  type Active,
+  type ConnectDevice,
+  type ConnectHost,
+  type PlayerState,
+} from '@/features/connect/client'
+import { isRepeat, nextRepeat, shownPosition } from '@/features/connect/logic'
+import { fitQueue, fitSnapshot, parseSnapshot, toTrack, toTracks, type Snapshot } from '@/features/connect/snapshot'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -138,6 +149,9 @@ type PlayerCtx = {
   jumpTo: (orderPos: number) => void
   /** The queue in play order — what's up next, top to bottom. */
   orderedQueue: { track: LibraryItem; orderPos: number; isCurrent: boolean }[]
+  /** Another device of the account plays: everything above is what it's
+   *  doing (its queue isn't known here), and the actions go to it. */
+  remote: ConnectDevice | null
 }
 
 const Ctx = createContext<PlayerCtx | null>(null)
@@ -147,10 +161,44 @@ const ACTION_KEYS = [
   'cycleRepeat', 'playNext', 'enqueue', 'removeFromQueueAt', 'dropTrack',
   'jumpTo', 'setVolume', 'toggleMute',
 ] as const
-export type PlayerActions = Pick<PlayerCtx, (typeof ACTION_KEYS)[number]>
+type ActionKey = (typeof ACTION_KEYS)[number]
+export type PlayerActions = Pick<PlayerCtx, ActionKey>
 const ActionsCtx = createContext<PlayerActions | null>(null)
+const LocalActionsCtx = createContext<PlayerActions | null>(null)
+
+// A transfer's source waits this long for the switch before it plays on as
+// if nothing happened (the server gives up within 3 + 8 s).
+const HANDOFF_WAIT_MS = 15_000
+// How long a target buffers before it says ready all the same.
+const PREPARE_MAX_MS = 6_000
+// The volume slider of another device follows the finger until then.
+const REMOTE_VOLUME_HOLD_MS = 800
+const REMOTE_VOLUME_EVERY_MS = 120
+
+type Transfer =
+  | { role: 'source'; xfer: string; timer: number; switching?: boolean }
+  | {
+      role: 'target'
+      xfer: string
+      snap: Snapshot
+      play: boolean
+      switching?: boolean
+      /** How this device was, to go back to on an abort. */
+      before: {
+        queue: LibraryItem[]
+        order: number[]
+        pos: number
+        shuffle: boolean
+        repeat: RepeatMode
+        at: number
+        ctx: ReturnType<typeof getPlayContext>
+      }
+    }
 
 type TrackKey = Pick<LibraryItem, 'video_id' | 'codec' | 'bitrate'>
+
+const NO_TRACKS: LibraryItem[] = []
+const NO_ENTRIES: PlayerCtx['orderedQueue'] = []
 
 /** Fisher-Yates shuffle. Returns a fresh array; does not mutate input. */
 function shuffleArray<T>(arr: T[]): T[] {
@@ -259,6 +307,15 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // launch it waits for the media token): load() starts it.
   const playOnLoadRef = useRef(false)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
+  // A transfer to or from another device under way (docs/CONNECT.md).
+  const xferRef = useRef<Transfer | null>(null)
+  // The 20 s play that came due while handing off: this device's, if it stays.
+  const playDueRef = useRef(-1)
+  // What the state sent to other devices hangs on besides the player's own:
+  // every seek, the element's length once known, and a nudge to send it again.
+  const [seeks, setSeeks] = useState(0)
+  const [loadedDur, setLoadedDur] = useState<number | null>(null)
+  const [stateKick, setStateKick] = useState(0)
 
   const index = pos >= 0 && pos < order.length ? order[pos] : -1
   const current = index >= 0 && index < queue.length ? queue[index] : null
@@ -276,6 +333,26 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   orderRef.current = order
   posRef.current = pos
   currentRef.current = current
+  const shuffleRef = useRef(shuffle)
+  const repeatRef = useRef(repeat)
+  const volumeRef = useRef(volume)
+  const isPlayingRef = useRef(isPlaying)
+  shuffleRef.current = shuffle
+  repeatRef.current = repeat
+  volumeRef.current = volume
+  isPlayingRef.current = isPlaying
+
+  const cx = useConnect()
+  // Another device plays, and it's online to be told what to do (its primary
+  // gone, within the server's grace for a reload, this one plays its own).
+  // Another tab of this browser doesn't count: tabs sort it out among them.
+  const remote =
+    cx.live && cx.active.device && cx.active.device !== cx.device
+      ? (cx.devices.find((d) => d.id === cx.active.device) ?? null)
+      : null
+  const remoteRef = useRef(remote)
+  remoteRef.current = remote
+  const isPrimary = cx.live && cx.active.device === cx.device && cx.active.conn === cx.conn
   // Past the tail, repeat='all' loops and anything else continues via radio.
   const canGoNext = pos >= 0 && (pos < order.length - 1 || repeat !== 'one')
   // canGoPrev: there's an earlier position to walk back to, or repeat='all'
@@ -312,8 +389,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     return !!t && !!open && trackKey(open) === trackKey(t)
   }
 
-  function startListen(carried?: { sec: number; played: boolean }) {
-    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried }
+  /** `carried.cut`: what came before isn't known exactly (a reload), so it
+   *  can't end as a skip. A transfer's is. */
+  function startListen(carried?: { sec: number; played: boolean; cut?: boolean }) {
+    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried && carried.cut !== false }
     playRecordedRef.current = carried?.played ?? false
     listenedMsRef.current = (carried?.sec ?? 0) * 1000
     listenGenRef.current += 1
@@ -522,33 +601,42 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const remaining = Math.max(0, 20_000 - listenedMsRef.current)
     const t = setTimeout(() => {
       if (gen !== listenGenRef.current) return
-      playRecordedRef.current = true
-      // A preview isn't in the catalog, where a play has to point: the server
-      // keeps the song, and counts the play once it's in.
-      if (current.codec === 'preview') {
-        keptRef.current = { gen, videoId: current.video_id, accepted: keepPreview(current.video_id) }
+      // Being handed to another device, which counts it if it goes there.
+      if (xferRef.current?.role === 'source') {
+        playDueRef.current = gen
         return
       }
-      void api
-        .recordPlay({
-          video_id: current.video_id,
-          codec: current.codec,
-          bitrate: current.bitrate,
-        })
-        .then(() => {
-          // Daily mixes are deliberately not refreshed per play: they are a
-          // day's lineup, and rebuilding one every track cost a heavy request.
-          queryClient.invalidateQueries({ queryKey: ['recent'] })
-        })
-        .catch(() => {
-          /* losing a play event is harmless */
-        })
+      countPlay(current, gen)
     }, remaining)
     return () => {
       if (gen === listenGenRef.current) listenedMsRef.current += Date.now() - segmentStart
       clearTimeout(t)
     }
   }, [current && trackKey(current), isPlaying, listenGen, queryClient])
+
+  function countPlay(track: LibraryItem, gen: number) {
+    playRecordedRef.current = true
+    // A preview isn't in the catalog, where a play has to point: the server
+    // keeps the song, and counts the play once it's in.
+    if (track.codec === 'preview') {
+      keptRef.current = { gen, videoId: track.video_id, accepted: keepPreview(track.video_id) }
+      return
+    }
+    void api
+      .recordPlay({
+        video_id: track.video_id,
+        codec: track.codec,
+        bitrate: track.bitrate,
+      })
+      .then(() => {
+        // Daily mixes are deliberately not refreshed per play: they are a
+        // day's lineup, and rebuilding one every track cost a heavy request.
+        queryClient.invalidateQueries({ queryKey: ['recent'] })
+      })
+      .catch(() => {
+        /* losing a play event is harmless */
+      })
+  }
 
   const play = useCallback(
     (nextQueue: LibraryItem[], startAt = 0) => {
@@ -1240,19 +1328,553 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     play, togglePlay, resume, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
     playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, setVolume, toggleMute,
   }
+
+  // ── Other devices (docs/CONNECT.md) ──────────────────────────────────────
+  // Every action goes through one of two proxies. `actions` (the app's
+  // controls) follows another device while it plays: the action becomes a
+  // command to it. `localActions` (the car, the lock screen, commands that
+  // came here) always plays here. Either way, starting playback here makes
+  // this device the one that plays for the account.
+
+  /** Will the action start playback here? */
+  function startsPlayback(k: ActionKey, args: unknown[]): boolean {
+    const cur = currentRef.current
+    const el = audioRef.current
+    switch (k) {
+      case 'play':
+        return Array.isArray(args[0]) && args[0].length > 0
+      case 'resume':
+      case 'next':
+      case 'jumpTo':
+        return !!cur
+      case 'togglePlay':
+        return !!cur && !radioLoadingRef.current && !playOnLoadRef.current && (!el || el.paused || !!el.error)
+      case 'prev':
+        // More than 3 s in it starts the song again, playing or not.
+        return !!cur && !(el && el.currentTime > 3) && (posRef.current > 0 || repeatRef.current === 'all')
+      case 'playNext':
+      case 'enqueue':
+        return posRef.current < 0
+      default:
+        return false
+    }
+  }
+
+  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void) {
+    const to = remoteRef.current
+    if (!to) return
+    void connect.command(to.id, action, arg).then((a) => {
+      if (a.ok) return
+      // Gone without a word (the server holds it a few seconds in case it
+      // comes back): what was asked for plays here instead.
+      if (a.error === 'offline' && orElse) return orElse()
+      // Busy: a transfer is moving it, and what it does next is what shows.
+      if (a.error !== 'busy') showToast({ message: tr('connect.commandFailed', { device: to.name }), variant: 'err' })
+    })
+  }
+
+  // The volume of another device follows the slider here, and the commands
+  // go out at most every REMOTE_VOLUME_EVERY_MS while it's dragged.
+  const [remoteVolume, setRemoteVolume] = useState<number | null>(null)
+  const remoteVolRef = useRef({ value: 0, last: 0, timer: 0, hold: 0 })
+  const remoteState = remote ? cx.state : null
+  const remoteStateRef = useRef(remoteState)
+  remoteStateRef.current = remoteState
+
+  function remoteSetVolume(v: number) {
+    const value = Math.max(0, Math.min(1, v))
+    const st = remoteVolRef.current
+    st.value = value
+    setRemoteVolume(value)
+    if (!st.timer) {
+      st.timer = window.setTimeout(
+        () => {
+          st.timer = 0
+          st.last = Date.now()
+          const muted = remoteStateRef.current?.muted
+          remoteSend('volume', muted && st.value > 0 ? { volume: st.value, muted: false } : { volume: st.value })
+        },
+        Math.max(0, st.last + REMOTE_VOLUME_EVERY_MS - Date.now()),
+      )
+    }
+    window.clearTimeout(st.hold)
+    st.hold = window.setTimeout(() => setRemoteVolume(null), REMOTE_VOLUME_HOLD_MS)
+  }
+
+  const remoteActionsRef = useRef<Partial<PlayerActions>>({})
+  remoteActionsRef.current = {
+    play: (q, startAt = 0) => {
+      const ctx = takeRemotePlayContext()
+      if (q.length === 0) return
+      const fit = fitQueue(q, Math.max(0, Math.min(startAt, q.length - 1)))
+      remoteSend('load', { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}) }, () => {
+        setPlayContext(ctx)
+        localActions.play(q, startAt)
+      })
+    },
+    // Never a toggle on the wire: late or twice, it mustn't flip back.
+    togglePlay: () => remoteSend(remoteState?.playing ? 'pause' : 'play'),
+    resume: () => remoteSend('play'),
+    pause: () => remoteSend('pause'),
+    next: () => remoteSend('next'),
+    prev: () => remoteSend('prev'),
+    seek: (seconds) => remoteSend('seek', { position: Math.max(0, seconds) }),
+    toggleShuffle: () => remoteSend('shuffle', { on: !remoteState?.shuffle }),
+    cycleRepeat: () => remoteSend('repeat', { mode: nextRepeat(remoteState?.repeat ?? 'off') }),
+    playNext: (track) => remoteSend('play_next', { track }),
+    enqueue: (track) => remoteSend('enqueue', { track }),
+    setVolume: (v) => {
+      if (remote?.caps.volume) remoteSetVolume(v)
+    },
+    toggleMute: () => {
+      if (!remote?.caps.volume || !remoteState) return
+      remoteSend('volume', { muted: !(remoteState.muted || remoteState.volume === 0) })
+    },
+  }
+
+  const makeActions = (followRemote: boolean) =>
+    Object.fromEntries(
+      ACTION_KEYS.map((k) => [
+        k,
+        (...args: unknown[]) => {
+          const there = followRemote && remoteRef.current ? remoteActionsRef.current[k] : undefined
+          if (there) return (there as (...a: unknown[]) => unknown)(...args)
+          if (startsPlayback(k, args)) connect.claim()
+          return (actionsRef.current![k] as (...a: unknown[]) => unknown)(...args)
+        },
+      ]),
+    ) as PlayerActions
   // Identity never changes, so components that only trigger playback don't
   // re-render with the player.
-  const actions = useMemo(
-    () =>
-      Object.fromEntries(
-        ACTION_KEYS.map((k) => [
-          k,
-          (...args: unknown[]) =>
-            (actionsRef.current![k] as (...a: unknown[]) => unknown)(...args),
-        ]),
-      ) as PlayerActions,
-    [],
-  )
+  const actions = useMemo(() => makeActions(true), [])
+  const localActions = useMemo(() => makeActions(false), [])
+
+  // Open while someone is signed in. A session the server finds gone is
+  // checked here too, so the app signs out instead of sitting disconnected.
+  useEffect(() => {
+    if (userId) connect.start()
+    else connect.stop()
+  }, [userId])
+  useEffect(() => {
+    connect.onAuthLost = () => void sessionAlive()
+    return () => {
+      connect.onAuthLost = null
+    }
+  }, [])
+
+  /** Another device or tab plays now: stop here, as a tab does when another
+   *  takes over. What was heard is a listen of its own. */
+  function yieldPlayback() {
+    const el = audioRef.current
+    const playing = isPlayingRef.current || radioLoadingRef.current || (!!el && !el.paused)
+    if (!playing) return
+    const open = prevTrackRef.current
+    if (open) endListen(open, { interrupted: true })
+    carriedListenRef.current = null
+    startListen()
+    pause()
+  }
+
+  /** Where the song is here, by the element or the resume point waiting for it. */
+  function positionHere(): number {
+    const cur = currentRef.current
+    const el = audioRef.current
+    if (pendingSeekRef.current != null) return pendingSeekRef.current
+    return cur && el && loadedKeyRef.current === trackKey(cur) ? el.currentTime : 0
+  }
+
+  function runCommand(action: string, arg: Record<string, unknown>): Ack {
+    const ok: Ack = { ok: true }
+    const bad: Ack = { ok: false, error: 'bad_arg' }
+    const nothing: Ack = { ok: false, error: 'nothing_loaded' }
+    const has = !!currentRef.current
+    switch (action) {
+      case 'play':
+        if (!has) return nothing
+        localActions.resume()
+        return ok
+      case 'pause':
+        localActions.pause()
+        return ok
+      case 'next':
+      case 'prev':
+        if (!has) return nothing
+        localActions[action]()
+        return ok
+      case 'seek': {
+        const p = arg.position
+        if (typeof p !== 'number' || !Number.isFinite(p) || p < 0) return bad
+        if (!has) return nothing
+        localActions.seek(p)
+        return ok
+      }
+      case 'volume': {
+        const v = arg.volume
+        const m = arg.muted
+        const level = typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null
+        if ((v !== undefined && level === null) || (m !== undefined && typeof m !== 'boolean') || (level === null && m === undefined)) {
+          return bad
+        }
+        if (m === true) {
+          const back = level ?? volumeRef.current
+          if (back >= 0.05) unmuteToRef.current = back
+          setVolume(0)
+        } else if (level !== null) {
+          setVolume(level)
+        } else if (volumeRef.current === 0) {
+          setVolume(unmuteToRef.current)
+        }
+        return ok
+      }
+      case 'shuffle':
+        if (typeof arg.on !== 'boolean') return bad
+        if (arg.on !== shuffleRef.current) localActions.toggleShuffle()
+        return ok
+      case 'repeat':
+        if (!isRepeat(arg.mode)) return bad
+        setRepeat(arg.mode)
+        return ok
+      case 'load': {
+        const queue = toTracks(arg.queue)
+        const start = arg.start ?? 0
+        if (!queue || typeof start !== 'number' || !Number.isInteger(start) || start < 0 || start >= queue.length) return bad
+        setPlayContext(typeof arg.label === 'string' && arg.label ? { label: arg.label } : null)
+        localActions.play(queue, start)
+        return ok
+      }
+      case 'play_next':
+      case 'enqueue': {
+        const track = toTrack(arg.track)
+        if (!track) return bad
+        if (action === 'play_next') localActions.playNext(track)
+        else localActions.enqueue(track)
+        return ok
+      }
+      default:
+        return { ok: false, error: 'unsupported' }
+    }
+  }
+
+  /** A transfer out of here: what's playing, for the device it goes to. It
+   *  goes on playing until the switch. */
+  function handoff(xfer: string): Snapshot | null {
+    const cur = currentRef.current
+    const p = posRef.current
+    if (!cur || p < 0) return null
+    const h = heardRef.current
+    const heard = listeningTo(cur) && (h.started || h.sec > 0)
+    const prevXfer = xferRef.current
+    if (prevXfer?.role === 'source') window.clearTimeout(prevXfer.timer)
+    xferRef.current = { role: 'source', xfer, timer: window.setTimeout(() => handoffFailed(xfer), HANDOFF_WAIT_MS) }
+    return fitSnapshot({
+      queue: queueRef.current,
+      order: orderRef.current,
+      pos: p,
+      position: positionHere(),
+      at: connect.serverNow(),
+      playing: isPlayingRef.current || radioLoadingRef.current,
+      shuffle: shuffleRef.current,
+      repeat: repeatRef.current,
+      label: getPlayContext()?.label ?? null,
+      listen: heard ? { sec: h.sec, played: playRecordedRef.current, session: sessionRef.current.snapshot() } : null,
+    })
+  }
+
+  /** No switch came: it stays here, and so does the play that came due. */
+  function handoffFailed(xfer: string) {
+    const x = xferRef.current
+    if (x?.role !== 'source' || x.xfer !== xfer) return
+    xferRef.current = null
+    const cur = currentRef.current
+    const gen = listenGenRef.current
+    if (cur && playDueRef.current === gen && !playRecordedRef.current && listeningTo(cur)) countPlay(cur, gen)
+  }
+
+  /** A transfer to here: load the queue and buffer the song where it will
+   *  be at the switch, without a sound, and say when it's ready. */
+  function prepare(xfer: string, raw: unknown, play: boolean): Promise<Ack | null> {
+    const snap = parseSnapshot(raw)
+    if (!snap) return Promise.resolve({ ok: false, error: 'bad_arg' })
+    const el = audioRef.current
+    if (!el || !userIdRef.current) return Promise.resolve({ ok: false, error: 'unsupported' })
+    const prevXfer = xferRef.current
+    const before =
+      prevXfer?.role === 'target'
+        ? prevXfer.before
+        : {
+            queue: queueRef.current,
+            order: orderRef.current,
+            pos: posRef.current,
+            shuffle: shuffleRef.current,
+            repeat: repeatRef.current,
+            at: positionHere(),
+            ctx: getPlayContext(),
+          }
+    if (prevXfer?.role === 'source') window.clearTimeout(prevXfer.timer)
+    // What was open here ends as if another queue had been started.
+    yieldPlayback()
+    const open = prevTrackRef.current
+    if (open && prevXfer?.role !== 'target') endListen(open, { interrupted: true })
+    prevTrackRef.current = null
+    carriedListenRef.current = null
+    startListen()
+
+    const at = snap.playing ? snap.position + Math.max(0, connect.serverNow() - snap.at) / 1000 + 0.5 : snap.position
+    dropContinuation()
+    ownerRef.current = userIdRef.current
+    consecutiveFailuresRef.current = 0
+    heldRef.current = null
+    playOnLoadRef.current = false
+    autoplayRef.current = false
+    pendingSeekRef.current = at > 0 ? at : null
+    // Not just the metadata: the song itself, so it starts at once.
+    el.preload = 'auto'
+    restorePlayContext(snap.label ? { label: snap.label } : null)
+    setQueue(snap.queue)
+    setOrder(snap.order)
+    setPos(snap.pos)
+    setShuffle(snap.shuffle)
+    setRepeat(snap.repeat)
+    // The same song may be loaded here already: it loads again all the same.
+    setReloads((n) => n + 1)
+    xferRef.current = { role: 'target', xfer, snap, play, before }
+    return buffered(xfer, trackKey(snap.queue[snap.order[snap.pos]]))
+  }
+
+  /** Resolves once the element holds the song at the resume point with data
+   *  to play; null if the transfer was called off meanwhile. */
+  function buffered(xfer: string, key: string): Promise<Ack | null> {
+    const since = Date.now()
+    let failedAt = 0
+    return new Promise((resolve) => {
+      const check = () => {
+        const x = xferRef.current
+        if (x?.role !== 'target' || x.xfer !== xfer) return resolve(null)
+        const el = audioRef.current
+        if (el && loadedKeyRef.current === key) {
+          // A failed load may still be tried again with a fresh token.
+          if (el.error) {
+            failedAt ||= Date.now()
+            if (Date.now() - failedAt > 1500) return resolve({ ok: false, error: 'unsupported' })
+          } else {
+            failedAt = 0
+            if (pendingSeekRef.current == null && !el.seeking && el.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+              return resolve({ ok: true })
+            }
+          }
+        }
+        // Slow to buffer: better late than not at all.
+        if (Date.now() - since > PREPARE_MAX_MS) return resolve({ ok: true })
+        window.setTimeout(check, 100)
+      }
+      check()
+    })
+  }
+
+  function switchAt(xfer: string, at: number) {
+    const x = xferRef.current
+    if (!x || x.xfer !== xfer) return
+    const wait = Math.max(0, connect.until(at))
+    if (x.role === 'source') {
+      window.clearTimeout(x.timer)
+      x.switching = true
+      window.setTimeout(() => {
+        if (xferRef.current !== x) return
+        xferRef.current = null
+        // The listen went along with the song: nothing is reported here, and
+        // playing here again later starts a new one.
+        pause()
+        startListen()
+      }, wait)
+      return
+    }
+    x.switching = true
+    window.setTimeout(() => {
+      if (xferRef.current !== x) return
+      xferRef.current = null
+      arrive(x.snap, x.play, at)
+    }, wait)
+  }
+
+  /** The switch, on the device the song came to: where it would be by now,
+   *  with the listen it brought, playing if it should. */
+  function arrive(snap: Snapshot, play: boolean, at: number) {
+    const el = audioRef.current
+    const cur = currentRef.current
+    if (!el || !cur) return
+    el.preload = 'metadata'
+    const elapsed = snap.playing ? Math.max(0, (at - snap.at) / 1000) : 0
+    const to = snap.position + elapsed
+    if (loadedKeyRef.current === trackKey(cur) && Number.isFinite(el.duration)) {
+      pendingSeekRef.current = null
+      el.currentTime = Math.max(0, Math.min(to, el.duration - 0.5))
+      setPlaybackTime({ position: el.currentTime })
+    } else {
+      pendingSeekRef.current = to > 1 ? to : null
+    }
+    if (snap.listen) {
+      if (snap.listen.session) sessionRef.current.adopt(snap.listen.session)
+      startListen({ sec: snap.listen.sec + elapsed, played: snap.listen.played, cut: false })
+    }
+    if (play) resume()
+    setStateKick((n) => n + 1)
+  }
+
+  /** The transfer here was called off: back to how this device was. */
+  function abortTransfer(xfer: string) {
+    const x = xferRef.current
+    if (!x || x.xfer !== xfer) return
+    xferRef.current = null
+    if (x.role !== 'target') {
+      window.clearTimeout(x.timer)
+      return
+    }
+    const el = audioRef.current
+    if (el) el.preload = 'metadata'
+    const b = x.before
+    restorePlayContext(b.ctx)
+    if (b.pos < 0 || b.queue.length === 0) {
+      stop()
+      return
+    }
+    dropContinuation()
+    prevTrackRef.current = null
+    startListen()
+    autoplayRef.current = false
+    pendingSeekRef.current = b.at > 1 ? b.at : null
+    setQueue(b.queue)
+    setOrder(b.order)
+    setPos(b.pos)
+    setShuffle(b.shuffle)
+    setRepeat(b.repeat)
+    setReloads((n) => n + 1)
+  }
+
+  function activeChanged(active: Active) {
+    if (!active.device || (active.device === cx.device && active.conn === cx.conn)) return
+    // Handing off: the switch pauses it on time, and the listen goes along.
+    const x = xferRef.current
+    if (x?.role === 'source' && x.switching) return
+    yieldPlayback()
+  }
+
+  function dropped() {
+    // With the switch already here, it plays here all the same: the server
+    // made this device the active one when it sent it.
+    const x = xferRef.current
+    if (x?.role === 'target' && !x.switching) abortTransfer(x.xfer)
+  }
+
+  function welcomed(active: Active) {
+    dropped()
+    const here = active.device === cx.device && active.conn === cx.conn
+    const x = xferRef.current
+    if (x?.role === 'source' && active.device && !here) {
+      // The switch went out while the socket was down: the song is on the
+      // other device now, listen included.
+      if (!x.switching) {
+        window.clearTimeout(x.timer)
+        xferRef.current = null
+        pause()
+        startListen()
+      }
+      return
+    }
+    if (here) return
+    if (active.device) {
+      yieldPlayback()
+      return
+    }
+    // Played here while the socket was down: it's this device that plays.
+    const el = audioRef.current
+    if (isPlayingRef.current || (!!el && !el.paused)) connect.claim()
+  }
+
+  const hostRef = useRef<ConnectHost | null>(null)
+  hostRef.current = { command: runCommand, handoff, prepare, switchAt, abort: abortTransfer, activeChanged, welcomed, dropped }
+  useEffect(() => {
+    const host = (): ConnectHost => hostRef.current!
+    connect.setHost({
+      command: (action, arg) => host().command(action, arg),
+      handoff: (xfer) => host().handoff(xfer),
+      prepare: (xfer, snapshot, play) => host().prepare(xfer, snapshot, play),
+      switchAt: (xfer, at) => host().switchAt(xfer, at),
+      abort: (xfer) => host().abort(xfer),
+      activeChanged: (active, previous) => host().activeChanged(active, previous),
+      welcomed: (active) => host().welcomed(active),
+      dropped: () => host().dropped(),
+    })
+    return () => connect.setHost(null)
+  }, [])
+
+  // The state, to the other devices, on every change and never on a timer:
+  // they move the position on by themselves. Nothing loaded: nothing plays.
+  useEffect(() => {
+    if (!isPrimary) return
+    // Arriving from another device: the switch says it, once it's there.
+    if (xferRef.current?.role === 'target') return
+    if (!current) {
+      connect.release()
+      return
+    }
+    const el = audioRef.current
+    const holds = !!el && loadedKeyRef.current === trackKey(current) && Number.isFinite(el.duration)
+    const state: PlayerState = {
+      track: { ...current, duration_sec: holds ? el.duration : current.duration_sec },
+      playing: isPlaying || radioLoading,
+      buffering: isBuffering || radioLoading,
+      position: positionHere(),
+      at: connect.serverNow(),
+      volume: volume > 0 ? volume : unmuteToRef.current,
+      muted: volume === 0,
+      shuffle,
+      repeat,
+      can_prev: canGoPrev,
+      can_next: canGoNext,
+    }
+    connect.sendState(state)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPrimary, current && trackKey(current), isPlaying, isBuffering, radioLoading, seeks, loadedDur, volume, shuffle, repeat, canGoPrev, canGoNext, stateKick])
+
+  // Where the other device is in its song, moved on between its states.
+  useEffect(() => {
+    if (!remoteState) {
+      setRemoteTime(null)
+      return
+    }
+    const s = remoteState
+    const duration = s.track?.duration_sec ?? NaN
+    const tick = () => setRemoteTime({ position: shownPosition(s, connect.serverNow()), duration })
+    tick()
+    if (!s.playing || s.buffering) return
+    const id = window.setInterval(tick, 250)
+    return () => window.clearInterval(id)
+  }, [remoteState])
+  useEffect(() => () => setRemoteTime(null), [])
+
+  const remoteTrack = remoteState?.track ?? null
+  const [remoteCover, setRemoteCover] = useState<string | null>(null)
+  useEffect(() => {
+    if (!remoteTrack) {
+      setRemoteCover(null)
+      return
+    }
+    const known = knownTrackArt(remoteTrack.video_id)
+    if (known) {
+      setRemoteCover(known.url)
+      return
+    }
+    let cancelled = false
+    setRemoteCover(null)
+    const show = (art: TrackArt) => {
+      if (!cancelled) setRemoteCover(art.url)
+    }
+    void trackArt(remoteTrack, show).then(show)
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteTrack?.video_id])
 
   // ── MediaSession: lock-screen / notification / headphone controls + native
   // background playback (the plugin's foreground service keeps audio alive and
@@ -1369,19 +1991,21 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const at = () => audioRef.current?.currentTime ?? 0
     void msReset().then(() => {
       if (!live) return
-      msSetActionHandler('play', () => resume())
+      // This device's own session (the lock screen, the car, headphones):
+      // it plays here, whatever plays elsewhere.
+      msSetActionHandler('play', () => localActions.resume())
       msSetActionHandler('pause', () => {
         cancelCarRequest()
-        actions.pause()
+        localActions.pause()
       })
-      msSetActionHandler('previoustrack', () => actions.prev())
-      msSetActionHandler('nexttrack', () => actions.next())
+      msSetActionHandler('previoustrack', () => localActions.prev())
+      msSetActionHandler('nexttrack', () => localActions.next())
       // Scrubbing + skip from the notification / lock screen / OS now-playing.
       msSetActionHandler('seekto', (d) => {
-        if (typeof d.seekTime === 'number') actions.seek(d.seekTime)
+        if (typeof d.seekTime === 'number') localActions.seek(d.seekTime)
       })
-      msSetActionHandler('seekbackward', (d) => actions.seek(at() - (d.seekOffset ?? 10)))
-      msSetActionHandler('seekforward', (d) => actions.seek(at() + (d.seekOffset ?? 10)))
+      msSetActionHandler('seekbackward', (d) => localActions.seek(at() - (d.seekOffset ?? 10)))
+      msSetActionHandler('seekforward', (d) => localActions.seek(at() + (d.seekOffset ?? 10)))
       msSetActionHandler('stop', () => {
         cancelCarRequest()
         release()
@@ -1396,7 +2020,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         msSetActionHandler(a, null)
       }
     }
-  }, [actions, release, resume])
+  }, [localActions, release])
 
   // What's coming up, for Android Auto's queue view. Ids are queue positions,
   // so picking one there is a jumpTo.
@@ -1445,7 +2069,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           carriedListenRef.current = null
           startListen()
         }
-        if (el && !el.paused) actions.pause()
+        if (el && !el.paused) localActions.pause()
       }
     }
     tabs.postMessage({ type: 'who', id: me.id })
@@ -1474,54 +2098,58 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  useLayoutEffect(() => {
-    setNowPlaying(
-      current ? nowPlayingKey(current.video_id, current.codec, current.bitrate) : null,
-      isPlaying,
-    )
-  }, [current, isPlaying])
-
+  // The controls go through the proxies, so an action reaches the device that
+  // plays, and while another one plays they show what it's doing.
   const value = useMemo<PlayerCtx>(
-    () => ({
-      current,
-      coverUrl,
-      queue,
-      index,
-      orderPos: pos,
-      canGoNext,
-      canGoPrev,
-      isPlaying,
-      isBuffering: isBuffering || radioLoading,
-      loadingNext: radioLoading,
-      shuffle,
-      repeat,
-      volume,
-      setVolume,
-      toggleMute,
-      play,
-      togglePlay,
-      resume,
-      pause,
-      next,
-      prev,
-      stop,
-      seek,
-      toggleShuffle,
-      cycleRepeat,
-      playNext,
-      enqueue,
-      removeFromQueueAt,
-      dropTrack,
-      jumpTo,
-      orderedQueue,
-    }),
+    () =>
+      remote
+        ? {
+            ...actions,
+            current: remoteState?.track ?? null,
+            coverUrl: remoteCover,
+            queue: NO_TRACKS,
+            index: -1,
+            orderPos: -1,
+            canGoNext: !!remoteState?.can_next,
+            canGoPrev: !!remoteState?.can_prev,
+            isPlaying: !!remoteState?.playing,
+            isBuffering: !!remoteState?.buffering,
+            loadingNext: false,
+            shuffle: !!remoteState?.shuffle,
+            repeat: remoteState?.repeat ?? 'off',
+            volume: remoteVolume ?? (remoteState ? (remoteState.muted ? 0 : remoteState.volume) : 1),
+            orderedQueue: NO_ENTRIES,
+            remote,
+          }
+        : {
+            ...actions,
+            current,
+            coverUrl,
+            queue,
+            index,
+            orderPos: pos,
+            canGoNext,
+            canGoPrev,
+            isPlaying,
+            isBuffering: isBuffering || radioLoading,
+            loadingNext: radioLoading,
+            shuffle,
+            repeat,
+            volume,
+            orderedQueue,
+            remote: null,
+          },
     [
+      actions, remote, remoteState, remoteCover, remoteVolume,
       current, coverUrl, queue, index, pos, canGoNext, canGoPrev, isPlaying, isBuffering,
-      radioLoading, shuffle, repeat, volume, setVolume, toggleMute,
-      play, togglePlay, resume, pause, next, prev, stop, seek, toggleShuffle, cycleRepeat,
-      playNext, enqueue, removeFromQueueAt, dropTrack, jumpTo, orderedQueue,
+      radioLoading, shuffle, repeat, volume, orderedQueue,
     ],
   )
+
+  const shown = value.current
+  useLayoutEffect(() => {
+    setNowPlaying(shown ? nowPlayingKey(shown.video_id, shown.codec, shown.bitrate) : null, value.isPlaying)
+  }, [shown, value.isPlaying])
 
   /** Load `url` again where the song was. */
   const reloadAt = (url: string, at: number, play: boolean) => {
@@ -1642,6 +2270,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
      <ActionsCtx.Provider value={actions}>
+     <LocalActionsCtx.Provider value={localActions}>
       {children}
       <audio
         ref={audioRef}
@@ -1675,11 +2304,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         onSeeking={() => {
           heardRef.current.mark = null
         }}
+        onSeeked={() => setSeeks((n) => n + 1)}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget
           // This track reached the browser → the streak of failures is broken.
           consecutiveFailuresRef.current = 0
           setPlaybackTime({ duration: el.duration })
+          setLoadedDur(el.duration)
           // Resume to the persisted position once metadata (and thus duration)
           // is known. Clamp just shy of the end so it doesn't instantly 'ended'.
           if (pendingSeekRef.current != null) {
@@ -1764,6 +2395,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         preload="metadata"
         className="hidden"
       />
+     </LocalActionsCtx.Provider>
      </ActionsCtx.Provider>
     </Ctx.Provider>
   )
@@ -1815,6 +2447,16 @@ export function usePlayerActions(): PlayerActions {
   const ctx = useContext(ActionsCtx)
   if (!ctx) {
     throw new Error('usePlayerActions must be used inside an AudioPlayerProvider')
+  }
+  return ctx
+}
+
+/** Controls that always act on this device, whatever plays elsewhere: Android
+ *  Auto's, since the car is plugged into this phone. */
+export function useLocalPlayerActions(): PlayerActions {
+  const ctx = useContext(LocalActionsCtx)
+  if (!ctx) {
+    throw new Error('useLocalPlayerActions must be used inside an AudioPlayerProvider')
   }
   return ctx
 }

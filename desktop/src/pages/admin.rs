@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::model::Job;
+use crate::player::cmd::PlayerCmd;
 use crate::*;
 use serde::Deserialize;
 use serde_json::Value;
@@ -314,7 +315,7 @@ impl App {
             let Some(app) = weak.upgrade() else { return };
             let job = app.admin.borrow().jobs.get(i as usize).cloned();
             if let Some(t) = job.and_then(|j| app.job_landed(&j)) {
-                app.play_tracks(vec![t], 0, String::new(), None);
+                app.player_cmd(PlayerCmd::load(vec![t], 0, String::new(), None));
             }
         });
     }

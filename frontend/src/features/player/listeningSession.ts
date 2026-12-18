@@ -53,6 +53,18 @@ export class ListeningSession {
   playedIds(): string[] {
     return this.history.map((e) => e.video_id)
   }
+
+  /** For another device to go on with. */
+  snapshot(): { id: string; history: SessionEntry[] } {
+    return { id: this.id, history: this.history.slice() }
+  }
+
+  /** The session another device was in: playback moved here, and so does it. */
+  adopt(s: { id: string; history: SessionEntry[] }): void {
+    this.id = s.id
+    this.history = s.history.slice(-MAX_HISTORY)
+    this.lastActivity = Date.now()
+  }
 }
 
 function newId(): string {

@@ -1,6 +1,6 @@
 [package]
 name = "ytdl-desktop"
-version = "1.0.16"
+version = "1.0.17"
 edition = "2021"
 rust-version = "1.85"
 description = "MUSA for Windows, macOS and Linux, native"
@@ -33,7 +33,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 rustls-platform-verifier = "0.7"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 # checks the files the updater downloads
 sha2 = "0.10"
 
