@@ -668,6 +668,11 @@ impl App {
             let shown = c.live && (rows.len() > 1 || remote.is_some());
             (rows, shown, elsewhere, volume_ok, run)
         };
+        // the sleep timer is this device's, hidden while another one plays:
+        // left there, it would go off on what plays then
+        if elsewhere.is_some() {
+            self.sleep_off();
+        }
         let ui = self.ui();
         let g = ui.global::<Devices>();
         g.set_shown(shown);
