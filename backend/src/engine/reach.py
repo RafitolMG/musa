@@ -119,8 +119,9 @@ def build(snap: Snapshot, g: Graph, t: Taste) -> Reach:
 
 
 def reach(snap: Snapshot, g: Graph, t: Taste) -> Reach:
-    """Kept on the taste profile, which is itself cached per snapshot."""
-    key = ("reach", id(snap), g.w)
+    """Kept on the taste profile, which is dropped when that listener plays or
+    the catalog changes; a refreshed graph builds it anew."""
+    key = ("reach", getattr(g, "serial", id(g)), g.w)
     hit = t.memo.get(key)
     if hit is None:
         hit = t.memo[key] = build(snap, g, t)

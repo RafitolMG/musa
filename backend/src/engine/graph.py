@@ -14,6 +14,7 @@ Weights live in `Weights` so the offline evaluation can tune them.
 """
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -194,5 +195,16 @@ class Graph:
         return out
 
 
+_serial = itertools.count(1)
+
+
+def _built(snap: Snapshot, w: Weights) -> Graph:
+    g = Graph(snap, w)
+    g.serial = next(_serial)  # what caches built on a graph key on (an id can be reused)
+    return g
+
+
 def graph(snap: Snapshot, w: Weights = DEFAULT) -> Graph:
-    return snap.memo(("graph", w), lambda: Graph(snap, w))
+    """Kept across the plays that follow: the live snapshot rebuilds it in the
+    background once it lags (model._GRAPH_MAX_AGE)."""
+    return snap.memo(("graph", w), lambda: _built(snap, w), refresh=lambda s: _built(s, w))
