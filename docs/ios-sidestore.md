@@ -12,7 +12,7 @@ it on the phone with the user's own Apple ID. A free Apple ID is enough.
 1. Install SideStore following [its guide](https://docs.sidestore.io). It
    needs a computer once, to make the pairing file; after that everything
    happens on the phone.
-2. Open https://ytdl.rafitolmg.dev/app on the iPhone and tap «Add to SideStore»
+2. Open https://musa.rafitolmg.dev/app on the iPhone and tap «Add to SideStore»
    (`sidestore://source?url=…/api/app/sidestore.json`), or add that URL by hand
    under Sources.
 3. Install MUSA **from the source's page in SideStore**. SideStore only links

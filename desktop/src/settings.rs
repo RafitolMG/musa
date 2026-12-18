@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const DEFAULT_SERVER: &str = "https://ytdl.rafitolmg.dev";
+pub const DEFAULT_SERVER: &str = "https://musa.rafitolmg.dev";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
