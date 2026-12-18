@@ -1,12 +1,12 @@
 import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
-import { Player } from "state.slint";
+import { Player, Devices } from "state.slint";
 import { Icon } from "widgets/base.slint";
 import { Cover, Covers } from "widgets/cover.slint";
 import { ScrollBar } from "widgets/page.slint";
 import { MenuFrame, MenuItem, MenuAnchor } from "widgets/menu.slint";
-import { Transport, Scrubber, VolumeControl, TransportButton, LikeButton, ArtistLinks, Halo } from "player.slint";
+import { Transport, Scrubber, VolumeControl, TransportButton, LikeButton, ArtistLinks, Halo, DeviceButton, PlayingOn } from "player.slint";
 import { QueueList } from "queue.slint";
 import { EqualizerTick } from "widgets/tracks.slint";
 import { CoverCut, Tracking } from "widgets/motion.slint";
@@ -103,8 +103,10 @@ component ControlsBody inherits VerticalLayout {
     HorizontalLayout {
         spacing: 16px;
         sleep := Rectangle {
+            // the timer is this device's: not there while another one plays
+            visible: !Devices.elsewhere;
             height: 40px;
-            width: sl.preferred-width;
+            width: self.visible ? sl.preferred-width : 0px;
             border-radius: 2px;
             // lit cyan with its glow while set; `transition` on hover
             property <color> ink: Player.sleep-on ? Theme.cool : st.has-hover ? Theme.ink-hi : Theme.ink-lo;
@@ -122,6 +124,7 @@ component ControlsBody inherits VerticalLayout {
             menu := SleepMenu { x: 0; y: parent.height + 6px; }
         }
         Rectangle { horizontal-stretch: 1; }
+        if Devices.shown: DeviceButton { }
         VolumeControl { width: 176px; }
     }
 }
@@ -206,7 +209,8 @@ export component NowPlaying inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            if Player.context != "": Rectangle {
+            if Devices.elsewhere: PlayingOn { opacity: root.late; align: center; font-size: 14px; }
+            if Player.context != "" && !Devices.elsewhere: Rectangle {
                 opacity: root.late;
                 height: from.preferred-height;
                 from := Text { width: parent.width; text: T.tr("player.playingFrom"); font-size: 12px; font-weight: 500; color: Theme.ink-lo; horizontal-alignment: center; }
@@ -218,7 +222,7 @@ export component NowPlaying inherits Rectangle {
                     playing: Player.playing;
                 }
             }
-            if Player.context != "": HorizontalLayout {
+            if Player.context != "" && !Devices.elsewhere: HorizontalLayout {
                 alignment: center;
                 LinkText {
                     opacity: root.late;

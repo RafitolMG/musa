@@ -1,9 +1,10 @@
 import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
-import { Player } from "state.slint";
+import { Player, Devices, DeviceRow } from "state.slint";
 import { Icon, TipTouch, PlayGlyph } from "widgets/base.slint";
 import { NowPlayingTick } from "widgets/lyre.slint";
+import { MenuFrame } from "widgets/menu.slint";
 import { CoverCut, Tracking, Run } from "widgets/motion.slint";
 import { Cover } from "widgets/cover.slint";
 
@@ -298,10 +299,13 @@ export component Scrubber inherits HorizontalLayout {
 
 export component VolumeControl inherits HorizontalLayout {
     spacing: 8px;
+    // an iPhone playing: its volume is the phone's
+    property <bool> fixed: !Devices.volume-ok;
     TransportButton {
         y: (parent.height - self.height) / 2;
         icon: Player.muted ? Icons.volume-x : Player.volume < 0.5 ? Icons.volume-1 : Icons.volume-2;
         danger: Player.muted;
+        enabled: !root.fixed;
         tip: T.tr(Player.muted ? "player.unmute" : "player.mute");
         clicked => { Player.mute(); }
     }
@@ -309,9 +313,11 @@ export component VolumeControl inherits HorizontalLayout {
         horizontal-stretch: 1;
         // squeezed out: just the mute button
         visible: self.width >= 24px;
+        enabled: !root.fixed;
+        opacity: root.fixed ? 0.3 : 1;
         height: 16px;
         y: (parent.height - self.height) / 2;
-        mouse-cursor: pointer;
+        mouse-cursor: root.fixed ? not-allowed : pointer;
         property <float> v: Player.muted ? 0 : Player.volume;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down { Player.set-volume(clamp(self.mouse-x / self.width, 0, 1)); }
@@ -334,6 +340,61 @@ export component VolumeControl inherits HorizontalLayout {
     }
 }
 
+global Kind {
+    public pure function icon(kind: string) -> image {
+        return kind == "web" ? Icons.app-window : kind == "android" || kind == "ios" ? Icons.smartphone : Icons.monitor;
+    }
+}
+
+component DeviceItem inherits Rectangle {
+    in property <DeviceRow> device;
+    callback clicked();
+    height: 40px;
+    opacity: root.device.enabled ? 1 : 0.4;
+    background: touch.has-hover && root.device.enabled ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    HorizontalLayout {
+        padding-left: 12px; padding-right: 12px; spacing: 12px;
+        Icon { y: (parent.height - 18px) / 2; source: Kind.icon(root.device.kind); size: 18px; tint: root.device.active ? Theme.cool : Theme.ink-mid; }
+        Text { text: root.device.name; vertical-alignment: center; horizontal-stretch: 1; font-size: 14px; color: root.device.active ? Theme.cool : Theme.ink-hi; overflow: elide; }
+        if root.device.active: NowPlayingTick { y: (parent.height - self.height) / 2; playing: Player.playing; }
+    }
+    touch := TouchArea { mouse-cursor: root.device.enabled ? pointer : default; clicked => { if root.device.enabled { root.clicked(); } } }
+}
+
+component DevicePicker inherits PopupWindow {
+    width: 260px;
+    height: Devices.devices.length * 40px + 12px;
+    close-policy: close-on-click-outside;
+    MenuFrame {
+        grow-x: 1; grow-y: 1;
+        for d in Devices.devices: DeviceItem { device: d; clicked => { root.close(); Devices.pick(d.id); } }
+    }
+}
+
+// Where the music plays: the account's devices, over the button, lit while
+// it's another one.
+export component DeviceButton inherits Rectangle {
+    in property <length> icon-size: 20px;
+    width: 40px;
+    height: 40px;
+    TransportButton {
+        icon: Icons.monitor-speaker; icon-size: root.icon-size; on: Devices.elsewhere; tip: T.tr("connect.devices");
+        clicked => { picker.show(); }
+    }
+    picker := DevicePicker { x: root.width - self.width; y: -self.height - 8px; }
+}
+
+// The one line that says which device plays, while it's another one.
+export component PlayingOn inherits HorizontalLayout {
+    in property <length> font-size: 12px;
+    in property <LayoutAlignment> align: start;
+    alignment: root.align;
+    spacing: 6px;
+    Icon { y: (parent.height - self.height) / 2; source: Kind.icon(Devices.where-kind); size: root.font-size + 2px; tint: Theme.cool; }
+    Text { text: T.p("connect.playingOn", "device", Devices.where); font-size: root.font-size; color: Theme.cool; overflow: elide; vertical-alignment: center; }
+}
+
 export component PlayerBar inherits Rectangle {
     // the cover is away in Now Playing, or on its way there or back
     in property <bool> art-away;
@@ -348,7 +409,9 @@ export component PlayerBar inherits Rectangle {
     // quarter has left after its buttons, down to just the mute button; the
     // side columns only grow past a quarter when even that doesn't fit.
     property <length> quarter: (root.width - 32px - 48px) / 4;
-    property <length> buttons: 3 * 40px + 4 * 6px + count.width;
+    // queue, expand, and the devices and close when there
+    property <int> n: 2 + (Devices.shown ? 1 : 0) + (Devices.elsewhere ? 0 : 1);
+    property <length> buttons: root.n * 40px + (root.n + 1) * 6px + count.width;
     property <length> vol-w: root.quarter - root.buttons >= 88px ? min(144px, root.quarter - root.buttons) : 40px;
     property <length> side: max(root.quarter, root.buttons + root.vol-w);
     HorizontalLayout {
@@ -382,6 +445,7 @@ export component PlayerBar inherits Rectangle {
                     Rectangle { visible: title.has-hover; y: tt.height - 2px; height: 1px; width: min(parent.width, tt.preferred-width); x: 0; background: Theme.ink-hi; }
                 }
                 ArtistLinks { font-size: 13px; ink: Theme.ink-lo; }
+                if Devices.elsewhere: PlayingOn { }
             }
             if !Player.remote: LikeButton { y: (parent.height - self.height) / 2; }
             Rectangle { horizontal-stretch: 1; }
@@ -412,13 +476,14 @@ export component PlayerBar inherits Rectangle {
                 icon: Icons.list-music; on: Player.queue-open; tip: T.tr("player.queue");
                 clicked => { Player.open-queue(!Player.queue-open); }
             }
+            if Devices.shown: DeviceButton { y: (parent.height - self.height) / 2; }
             VolumeControl { width: root.vol-w; }
             TransportButton {
                 y: (parent.height - self.height) / 2;
                 icon: Icons.maximize-2; icon-size: 18px; tip: T.tr("player.openNowPlaying");
                 clicked => { Player.open-now(true); }
             }
-            TransportButton {
+            if !Devices.elsewhere: TransportButton {
                 y: (parent.height - self.height) / 2;
                 icon: Icons.x; icon-size: 18px; tip: T.tr("player.stop");
                 clicked => { Player.stop(); }
@@ -460,7 +525,8 @@ export component MiniPlayer inherits Rectangle {
                     horizontal-stretch: 1;
                     min-width: 0;
                     Text { text: Player.title; font-size: 14px; font-weight: 600; color: Theme.ink-hi; overflow: elide; }
-                    Text { text: Player.artist != "" ? Player.artist : T.tr("common.unknownArtist"); font-size: 12px; color: Theme.ink-lo; overflow: elide; }
+                    if !Devices.elsewhere: Text { text: Player.artist != "" ? Player.artist : T.tr("common.unknownArtist"); font-size: 12px; color: Theme.ink-lo; overflow: elide; }
+                    if Devices.elsewhere: PlayingOn { }
                 }
             }
         }
