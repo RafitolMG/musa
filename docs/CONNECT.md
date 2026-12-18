@@ -55,11 +55,15 @@ Left for later: the remote queue view and editing (reorder, remove, jump), and
 - `FRONTEND_ORIGIN`.
 
 Anything else closes with **4403**. A connection without `Origin` (desktop) and
-an `mt` connection are not checked, since the token itself is the proof.
+an `mt` connection are not checked, since the token itself is the proof. With
+`DEV_AUTH_BYPASS` (local dev, the e2e stacks) nothing is checked.
 
 **Session.** The server looks up the session again every 5 minutes; if it is gone, it
 closes with **4401**. A client closed with 4401 or 4403 does not reconnect until
 the user signs in again.
+
+Refused sockets are accepted first and closed right away, so the client gets
+the code: a browser sees only 1006 for a refused handshake.
 
 **Close codes:**
 
@@ -70,15 +74,31 @@ the user signs in again.
 | 4400 | protocol error (no `hello` in 10 s, bad message) | reconnect with backoff |
 | 4408 | idle: nothing received for 50 s | reconnect with backoff |
 | 4409 | the same `conn` opened another socket | stop (that other one is it) |
+| 1013 | the sign-in service is down; the session may be fine | reconnect with backoff |
+| 1012 | the hub was reset (only the e2e backend does it) | reconnect with backoff |
+
+Any other code, or a dropped connection, means reconnect with backoff.
 
 **Reconnecting.** Clients reconnect with backoff of 1, 2, 4, 8, 16 and then 30
 seconds, plus up to 20% of random jitter, and reset it after a `welcome`.
+
+**4409.** When a `hello` brings a `conn` that already has a socket open, the
+older socket is closed with 4409 and the new one takes its place: the same
+position in its device, and the primary role if it had it, with the same epoch.
+Commands and transfers addressed to that `conn` go on with the new socket.
 
 **Messages.** All messages are JSON text frames with a `type`. Unknown types,
 and unknown fields, are ignored, which keeps the protocol open to additions.
 `proto` is 1.
 
-**Size limits:**
+A bad message closes with 4400: a binary frame, anything that isn't a JSON
+object with a string `type`, a first message other than a valid `hello`, and a
+`cmd` or `transfer` without a string `id` (there is nothing to answer). A `cmd`
+or `transfer` with an `id` but a bad `to`, `action` or `play` is answered with
+`bad_arg` instead. Ids (`conn`, `device.id`, `cmd` and `transfer` ids) are
+1 to 64 characters.
+
+**Size limits** (in UTF-8 bytes):
 - 2 MiB for a frame that carries a snapshot (`handoff`, a `cmd` with `load`);
 - 32 KiB for any other frame.
 
@@ -102,11 +122,15 @@ The client's first message, within 10 s:
 - iOS: "iPhone" or "iPad".
 - Desktop: the hostname.
 
-If a device id comes with a different name or kind, the newest one wins.
+If a device id comes with a different name or kind, the newest one wins. The
+server keeps the first 64 characters of the name. A second `hello` on the same
+socket is ignored.
 
 **`caps`:** what the device can do.
 - `volume: false` for a device whose volume can't be set from the app (iOS: the system owns it).
 - `transfer: false` for a client that can't receive transfers.
+
+A missing `caps`, or a missing key in it, counts as `true`.
 
 The server answers:
 
@@ -144,6 +168,8 @@ leaves or changes:
  "active": {"device": "8b2…", "conn": "c1f…", "epoch": 7}}
 ```
 
+The connection that just joined is not sent it: its `welcome` has the list.
+
 **Order.** The list is in order of arrival. Clients put their own device first
 and call it "This browser" (web) or "This device".
 
@@ -175,15 +201,20 @@ from the server is what makes it work across devices.
 ### release
 `{"type": "release"}` means the active device's player has nothing loaded any
 more: it stopped, its queue was cleared, or the user signed out. The server
-sets `active` to null, bumps `epoch` and broadcasts `active`.
+sets `active` to null, bumps `epoch` and broadcasts `active`. A release from
+any connection other than the primary is ignored.
 
 Pausing is not releasing: a paused device stays active, as in Spotify.
 
 ### Primary disconnect
-If the active device's primary connection closes, the server waits 10 s.
+If the active device's primary connection closes, the server waits 10 s. The
+device stays listed meanwhile, even with no socket open, so `active` never
+names a device missing from the list. Commands to it answer `offline`, and so
+does a transfer away from it, since there is no one to ask for the snapshot.
 
 - If a socket with the same `conn` sends `hello` within that time (a reload, a network blip), it is primary again: the epoch is unchanged and it is told so in its `welcome`. If it is playing, it sends `state` again.
-- Otherwise `active` becomes null: the epoch is bumped, `active` is broadcast and the last state is dropped.
+- Otherwise `active` becomes null: the epoch is bumped, `active` is broadcast and the last state is dropped. If the device has no other connection, `devices` follows without it.
+- A `claim` from another connection meanwhile ends the wait: that connection becomes active, and the device leaves the list if it has no other connection.
 
 A connection that reconnects and finds in `welcome` another device active pauses if it is playing.
 
@@ -217,9 +248,11 @@ State is sent whole and small (well under 1 KiB), **on every change only**:
 
 - `track` follows the client's track shape (the library item fields above). A preview has `codec: "preview"`. `track` is null when nothing is loaded.
 - `seq` goes up by one with every state a connection sends. Receivers drop a state whose `seq` is not above the last one from that same `device` and `conn`.
+  - The server drops a state whose `seq` is not above the last one on that socket, then **replaces `seq` with its own counter for the account** before keeping and relaying it. A reloaded tab keeps its `conn` but counts from 1 again; with the server's number, receivers still see it go up.
+  - A receiver starts over from the `state` in each `welcome` (null after a server restart).
 - `position` is in seconds, read at server time `at`.
 - **Controllers** show `position + (server_now - at) / 1000` while `playing && !buffering`, capped at `duration_sec`. Otherwise they show `position`.
-- **Server.** It stamps `device` and `conn` and keeps the message as the last state, which goes in later `welcome` messages. It relays it to every other connection of the user.
+- **Server.** It stamps `device` and `conn` and keeps the message as the last state, which goes in later `welcome` messages. It relays it to every other connection of the user. The last state is dropped whenever the active device or primary changes: a claim by another connection, a release, a switch or the end of a grace.
 
 ## Commands
 
@@ -246,9 +279,10 @@ they show, so a command that is late or repeated does not flip twice.
 
 **Server.**
 - If the target device is offline, it answers at once with `{"type": "ack", "id": …, "ok": false, "error": "offline"}`.
-- Otherwise it sends `{"type": "cmd", "id", "from": <device>, "action", "arg"}` to the target's primary connection, or to the most recent connection when the device is not active.
-- It relays the target's `ack` to the sender.
-- If no ack comes within 5 s, it answers `error: "timeout"`.
+- Otherwise it sends `{"type": "cmd", "id", "from": <device>, "action", "arg"}` to the target's primary connection, or to the most recent connection when the device is not active. `arg` is always there, null when the sender gave none.
+- It relays the target's `ack` to the sender, as `{"type": "ack", "id", "ok"}` plus `error` when not ok (`unsupported` if the device gave none).
+- If no ack comes within 5 s, it answers `error: "timeout"`. If the connection it went to closes first, it answers `offline` at once.
+- A `cmd` whose `id` is still waiting for its ack is a resend: it is dropped, and the first one's ack answers it.
 
 **Device.**
 - It runs the command, answers `{"type": "ack", "id": "5f0…", "ok": true}`, or `ok: false` with an `error`, and then sends its new `state`.
@@ -275,14 +309,20 @@ own ("play here"):
 
 The server runs it as follows.
 
-1. **Checks.** No active device: ack `error: "nothing_playing"`. The target is the active device: ack `ok`, nothing else. Target offline: `"offline"`. A transfer already under way for this user: `"busy"`.
-2. **Snapshot.** The server sends the source (the active device's primary connection) `{"type": "handoff_req", "xfer": "9a1…"}`. The source answers within 3 s with `{"type": "handoff", "xfer", "snapshot": {…}}` **and keeps playing**. With no answer, the transfer fails with `timeout`.
+1. **Checks**, in this order:
+   - no active device: ack `error: "nothing_playing"`;
+   - the target is the active device: ack `ok`, nothing else;
+   - target offline: `"offline"`;
+   - target with `caps.transfer: false`: `"unsupported"`;
+   - a transfer already under way for this user: `"busy"`;
+   - the active device's primary is in its grace, with no socket: `"offline"`.
+2. **Snapshot.** The server sends the source (the active device's primary connection) `{"type": "handoff_req", "xfer": "9a1…"}`. The source answers within 3 s with `{"type": "handoff", "xfer", "snapshot": {…}}` **and keeps playing**. With no answer, the transfer fails with `timeout`. A source that can't give one may answer `{"type": "handoff", "xfer", "ok": false, "error": …}`, which fails it with that error.
 3. **Prepare.** The server sends the target's most recent connection `{"type": "prepare", "xfer", "from": <source device>, "snapshot": {…}, "play": <true|false>}`, where `play` is resolved from the request and the snapshot. The target:
    - loads the queue, so its player now holds that queue;
    - buffers the current track at `snapshot.position + (server_now - snapshot.at) / 1000 + 0.5` if the source plays, or at `snapshot.position` if not, without being heard;
    - answers `{"type": "ready", "xfer"}`.
 
-   If it can't, it answers `{"type": "ready", "xfer", "ok": false, "error": …}`. With no answer in 8 s, the server sends it `{"type": "abort", "xfer"}`, and it drops what it prepared and goes back to how it was.
+   If it can't, it answers `{"type": "ready", "xfer", "ok": false, "error": …}`, and the requester gets that error. With no answer in 8 s, the server sends it `{"type": "abort", "xfer"}`, and it drops what it prepared and goes back to how it was; the requester gets `timeout`.
 4. **Switch.** The server picks `at = now + 250 ms`:
    - it makes the target active, with the connection that prepared as primary;
    - it bumps `epoch`;
@@ -294,9 +334,11 @@ The server runs it as follows.
    - **Target:** seeks to `snapshot.position + (at - snapshot.at) / 1000` if the source was playing, or to `snapshot.position` if not. It plays if `play`, carries the listen over (below), and sends `state`.
 5. **If the source goes away after its handoff**, the transfer still completes.
 
-   **If the target goes away before `ready`**, it fails with `offline`.
+   **If the source goes away before its handoff**, it fails with `offline`.
 
-   **During a transfer**, commands to the source or the target answer `busy`. A `claim` from any other device cancels it: the target gets `abort`, and the requester gets `error: "cancelled"`.
+   **If the target goes away before `ready`**, it fails with `offline`: the connection that got `prepare`, or the whole device while the handoff is awaited.
+
+   **During a transfer**, commands to the source or the target answer `busy`. A `claim` from any other device cancels it: the target gets `abort` (if it was sent `prepare`), and the requester gets `error: "cancelled"`. A claim from the source or the target device does not cancel it; the switch still makes the target active.
 
 ### Snapshot
 
