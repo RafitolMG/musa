@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useState, useSyncExternalStore } from 'react'
+import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   CloudDownload,
@@ -19,13 +19,14 @@ import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useExternalDownload } from '@/features/catalog/useExternalDownload'
 import { useT } from '@/shared/i18n'
+import { lazyView } from '@/shared/lib/lazyView'
 import { Cover } from '@/shared/ui/Cover'
 import { MenuDivider, MenuItem, Popover, Sheet, useIsDesktop, type Anchor } from '@/shared/ui/Overlay'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useIsLiked, useToggleLike } from './likes'
 import { albumPath, artistPath, radioPath, splitArtists, ytmLink } from './links'
 
-const AddToPlaylistSheet = lazy(() => import('./AddToPlaylistSheet').then((m) => ({ default: m.AddToPlaylistSheet })))
+const AddToPlaylist = lazyView(() => import('./AddToPlaylistSheet').then((m) => m.AddToPlaylistSheet))
 
 export type TrackMenuRequest = {
   anchor: Anchor
@@ -89,7 +90,7 @@ export function TrackMenuHost() {
       )}
       {addTo && (
         <Suspense fallback={null}>
-          <AddToPlaylistSheet tracks={[addTo]} onClose={() => setAddTo(null)} />
+          <AddToPlaylist.View tracks={[addTo]} onClose={() => setAddTo(null)} />
         </Suspense>
       )}
     </>
@@ -107,6 +108,7 @@ function MenuBody({
 }) {
   const t = useT()
   const desktop = useIsDesktop()
+  useEffect(AddToPlaylist.preload, [])
   const local = 'local' in req.track ? req.track.local : null
   const remote = 'remote' in req.track ? req.track.remote : null
   const base = (local ?? remote)!
