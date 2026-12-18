@@ -100,6 +100,19 @@ def mint(user_id: str, session_id: str, scope: str = SCOPE_STREAM) -> tuple[str,
     return f"{body}.{_sign(body)}", ttl
 
 
+def session_of(token: str) -> str | None:
+    """The session a genuine token was minted for, expired or not and whatever
+    its scope: only to tell whose it is, never to let it in."""
+    body, _, sig = token.partition(".")
+    if not sig or not hmac.compare_digest(sig, _sign(body)):
+        return None
+    try:
+        sid = json.loads(_b64d(body)).get("sid")
+    except Exception:
+        return None
+    return sid if isinstance(sid, str) else None
+
+
 def verify(token: str, scope: str = SCOPE_STREAM) -> dict | None:
     """Return the claims dict for a valid, unexpired, session-bound media token
     minted for `scope`, else None. A token without a `sid` (malformed or minted

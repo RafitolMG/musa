@@ -110,6 +110,7 @@ In Coolify:
    lives on the first. Keep the second: the apps installed before the move
    still talk to it (desktop keeps its server in its settings, older mobile
    builds have it baked in, and so does the SideStore source added on iPhones).
+   Who still comes in through it: `python -m src.legacy_host` in the container.
 4. **Exposed Port:** `9877`. (HomeAuth lives on `:9876` in the same Coolify
    instance — this is the next port in the pair. Override with `PORT` env if
    needed.)

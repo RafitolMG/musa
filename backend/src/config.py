@@ -229,3 +229,10 @@ FFMPEG_TIMEOUT_SEC: float = float(_env("YTDL_FFMPEG_TIMEOUT_SEC", "1800"))
 # /api/app/releases and the SideStore source are read from it. It only holds
 # the binaries, built there from tags pushed to the code repo.
 APP_RELEASES_REPO: str = _env("YTDL_APP_RELEASES_REPO", "RafitolMG/musa-releases")
+
+# Domains the app answered on before, still served for what was installed
+# then. Who comes in through them is noted (src/legacy_host.py), so one can be
+# dropped once nobody does.
+LEGACY_HOSTS: frozenset[str] = frozenset(
+    h.strip().lower() for h in _env("YTDL_LEGACY_HOSTS", "ytdl.rafitolmg.dev").split(",") if h.strip()
+)

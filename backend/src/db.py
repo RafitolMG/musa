@@ -470,6 +470,28 @@ def _migrate_session_client(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} TEXT")
 
 
+def _migrate_legacy_host_hits(conn: sqlite3.Connection) -> None:
+    # Who still comes in through an old domain (config.LEGACY_HOSTS), so it can
+    # be dropped once nobody does. One row per device: `key` is a hash of the
+    # session, or of the user agent for what comes without one (SideStore, a
+    # signed-out browser).
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS legacy_host_hits (
+            key           TEXT PRIMARY KEY,
+            host          TEXT NOT NULL,
+            username      TEXT,
+            client        TEXT,
+            user_agent    TEXT,
+            last_path     TEXT,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at  TEXT NOT NULL,
+            hits          INTEGER NOT NULL
+        )
+        """
+    )
+
+
 # (version, migration_fn) in apply order. Bump past `current` runs only the new ones.
 _MIGRATIONS: list[tuple[int, Any]] = [
     (1, _migrate_jobs_owner_id),
@@ -485,6 +507,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (11, _migrate_user_profiles),
     (12, _migrate_session_client),
     (13, _migrate_jobs_retry_links),
+    (14, _migrate_legacy_host_hits),
 ]
 
 
@@ -823,6 +846,39 @@ def touch_session(session_id: str) -> None:
             "UPDATE sessions SET last_seen_at = ? WHERE id = ?",
             (_now(), session_id),
         )
+
+
+def note_legacy_host(
+    key: str, *, host: str, username: str | None, client: str | None,
+    user_agent: str | None, path: str, hits: int,
+) -> None:
+    now = _now()
+    with _write() as conn:
+        conn.execute(
+            """
+            INSERT INTO legacy_host_hits
+                (key, host, username, client, user_agent, last_path, first_seen_at, last_seen_at, hits)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                host = excluded.host,
+                username = COALESCE(excluded.username, username),
+                client = COALESCE(excluded.client, client),
+                user_agent = excluded.user_agent,
+                last_path = excluded.last_path,
+                last_seen_at = excluded.last_seen_at,
+                hits = hits + excluded.hits
+            """,
+            (key, host, username, client, user_agent, path, now, now, hits),
+        )
+
+
+def legacy_host_hits(since: str) -> list[dict[str, Any]]:
+    """Devices that came in through an old domain at or after `since`, latest first."""
+    rows = _get_conn().execute(
+        "SELECT * FROM legacy_host_hits WHERE last_seen_at >= ? ORDER BY last_seen_at DESC",
+        (since,),
+    ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def update_session_tokens(
