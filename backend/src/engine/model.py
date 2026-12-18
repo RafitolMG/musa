@@ -393,6 +393,12 @@ def _sync() -> Snapshot:
 
     with _pub:
         base = _current
+        # Only writes after `gen` can be missing from what was just read. The
+        # rowid alone can't tell: deleting the newest plays hands their rowids
+        # to the next ones.
+        replay = [e for e in _recent if e["gen"] > gen]
+        while _recent and _recent[0]["gen"] <= gen:
+            _recent.popleft()
         if cat is None and lis is None:
             base.built_at = time.monotonic()
             if base.generation < gen and not _dirty:
@@ -404,7 +410,7 @@ def _sync() -> Snapshot:
         }
         if lis is not None:
             parts.update(lis)
-            replay = [e for e in _recent if e["rowid"] > (lis["listen_fp"][0] if e["kind"] == "play" else lis["listen_fp"][2])]
+            replay = [e for e in replay if e["rowid"] > (lis["listen_fp"][0] if e["kind"] == "play" else lis["listen_fp"][2])]
             _deferred.clear()  # read from the DB with the catalog that has them
         else:
             parts.update(plays=base.plays, skips=base.skips, sessions=base.sessions, listen_fp=base.listen_fp)
@@ -511,6 +517,7 @@ def _on_write(touched: frozenset[str], event: dict | None, new_gen: int) -> None
         fresh = cur is not None and cur.generation == new_gen - 1 and not _dirty
         kind = (event or {}).get("kind")
         if hit and kind in ("play", "listen") and hit == {"plays" if kind == "play" else "listen_events"}:
+            event = {**event, "gen": new_gen}
             _recent.append(event)
             if cur is None or "listen" in _dirty:
                 return  # the coming rebuild reads it

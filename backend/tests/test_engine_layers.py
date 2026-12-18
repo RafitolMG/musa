@@ -245,3 +245,20 @@ def test_plays_from_many_threads_while_others_read():
         t.join()
     assert errors == []
     _same(model.snapshot(), _fresh())
+
+
+def test_deleted_plays_stay_deleted_when_their_rowids_come_back():
+    # Removing the newest plays (an account deleted, the e2e reset) hands
+    # their rowids to the next ones: the rebuild must not bring them back.
+    model.snapshot()
+    keep = db._get_conn().execute("SELECT COALESCE(MAX(rowid), 0) FROM plays").fetchone()[0]
+    for v in VIDS[:3]:
+        db.record_play("lay-u2", v, "mp3", "320")
+    model.snapshot()
+    with db._write() as c:
+        c.execute("DELETE FROM plays WHERE rowid > ?", (keep,))
+    model.snapshot()
+    db.record_play("lay-u3", VIDS[5], "mp3", "320")
+    live = model.snapshot()
+    _same(live, _fresh())
+    assert live.fingerprint == model._fingerprint(db._get_conn())
