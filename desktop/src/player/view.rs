@@ -183,10 +183,20 @@ impl App {
         self.toast_for(&text, ToastKind::Info, 1800);
     }
 
+    /// It pauses this device: the timer goes when another one plays, but
+    /// this one never pauses that.
     pub fn sleep_now(self: &Rc<Self>) {
         self.player.borrow_mut().sleep = Sleep::Off;
-        self.player_cmd(super::cmd::PlayerCmd::Pause);
+        self.player_cmd_here(super::cmd::PlayerCmd::Pause);
         self.sync_sleep();
+    }
+
+    /// Clears the timer, without a word.
+    pub fn sleep_off(&self) {
+        let was = std::mem::replace(&mut self.player.borrow_mut().sleep, Sleep::Off);
+        if !matches!(was, Sleep::Off) {
+            self.sync_sleep();
+        }
     }
 
     /// True (and clears it) when the timer is set to the end of the song.

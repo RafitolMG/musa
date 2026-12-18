@@ -11,9 +11,21 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{self, Message};
 
-const PING_EVERY: Duration = Duration::from_secs(20);
 /// Between the three pings that follow a welcome, for a first estimate.
 const PING_BURST: Duration = Duration::from_millis(300);
+
+/// How often it pings, and how long it waits hearing nothing before taking
+/// the socket for dead.
+struct Beat {
+    every: Duration,
+    dead: Duration,
+}
+
+/// The server closes at 50 s of silence; a socket that hears nothing for
+/// 65 s, the web's figure, is one that went without saying so (a network
+/// change, a NAT that forgot it): no RST comes, and pings would go on
+/// filling the kernel's buffer for the many minutes TCP takes to give up.
+const BEAT: Beat = Beat { every: Duration::from_secs(20), dead: Duration::from_secs(65) };
 /// Not one of the protocol's: the server has no /ws/connect (one from
 /// before it), so there's no point in asking again.
 const NOT_THERE: u16 = 4404;
@@ -73,7 +85,7 @@ async fn run(api: Api, hello: String, mut out: UnboundedReceiver<Out>, events: U
     let mut clock = Clock::default();
     let mut attempt = 0u32;
     loop {
-        let code = match connection(&api, &hello, &mut out, &events, &mut clock, &mut attempt).await {
+        let code = match connection(&api, &hello, &mut out, &events, &mut clock, &mut attempt, &BEAT).await {
             End::Hangup => return,
             End::Closed(code) => code,
         };
@@ -109,7 +121,7 @@ fn request(api: &Api) -> Option<tungstenite::handshake::client::Request> {
     Some(req)
 }
 
-async fn connection(api: &Api, hello: &str, out: &mut UnboundedReceiver<Out>, events: &UnboundedSender<Event>, clock: &mut Clock, attempt: &mut u32) -> End {
+async fn connection(api: &Api, hello: &str, out: &mut UnboundedReceiver<Out>, events: &UnboundedSender<Event>, clock: &mut Clock, attempt: &mut u32, beat: &Beat) -> End {
     let Some(req) = request(api) else { return End::Closed(None) };
     let connector = crate::downloads::tls().map(tokio_tungstenite::Connector::Rustls);
     let opened = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector)).await;
@@ -130,12 +142,14 @@ async fn connection(api: &Api, hello: &str, out: &mut UnboundedReceiver<Out>, ev
     if tx.send(Message::Text(hello.into())).await.is_err() {
         return End::Closed(None);
     }
-    let mut next_ping = Instant::now() + PING_EVERY;
+    let mut next_ping = Instant::now() + beat.every;
     let mut burst = 0u8;
+    let mut heard = Instant::now();
     loop {
         tokio::select! {
             msg = rx.next() => match msg {
                 Some(Ok(Message::Text(text))) => {
+                    heard = Instant::now();
                     let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
                     match v.get("type").and_then(Value::as_str) {
                         // answered here, where the time it came back is truest
@@ -160,7 +174,7 @@ async fn connection(api: &Api, hello: &str, out: &mut UnboundedReceiver<Out>, ev
                     }
                 }
                 Some(Ok(Message::Close(frame))) => return End::Closed(frame.map(|f| u16::from(f.code))),
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => heard = Instant::now(),
                 Some(Err(_)) | None => return End::Closed(None),
             },
             o = out.recv() => match o {
@@ -179,9 +193,71 @@ async fn connection(api: &Api, hello: &str, out: &mut UnboundedReceiver<Out>, ev
                 if tx.send(Message::Text(ping.to_string().into())).await.is_err() {
                     return End::Closed(None);
                 }
-                next_ping = Instant::now() + if burst > 0 { PING_BURST } else { PING_EVERY };
+                next_ping = Instant::now() + if burst > 0 { PING_BURST } else { beat.every };
                 burst = burst.saturating_sub(1);
             }
+            _ = tokio::time::sleep_until(heard + beat.dead) => return End::Closed(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    const QUICK: Beat = Beat { every: Duration::from_millis(50), dead: Duration::from_millis(400) };
+
+    /// A server on a free port; each socket's text frames go to `answer`,
+    /// and what it returns goes back.
+    async fn server(answer: fn(&Value) -> Option<Value>) -> Api {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else { return };
+                    while let Some(Ok(msg)) = ws.next().await {
+                        let Message::Text(text) = msg else { continue };
+                        let v: Value = serde_json::from_str(&text).unwrap();
+                        if let Some(reply) = answer(&v) {
+                            if ws.send(Message::Text(reply.to_string().into())).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        Api::new(&format!("http://{addr}"), None)
+    }
+
+    async fn connect(api: &Api, out: &mut UnboundedReceiver<Out>) -> End {
+        let (events, _events) = unbounded_channel();
+        let (mut clock, mut attempt) = (Clock::default(), 0);
+        let call = connection(api, "{}", out, &events, &mut clock, &mut attempt, &QUICK);
+        tokio::time::timeout(Duration::from_secs(5), call).await.expect("the connection never ended")
+    }
+
+    #[tokio::test]
+    async fn a_socket_that_hears_nothing_is_dead() {
+        // open, reading, never a word back: as a half-open TCP connection
+        let api = server(|_| None).await;
+        let (_out, mut out_rx) = unbounded_channel();
+        let started = Instant::now();
+        assert!(matches!(connect(&api, &mut out_rx).await, End::Closed(None)));
+        assert!(started.elapsed() >= QUICK.dead);
+    }
+
+    #[tokio::test]
+    async fn pongs_keep_it_open() {
+        let api = server(|v| (v["type"] == "ping").then(|| json!({ "type": "pong", "t": v["t"], "now": v["t"] }))).await;
+        let (out, mut out_rx) = unbounded_channel();
+        // hung up well past the time it would have been dead without them
+        tokio::spawn(async move {
+            tokio::time::sleep(QUICK.dead * 3).await;
+            let _ = out.send(Out::Close);
+        });
+        assert!(matches!(connect(&api, &mut out_rx).await, End::Hangup));
     }
 }
