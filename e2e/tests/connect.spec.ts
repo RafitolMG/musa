@@ -9,6 +9,7 @@ import {
   seedPlaylist,
   seekNearEnd,
   test,
+  toast,
 } from './fixtures'
 
 // Two browsers signed in as the same user are two devices (docs/CONNECT.md).
@@ -236,6 +237,47 @@ test('play here brings the music to the device it is chosen on, and back', async
   await expect(playingOn(other)).toContainText(/Playing on Chrome · /)
   await expect(playingOn(page)).toHaveCount(0)
   await expectNowPlaying(page, lateNightTitles[0])
+  await context.close()
+})
+
+test('a device that loses its connection while the music moves to it goes back to how it was', async ({ page, browser, baseURL }) => {
+  await playLateNight(page)
+  const { context, page: other } = await otherDevice(browser, baseURL)
+  // Its socket drops with the queue loaded and before it says it's ready:
+  // the server calls the move off without an abort, so the device has to
+  // see to it itself.
+  let cut = false
+  await other.routeWebSocket('**/ws/connect', (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => {
+      if (!cut && typeof m === 'string' && JSON.parse(m).type === 'ready') {
+        cut = true
+        void ws.close({ code: 4000 })
+        void server.close()
+        return
+      }
+      server.send(m)
+    })
+  })
+  await other.goto('/')
+  await watching(other, lateNightTitles[0])
+
+  await (await openPicker(page)).filter({ hasText: OTHER }).click()
+  await expect(toast(page, `Couldn't move the music to ${OTHER}`)).toBeVisible()
+  expect(cut).toBe(true)
+  await expectAudible(page)
+  // Back, and still nothing loaded of its own.
+  await watching(other, lateNightTitles[0])
+  await expect.poll(() => other.locator('audio').getAttribute('src')).toBeNull()
+
+  // Playing there later is told to the others as usual.
+  await playerBar(page).root.getByRole('button', { name: 'Stop and close' }).click()
+  await expect(playingOn(other)).toHaveCount(0)
+  await other.getByRole('link', { name: /^Gym Rotation/ }).first().click()
+  await other.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click()
+  await expectAudible(other)
+  await expect(playingOn(page)).toContainText(`Playing on ${OTHER}`)
+  await expectNowPlaying(page, byId(gym.track_ids[0]).title)
   await context.close()
 })
 
