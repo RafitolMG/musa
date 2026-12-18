@@ -1,3 +1,5 @@
+import { cssMs } from './cssMs'
+
 /** The motion tokens of index.css (--motion-*), for what is animated from
  *  script: page changes, overlays on their way out, rows coming in. Read once
  *  from the stylesheet so the two can't drift apart. */
@@ -8,10 +10,7 @@ let tokens: Tokens | null = null
 export function motion(): Tokens {
   if (tokens) return tokens
   const css = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null
-  const ms = (name: string, fallback: number) => {
-    const v = parseFloat(css?.getPropertyValue(name) ?? '')
-    return Number.isFinite(v) ? v : fallback
-  }
+  const ms = (name: string, fallback: number) => cssMs(css?.getPropertyValue(name), fallback)
   const read = {
     fast: ms('--motion-fast', 120),
     mid: ms('--motion-mid', 200),

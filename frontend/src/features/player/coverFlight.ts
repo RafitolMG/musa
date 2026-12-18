@@ -26,6 +26,24 @@ function flip(from: DOMRect, to: DOMRect): string {
   return `translate(${dx}px, ${dy}px) scale(${from.width / to.width}, ${from.height / to.height})`
 }
 
+const loaded = (img: HTMLImageElement | null | undefined) => !!img && img.complete && img.naturalWidth > 0
+
+/** The picture `img` shows, drawn. A cloned <img> loads again, and even out of
+ *  the cache the flight could start with an empty cover. */
+function still(img: HTMLImageElement, side: number): HTMLCanvasElement {
+  const k = Math.min(1, side / Math.min(img.naturalWidth, img.naturalHeight))
+  const c = document.createElement('canvas')
+  c.className = img.className
+  c.width = Math.round(img.naturalWidth * k)
+  c.height = Math.round(img.naturalHeight * k)
+  const ctx = c.getContext('2d')
+  if (ctx) {
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(img, 0, 0, c.width, c.height)
+  }
+  return c
+}
+
 /** A fixed copy of `layers`, stacked, in the box `at`. */
 function ghost(at: DOMRect, layers: HTMLElement[]): HTMLElement {
   const g = document.createElement('div')
@@ -38,7 +56,11 @@ function ghost(at: DOMRect, layers: HTMLElement[]): HTMLElement {
     c.style.cssText = 'position:absolute;inset:0;width:auto;height:auto;margin:0;visibility:visible;box-shadow:none'
     // Until its picture loads, an upper layer lets the one below show.
     if (i > 0) c.style.background = 'transparent'
-    for (const img of c.querySelectorAll('img')) img.loading = 'eager'
+    const shown = el.querySelectorAll('img')
+    c.querySelectorAll('img').forEach((img, n) => {
+      if (loaded(shown[n])) img.replaceWith(still(shown[n], at.width * window.devicePixelRatio))
+      else img.loading = 'eager'
+    })
     g.append(c)
   })
   document.body.append(g)
@@ -79,8 +101,11 @@ export function openNowPlaying(sheet: HTMLElement, art: HTMLElement | null): () 
   ]
   const stopSheet = () => sheetAnims.forEach((x) => x.cancel())
   if (!bar || !art || !from || !to || !visible(from) || !visible(to)) return stopSheet
-  // The bar's picture is loaded already; the big one shows over it if it is too.
-  const g = ghost(to, [bar, art])
+  // The bar's picture is loaded already. The big one goes over it, unless
+  // it's the same.
+  const small = bar.querySelector('img')
+  const same = loaded(small) && small!.src === art.querySelector('img')?.src
+  const g = ghost(to, same ? [bar] : [bar, art])
   art.style.visibility = 'hidden'
   bar.style.visibility = 'hidden'
   const show = () => {
