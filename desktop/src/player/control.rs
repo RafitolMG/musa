@@ -164,6 +164,57 @@ pub fn track_url(t: &Track) -> String {
     }
 }
 
+type Decoded = (rodio::Decoder<stream::HttpStream>, stream::Handle);
+
+/// Opens a track's stream and builds its decoder, on the network runtime;
+/// with `at`, seeks it there too, reading what that takes. The handle comes
+/// as soon as the download starts, to stop it.
+pub(super) fn open_decoder(api: crate::api::Api, track: &Track, at: Option<f64>) -> (tokio::sync::oneshot::Receiver<stream::Handle>, tokio::task::JoinHandle<Result<Decoded, ApiError>>) {
+    let url = api.url(&track_url(track));
+    let preview = !track.playable();
+    let hint = if preview { "m4a".to_string() } else { track.codec.clone() };
+    let (tx, rx) = tokio::sync::oneshot::channel::<stream::Handle>();
+    let job = rt().spawn(async move {
+        let opened = stream::open(api, url, preview).await?;
+        let handle = opened.stream.handle();
+        let _ = tx.send(handle.clone());
+        let spare = preview.then(|| opened.stream.again());
+        tokio::task::spawn_blocking(move || {
+            let build = |data: stream::HttpStream| {
+                let mut b = rodio::Decoder::builder().with_data(data).with_seekable(true).with_coarse_seek(true).with_hint(&hint).with_gapless(true);
+                if let Some(len) = opened.len {
+                    b = b.with_byte_len(len);
+                }
+                if !opened.mime.is_empty() {
+                    b = b.with_mime_type(&opened.mime);
+                }
+                b.build()
+            };
+            let built = build(opened.stream);
+            handle.probed();
+            let built = match (built, spare) {
+                // the shortcut didn't work for this file: the long way
+                (Err(e), Some(spare)) => {
+                    eprintln!("load: {e}, probing it whole");
+                    build(spare)
+                }
+                (r, _) => r,
+            };
+            let mut decoder = built.map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })?;
+            if let Some(at) = at.filter(|a| *a > 0.0) {
+                use rodio::Source;
+                if let Err(e) = decoder.try_seek(Duration::from_secs_f64(at)) {
+                    eprintln!("seek: {e}");
+                }
+            }
+            Ok((decoder, handle))
+        })
+        .await
+        .map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })?
+    });
+    (rx, job)
+}
+
 /// Each artist of a song with the text before it in "A, B, C", so the line
 /// can show as one text with a link over each name, like the web's.
 fn artist_links(artist: &str) -> Vec<ArtistLink> {
@@ -680,42 +731,7 @@ impl App {
         self.player_changed();
         self.ui().global::<Player>().set_loading(true);
 
-        let api = self.api();
-        let url = api.url(&track_url(&track));
-        let preview = !track.playable();
-        let hint = if preview { "m4a".to_string() } else { track.codec.clone() };
-        let (tx, rx) = tokio::sync::oneshot::channel::<stream::Handle>();
-        let job = rt().spawn(async move {
-            let opened = stream::open(api, url, preview).await?;
-            let handle = opened.stream.handle();
-            let _ = tx.send(handle.clone());
-            let spare = preview.then(|| opened.stream.again());
-            tokio::task::spawn_blocking(move || {
-                let build = |data: stream::HttpStream| {
-                    let mut b = rodio::Decoder::builder().with_data(data).with_seekable(true).with_coarse_seek(true).with_hint(&hint).with_gapless(true);
-                    if let Some(len) = opened.len {
-                        b = b.with_byte_len(len);
-                    }
-                    if !opened.mime.is_empty() {
-                        b = b.with_mime_type(&opened.mime);
-                    }
-                    b.build()
-                };
-                let built = build(opened.stream);
-                handle.probed();
-                let built = match (built, spare) {
-                    // the shortcut didn't work for this file: the long way
-                    (Err(e), Some(spare)) => {
-                        eprintln!("load: {e}, probing it whole");
-                        build(spare)
-                    }
-                    (r, _) => r,
-                };
-                built.map(|d| (d, handle)).map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })
-            })
-            .await
-            .map_err(|e| ApiError { status: crate::api::UNREADABLE, message: e.to_string() })?
-        });
+        let (rx, job) = open_decoder(self.api(), &track, None);
         let app = self.clone();
         let _ = slint::spawn_local(async move {
             if let Ok(handle) = rx.await {
