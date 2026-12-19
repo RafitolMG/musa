@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SeqFilter, backoffMs, nextRepeat, shownPosition } from './logic.ts'
+import { SeqFilter, afterWelcome, backoffMs, nextRepeat, shownPosition } from './logic.ts'
 
 test('backoff goes 1, 2, 4, 8, 16 and then stays at 30 s', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 20].map((n) => backoffMs(n, 0)), [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000])
@@ -43,6 +43,19 @@ test('a state not newer than the last from that connection is dropped', () => {
   assert.equal(f.accept('d2', 'c1', 1), true)
   f.reset()
   assert.equal(f.accept('d1', 'c1', 1), true)
+})
+
+test('back on the socket, a device yields to another active one', () => {
+  assert.equal(afterWelcome(true, false), 'yield')
+})
+
+test('back on the socket with nobody active, a device claims', () => {
+  assert.equal(afterWelcome(false, false), 'claim')
+  assert.equal(afterWelcome(false, true), 'claim')
+})
+
+test('a claim the server never heard of goes out instead of yielding', () => {
+  assert.equal(afterWelcome(true, true), 'claim')
 })
 
 test('repeat cycles off, all, one', () => {
