@@ -649,8 +649,13 @@ def _looks_like_music(info: dict) -> bool:
       - `categories` includes 'Music' (most reliable — YouTube's own tag).
       - Uploader/channel ends with " - Topic" (auto-generated music uploads
         from YouTube Music — always music).
-      - yt-dlp populated music metadata (`artist` / `track` / `album`),
-        which it does for YouTube Music tracks.
+      - yt-dlp populated music metadata (`artists` / `track` / `album`),
+        which it does for YouTube Music tracks. The legacy `artist` string is
+        only filled in when yt-dlp processes the info, so an unprocessed one
+        (`process=False`) has just the `artists` list.
+
+    Library imports refuse anything this says isn't music, so it also has to
+    work on the unprocessed info of `get_single_video_info`.
     """
     cats = info.get('categories') or []
     if any((c or '').lower() == 'music' for c in cats):
@@ -659,7 +664,7 @@ def _looks_like_music(info: dict) -> bool:
         name = (info.get(key) or '').strip()
         if name.endswith(' - Topic'):
             return True
-    if info.get('artist') or info.get('track') or info.get('album'):
+    if info.get('artists') or info.get('artist') or info.get('track') or info.get('album'):
         return True
     return False
 
@@ -825,7 +830,8 @@ def get_single_video_info(url):
     """
     Resolve a single-video URL to the metadata we need for library imports
     *without* downloading. Returns:
-      { 'id', 'title', 'uploader', 'duration_sec', 'thumbnail', 'webpage_url' }
+      { 'id', 'title', 'uploader', 'duration_sec', 'thumbnail', 'webpage_url',
+        'is_music', ... }
     Raises if the URL is not a single video (no `id`).
     """
     # Metadata-only call: pass `process=False` to skip yt-dlp's format-selection
@@ -861,6 +867,7 @@ def get_single_video_info(url):
         'duration_sec': int(duration) if duration else None,
         'thumbnail': info.get('thumbnail'),
         'webpage_url': info.get('webpage_url') or url,
+        'is_music': _looks_like_music(info),
     }
 
 
@@ -873,8 +880,8 @@ def get_audio_formats(url):
     """
     Resolve every audio-only format of a video without downloading, lowest
     bitrate first: { 'formats': [{url, ext, abr, acodec}, ...], 'url', 'ext',
-    'duration' } (the top-level url/ext are yt-dlp's own pick, a fallback for
-    when no audio-only format has a URL).
+    'duration', 'is_music' } (the top-level url/ext are yt-dlp's own pick, a
+    fallback for when no audio-only format has a URL).
 
     Used to *preview* a track that isn't in the library yet. The backend keeps
     the whole list so one resolution serves every client (the desktop app wants
@@ -904,7 +911,10 @@ def get_audio_formats(url):
         and f.get('vcodec') in (None, 'none')
     ]
     audio.sort(key=lambda f: f['abr'])
-    return {'formats': audio, 'url': info.get('url'), 'ext': info.get('ext'), 'duration': info.get('duration')}
+    return {
+        'formats': audio, 'url': info.get('url'), 'ext': info.get('ext'), 'duration': info.get('duration'),
+        'is_music': _looks_like_music(info),
+    }
 
 
 def pick_audio_format(formats, prefer=None, skip=()):
