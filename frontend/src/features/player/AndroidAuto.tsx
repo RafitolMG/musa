@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { App } from '@capacitor/app'
 import { api } from '@/shared/api/client'
 import type {
   DailyMix,
@@ -843,13 +844,14 @@ export function AndroidAuto() {
       }
     }
     const timer = window.setTimeout(() => void sync(), SYNC_DELAY_MS)
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') void sync()
-    }
-    document.addEventListener('visibilitychange', onHide)
+    // Leaving the app, not the page going hidden: the plugin shows the page
+    // for a moment to wake it for each command from the car.
+    const sub = App.addListener('appStateChange', ({ isActive }) => {
+      if (!isActive) void sync()
+    })
     return () => {
       window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onHide)
+      void sub.then((h) => h.remove())
     }
   }, [])
 
