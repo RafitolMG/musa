@@ -31,15 +31,13 @@ async function search(page: Page, q: string) {
   await expect(page).toHaveURL(new RegExp(`[?&]q=${encodeURIComponent(q).replace(/%20/g, '(\\+|%20)')}`))
 }
 
-/** The Videos tab asks the server for the `video` preset. What the server
- *  makes of it is for the backend's tests: here the fake's progressive mp4
- *  (itag 18) stands in. Returns the bodies the page sent. */
-async function standInForVideoPreset(page: Page): Promise<Record<string, unknown>[]> {
+/** The bodies the page sends to /api/download. */
+async function recordDownloads(page: Page): Promise<Record<string, unknown>[]> {
   const asked: Record<string, unknown>[] = []
   await page.route('**/api/download', (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>
     asked.push(body)
-    return route.continue({ postData: JSON.stringify({ ...body, format_code: '18' }) })
+    return route.continue()
   })
   return asked
 }
@@ -205,7 +203,7 @@ test.describe('results', () => {
 
   test('a video from the Videos tab downloads to the device, not to the library', async ({ page, apiURL }) => {
     const bike = video(/Bike Chain/)
-    const asked = await standInForVideoPreset(page)
+    const asked = await recordDownloads(page)
     const keeps: string[] = []
     page.on('request', (r) => {
       if (r.url().includes('/keep')) keeps.push(r.url())
@@ -231,7 +229,7 @@ test.describe('results', () => {
 
   test('a video download shows its progress, and once cancelled it is offered again', async ({ page, apiURL }) => {
     const waves = video(/Ocean Waves/)
-    await standInForVideoPreset(page)
+    await recordDownloads(page)
     await search(page, 'ocean waves')
     await tab(page, 'Videos').click()
     const row = remoteRow(page, waves.title)
