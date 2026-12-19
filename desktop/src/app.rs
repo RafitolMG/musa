@@ -569,6 +569,9 @@ impl App {
                 *app.liked.borrow_mut() = lib.items.iter().map(crate::lists::key).collect();
                 *app.library.borrow_mut() = Some(lib.items);
                 app.refresh_all_liked();
+                // the heart of what's shown: another device's song has no
+                // ownership of its own to go by until now
+                app.sync_player();
                 app.library_changed();
                 // a link just downloaded can be played now
                 if app.ui().global::<Cap>().get_open() {
