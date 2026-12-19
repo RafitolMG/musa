@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, wsUrl } from '@/shared/api/client'
-import { errorText } from '@/shared/api/errorText'
-import { saveUrlToDevice } from '@/shared/lib/fileSaver'
+import { errorText, jobErrorText } from '@/shared/api/errorText'
+import { saveJobFile } from '@/shared/lib/fileSaver'
 import { getLang, translate } from '@/shared/i18n'
 import {
   ACTIVE_STATUSES,
@@ -235,10 +235,7 @@ export function useCapture() {
                 const filename = data.filename
                 void (async () => {
                   try {
-                    // /api/file is media-token authed and the native saver fetches
-                    // outside the WebView (no cookie jar), so the URL has to carry
-                    // a token — fileUrl mints the file-scoped one.
-                    await saveUrlToDevice(await api.fileUrl(id), filename)
+                    await saveJobFile(id, filename)
                   } catch (e) {
                     setStatus('error')
                     setPhase('error')
@@ -264,7 +261,7 @@ export function useCapture() {
             case 'error':
               terminated = true
               setStatus('error')
-              setErrorMsg(data.message)
+              setErrorMsg(jobErrorText(data))
               setPhase('error')
               queryClient.invalidateQueries({ queryKey: ['jobs'] })
               ws.close()

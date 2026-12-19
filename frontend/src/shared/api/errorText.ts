@@ -13,3 +13,8 @@ export function errorText(e: unknown): string {
   if (e instanceof TypeError) return t('apiError.network')
   return e instanceof Error && e.message ? e.message : t('common.error')
 }
+
+/** What to tell the user about a job that failed, from its error event. */
+export function jobErrorText(ev: { message: string; reason?: string }): string {
+  return ev.reason === 'not_music' ? t('capture.notMusic') : ev.message
+}

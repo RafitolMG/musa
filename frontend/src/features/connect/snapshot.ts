@@ -58,6 +58,7 @@ export function toTrack(x: unknown): LibraryItem | null {
     file_size: num(o.file_size),
     added_at: str(o.added_at) ?? '',
     source_playlist_title: str(o.source_playlist_title),
+    ...(o.no_keep === true ? { no_keep: true } : {}),
   }
 }
 
