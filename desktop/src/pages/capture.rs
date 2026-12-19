@@ -534,10 +534,24 @@ impl App {
         end
     }
 
-    /// A file job is done: ask where to keep it and fetch it there.
+    /// A file job is done: ask where to keep it and fetch it there. A video
+    /// goes on the list of saved videos too.
     fn cap_save(self: &Rc<Self>, gen: u64, id: String, name: String) {
+        let meta = {
+            let c = self.cap.borrow();
+            (!c.is_playlist && c.audio.is_none() && c.video.is_some()).then(|| crate::pages::videos::VideoMeta {
+                video_id: video_id_of(&c.url).unwrap_or_default(),
+                title: c.title.clone(),
+                channel: c.uploader.clone(),
+                thumbnail: c.thumb.clone(),
+                duration_sec: c.duration,
+            })
+        };
         self.fetch(save_job_file(self.api(), id, name), move |app, r| match r {
-            Ok(Some(path)) => app.toast_saved(&path),
+            Ok(Some(path)) => match meta {
+                Some(meta) => app.video_saved(meta, &path),
+                None => app.toast_saved(&path),
+            },
             Ok(None) => {}
             Err(e) => {
                 let msg = format!("{}: {}", app.t("capture.saveFailed"), e.message);
