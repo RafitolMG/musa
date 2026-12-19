@@ -122,7 +122,8 @@ fn int(o: &Map<String, Value>, k: &str) -> Option<i64> {
 
 /// A track as the web's library items have it. Only those fields are read,
 /// so whatever else a client carries can't trip the rest; a preview's
-/// `codec: "preview"` is this app's empty codec.
+/// `codec: "preview"` is this app's empty codec, and `no_keep: true` marks a
+/// preview that mustn't be kept (a plain YouTube video).
 pub fn track_in(v: &Value) -> Option<Track> {
     let o = v.as_object()?;
     let video_id = text(o, "video_id");
@@ -149,6 +150,7 @@ pub fn track_in(v: &Value) -> Option<Track> {
         file_size: int(o, "file_size"),
         added_at: text(o, "added_at"),
         source_playlist_title: text(o, "source_playlist_title"),
+        no_keep: o.get("no_keep").and_then(Value::as_bool).unwrap_or(false),
         ..Default::default()
     })
 }
@@ -156,7 +158,7 @@ pub fn track_in(v: &Value) -> Option<Track> {
 pub fn track_out(t: &Track) -> Value {
     let opt = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
     let preview = !t.playable();
-    json!({
+    let mut v = json!({
         "video_id": t.video_id,
         "codec": if preview { "preview" } else { t.codec.as_str() },
         "bitrate": if preview { "0" } else { t.bitrate.as_str() },
@@ -171,7 +173,11 @@ pub fn track_out(t: &Track) -> Value {
         "file_size": t.file_size,
         "added_at": t.added_at,
         "source_playlist_title": opt(&t.source_playlist_title),
-    })
+    });
+    if t.no_keep {
+        v["no_keep"] = json!(true);
+    }
+    v
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -627,6 +633,14 @@ mod tests {
         assert_eq!(back["bitrate"], "0");
         assert_eq!(back["duration_sec"], 180.0);
         assert_eq!(back["title"], "P");
+        assert!(p.keepable() && back.get("no_keep").is_none());
+        // a plain video's preview stays one that isn't kept, there and back
+        let mut video = preview.clone();
+        video["no_keep"] = json!(true);
+        let v = track_in(&video).unwrap();
+        assert!(v.no_keep && !v.keepable());
+        assert_eq!(track_out(&v)["no_keep"], true);
+        assert!(track_in(&track_out(&v)).is_some_and(|t| t.no_keep));
         // extra fields, odd types and no id
         assert!(track_in(&json!({ "codec": "mp3" })).is_none());
         let odd = track_in(&json!({ "video_id": "x", "codec": "flac", "bitrate": 900, "url": "u", "source_url": "s", "file_size": 12.0, "catalog": 3 })).unwrap();
