@@ -15,7 +15,7 @@ import {
 } from './fixtures'
 
 type Rec = { video_id: string; title: string; source: 'catalog' | 'external' }
-type Mix = { id: string; external: { video_id: string; title: string }[] }
+type Mix = { id: string; kind: string; tracks: unknown[]; external: { video_id: string; title: string }[] }
 
 const main = (page: Page) => page.getByRole('main')
 const section = (page: Page, heading: string) =>
@@ -54,12 +54,16 @@ async function openGym(page: Page): Promise<Rec[]> {
   return ((await (await res).json()) as { items: Rec[] }).items
 }
 
-/** The day's mix with more previews than a list warms by itself. */
+/** Fresh Finds: more previews than a list warms by itself, behind at most three
+ *  downloaded songs, so they open on screen. Another mix may put twenty
+ *  downloaded songs first, and a list below the fold only warms once scrolled to. */
 async function longMix(request: APIRequestContext, apiURL: string): Promise<Mix> {
   const res = await request.get(`${apiURL}/api/catalog/daily-mixes?count=6&size=40`)
   expect(res.ok()).toBeTruthy()
-  const mix = ((await res.json()).mixes as Mix[]).find((m) => m.external.length > 7)
-  expect(mix, 'a mix with more than seven songs to discover').toBeTruthy()
+  const mix = ((await res.json()).mixes as Mix[]).find((m) => m.kind === 'discovery')
+  expect(mix, 'the Fresh Finds mix').toBeTruthy()
+  expect(mix!.tracks.length).toBeLessThanOrEqual(3)
+  expect(mix!.external.length, 'more than seven songs to discover').toBeGreaterThan(7)
   return mix!
 }
 
