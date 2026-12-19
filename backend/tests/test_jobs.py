@@ -123,7 +123,7 @@ def test_an_admin_retry_lands_in_the_owners_library(monkeypatch):
     jid = _job(owner, status=db.ERROR)
     linked = []
     monkeypatch.setattr(routes, "_submit_job", lambda fn: fn())
-    monkeypatch.setattr(routes.ytDownloaderFunctions, "get_single_video_info", lambda url: {"id": "abc", "title": "T"})
+    monkeypatch.setattr(routes.ytDownloaderFunctions, "get_single_video_info", lambda url: {"id": "abc", "title": "T", "is_music": True})
     monkeypatch.setattr(routes.db, "get_track", lambda *a: {"video_id": "abc", "file_path": __file__})
     monkeypatch.setattr(routes.db, "link_owner", lambda **k: linked.append(k["owner_id"]))
     admin = _user(f"admin-{uuid.uuid4()}", role=db.ROLE_ADMIN)
