@@ -15,6 +15,7 @@ import { API_BASE, ApiError, IS_REMOTE, api, ensureMediaToken } from '@/shared/a
 import type { LibraryItem, ListenOutcome } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
 import {
+  isIOS,
   msPlayFailed,
   msReset,
   msSetActionHandler,
@@ -41,6 +42,7 @@ import { setSleepTimer } from './sleepTimer'
 import { getPlayContext, restorePlayContext, setPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
 import { mergeContinuation } from './continuation'
 import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
+import { afterLoadError, ResumeGuard } from './resumeGuard'
 import {
   connect,
   useConnect,
@@ -306,6 +308,14 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // Asked to play before the <audio> holds the current track (right after
   // launch it waits for the media token): load() starts it.
   const playOnLoadRef = useRef(false)
+  // Which pauses were ours, and when a resume loads the song again first.
+  const [resumeGuard] = useState(() => new ResumeGuard())
+  // The song playHere() last started, watched by the guard.
+  const guardedTrackRef = useRef<LibraryItem | null>(null)
+  // Inside the lock screen's previous/next on an iPhone: the song it moves to
+  // starts right there (startNow), and the load effect finds it started.
+  const sessionSkipRef = useRef(false)
+  const prestartRef = useRef<string | null>(null)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
   // A transfer to or from another device under way (docs/CONNECT.md).
   const xferRef = useRef<Transfer | null>(null)
@@ -537,11 +547,20 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // The resume point belongs to the restored track: another one started
     // before it loaded (e.g. from Android Auto) begins at 0.
     if (autoplay) pendingSeekRef.current = null
-    setPlaybackTime({ position: 0, duration: NaN })
+    const prestarted = prestartRef.current === trackKey(track) && loadedKeyRef.current === trackKey(track)
+    prestartRef.current = null
+    setPlaybackTime(prestarted ? { position: el.currentTime, duration: el.duration } : { position: 0, duration: NaN })
     // The saved listen is this one's now: a kill must not send the last again.
     if (newPlay) savePosition()
+    if (prestarted) {
+      // Its play event may have come before this listen opened.
+      if (!el.paused) heardRef.current.started = true
+      return
+    }
     const load = (local: string | null) => {
       if (track.codec === 'preview') notePreviewLoading(track.video_id)
+      resumeGuard.willPause()
+      resumeGuard.loaded(Date.now(), document.visibilityState === 'hidden')
       el.src = local ?? remoteUrl(track)
       loadedKeyRef.current = trackKey(track)
       keptStreamRef.current = false
@@ -554,6 +573,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         // Signed out while it waited for the token or the downloads.
         if (!userIdRef.current) {
           setIsPlaying(false)
+          return
+        }
+        // The song a skip from the lock screen asked for, when it couldn't
+        // start there (the end of the queue, the same song again).
+        if (resumeGuard.takeArmed(Date.now())) {
+          playHere(el, track, false, resumeGuard.begin(Date.now()))
           return
         }
         void el.play().catch(() => {
@@ -726,6 +751,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const pause = useCallback(() => {
+    resumeGuard.willPause()
     cancelTailWait()
     if (playOnLoadRef.current) {
       playOnLoadRef.current = false
@@ -743,6 +769,15 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // Signed out, the queue is kept for the next sign-in, not for a media key.
     if (!userIdRef.current) return signInFirst()
     heldRef.current = null
+    // On an iPhone, played right here: a play the lock screen asks for only
+    // starts from the background within its command. A song gone stale loads
+    // again first, where it was.
+    if (isIOS && loadedKeyRef.current === trackKey(cur) && (el.paused || el.error)) {
+      consecutiveFailuresRef.current = 0
+      const now = Date.now()
+      playHere(el, cur, resumeGuard.mustReload(el, now), resumeGuard.begin(now))
+      return
+    }
     if (el.error) {
       // A failed load rejects play() at once, without a play event: load it
       // again, from where it was.
@@ -780,6 +815,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (next && cur && trackKey(next) === trackKey(cur)) {
       restartRef.current = true
       setReloads((n) => n + 1)
+    } else if (next && sessionSkipRef.current) {
+      startNow(next)
     }
     setPos(target)
   }, [])
@@ -875,6 +912,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const stop = useCallback(() => {
     const el = audioRef.current
     if (el) {
+      resumeGuard.willPause()
       el.pause()
       el.removeAttribute('src')
       el.load()
@@ -1998,8 +2036,20 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         cancelCarRequest()
         localActions.pause()
       })
-      msSetActionHandler('previoustrack', () => localActions.prev())
-      msSetActionHandler('nexttrack', () => localActions.next())
+      // On an iPhone the song a skip moves to starts within the command, as
+      // a resume does (startNow), or is watched when it starts later.
+      const skip = (go: () => void) => {
+        if (!isIOS) return go()
+        resumeGuard.armLoad(Date.now())
+        sessionSkipRef.current = true
+        try {
+          go()
+        } finally {
+          sessionSkipRef.current = false
+        }
+      }
+      msSetActionHandler('previoustrack', () => skip(() => localActions.prev()))
+      msSetActionHandler('nexttrack', () => skip(() => localActions.next()))
       // Scrubbing + skip from the notification / lock screen / OS now-playing.
       msSetActionHandler('seekto', (d) => {
         if (typeof d.seekTime === 'number') localActions.seek(d.seekTime)
@@ -2155,11 +2205,64 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const reloadAt = (url: string, at: number, play: boolean) => {
     const el = audioRef.current
     if (!el) return
+    resumeGuard.loaded(Date.now(), document.visibilityState === 'hidden')
     el.src = url
     keptStreamRef.current = false
     el.currentTime = at
     if (play && userIdRef.current) void el.play().catch(() => setIsPlaying(false))
   }
+
+  /** Play the song the element holds, within the caller's call stack;
+   *  `reload` loads it again first, where it was. A play() refused is tried
+   *  once more, loading it again; after that it stays paused, and quietly. */
+  function playHere(el: HTMLAudioElement, cur: LibraryItem, reload: boolean, attempt: number) {
+    guardedTrackRef.current = cur
+    if (reload) loadHere(el, cur, pendingSeekRef.current ?? el.currentTime)
+    void el.play().catch((e: unknown) => {
+      // Cut short by a pause or a new source, already playing again, or a
+      // failed load (onError's): not this one's to handle.
+      if ((e instanceof DOMException && e.name === 'AbortError') || !el.paused || el.error) return
+      const next = resumeGuard.refused(attempt)
+      if (next === 'retry') {
+        playHere(el, cur, true, attempt)
+      } else if (next === 'giveUp') {
+        resumeGuard.gaveUp(Date.now(), document.visibilityState === 'hidden')
+        setIsPlaying(false)
+        msSetPlaybackState('paused')
+      }
+    })
+  }
+
+  /** Put `track` in the element, at `at`. */
+  function loadHere(el: HTMLAudioElement, track: LibraryItem, at: number) {
+    const local = track.codec === 'preview' ? null : offlineIndex.get(track.video_id, track.codec, track.bitrate)
+    if (track.codec === 'preview') notePreviewLoading(track.video_id)
+    resumeGuard.loaded(Date.now(), document.visibilityState === 'hidden')
+    el.src = local ?? remoteUrl(track)
+    loadedKeyRef.current = trackKey(track)
+    keptStreamRef.current = false
+    tokenRetryRef.current = null
+    pendingSeekRef.current = at > 1 ? at : null
+    el.currentTime = at
+  }
+
+  /** The song the lock screen's previous or next moves to starts within its
+   *  command, as resume() does; the load effect then finds it started. Right
+   *  after launch, with the downloads not read yet, the effect starts it. */
+  function startNow(track: LibraryItem) {
+    const el = audioRef.current
+    if (!el || !userIdRef.current) return
+    if (track.codec !== 'preview' && !offlineRef.current.ready) return
+    prestartRef.current = trackKey(track)
+    loadHere(el, track, 0)
+    playHere(el, track, false, resumeGuard.begin(Date.now()))
+  }
+
+  useEffect(() => {
+    const onVisibility = () => resumeGuard.visibility(document.visibilityState === 'hidden', Date.now())
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [resumeGuard])
 
   /** A load that failed for good. `fromServer`: it streamed from the API. */
   const failed = (cur: LibraryItem, playing: boolean, at: number, fromServer: boolean) => {
@@ -2282,9 +2385,25 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           }
           tabsRef.current?.postMessage({ type: 'playing', id: tabRef.current.id })
           if (listeningTo(currentRef.current)) heardRef.current.started = true
+          resumeGuard.playing()
           setIsPlaying(true)
         }}
-        onPause={() => setIsPlaying(false)}
+        onPause={(e) => {
+          const el = e.currentTarget
+          // A play() since has taken over.
+          if (!el.paused) return
+          const now = Date.now()
+          const verdict = resumeGuard.paused(now, document.visibilityState === 'hidden', el.ended)
+          // Only right after a resume or a skip from the lock screen on an
+          // iPhone: WebKit waking from a suspension can pause it again.
+          // Undone once.
+          const t = guardedTrackRef.current
+          if (verdict === 'replay' && t && loadedKeyRef.current === trackKey(t)) {
+            playHere(el, t, resumeGuard.mustReload(el, now), resumeGuard.attemptId)
+            return
+          }
+          setIsPlaying(false)
+        }}
         // `play` fires before the first frame is buffered, so these are the only
         // events that can tell "loading" from "playing". loadstart covers the
         // first load, where `waiting` may never fire at all.
@@ -2358,6 +2477,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           // Signed out (the stream answers 401): resume() loads it again once
           // signed back in. Not playing meanwhile, whatever the session showed.
           if (!userIdRef.current) {
+            resumeGuard.willPause()
             el.pause()
             setIsPlaying(false)
             return
@@ -2372,15 +2492,25 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             reloadAt(local, at, playing)
             return
           }
+          const fromApi = IS_REMOTE && failedSrc.startsWith(API_BASE)
+          const plan = afterLoadError({
+            playing,
+            hadPlayed: el.played.length > 0,
+            retryLeft: tokenRetryRef.current !== trackKey(cur),
+            fromApi,
+            at,
+            online: navigator.onLine !== false,
+          })
+          // Played, then paused: its connection is gone. resume() loads it again.
+          if (plan === 'stale') {
+            resumeGuard.markStale()
+            setIsPlaying(false)
+            return
+          }
           // Once per song, load it again where it was: an expired or voided
           // media token on the app (a deploy, a long pause) fails like a
           // missing file, and so does the connection dropping mid-song.
-          const fromApi = IS_REMOTE && failedSrc.startsWith(API_BASE)
-          if (
-            navigator.onLine !== false &&
-            tokenRetryRef.current !== trackKey(cur) &&
-            (fromApi || (playing && at > 0))
-          ) {
+          if (plan === 'retry') {
             tokenRetryRef.current = trackKey(cur)
             void (fromApi ? ensureMediaToken(true) : Promise.resolve('')).then((token) => {
               if (el.currentSrc !== failedSrc) return
