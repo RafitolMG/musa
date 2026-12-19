@@ -45,6 +45,14 @@ export class SeqFilter {
   }
 }
 
+/** What a device that isn't the active one does on a `welcome`: it yields to
+ *  another active device, unless it owes a claim for something done on it that
+ *  the server never heard of (the car with the app frozen in the background);
+ *  otherwise it claims, if it plays. */
+export function afterWelcome(otherActive: boolean, claimOwed: boolean): 'yield' | 'claim' {
+  return otherActive && !claimOwed ? 'yield' : 'claim'
+}
+
 export type RepeatMode = 'off' | 'all' | 'one'
 
 export function nextRepeat(r: RepeatMode): RepeatMode {

@@ -216,7 +216,7 @@ does a transfer away from it, since there is no one to ask for the snapshot.
 - Otherwise `active` becomes null: the epoch is bumped, `active` is broadcast and the last state is dropped. If the device has no other connection, `devices` follows without it.
 - A `claim` from another connection meanwhile ends the wait: that connection becomes active, and the device leaves the list if it has no other connection.
 
-A connection that reconnects and finds in `welcome` another device active pauses if it is playing.
+A connection that reconnects and finds in `welcome` another device active pauses if it is playing. On Android, unless it started playing for something done on it whose claim the server never confirmed (sent with the socket down, or on a socket that had died while the app was frozen in the background): that claim is owed, and it sends it now.
 
 ## State
 
@@ -377,7 +377,7 @@ The format of `handoff` and `prepare`:
 - **In remote mode, the proxy turns actions into commands** for that device: play, pause, next, prev, seek, volume, shuffle, repeat, play a list (`load`), play next and enqueue.
   - Queue editing (remove, jump) is not remote yet. The queue panel says the queue is on that device.
   - **Android Auto always plays on the phone**: the car is plugged into it. Its actions stay local and claim. So do the device's own media session (lock screen, notification, headphone and media keys), since it shows this device's player.
-  - Without a live socket (offline, server down), everything stays local.
+  - Without a live socket (offline, server down), everything stays local. On Android a claim made meanwhile goes out once the socket is back.
   - While the active device is in its grace, commands to it answer `offline`. A `load` that comes back `offline` plays here instead, and claims.
 - **Player bar and the mobile now-playing view:**
   - they show the remote state;

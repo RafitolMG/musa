@@ -50,7 +50,7 @@ import {
   type ConnectHost,
   type PlayerState,
 } from '@/features/connect/client'
-import { isRepeat, nextRepeat, shownPosition } from '@/features/connect/logic'
+import { afterWelcome, isRepeat, nextRepeat, shownPosition } from '@/features/connect/logic'
 import { fitQueue, fitSnapshot, parseSnapshot, toTrack, toTracks, type Snapshot } from '@/features/connect/snapshot'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
@@ -1765,7 +1765,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (x?.role === 'target' && !x.switching) abortTransfer(x.xfer)
   }
 
-  function welcomed(active: Active) {
+  function welcomed(active: Active, claimOwed: boolean) {
     dropped()
     const here = active.device === cx.device && active.conn === cx.conn
     const x = xferRef.current
@@ -1781,7 +1781,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       return
     }
     if (here) return
-    if (active.device) {
+    if (afterWelcome(!!active.device, claimOwed) === 'yield') {
       yieldPlayback()
       return
     }
@@ -1801,7 +1801,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       switchAt: (xfer, at) => host().switchAt(xfer, at),
       abort: (xfer) => host().abort(xfer),
       activeChanged: (active, previous) => host().activeChanged(active, previous),
-      welcomed: (active) => host().welcomed(active),
+      welcomed: (active, claimOwed) => host().welcomed(active, claimOwed),
       dropped: () => host().dropped(),
     })
     return () => connect.setHost(null)
