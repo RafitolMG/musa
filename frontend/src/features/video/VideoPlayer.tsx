@@ -1,0 +1,839 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type HlsType from 'hls.js'
+import { Capacitor } from '@capacitor/core'
+import { Check, Maximize, Minimize, PictureInPicture2, RotateCcw, Settings, Volume1, Volume2, VolumeX } from 'lucide-react'
+import { apiUrl } from '@/shared/api/client'
+import { useAudioPlayer, useLocalPlayerActions } from '@/features/player/AudioPlayerProvider'
+import { msLendWebSession } from '@/features/player/mediaSession'
+import { useBackClose, useModalDismiss } from '@/shared/lib/backStack'
+import { isCoarsePointer } from '@/shared/lib/device'
+import { fmtTime } from '@/shared/lib/format'
+import { useT } from '@/shared/i18n'
+import { Button } from '@/shared/ui/Button'
+import { PixelLyre } from '@/shared/ui/Lyre'
+import { bufferedEnd, pickEngine, type Engine, type EngineEnv } from './playback'
+import { levelFor, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level, type Quality } from './quality'
+import { appFullscreen, canPip, enterVideoFullscreen, fullscreenWay, lockLandscape, togglePip, unlockOrientation } from './screen'
+
+/** What to play: a stream through MUSA (its URLs from GET /api/video/{id};
+ *  `rev` changes with every new set of URLs), or a file on the device. */
+export type VideoSource =
+  | { kind: 'stream'; hls: string | null; progressive: string | null; rev: number }
+  | { kind: 'file'; url: string }
+
+/** Why the player asks for new URLs: a 401 from the stream (the playback
+ *  token ran out), or the user's Retry after it gave up. */
+export type RenewReason = 'expired' | 'retry'
+
+const QUALITY_KEY = 'ytdl.video.quality'
+const VOLUME_KEY = 'ytdl.video.volume'
+const SEEK_STEP = 10
+const IDLE_MS = 2600
+
+function mseH264(): boolean {
+  const w = window as { ManagedMediaSource?: typeof MediaSource; MediaSource?: typeof MediaSource }
+  const MS = w.ManagedMediaSource ?? w.MediaSource
+  return !!MS?.isTypeSupported?.('video/mp4; codecs="avc1.42E01E,mp4a.40.2"')
+}
+
+const ENV: EngineEnv =
+  typeof document === 'undefined'
+    ? { apple: false, nativeHls: false, mse: false }
+    : {
+        apple: Capacitor.getPlatform() === 'ios' || /^Apple/.test(navigator.vendor ?? ''),
+        nativeHls: !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl'),
+        mse: mseH264(),
+      }
+
+let hlsModule: Promise<typeof import('hls.js')> | null = null
+
+/** hls.js is ~180 KB gzipped: only fetched where it plays. */
+function loadHls() {
+  hlsModule ??= import('hls.js').catch((e) => {
+    hlsModule = null
+    throw e
+  })
+  return hlsModule
+}
+
+/** Start fetching what will play a stream while its URLs are still on their
+ *  way (the first look at a video takes the server seconds). */
+export function warmVideoEngine(): void {
+  if (pickEngine(ENV, { hls: true, progressive: true }) === 'hlsjs') void loadHls().catch(() => {})
+}
+
+/** CapacitorHttp routes the page's XHRs through the native side (its
+ *  native-bridge.js); hls.js opens its own with the WebView's untouched XHR,
+ *  which keeps segments off the bridge. The URLs carry their credential in
+ *  the path and answer any origin. hls.js skips its own open() on an XHR that
+ *  is already open. */
+function webViewXhr(xhr: XMLHttpRequest, url: string) {
+  const own = (window as Window & { CapacitorWebXMLHttpRequest?: { open: XMLHttpRequest['open'] } }).CapacitorWebXMLHttpRequest
+  own?.open.call(xhr, 'GET', url, true)
+}
+
+function readVolume(): { level: number; muted: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(VOLUME_KEY) ?? 'null') as { level?: unknown; muted?: unknown } | null
+    const level = typeof v?.level === 'number' && v.level >= 0 && v.level <= 1 ? v.level : 1
+    return { level, muted: v?.muted === true }
+  } catch {
+    return { level: 1, muted: false }
+  }
+}
+
+function readQuality(): Quality | null {
+  try {
+    return parseQuality(localStorage.getItem(QUALITY_KEY))
+  } catch {
+    return null
+  }
+}
+
+export function VideoPlayer({
+  source,
+  title,
+  channel,
+  poster,
+  durationHint,
+  onRenew,
+  renewAt,
+  onFileError,
+}: {
+  source: VideoSource
+  title: string
+  channel: string | null
+  poster: string | null
+  durationHint: number | null
+  /** Get new URLs for the stream; false when that can't be done now. */
+  onRenew?: (why: RenewReason) => boolean
+  /** When the stream's URLs should be renewed, before they run out. */
+  renewAt?: number | null
+  /** A file that won't play: it may be gone. */
+  onFileError?: () => void
+}) {
+  const t = useT()
+  const music = useLocalPlayerActions()
+  const stageRef = useRef<HTMLDivElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null)
+  const hlsRef = useRef<HlsType | null>(null)
+  // Where to start the next load from: a fallback, new URLs or another
+  // quality go on from the same place, playing or not.
+  const resume = useRef({ at: 0, play: true })
+
+  const srcKey = source.kind === 'file' ? `file|${source.url}` : `${source.rev}|${source.hls}|${source.progressive}`
+  const [failed, setFailed] = useState<{ key: string; engines: ReadonlySet<Engine> }>({ key: srcKey, engines: new Set() })
+  const failedNow = failed.key === srcKey ? failed.engines : new Set<Engine>()
+  const engine: Engine | 'file' | null =
+    source.kind === 'file' ? 'file' : pickEngine(ENV, { hls: !!source.hls, progressive: !!source.progressive }, failedNow)
+
+  const [quality, setQuality] = useState<Quality | null>(readQuality)
+  const qualityRef = useRef(quality)
+  qualityRef.current = quality
+  const nativeCap = engine === 'native' ? quality : null
+  const [hlsLevels, setHlsLevels] = useState<Level[]>([])
+  const [nativeLevels, setNativeLevels] = useState<Level[]>([])
+  const [activeLevel, setActiveLevel] = useState(-1)
+
+  const [playing, setPlaying] = useState(false)
+  const [waiting, setWaiting] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [vol, setVol] = useState(readVolume)
+  const [fs, setFs] = useState<'off' | 'element' | 'app'>('off')
+  const fsRef = useRef(fs)
+  fsRef.current = fs
+  const [pip, setPip] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [idle, setIdle] = useState(false)
+  const idleTimer = useRef(0)
+
+  const renewRef = useRef(onRenew)
+  renewRef.current = onRenew
+
+  const setVideoEl = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el
+    setVideo(el)
+  }, [])
+
+  const fail = useCallback(
+    (which: Engine) => {
+      setFailed((f) => ({ key: srcKey, engines: new Set([...(f.key === srcKey ? f.engines : []), which]) }))
+    },
+    [srcKey],
+  )
+
+  // ── Loading: one engine at a time, the next one when it fails ──────────────
+  useEffect(() => {
+    const el = videoRef.current
+    if (!el || !engine) return
+    setError(null)
+    setWaiting(true)
+    const start = resume.current
+    let dead = false
+    const keepPlace = () => {
+      if (el.readyState > 0 && el.currentTime > 0) resume.current = { at: el.currentTime, play: !el.paused }
+    }
+    const autoplay = () => {
+      // Blocked (a browser that wants a tap first): the big button stays.
+      if (start.play) el.play().catch(() => setPlaying(false))
+    }
+
+    if (engine === 'hlsjs') {
+      if (source.kind !== 'stream' || !source.hls) return
+      const master = apiUrl(source.hls)
+      let hls: HlsType | null = null
+      let recovered = false
+      loadHls().then(
+        ({ default: Hls }) => {
+          if (dead) return
+          if (!Hls.isSupported()) return fail('hlsjs')
+          const h = new Hls({
+            // Phones don't fetch 1080p for a 400-pixel-wide player.
+            capLevelToPlayerSize: true,
+            startPosition: start.at > 0 ? start.at : -1,
+            xhrSetup: webViewXhr,
+          })
+          hls = h
+          hlsRef.current = h
+          h.on(Hls.Events.MANIFEST_PARSED, (_e, d) => {
+            const levels = d.levels.map((l) => ({ width: l.width, height: l.height, bitrate: l.bitrate }))
+            setHlsLevels(levels)
+            const pick = levelFor(levels, qualityRef.current)
+            if (pick !== -1) h.currentLevel = pick
+            autoplay()
+          })
+          h.on(Hls.Events.LEVEL_SWITCHED, (_e, d) => setActiveLevel(d.level))
+          h.on(Hls.Events.ERROR, (_e, d) => {
+            if (d.response?.code === 401) {
+              // The playback token ran out (or the session went): new URLs
+              // carry on from here. Asked again too soon, it's something else.
+              if (renewRef.current?.('expired')) return
+              h.stopLoad()
+              return setError(t('video.cantPlay'))
+            }
+            if (!d.fatal) return
+            if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
+              recovered = true
+              h.recoverMediaError()
+              return
+            }
+            fail('hlsjs')
+          })
+          h.loadSource(master)
+          h.attachMedia(el)
+        },
+        () => !dead && fail('hlsjs'),
+      )
+      return () => {
+        dead = true
+        keepPlace()
+        hls?.destroy()
+        hlsRef.current = null
+        setHlsLevels([])
+        setActiveLevel(-1)
+      }
+    }
+
+    const url =
+      source.kind === 'file'
+        ? source.url
+        : engine === 'native'
+          ? withMaxHeight(apiUrl(source.hls!), nativeCap)
+          : apiUrl(source.progressive!)
+    const onMeta = () => {
+      if (start.at > 0) el.currentTime = start.at
+      autoplay()
+    }
+    el.addEventListener('loadedmetadata', onMeta, { once: true })
+    el.src = url
+    return () => {
+      dead = true
+      el.removeEventListener('loadedmetadata', onMeta)
+      keepPlace()
+      el.removeAttribute('src')
+      el.load()
+    }
+    // `source` changes with srcKey.
+  }, [engine, srcKey, nativeCap, fail])
+
+  // WebKit's own player doesn't say which qualities it has: the master does.
+  const hlsPath = source.kind === 'stream' ? source.hls : null
+  useEffect(() => {
+    if (engine !== 'native' || !hlsPath) return
+    let dead = false
+    fetch(apiUrl(hlsPath))
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((text) => !dead && setNativeLevels(masterLevels(text)))
+      .catch(() => {})
+    return () => {
+      dead = true
+    }
+  }, [engine, hlsPath])
+
+  const noEngine = engine === null
+  useEffect(() => {
+    if (noEngine) setWaiting(false)
+  }, [noEngine])
+
+  // The URLs are renewed a little before they run out, and when the app comes
+  // back after a long time away (timers sleep with the phone).
+  useEffect(() => {
+    if (!renewAt) return
+    const due = () => Date.now() >= renewAt && renewRef.current?.('expired')
+    const id = window.setTimeout(due, Math.max(0, renewAt - Date.now()))
+    const onShow = () => document.visibilityState === 'visible' && due()
+    document.addEventListener('visibilitychange', onShow)
+    return () => {
+      window.clearTimeout(id)
+      document.removeEventListener('visibilitychange', onShow)
+    }
+  }, [renewAt])
+
+  // ── Volume ──────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!video) return
+    video.volume = vol.level
+    video.muted = vol.muted
+    try {
+      localStorage.setItem(VOLUME_KEY, JSON.stringify(vol))
+    } catch {
+      /* not remembered */
+    }
+  }, [video, vol])
+
+  // ── Actions ─────────────────────────────────────────────────────────────────
+  const togglePlay = useCallback(() => {
+    const el = videoRef.current
+    if (!el) return
+    if (el.paused || el.ended) void el.play().catch(() => {})
+    else el.pause()
+  }, [])
+
+  const seekTo = useCallback((s: number) => {
+    const el = videoRef.current
+    if (!el) return
+    const end = Number.isFinite(el.duration) ? el.duration : s
+    el.currentTime = Math.max(0, Math.min(s, Math.max(0, end - 0.1)))
+  }, [])
+  const seekBy = useCallback((d: number) => seekTo((videoRef.current?.currentTime ?? 0) + d), [seekTo])
+
+  const toggleMute = useCallback(() => setVol((v) => (v.muted || v.level === 0 ? { level: v.level || 1, muted: false } : { ...v, muted: true })), [])
+
+  const poke = useCallback(() => {
+    setIdle(false)
+    window.clearTimeout(idleTimer.current)
+    idleTimer.current = window.setTimeout(() => setIdle(true), IDLE_MS)
+  }, [])
+  useEffect(() => () => window.clearTimeout(idleTimer.current), [])
+
+  const exitFullscreen = useCallback(() => {
+    if (fsRef.current === 'app') {
+      setFs('off')
+      appFullscreen(false)
+    } else if (document.fullscreenElement) {
+      unlockOrientation()
+      void document.exitFullscreen().catch(() => {})
+    }
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    if (fsRef.current !== 'off') return exitFullscreen()
+    const el = videoRef.current
+    const stage = stageRef.current
+    if (!el || !stage) return
+    const landscape = !el.videoWidth || el.videoWidth >= el.videoHeight
+    switch (fullscreenWay(el)) {
+      case 'app':
+        setFs('app')
+        appFullscreen(true, landscape)
+        break
+      case 'element':
+        stage
+          .requestFullscreen({ navigationUI: 'hide' })
+          .then(() => landscape && isCoarsePointer && lockLandscape())
+          .catch(() => {})
+        break
+      case 'video':
+        enterVideoFullscreen(el)
+        break
+    }
+  }, [exitFullscreen])
+
+  useEffect(() => {
+    const onChange = () => {
+      const on = !!stageRef.current && document.fullscreenElement === stageRef.current
+      setFs((f) => (f === 'app' ? f : on ? 'element' : 'off'))
+      if (!on) unlockOrientation()
+    }
+    document.addEventListener('fullscreenchange', onChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange)
+      // Closing the video leaves whatever full screen it was in.
+      if (fsRef.current === 'app') appFullscreen(false)
+      else if (document.fullscreenElement && document.fullscreenElement === stageRef.current) {
+        unlockOrientation()
+        void document.exitFullscreen().catch(() => {})
+      }
+    }
+  }, [])
+  // Back leaves the app's full screen before it leaves the video.
+  useBackClose(fs === 'app', exitFullscreen)
+
+  useEffect(() => {
+    if (!video) return
+    const on = () => setPip(true)
+    const off = () => setPip(false)
+    const webkit = () => setPip((video as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode === 'picture-in-picture')
+    video.addEventListener('enterpictureinpicture', on)
+    video.addEventListener('leavepictureinpicture', off)
+    video.addEventListener('webkitpresentationmodechanged', webkit)
+    return () => {
+      video.removeEventListener('enterpictureinpicture', on)
+      video.removeEventListener('leavepictureinpicture', off)
+      video.removeEventListener('webkitpresentationmodechanged', webkit)
+    }
+  }, [video])
+
+  // ── Keyboard: space/k, j/l and the arrows ±10 s, f, m ──────────────────────
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      const tag = el?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return
+      if (el?.closest?.('[role="menu"], [role="dialog"]')) return
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
+      // Space presses the focused button, as anywhere else.
+      if (k === ' ' && (tag === 'BUTTON' || tag === 'A' || el?.getAttribute('role') === 'button')) return
+      // Captured before the music's own shortcuts, which then stand aside.
+      const act: Record<string, () => void> = {
+        ' ': togglePlay,
+        k: togglePlay,
+        j: () => seekBy(-SEEK_STEP),
+        ArrowLeft: () => seekBy(-SEEK_STEP),
+        l: () => seekBy(SEEK_STEP),
+        ArrowRight: () => seekBy(SEEK_STEP),
+        f: toggleFullscreen,
+        m: toggleMute,
+      }
+      const fn = act[k]
+      if (!fn) return
+      e.preventDefault()
+      if (e.repeat && !k.startsWith('Arrow')) return
+      fn()
+      poke()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [togglePlay, seekBy, toggleFullscreen, toggleMute, poke])
+
+  // ── Media session: the lock screen and media keys drive the video ─────────
+  useEffect(() => {
+    const el = videoRef.current
+    if (!el || !('mediaSession' in navigator)) return
+    const release = msLendWebSession()
+    const set = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler)
+      } catch {
+        /* not supported here */
+      }
+    }
+    set('play', () => void el.play().catch(() => {}))
+    set('pause', () => el.pause())
+    set('stop', () => el.pause())
+    set('seekbackward', (d) => seekBy(-(d.seekOffset || SEEK_STEP)))
+    set('seekforward', (d) => seekBy(d.seekOffset || SEEK_STEP))
+    set('seekto', (d) => d.seekTime != null && seekTo(d.seekTime))
+    return release
+  }, [seekBy, seekTo])
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title,
+      artist: channel ?? '',
+      artwork: poster ? [{ src: poster, sizes: '1280x720', type: 'image/jpeg' }] : [],
+    })
+  }, [title, channel, poster])
+
+  const syncSession = () => {
+    const el = videoRef.current
+    if (!el || !('mediaSession' in navigator)) return
+    navigator.mediaSession.playbackState = el.paused ? 'paused' : 'playing'
+    if (!Number.isFinite(el.duration) || el.duration <= 0 || !navigator.mediaSession.setPositionState) return
+    try {
+      navigator.mediaSession.setPositionState({ duration: el.duration, position: Math.min(el.currentTime, el.duration), playbackRate: el.playbackRate || 1 })
+    } catch {
+      /* rejected: it shows none */
+    }
+  }
+
+  // ── Element events ──────────────────────────────────────────────────────────
+  const onPlay = () => {
+    setPlaying(true)
+    // A video takes over from this device's music; another device's goes on.
+    music.pause()
+    syncSession()
+    poke()
+  }
+  const onPause = () => {
+    setPlaying(false)
+    syncSession()
+  }
+  const onError = () => {
+    // hls.js says what went wrong itself.
+    if (engine === 'hlsjs' || !engine) return
+    if (engine === 'file') {
+      setError(t('video.fileError'))
+      onFileError?.()
+      return
+    }
+    // The element can't tell a 401: an expired token is the likely one.
+    if (renewAt && Date.now() >= renewAt && onRenew?.('expired')) return
+    fail(engine)
+  }
+
+  const retry = () => {
+    setError(null)
+    if (source.kind === 'stream') onRenew?.('retry')
+  }
+
+  const levels = engine === 'hlsjs' ? hlsLevels : engine === 'native' ? nativeLevels : []
+  const choices = qualityChoices(levels)
+  const activeQ = activeLevel >= 0 && hlsLevels[activeLevel] ? qualityOf(hlsLevels[activeLevel].width, hlsLevels[activeLevel].height) : null
+  const pickQuality = (q: Quality | null) => {
+    setQuality(q)
+    qualityRef.current = q
+    try {
+      if (q === null) localStorage.removeItem(QUALITY_KEY)
+      else localStorage.setItem(QUALITY_KEY, String(q))
+    } catch {
+      /* not remembered */
+    }
+    // WebKit's player loads the master again under the new cap (nativeCap).
+    if (hlsRef.current) hlsRef.current.currentLevel = levelFor(hlsLevels, q)
+    setMenu(false)
+  }
+
+  const shownError = error ?? (noEngine ? t('video.cantPlay') : null)
+  const chrome = !playing || menu || !!shownError || !idle
+  const fsWay = fullscreenWay(video)
+  const VolIcon = vol.muted || vol.level === 0 ? VolumeX : vol.level < 0.5 ? Volume1 : Volume2
+
+  return (
+    <div
+      ref={stageRef}
+      className={`video-stage ${fs === 'app' ? 'is-app-fullscreen' : ''} ${chrome ? '' : 'is-idle'}`}
+      onPointerMove={(e) => e.pointerType === 'mouse' && poke()}
+    >
+      <video
+        ref={setVideoEl}
+        playsInline
+        preload="auto"
+        poster={poster ?? undefined}
+        x-webkit-airplay="allow"
+        onPlay={onPlay}
+        onPause={onPause}
+        onEnded={onPause}
+        onWaiting={() => setWaiting(true)}
+        onPlaying={() => setWaiting(false)}
+        onCanPlay={() => setWaiting(false)}
+        onSeeked={syncSession}
+        onLoadedMetadata={syncSession}
+        onError={onError}
+      />
+      {video && <PauseForMusic video={video} />}
+
+      {/* Taps land here: a mouse click plays or pauses, a finger shows or
+          hides the controls. */}
+      <div
+        className="absolute inset-0"
+        onClick={(e) => {
+          if ((e.nativeEvent as PointerEvent).pointerType === 'mouse' || !isCoarsePointer) {
+            togglePlay()
+            poke()
+          } else if (chrome && playing) {
+            window.clearTimeout(idleTimer.current)
+            setIdle(true)
+          } else poke()
+        }}
+        onDoubleClick={() => !isCoarsePointer && toggleFullscreen()}
+        aria-hidden
+      />
+
+      {fs !== 'off' && (
+        <div className="video-top">
+          <div className="truncate text-base font-semibold text-ink-hi">{title}</div>
+          {channel && <div className="truncate text-sm text-ink-mid">{channel}</div>}
+        </div>
+      )}
+
+      {shownError ? (
+        <div className="video-center flex-col gap-3 px-6 text-center" role="alert">
+          <p className="max-w-sm text-base font-semibold text-ink-hi">{shownError}</p>
+          {source.kind === 'stream' && onRenew && (
+            <Button size="sm" icon={<RotateCcw className="size-4" />} onClick={retry}>
+              {t('common.retry')}
+            </Button>
+          )}
+        </div>
+      ) : waiting && (playing || !video?.readyState) ? (
+        <div className="video-center pointer-events-none">
+          <span className="pp-btn is-waiting size-16 rounded-full inline-flex items-center justify-center" role="status" aria-label={t('player.buffering')}>
+            <PixelLyre className="pp-wait size-8" />
+          </span>
+        </div>
+      ) : (
+        (!playing || (chrome && isCoarsePointer)) && (
+          <div className="video-center pointer-events-none">
+            <button
+              type="button"
+              onClick={() => {
+                togglePlay()
+                poke()
+              }}
+              aria-label={playing ? t('common.pause') : t('common.play')}
+              className="pointer-events-auto focus-vis pp-btn play-fab text-page size-16 rounded-full inline-flex items-center justify-center"
+            >
+              <span className={`pp-glyph is-lg ${playing ? 'is-pause' : ''}`} aria-hidden>
+                <span />
+                <span />
+              </span>
+            </button>
+          </div>
+        )
+      )}
+
+      <div className="video-chrome" onPointerDown={poke}>
+        <VideoScrubber video={video} hint={durationHint} onSeek={seekTo} />
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={playing ? t('common.pause') : t('common.play')}
+            title={playing ? t('common.pause') : t('common.play')}
+            className="focus-vis pp-btn transport-btn !text-ink-hi"
+          >
+            <span className={`pp-glyph ${playing ? 'is-pause' : ''}`} aria-hidden>
+              <span />
+              <span />
+            </span>
+          </button>
+          <div className="video-volume">
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={vol.muted || vol.level === 0 ? t('player.unmute') : t('player.mute')}
+              title={vol.muted || vol.level === 0 ? t('player.unmute') : t('player.mute')}
+              className={`focus-vis transport-btn ${vol.muted || vol.level === 0 ? '!text-crit' : ''}`}
+            >
+              <VolIcon className="size-5" />
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={vol.muted ? 0 : vol.level}
+              onChange={(e) => setVol({ level: Number(e.target.value), muted: false })}
+              aria-label={t('player.volume')}
+              className="volume-range w-24"
+              style={{ ['--vol' as string]: `${(vol.muted ? 0 : vol.level) * 100}%` }}
+            />
+          </div>
+          <VideoTime video={video} hint={durationHint} />
+          <span className="flex-1" />
+          {choices.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setMenu((m) => !m)}
+              aria-haspopup="menu"
+              aria-expanded={menu}
+              aria-label={t('video.quality')}
+              title={t('video.quality')}
+              className={`focus-vis transport-btn ${menu ? 'is-on' : ''}`}
+            >
+              <Settings className="size-5" />
+            </button>
+          )}
+          {canPip(video) && (
+            <button
+              type="button"
+              onClick={() => video && togglePip(video)}
+              aria-pressed={pip}
+              aria-label={t('video.pip')}
+              title={t('video.pip')}
+              className={`focus-vis transport-btn ${pip ? 'is-on' : ''}`}
+            >
+              <PictureInPicture2 className="size-5" />
+            </button>
+          )}
+          {fsWay && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-label={fs !== 'off' ? t('video.exitFullscreen') : t('video.fullscreen')}
+              title={fs !== 'off' ? t('video.exitFullscreen') : t('video.fullscreen')}
+              className="focus-vis transport-btn"
+            >
+              {fs !== 'off' ? <Minimize className="size-5" /> : <Maximize className="size-5" />}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {menu && (
+        <QualityMenu
+          choices={choices}
+          current={quality}
+          auto={activeQ}
+          onPick={pickQuality}
+          onClose={() => setMenu(false)}
+        />
+      )}
+    </div>
+  )
+}
+
+/** This device's music starting (from the notification, say) pauses the
+ *  video; music on another device has nothing to do with it. */
+function PauseForMusic({ video }: { video: HTMLVideoElement }) {
+  const p = useAudioPlayer()
+  const local = !p.remote && p.isPlaying
+  const was = useRef(local)
+  useEffect(() => {
+    if (local && !was.current && !video.paused) video.pause()
+    was.current = local
+  }, [local, video])
+  return null
+}
+
+function useClock(video: HTMLVideoElement | null, hint: number | null) {
+  const [s, setS] = useState({ pos: 0, dur: hint ?? 0, buf: 0 })
+  useEffect(() => {
+    if (!video) return
+    const read = () => {
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : (hint ?? 0)
+      setS({ pos: video.currentTime, dur, buf: bufferedEnd(video.buffered, video.currentTime) })
+    }
+    read()
+    const events = ['timeupdate', 'durationchange', 'progress', 'seeking', 'seeked', 'loadedmetadata', 'emptied']
+    events.forEach((e) => video.addEventListener(e, read))
+    return () => events.forEach((e) => video.removeEventListener(e, read))
+  }, [video, hint])
+  return s
+}
+
+function VideoTime({ video, hint }: { video: HTMLVideoElement | null; hint: number | null }) {
+  const { pos, dur } = useClock(video, hint)
+  return (
+    <span className="ml-1 whitespace-nowrap font-pixel text-base tabular-nums text-ink-mid">
+      {fmtTime(pos)} / {fmtTime(dur)}
+    </span>
+  )
+}
+
+/** The music player's scrubber, with what's buffered under the fill. Its own
+ *  component so the clock re-renders only this. */
+function VideoScrubber({ video, hint, onSeek }: { video: HTMLVideoElement | null; hint: number | null; onSeek: (s: number) => void }) {
+  const t = useT()
+  const { pos, dur, buf } = useClock(video, hint)
+  const [drag, setDrag] = useState<number | null>(null)
+  const bar = useRef<HTMLDivElement>(null)
+  const ratio = drag ?? (dur > 0 ? Math.min(1, pos / dur) : 0)
+  const bufRatio = dur > 0 ? Math.min(1, buf / dur) : 0
+
+  const at = (clientX: number) => {
+    const r = bar.current!.getBoundingClientRect()
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width))
+  }
+
+  return (
+    <div
+      ref={bar}
+      role="slider"
+      tabIndex={0}
+      aria-label={t('player.seek')}
+      aria-valuemin={0}
+      aria-valuemax={Math.floor(dur)}
+      aria-valuenow={Math.floor(pos)}
+      aria-valuetext={t('player.timeOf', { pos: fmtTime(pos), dur: fmtTime(dur) })}
+      onKeyDown={(e) => {
+        if (e.key === 'Home' || e.key === 'End') {
+          e.preventDefault()
+          onSeek(e.key === 'Home' ? 0 : dur)
+        }
+      }}
+      onPointerDown={(e) => {
+        if (dur <= 0) return
+        e.currentTarget.setPointerCapture(e.pointerId)
+        setDrag(at(e.clientX))
+      }}
+      onPointerMove={(e) => {
+        if (drag !== null) setDrag(at(e.clientX))
+      }}
+      onPointerUp={(e) => {
+        if (drag === null) return
+        onSeek(at(e.clientX) * dur)
+        setDrag(null)
+      }}
+      onPointerCancel={() => setDrag(null)}
+      className={`scrubber video-scrubber group/scrub focus-vis ${drag !== null ? 'is-dragging' : ''}`}
+    >
+      <div className="scrubber-rail">
+        <div className="scrubber-buffered" style={{ transform: `scaleX(${bufRatio})` }} />
+        <div className="scrubber-fill" style={{ transform: `scaleX(${ratio})` }} />
+      </div>
+      <div className="scrubber-knob" style={{ left: `${ratio * 100}%` }} />
+      {drag !== null && (
+        <span className="video-scrub-tip font-pixel text-base tabular-nums" style={{ left: `${ratio * 100}%` }}>
+          {fmtTime(drag * dur)}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Inside the player, not in a portal: in full screen only the player shows. */
+function QualityMenu({
+  choices,
+  current,
+  auto,
+  onPick,
+  onClose,
+}: {
+  choices: Quality[]
+  current: Quality | null
+  /** The quality Auto is on now. */
+  auto: number | null
+  onPick: (q: Quality | null) => void
+  onClose: () => void
+}) {
+  const t = useT()
+  useModalDismiss(onClose)
+  const item = (q: Quality | null, label: string, extra?: string | null) => (
+    <button
+      key={q ?? 'auto'}
+      type="button"
+      role="menuitemradio"
+      aria-checked={current === q}
+      onClick={() => onPick(q)}
+      className="focus-vis video-menu-item"
+    >
+      <Check className={`size-4 shrink-0 ${current === q ? 'text-cool' : 'invisible'}`} aria-hidden />
+      <span className="flex-1 text-left">{label}</span>
+      {extra && <span className="font-pixel text-base text-ink-lo">{extra}</span>}
+    </button>
+  )
+  return (
+    <>
+      <div className="absolute inset-0 z-[3]" onPointerDown={onClose} aria-hidden />
+      <div role="menu" aria-label={t('video.quality')} className="video-menu animate-pop-in">
+        {item(null, t('video.qualityAuto'), current === null && auto ? `${auto}p` : null)}
+        {choices.map((q) => item(q, `${q}p`))}
+      </div>
+    </>
+  )
+}

@@ -20,3 +20,17 @@ export function percent(value: number, lang: 'es' | 'en'): string {
   const num = new Intl.NumberFormat(lang === 'es' ? 'es-ES' : 'en-US').format(n)
   return lang === 'es' ? `${num} %` : `${num}%`
 }
+
+/** A size in bytes, in binary units: "512 B", "3.4 MB", "120 GB". */
+export function fmtBytes(bytes: number | null | undefined): string {
+  if (bytes == null) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let n = bytes / 1024
+  let i = 0
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024
+    i++
+  }
+  return `${n.toFixed(n >= 100 ? 0 : 1)} ${units[i]}`
+}

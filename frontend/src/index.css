@@ -2325,4 +2325,201 @@ body.player-active .toast-stack {
 .toast.is-error {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px color-mix(in oklab, var(--color-crit) 55%, transparent) inset;
 }
+/* ============================================================
+   Video (features/video)
+   ============================================================ */
+/* A layer of its own over the page. On a computer the sidebar and the music
+   bar stay around it; on a phone it covers the tab bar and the mini player. */
+.video-view {
+  position: fixed;
+  z-index: 45;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--sidebar-w);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: linear-gradient(180deg, #1d0b33 0%, #0d0420 70%);
+}
+@media (min-width: 768px) {
+  .video-view {
+    bottom: var(--player-h);
+    padding-inline: 2rem;
+  }
+}
+/* The scanlines would sit over the picture. */
+body.video-open::after {
+  display: none;
+}
+/* The player and the lines under it, as wide as a 16:9 picture that fits the
+   screen's height on a computer. */
+.video-measure {
+  width: 100%;
+}
+@media (min-width: 768px) {
+  .video-measure {
+    width: min(100%, calc((100dvh - var(--player-h) - 11rem) * 16 / 9));
+    margin-inline: auto;
+  }
+}
+/* A phone on its side: the picture takes the height, the title scrolls. */
+@media (min-width: 768px) and (max-height: 520px) {
+  .video-measure {
+    width: min(100%, calc((100dvh - var(--player-h) - 3.5rem) * 16 / 9));
+  }
+}
+.video-stage {
+  position: relative;
+  flex: none;
+  container-type: inline-size;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+@media (min-width: 768px) {
+  .video-stage {
+    border-radius: var(--radius-md);
+    box-shadow:
+      0 24px 60px rgba(0, 0, 0, 0.55),
+      0 0 40px rgba(0, 240, 255, 0.12);
+  }
+}
+.video-stage > video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.video-stage:fullscreen,
+.video-stage.is-app-fullscreen {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.video-stage.is-app-fullscreen {
+  position: fixed;
+  z-index: 75;
+  inset: 0;
+  width: auto;
+  height: auto;
+}
+.video-stage.is-idle {
+  cursor: none;
+}
+.video-center {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.video-top,
+.video-chrome {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  transition: opacity 0.2s;
+}
+.video-top {
+  top: 0;
+  padding: 0.75rem 1rem 2.5rem;
+  background: linear-gradient(to bottom, rgba(13, 4, 32, 0.85), transparent);
+  pointer-events: none;
+}
+.video-chrome {
+  bottom: 0;
+  padding: 1.75rem 0.5rem 0.25rem;
+  background: linear-gradient(to top, rgba(13, 4, 32, 0.92), rgba(13, 4, 32, 0.6) 55%, transparent);
+}
+/* Full screen reaches under the notch and the gesture bar. */
+.video-stage:fullscreen .video-top,
+.video-stage.is-app-fullscreen .video-top {
+  padding-top: calc(env(safe-area-inset-top) + 0.75rem);
+  padding-inline: calc(env(safe-area-inset-left) + 1rem) calc(env(safe-area-inset-right) + 1rem);
+}
+.video-stage:fullscreen .video-chrome,
+.video-stage.is-app-fullscreen .video-chrome {
+  padding-bottom: calc(env(safe-area-inset-bottom) + 0.5rem);
+  padding-inline: calc(env(safe-area-inset-left) + 0.75rem) calc(env(safe-area-inset-right) + 0.75rem);
+}
+.video-stage.is-idle .video-top,
+.video-stage.is-idle .video-chrome {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Volume only where there are no volume keys, and room for it. */
+.video-volume {
+  display: none;
+  align-items: center;
+  gap: 0.25rem;
+}
+@media (min-width: 768px) {
+  .video-volume {
+    display: flex;
+  }
+}
+@container (max-width: 520px) {
+  .video-volume {
+    display: none;
+  }
+}
+.video-scrubber {
+  height: 1.5rem;
+  margin: 0 0.5rem;
+}
+.scrubber-buffered {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  background: rgba(253, 244, 255, 0.24);
+  will-change: transform;
+}
+.video-scrub-tip {
+  position: absolute;
+  bottom: 1.5rem;
+  transform: translateX(-50%);
+  padding: 0 0.375rem;
+  border-radius: var(--radius-xs);
+  background: rgba(13, 4, 32, 0.9);
+  color: var(--color-ink-hi);
+  pointer-events: none;
+}
+.video-menu {
+  position: absolute;
+  z-index: 4;
+  right: 0.75rem;
+  bottom: 3.75rem;
+  min-width: 11rem;
+  padding: 0.25rem;
+  border-radius: var(--radius-md);
+  background: rgba(20, 8, 38, 0.97);
+  border: 1px solid rgba(181, 55, 242, 0.35);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+.video-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.9375rem;
+  color: var(--color-ink-hi);
+}
+.video-menu-item:hover {
+  background: rgba(181, 55, 242, 0.15);
+}
 }

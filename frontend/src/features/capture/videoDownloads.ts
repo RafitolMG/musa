@@ -5,6 +5,7 @@ import type { ExternalCatalogItem, WsEvent } from '@/shared/api/types'
 import { t } from '@/shared/i18n'
 import { SAVE_LOCATION, saveJobFile, savesNatively } from '@/shared/lib/fileSaver'
 import { useToast } from '@/shared/ui/ToastProvider'
+import { rememberSavedVideo } from '@/features/video/savedVideos'
 import { eventStep, rowStep, type JobEnd } from './videoJob'
 
 /** YouTube videos (Search › Videos) downloaded as a file to the device, by
@@ -17,7 +18,9 @@ type VideoDownload = {
   error?: string
 }
 
-type Item = Pick<ExternalCatalogItem, 'video_id' | 'source_url'>
+/** What Library › Videos shows for it comes along too. */
+type Item = Pick<ExternalCatalogItem, 'video_id' | 'source_url'> &
+  Partial<Pick<ExternalCatalogItem, 'title' | 'artist' | 'thumbnail_url' | 'duration_sec'>>
 type Settle = (saved: boolean) => void
 
 const states = new Map<string, VideoDownload>()
@@ -57,7 +60,7 @@ export function startVideoDownload(item: Item): Promise<boolean> {
       ({ job_id }) => {
         if (gen !== generation) return settle(false)
         set(id, { phase: 'running', pct: 0 })
-        follow(id, job_id, gen, settle, 0)
+        follow(item, job_id, gen, settle, 0)
       },
       (e) => {
         if (gen === generation) set(id, { phase: 'error', pct: 0, error: errorText(e) })
@@ -67,7 +70,8 @@ export function startVideoDownload(item: Item): Promise<boolean> {
   })
 }
 
-function follow(id: string, jobId: string, gen: number, settle: Settle, tries: number) {
+function follow(item: Item, jobId: string, gen: number, settle: Settle, tries: number) {
+  const id = item.video_id
   const gone = () => gen !== generation
   let over = false
   let heard = false
@@ -79,7 +83,14 @@ function follow(id: string, jobId: string, gen: number, settle: Settle, tries: n
       case 'file':
         set(id, { phase: 'saving', pct: 100 })
         saveJobFile(jobId, step.filename).then(
-          () => {
+          (saved) => {
+            rememberSavedVideo(saved, {
+              video_id: id,
+              title: item.title ?? null,
+              channel: item.artist ?? null,
+              thumbnail: item.thumbnail_url ?? null,
+              duration_sec: item.duration_sec ?? null,
+            })
             if (!gone()) set(id, { phase: 'done', pct: 100 })
             settle(!gone())
           },
@@ -125,7 +136,7 @@ function follow(id: string, jobId: string, gen: number, settle: Settle, tries: n
       if (step !== 'running') return end(step)
       const next = heard ? 0 : tries + 1
       if (next > RETRIES) return end({ kind: 'failed', message: t('capture.lostConnection') })
-      window.setTimeout(() => (gone() ? settle(false) : follow(id, jobId, gen, settle, next)), RETRY_MS)
+      window.setTimeout(() => (gone() ? settle(false) : follow(item, jobId, gen, settle, next)), RETRY_MS)
     } catch {
       end({ kind: 'failed', message: t('capture.lostConnection') })
     }
