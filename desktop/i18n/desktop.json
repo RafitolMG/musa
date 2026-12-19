@@ -15,7 +15,8 @@
   "connect.playingOn": "Sonando en {device}",
   "connect.queueThere": "La cola está en {device}",
   "connect.commandFailed": "No se ha podido controlar {device}",
-  "connect.transferFailed": "No se ha podido pasar la música a {device}"
+  "connect.transferFailed": "No se ha podido pasar la música a {device}",
+  "search.downloadVideo": "Descargar vídeo"
  },
  "en": {
   "player.noOutput": "There's no audio output on this computer",
@@ -33,6 +34,7 @@
   "connect.playingOn": "Playing on {device}",
   "connect.queueThere": "The queue is on {device}",
   "connect.commandFailed": "Couldn't control {device}",
-  "connect.transferFailed": "Couldn't move the music to {device}"
+  "connect.transferFailed": "Couldn't move the music to {device}",
+  "search.downloadVideo": "Download video"
  }
 }
