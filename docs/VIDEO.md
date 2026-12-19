@@ -79,8 +79,8 @@ app can fetch them with no cookie and nothing to renew.
   for every other route; `mt` and the cookie are not accepted under `/p/`.
 - Valid for 6 hours or twice the video's duration, whichever is longer, at
   most 24 hours. Pausing for hours doesn't break playback.
-- Revoked with the session: logout stops the streams within a minute (the
-  session lookup is cached for 60 s).
+- Revoked with the session: after a logout, requests are refused within a
+  minute (the session lookup is cached for 60 s).
 - Each call to the JSON endpoint mints a new one.
 
 Why the path and not `?vt=`: every URI inside the playlists is relative, so the
@@ -95,7 +95,7 @@ during a viewing.
 
 ### Master playlist
 
-`GET …/p/{vt}/master.m3u8[?max_height=N]`, `application/vnd.apple.mpegurl`.
+`GET …/p/{vt}/master.m3u8[?max_height=N][&single=1]`, `application/vnd.apple.mpegurl`.
 
 YouTube's own master playlist, with:
 
@@ -109,9 +109,13 @@ YouTube's own master playlist, with:
 Order and attributes are YouTube's. Unknown `YT-EXT-*` attributes are left in;
 players ignore them.
 
-`max_height` (optional, 144 to 1080) lowers the cap, to save data or to give an
-external player a single quality. If no variant is that small, the smallest
-one is kept.
+Optional query parameters:
+
+- `max_height` (144 to 1080) lowers the cap, to save data. If no variant is that
+  small, the smallest one is kept.
+- `single=1` keeps only the best variant left (and its audio). For external
+  players: mpv and ffmpeg probe every variant on opening, downloading its first
+  two segments, several MB at 1080p that are thrown away.
 
 The audio is a separate rendition group (`TYPE=AUDIO`), not muxed into the
 video segments: hls.js, Safari/AVPlayer, mpv and ffmpeg all play that.
@@ -146,8 +150,9 @@ external player and opens it in the browser.
   and at most `YTDL_VIDEO_CACHE_MAX` (64) videos, least recently used dropped
   first.
 - Media playlists are fetched the first time a client asks for each one and
-  kept with the resolution (only what differs between segment URLs is kept,
-  ~50 KB for an hour of video).
+  kept with the resolution. Only what differs between segment URLs is kept:
+  under 100 KB per rendition for an hour of video, instead of the 1 MB YouTube
+  sends.
 - When a resolution has expired, or YouTube refuses a URL (403), the server
   resolves the video again and goes on with the same request. The URLs the
   player holds don't change: they name an itag and an index, and YouTube cuts
@@ -165,8 +170,10 @@ external player and opens it in the browser.
   segment or progressive transfers open at once (429, `Retry-After: 1`); the
   server, `YTDL_VIDEO_STREAMS_MAX` (48) (503, `Retry-After: 2`). A player has
   one or two open at a time.
-- **Bandwidth.** 720p is about 4 Mbit/s and 1080p60 about 6.5 Mbit/s through
-  the server, in and out.
+- **Bandwidth.** 720p is about 2.5 Mbit/s on average (4 Mbit/s peak) and
+  1080p60 about twice that, through the server, in and out. Relaying costs
+  ~20 ms of CPU per MB (measured on an i7-11700K), under 1% of a core per 720p
+  viewer.
 
 ## Errors
 
@@ -174,7 +181,7 @@ Error bodies are FastAPI's `{"detail": "…"}`.
 
 | Code | When |
 |---|---|
-| 400 | malformed `video_id`, `itag`, segment name or `max_height` |
+| 400 | malformed `video_id`, segment name, `max_height` or `single` |
 | 401 | JSON: no cookie or `mt`, or an invalid one. `/p/`: `vt` invalid, expired, for another video, or its session is gone |
 | 404 | the video is unavailable (removed, private, age- or region-restricted); an itag not in the master; a segment index out of range; no progressive format |
 | 422 | a live stream, an upcoming premiere or a stream that just ended |
@@ -206,9 +213,9 @@ so that works from the app's origin.
 fetches the same self-contained URLs.
 
 **Desktop.** `GET /api/video/{id}` with the cookie, then run the external
-player on `origin + hls`:
-- `mpv --force-media-title=<title> <url>` (mpv picks the best variant; add
-  `--hls-bitrate=<bits/s>` or use `?max_height=` to keep it lower);
+player on `origin + hls + "?single=1"` (plus `&max_height=N` for a lower
+quality):
+- `mpv --force-media-title=<title> <url>`;
 - or `vlc --meta-title=<title> <url>`.
 
 With neither installed, open `origin + progressive` in the browser. Seeking

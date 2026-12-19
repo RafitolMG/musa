@@ -193,6 +193,16 @@ PREVIEW_WARM_PER_MIN: int = int(_env("YTDL_PREVIEW_WARM_PER_MIN", "40"))
 PREVIEW_WARM_GLOBAL_PER_MIN: int = int(_env("YTDL_PREVIEW_WARM_GLOBAL_PER_MIN", "120"))
 PREVIEW_WARM_QUEUE_MAX: int = int(_env("YTDL_PREVIEW_WARM_QUEUE_MAX", "40"))
 
+# Watching a video through the server (docs/VIDEO.md). The playback token lives
+# for VIDEO_TOKEN_TTL_SEC or twice the video's duration, whichever is longer,
+# capped at VIDEO_TOKEN_TTL_MAX_SEC: an external player can't renew it.
+VIDEO_MAX_HEIGHT: int = int(_env("YTDL_VIDEO_MAX_HEIGHT", "1080"))
+VIDEO_TOKEN_TTL_SEC: int = int(_env("YTDL_VIDEO_TOKEN_TTL_SEC", str(6 * 3600)))
+VIDEO_TOKEN_TTL_MAX_SEC: int = int(_env("YTDL_VIDEO_TOKEN_TTL_MAX_SEC", str(24 * 3600)))
+VIDEO_CACHE_MAX: int = int(_env("YTDL_VIDEO_CACHE_MAX", "64"))
+VIDEO_STREAMS_PER_USER: int = int(_env("YTDL_VIDEO_STREAMS_PER_USER", "6"))
+VIDEO_STREAMS_MAX: int = int(_env("YTDL_VIDEO_STREAMS_MAX", "48"))
+
 # Max background download jobs (single video / playlist / tracklist import) that
 # run concurrently. Each is a long-running yt-dlp + ffmpeg pipeline that eats
 # CPU/disk/network and the shared YouTube cookies, so we bound them with a pool:
