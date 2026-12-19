@@ -65,7 +65,9 @@ export type ConnectHost = {
   switchAt(xfer: string, at: number): void
   abort(xfer: string): void
   activeChanged(active: Active, previous: Active): void
-  welcomed(active: Active): void
+  /** `claimOwed`: a claim made here that the server never confirmed (the
+   *  socket was down, or had died without the page knowing yet). */
+  welcomed(active: Active, claimOwed: boolean): void
   /** The socket is gone, and with it any transfer it was the target of: the
    *  server ends those as `offline` without an `abort`. */
   dropped(): void
@@ -163,6 +165,7 @@ class ConnectClient {
   private readonly seqs = new SeqFilter()
   private pending = new Map<string, (a: Ack) => void>()
   private host: ConnectHost | null = null
+  private claimOwed = false
   /** Told when the server says the session is gone. */
   onAuthLost: (() => void) | null = null
 
@@ -234,6 +237,7 @@ class ConnectClient {
     if (!this.wanted) return
     this.release()
     this.wanted = false
+    this.claimOwed = false
     window.clearTimeout(this.retry)
     const ws = this.ws
     this.dropSocket()
@@ -346,7 +350,9 @@ class ConnectClient {
           }
           this.ping()
         })
-        this.host?.welcomed(active)
+        const owed = this.claimOwed
+        this.claimOwed = false
+        this.host?.welcomed(active, owed)
         return
       }
       case 'pong':
@@ -416,6 +422,7 @@ class ConnectClient {
   }
 
   private setActive(active: Active) {
+    if (active.device === this.me.device && active.conn === this.me.conn) this.claimOwed = false
     const previous = this.view.active
     if (sameActive(active, previous)) return
     // The last state stays on screen while the device it came from was the
@@ -454,7 +461,13 @@ class ConnectClient {
 
   /** Playback starts here because of something done here: this plays now. */
   claim() {
-    if (this.view.live && !this.isPrimary()) this.send({ type: 'claim' })
+    if (!this.wanted || this.isPrimary()) return
+    // Owed until the server names this connection: a socket that died while
+    // the app was frozen in the background still looks open, and what goes
+    // out on it is lost. Android: the car plays there with the app in the
+    // background.
+    if (platform === 'android') this.claimOwed = true
+    if (this.view.live) this.send({ type: 'claim' })
   }
 
   /** Nothing loaded here any more. */
