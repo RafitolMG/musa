@@ -92,7 +92,7 @@ function DesktopBar({
             <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
             <ArtistLinks artist={cur.artist} className="block min-w-0 truncate text-[13px] text-ink-lo" />
           </div>
-          <PlayingOn className="text-xs" />
+          <PlayingOn />
         </div>
         <LikeCurrentButton />
       </div>
@@ -176,7 +176,7 @@ function MiniPlayer({ onExpand, behind }: { onExpand: () => void; behind: boolea
             {cur.title ?? cur.video_id}
           </span>
           {p.remote ? (
-            <PlayingOn className="text-xs" />
+            <PlayingOn />
           ) : (
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-lo">
               <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />

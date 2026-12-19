@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AppWindow, Monitor, MonitorSpeaker, Smartphone } from 'lucide-react'
 import { useAudioPlayer } from '@/features/player/AudioPlayerProvider'
 import { useT } from '@/shared/i18n'
-import { NowPlayingTick } from '@/shared/ui/NowPlayingTick'
+import { EqTick, NowPlayingTick } from '@/shared/ui/NowPlayingTick'
 import { MenuItem, Popover, Sheet, useIsDesktop, type Anchor } from '@/shared/ui/Overlay'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { connect, useConnect, type ConnectDevice } from './client'
@@ -22,7 +22,7 @@ export function DeviceIcon({ kind, className }: { kind: DeviceKind; className?: 
 
 /** Opens the list of the account's devices, to choose where the music plays.
  *  Only there while another device is connected. */
-export function DeviceButton({ big = false }: { big?: boolean }) {
+export function DeviceButton() {
   const t = useT()
   const cx = useConnect()
   const p = useAudioPlayer()
@@ -40,7 +40,7 @@ export function DeviceButton({ big = false }: { big?: boolean }) {
         aria-expanded={!!anchor}
         className={`focus-vis transport-btn ${p.remote ? 'is-on' : ''}`}
       >
-        <MonitorSpeaker className={big ? 'size-6' : 'size-5'} />
+        <MonitorSpeaker className="size-5" />
       </button>
       {anchor && <DevicePicker anchor={anchor} onClose={() => setAnchor(null)} />}
     </>
@@ -105,15 +105,19 @@ function DevicePicker({ anchor, onClose }: { anchor: Anchor; onClose: () => void
   )
 }
 
-/** The one line that says which device plays, while it's another one. */
-export function PlayingOn({ className = '' }: { className?: string }) {
+/** Under the song in the player bar and the mini player, while another
+ *  device plays: the label and bars of the now-playing header, with the
+ *  device lit as the picker lights it. */
+export function PlayingOn() {
   const t = useT()
   const p = useAudioPlayer()
   if (!p.remote) return null
   return (
-    <span data-testid="playing-on" className={`flex min-w-0 items-center gap-1.5 text-cool ${className}`}>
-      <DeviceIcon kind={p.remote.kind} className="size-3.5 shrink-0" />
-      <span className="truncate">{t('connect.playingOn', { device: p.remote.name })}</span>
+    <span data-testid="playing-on" className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-ink-lo">
+      <EqTick playing={p.isPlaying} inline />
+      <span className="truncate">
+        {t('connect.playingOn')} <span className="text-cool">{p.remote.name}</span>
+      </span>
     </span>
   )
 }
