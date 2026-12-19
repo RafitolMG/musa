@@ -529,6 +529,7 @@ export const es = {
   'search.searchVideos': 'Buscar «{q}» en YouTube',
   'search.views': { one: '{count} visualización', other: '{count} visualizaciones' },
   'search.moreOptions': 'Más opciones de descarga',
+  'search.downloadVideo': 'Descargar vídeo',
   'stats.window': 'Periodo',
   'stats.week': 'Semana',
   'stats.month': 'Mes',

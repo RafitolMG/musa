@@ -5,6 +5,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { UpdateNotice } from '@/features/appUpdate/UpdateNotice'
 import { updatesSupported } from '@/features/appUpdate/appUpdate'
 import { AuthProvider, useAuth } from '@/features/auth/AuthProvider'
+import { resetVideoDownloads } from '@/features/capture/videoDownloads'
 import { AudioPlayerProvider } from '@/features/player/AudioPlayerProvider'
 import { AndroidAuto } from '@/features/player/AndroidAuto'
 import { OfflineProvider } from '@/features/offline/OfflineProvider'
@@ -75,7 +76,10 @@ function ForgetOnAccountChange() {
       holdDownloads(true)
       return
     }
-    if (last.current && last.current !== id) resetDownloads()
+    if (last.current && last.current !== id) {
+      resetDownloads()
+      resetVideoDownloads()
+    }
     last.current = id
     holdDownloads(false)
   }, [id])

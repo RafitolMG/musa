@@ -11,16 +11,18 @@ import { TrackRows, RowList } from "../widgets/collection.slint";
 import { LinkPanel, Cap } from "../capture.slint";
 import { CardGridSkeletons } from "library.slint";
 
-// A YouTube video from "videos": previews on click, downloads, or opens
-// the link panel for formats.
+// A YouTube video from "videos": previews on click (never kept), downloads
+// as a file to the computer, or opens the link panel for formats.
 export struct VideoItem {
     id: string,
     title: string,
     sub: string,
     thumb: string,
     duration: string,
+    // the file: 0 idle, 1 working, 2 saved, 3 failed
     dl: int,
     pct: int,
+    dl-error: string,
 }
 
 export global Srch {
@@ -249,7 +251,11 @@ component VideoRow inherits Rectangle {
             padding-top: 2px;
             spacing: 2px;
             Text { text: root.v.title; font-size: 15px; font-weight: 550; color: root.current ? Theme.hot-ink : Theme.ink-hi; wrap: word-wrap; overflow: elide; max-height: 40px; }
-            Text { text: root.v.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
+            if root.v.dl == 1: Text {
+                text: T.tr("track.downloading") + " " + root.v.pct + (T.lang == "es" ? " %" : "%");
+                font-family: Theme.pixel; font-size: 14px; color: Theme.cool;
+            }
+            if root.v.dl != 1: Text { text: root.v.dl == 3 ? root.v.dl-error : root.v.sub; font-size: 13px; color: root.v.dl == 3 ? Theme.crit : Theme.ink-lo; overflow: elide; }
         }
         // side by side from sm up, one over the other below
         Rectangle {
@@ -263,7 +269,7 @@ component VideoRow inherits Rectangle {
                     icon: root.v.dl == 2 ? Icons.check : Icons.cloud-download;
                     tint: Theme.cool;
                     enabled: root.v.dl != 2;
-                    label: T.tr("track.download");
+                    label: T.tr(root.v.dl == 2 ? "capture.done" : "search.downloadVideo");
                     clicked => { Srch.download-video(root.index); }
                 }
             }

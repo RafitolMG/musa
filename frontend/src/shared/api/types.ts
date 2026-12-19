@@ -132,6 +132,9 @@ export type LibraryItem = {
   file_size: number | null
   added_at: string
   source_playlist_title: string | null
+  /** A preview that is never kept in the catalog, however long it plays: a
+   *  plain YouTube video (Search › Videos), not a song. */
+  no_keep?: boolean
 }
 
 export type LibraryResponse = {
@@ -626,7 +629,12 @@ export type WsEvent =
       reused?: number
       skipped?: number
     }
-  | { type: 'error'; message: string }
+  | {
+      type: 'error'
+      message: string
+      /** 'not_music': a library import of something that isn't music. */
+      reason?: string
+    }
   | { type: 'cancelled' }
 
 export type YtmSync = {

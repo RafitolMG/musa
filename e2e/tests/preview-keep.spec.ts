@@ -3,7 +3,7 @@
 // my library) and logs the play once it's there. The queue then has it from
 // the catalog, without cutting the song that's playing.
 import type { Page, Request } from '@playwright/test'
-import { audioState, expect, expectAudible, expectNowPlaying, playerBar, seekNearEnd, test, track } from './fixtures'
+import { audioState, expect, expectAudible, expectNowPlaying, playerBar, seekNearEnd, test, track, video } from './fixtures'
 
 const waltz = track('Blue Lantern Waltz')
 const path = (r: Request) => new URL(r.url()).pathname
@@ -147,4 +147,27 @@ test('a preview the server will not keep stays a preview, quietly, and is not as
   await page.waitForTimeout(1_000)
   expect(keeps.length).toBe(1)
   expect(listens).toEqual([])
+})
+
+test('a video from Search › Videos plays as a preview, but it is never kept and its play not counted', async ({ page, apiURL }) => {
+  const bike = video(/Bike Chain/)
+  const keeps = record(page, (r) => r.method() === 'POST' && path(r).endsWith('/keep'))
+  const listens = record(page, (r) => r.method() === 'POST' && path(r) === '/api/track/listen')
+  await page.goto('/search?q=bike+chain&type=videos')
+  await page.getByRole('main').getByRole('button', { name: `Listen without downloading: ${bike.title}`, exact: true }).click()
+  await expectNowPlaying(page, bike.title)
+  await expectAudible(page)
+  await page.clock.fastForward('00:21')
+  await page.clock.fastForward('00:05')
+  await page.waitForTimeout(1_000)
+  expect(keeps).toEqual([])
+  await expect(playerBar(page).like).toHaveCount(0)
+  expect((await audioState(page)).src).toContain(`/api/preview/${bike.id}`)
+
+  await playerBar(page).close.click()
+  await expect(playerBar(page).root).toBeHidden()
+  await page.waitForTimeout(1_000)
+  expect(listens).toEqual([])
+  const state = (await (await page.request.get(`${apiURL}/api/preview/${bike.id}/keep`)).json()) as { status: string }
+  expect(state.status).toBe('none')
 })

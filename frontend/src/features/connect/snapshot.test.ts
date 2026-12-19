@@ -67,6 +67,15 @@ test('a track from another client gets the app shape', () => {
   assert.equal(toTracks([song('a'), 3]), null)
 })
 
+test('a preview that is never kept stays so on the other device', () => {
+  const video = { video_id: 'v', codec: 'preview', bitrate: '0', no_keep: true }
+  assert.equal(toTrack(video)!.no_keep, true)
+  assert.equal(parseSnapshot(wire({ queue: [song('a'), video], order: [0, 1], pos: 1 }))!.queue[1].no_keep, true)
+  // Only a plain true counts, and a song doesn't grow the field.
+  assert.equal('no_keep' in toTrack({ ...video, no_keep: 'yes' })!, false)
+  assert.equal('no_keep' in toTrack(song('a'))!, false)
+})
+
 test('an order is a permutation of the queue', () => {
   assert.equal(isOrder([1, 0, 2], 3), true)
   assert.equal(isOrder([1, 0], 3), false)

@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import { FileTransfer } from '@capacitor/file-transfer'
+import { api } from '@/shared/api/client'
 import type { MsgKey } from '@/shared/i18n'
 
 /** Native counterpart in android/.../FileSaverPlugin.java. */
@@ -71,6 +72,14 @@ export async function saveUrlToDevice(url: string, filename: string): Promise<vo
     return
   }
   await FileSaver.downloadUrl({ url, filename })
+}
+
+/** Save the file a finished job left on the server. It can be fetched once. */
+export async function saveJobFile(jobId: string, filename: string): Promise<void> {
+  // /api/file is media-token authed and the native saver fetches outside the
+  // WebView (no cookie jar), so the URL has to carry a token: fileUrl mints
+  // the file-scoped one.
+  await saveUrlToDevice(await api.fileUrl(jobId), filename)
 }
 
 /** Save text generated in the page (the playlist JSON export) to the device. */

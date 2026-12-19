@@ -99,12 +99,20 @@ pub struct Track {
     pub listens: Option<i64>,
     /// YouTube Music rows carry the catalog row when the song is already here.
     pub catalog: Option<Box<Track>>,
+    /// A plain YouTube video (search's Videos), not a song: it only ever
+    /// plays as a preview, never kept into the catalog.
+    pub no_keep: bool,
 }
 
 impl Track {
     /// In the catalog, so it plays from the server's file.
     pub fn playable(&self) -> bool {
         !self.codec.is_empty()
+    }
+
+    /// A preview the server can keep once its play counts (keep.rs).
+    pub fn keepable(&self) -> bool {
+        !self.playable() && !self.no_keep
     }
 }
 
@@ -606,6 +614,16 @@ mod tests {
         assert_eq!((pending.status.as_str(), pending.job_id.as_str()), ("pending", "j1"));
         let busy = k(serde_json::json!({ "status": "busy" }));
         assert!(busy.track.is_none() && busy.job_id.is_empty());
+    }
+
+    #[test]
+    fn only_a_song_preview_is_kept() {
+        let song = super::Track { video_id: "a".into(), codec: "mp3".into(), ..Default::default() };
+        let preview = super::Track { video_id: "b".into(), ..Default::default() };
+        let video = super::Track { no_keep: true, ..preview.clone() };
+        assert!(!song.keepable() && preview.keepable() && !video.keepable());
+        let back: super::Track = serde_json::from_value(serde_json::to_value(&video).unwrap()).unwrap();
+        assert!(back.no_keep);
     }
 
     #[test]
