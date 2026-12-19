@@ -5,7 +5,8 @@ import { errorText } from '@/shared/api/errorText'
 import { ACTIVE_STATUSES, type JobRow, type JobStatus } from '@/shared/api/types'
 import { useLibrary } from '@/features/tracks/likes'
 import { usePlayFrom } from '@/features/tracks/play'
-import { SAVE_LOCATION, saveUrlToDevice, savesNatively } from '@/shared/lib/fileSaver'
+import { SAVE_LOCATION, saveJobFile, savesNatively } from '@/shared/lib/fileSaver'
+import { rememberSavedVideo, youtubeId } from '@/features/video/savedVideos'
 import { fmtPercent, fmtRelative, useT } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
@@ -17,16 +18,6 @@ export const isActive = (s: JobStatus) => ACTIVE_STATUSES.includes(s)
 /** The url the server gives a track-list import, which has none of its own. */
 const TRACKLIST_IMPORT_URL = 'tracklist-import'
 
-function videoIdOf(url: string): string | null {
-  try {
-    const u = new URL(url)
-    if (u.hostname.endsWith('youtu.be')) return u.pathname.slice(1) || null
-    return u.searchParams.get('v')
-  } catch {
-    return null
-  }
-}
-
 export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: boolean }) {
   const t = useT()
   const qc = useQueryClient()
@@ -37,7 +28,7 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
   const status = live.status ?? job.status
   const pct = live.progress ?? job.progress_pct
   const lib = useLibrary()
-  const vid = job.is_playlist ? null : videoIdOf(job.url)
+  const vid = job.is_playlist ? null : youtubeId(job.url)
   const landed = vid && job.status === 'done' ? lib.data?.items.find((x) => x.video_id === vid) : undefined
 
   const after = {
@@ -53,8 +44,18 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
   // here until fetched once.
   const fileName = job.file_name
   const save = useMutation({
-    mutationFn: async (name: string) => saveUrlToDevice(await api.fileUrl(job.id), name),
-    onSuccess: () => {
+    mutationFn: (name: string) => saveJobFile(job.id, name),
+    onSuccess: (saved) => {
+      const videoId = youtubeId(job.url)
+      if (videoId) {
+        rememberSavedVideo(saved, {
+          video_id: videoId,
+          title: job.title,
+          channel: job.uploader,
+          thumbnail: job.thumbnail_url,
+          duration_sec: job.duration_sec,
+        })
+      }
       if (savesNatively()) toast({ message: t('downloads.saved', { where: t(SAVE_LOCATION) }), variant: 'success' })
     },
     ...after,

@@ -127,9 +127,57 @@ export const isIOS =
     (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
       (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)))
 
+// While the video player is open it has the browser's session (the lock screen
+// on iOS, media keys, the OS media controls): what the music sets meanwhile is
+// kept here and goes back when the player lets go. Android's native session
+// stays the music's.
+let lent = false
+const kept: {
+  metadata: MediaMetadata | null
+  state: MediaSessionPlaybackState
+  position: MediaPositionState | null
+  handlers: Map<Action, MediaSessionActionHandler | null>
+} = { metadata: null, state: 'none', position: null, handlers: new Map() }
+
+const ALL_ACTIONS: Action[] = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto', 'seekbackward', 'seekforward', 'stop']
+
+function webHandler(action: Action, handler: MediaSessionActionHandler | null) {
+  try {
+    navigator.mediaSession.setActionHandler(action, handler)
+  } catch {
+    // Some browsers throw NotSupportedError for actions they don't implement
+    // (e.g. seekto on older Safari) — degrade gracefully rather than crash.
+  }
+}
+
+function webPosition(state: MediaPositionState | null) {
+  if (!navigator.mediaSession.setPositionState) return
+  try {
+    navigator.mediaSession.setPositionState(state ?? undefined)
+  } catch {
+    /* a position the browser rejects: it shows none */
+  }
+}
+
+/** Hand the browser's media session to the video player until the returned
+ *  function is called, which puts the music's back. */
+export function msLendWebSession(): () => void {
+  if (!hasWebMS || lent) return () => {}
+  lent = true
+  for (const action of ALL_ACTIONS) webHandler(action, null)
+  return () => {
+    if (!lent) return
+    lent = false
+    navigator.mediaSession.metadata = kept.metadata
+    navigator.mediaSession.playbackState = kept.state
+    for (const action of ALL_ACTIONS) webHandler(action, kept.handlers.get(action) ?? null)
+    webPosition(kept.position)
+  }
+}
+
 export function msSetMetadata(m: Meta | null): void {
   if (hasWebMS) {
-    navigator.mediaSession.metadata = m
+    kept.metadata = m
       ? new MediaMetadata({
           title: m.title,
           artist: m.artist,
@@ -137,6 +185,7 @@ export function msSetMetadata(m: Meta | null): void {
           artwork: artworkOf(m.artworkUrl),
         })
       : null
+    if (!lent) navigator.mediaSession.metadata = kept.metadata
   }
   if (isAndroid) {
     void NativeMedia.setMetadata(
@@ -155,7 +204,10 @@ export function msSetMetadata(m: Meta | null): void {
 /** 'buffering': meant to be playing, but no sound yet (loading, network, seek). */
 export function msSetPlaybackState(state: 'playing' | 'paused' | 'buffering' | 'none'): void {
   // The web session has no such state: there it stays "playing".
-  if (hasWebMS) navigator.mediaSession.playbackState = state === 'buffering' ? 'playing' : state
+  if (hasWebMS) {
+    kept.state = state === 'buffering' ? 'playing' : state
+    if (!lent) navigator.mediaSession.playbackState = kept.state
+  }
   if (isAndroid) void NativeMedia.setPlaybackState({ playbackState: state })
 }
 
@@ -171,12 +223,8 @@ export function msSetActionHandler(
 ): void {
   if (isIOS && (action === 'seekbackward' || action === 'seekforward')) handler = null
   if (hasWebMS) {
-    try {
-      navigator.mediaSession.setActionHandler(action, handler)
-    } catch {
-      // Some browsers throw NotSupportedError for actions they don't implement
-      // (e.g. seekto on older Safari) — degrade gracefully rather than crash.
-    }
+    kept.handlers.set(action, handler)
+    if (!lent) webHandler(action, handler)
   }
   if (isAndroid) {
     if (handler) void NativeMedia.setActionHandler({ action }, (d) => handler(d))
@@ -198,7 +246,8 @@ export function msSetPosition(durationSec: number, positionSec: number): void {
   // not via a zero rate, so we always report the real (positive) rate.
   const state = { duration, position, playbackRate: 1 }
   if (known && hasWebMS && navigator.mediaSession.setPositionState) {
-    navigator.mediaSession.setPositionState(state)
+    kept.position = state
+    if (!lent) navigator.mediaSession.setPositionState(state)
   }
   if (isAndroid) void NativeMedia.setPositionState(state)
 }

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
-import { errorText } from '@/shared/api/errorText'
+import { errorText, jobErrorText } from '@/shared/api/errorText'
 import { notePlaylistAdd } from '@/features/playlists/addedFlash'
 import { ACTIVE_STATUSES, type ExternalCatalogItem, type WsEvent } from '@/shared/api/types'
 
@@ -113,7 +113,7 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
       if (data.job.status === 'done') finish(true)
       else running(data.job.progress_pct ?? 0)
     } else if (data.type === 'done') finish(true)
-    else if (data.type === 'error') finish(false, data.message)
+    else if (data.type === 'error') finish(false, jobErrorText(data))
     else if (data.type === 'cancelled') cancelled()
   }
   ws.onclose = async () => {

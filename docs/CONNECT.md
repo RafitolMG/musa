@@ -247,6 +247,7 @@ State is sent whole and small (well under 1 KiB), **on every change only**:
 ```
 
 - `track` follows the client's track shape (the library item fields above). A preview has `codec: "preview"`. `track` is null when nothing is loaded.
+- A preview that is never kept (a plain YouTube video from Search › Videos) carries `no_keep: true`, wherever a track goes: players don't ask the server to keep it nor count its play. Other tracks leave the field out.
 - `seq` goes up by one with every state a connection sends. Receivers drop a state whose `seq` is not above the last one from that same `device` and `conn`.
   - The server drops a state whose `seq` is not above the last one on that socket, then **replaces `seq` with its own counter for the account** before keeping and relaying it. A reloaded tab keeps its `conn` but counts from 1 again; with the server's number, receivers still see it go up.
   - A receiver starts over from the `state` in each `welcome` (null after a server restart).

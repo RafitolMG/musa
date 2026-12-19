@@ -6,25 +6,12 @@ import type { AdminDevice, AdminDevicesResponse, AdminSystem, AdminTrack, AdminT
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { JobItem } from '@/features/queue/JobItem'
 import { Avatar } from '@/app/shell/ProfileMenu'
-import { fmtDuration } from '@/shared/lib/format'
+import { fmtBytes, fmtDuration } from '@/shared/lib/format'
 import { fmtNumber, fmtRelative, useT, type MsgKey, type TFn } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
 import { ConfirmButton } from '@/shared/ui/ConfirmButton'
 import { Chips, Notice, RowSkeletons } from '@/shared/ui/Section'
 import { useToast } from '@/shared/ui/ToastProvider'
-
-function fmtBytes(bytes: number | null | undefined): string {
-  if (bytes == null) return '—'
-  if (bytes < 1024) return `${bytes} B`
-  const units = ['KB', 'MB', 'GB', 'TB']
-  let n = bytes / 1024
-  let i = 0
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024
-    i++
-  }
-  return `${n.toFixed(n >= 100 ? 0 : 1)} ${units[i]}`
-}
 
 type Tab = 'overview' | 'users' | 'devices' | 'jobs' | 'storage' | 'system'
 

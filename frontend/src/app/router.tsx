@@ -25,6 +25,7 @@ const pages = {
   settings: () => import('@/pages/SettingsPage'),
   desktopApp: () => import('@/pages/DesktopAppPage'),
   admin: () => import('@/pages/AdminPage'),
+  video: () => import('@/pages/VideoPage'),
 }
 
 const HomePage = lazy(pages.home)
@@ -44,6 +45,7 @@ const ImportPage = lazy(pages.import)
 const SettingsPage = lazy(pages.settings)
 const DesktopAppPage = lazy(pages.desktopApp)
 const AdminPage = lazy(pages.admin)
+const VideoPage = lazy(pages.video)
 
 /** Once signed in, fetch every page chunk while the browser is idle so moving
  *  around never waits on a network round trip for code. */
@@ -102,6 +104,8 @@ export function AppRouter() {
           <Route path="import" element={<ImportPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="app" element={<DesktopAppPage />} />
+          <Route path="video/local/:key" element={<VideoPage />} />
+          <Route path="video/:id" element={<VideoPage />} />
           <Route
             path="admin"
             element={

@@ -135,6 +135,7 @@ pub struct App {
     pub radio_seed: RefCell<Option<Track>>,
     pub lib: RefCell<crate::pages::library::LibState>,
     pub search: RefCell<crate::pages::search::SearchState>,
+    pub videos: RefCell<crate::pages::videos::VideosState>,
     pub cap: RefCell<crate::pages::capture::Capture>,
     pub jobs: RefCell<crate::pages::jobs::JobsState>,
     pub import: RefCell<crate::pages::import::ImportState>,
@@ -204,6 +205,7 @@ impl App {
             radio_seed: RefCell::default(),
             lib: RefCell::default(),
             search: RefCell::default(),
+            videos: RefCell::default(),
             cap: RefCell::default(),
             jobs: RefCell::default(),
             import: RefCell::default(),
@@ -238,6 +240,7 @@ impl App {
         app.wire_downloads(ui);
         app.wire_library(ui);
         app.wire_search(ui);
+        app.wire_videos(ui);
         app.wire_capture(ui);
         app.wire_jobs(ui);
         app.wire_import(ui);

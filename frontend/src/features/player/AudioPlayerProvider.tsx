@@ -642,9 +642,10 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   function countPlay(track: LibraryItem, gen: number) {
     playRecordedRef.current = true
     // A preview isn't in the catalog, where a play has to point: the server
-    // keeps the song, and counts the play once it's in.
+    // keeps the song, and counts the play once it's in. One that is never
+    // kept (a plain video) isn't counted at all.
     if (track.codec === 'preview') {
-      keptRef.current = { gen, videoId: track.video_id, accepted: keepPreview(track.video_id) }
+      if (!track.no_keep) keptRef.current = { gen, videoId: track.video_id, accepted: keepPreview(track.video_id) }
       return
     }
     void api

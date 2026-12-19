@@ -58,7 +58,7 @@ def jobs(monkeypatch, tmp_path):
     monkeypatch.setattr(routes.ytmusic, "clean_artists", lambda vid: None)
     monkeypatch.setattr(routes.ytDownloaderFunctions, "get_single_video_info", lambda url: {
         "id": url.rsplit("=", 1)[1], "title": "Kept", "uploader": "Someone",
-        "duration_sec": 200, "thumbnail": None, "webpage_url": url,
+        "duration_sec": 200, "thumbnail": None, "webpage_url": url, "is_music": True,
     })
 
     def download(url, codec, bitrate, dest, on_progress=None, apply_clean_artists=True):

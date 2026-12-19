@@ -1,16 +1,21 @@
 //! Search: your songs and the catalog first, then YouTube Music (songs,
 //! albums, artists) and plain YouTube videos. A pasted link opens the link
-//! panel instead.
+//! panel instead. A video opens in the system's video player
+//! (pages/videos.rs), and downloads as a file to the computer, not into the
+//! library.
 
 use crate::app::{App, Route};
+use crate::downloads::SOCKET_LOST;
 use crate::lists::Target;
 use crate::menu::split_artists;
 use crate::model::{AlbumCard, Discover, SearchResult, Track};
 use crate::pages::collection::fold;
+use crate::pages::videos::VideoMeta;
 use crate::player::cmd::PlayerCmd;
 use crate::*;
 use serde::Deserialize;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use serde_json::{json, Value};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -19,6 +24,10 @@ const SONGS: &str = "search.songs";
 const REMOTE: &str = "search.remote";
 const ARTISTS: &str = "search.artists";
 const ALBUMS: &str = "search.albums";
+/// Times in a row a video's job is followed again after its socket drops
+/// with nothing new heard, and the wait before each.
+const FOLLOW_RETRIES: u32 = 3;
+const FOLLOW_RETRY_MS: u64 = 2000;
 
 #[derive(Default)]
 pub struct SearchState {
@@ -37,6 +46,60 @@ pub struct SearchState {
     /// The songs the rows play, and the videos as tracks.
     songs: Vec<Track>,
     video_tracks: Vec<Track>,
+    /// Videos saved as files, by id, whatever the search: a row found
+    /// again shows how its download goes.
+    files: HashMap<String, VideoFile>,
+    /// And what they are, for the list of saved videos once they land.
+    file_meta: HashMap<String, Track>,
+}
+
+/// A video on its way to the computer. Not one of `Downloads`: those make
+/// it a song in the library.
+#[derive(Clone, Default)]
+struct VideoFile {
+    /// 1 running (the server's job, then the save), 2 saved, 3 failed
+    phase: i32,
+    pct: i32,
+    error: String,
+    job: String,
+    /// Done on the server, but the save dialog was closed: the next click
+    /// asks again for the same file.
+    unsaved: Option<String>,
+}
+
+/// What an event of a video's job means for its row.
+#[derive(Debug, PartialEq)]
+enum FileEv {
+    Pct(i32),
+    /// Over on the server, with the file's name (none if it made no file).
+    Done(Option<String>),
+    Failed(String),
+    Cancelled,
+    /// The socket dropped.
+    Lost,
+    Other,
+}
+
+fn file_event(ev: &Value) -> FileEv {
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let pct = |v: Option<&Value>| FileEv::Pct(v.and_then(Value::as_f64).unwrap_or(0.0).round() as i32);
+    match ev.get("type").and_then(Value::as_str).unwrap_or_default() {
+        SOCKET_LOST => FileEv::Lost,
+        "snapshot" => {
+            let j = &ev["job"];
+            match j.get("status").and_then(Value::as_str).unwrap_or_default() {
+                "error" | "interrupted" => FileEv::Failed(s(j, "error_message").unwrap_or_default()),
+                "cancelled" => FileEv::Cancelled,
+                // a finished one's `done` comes next, with the file's name
+                _ => pct(j.get("progress_pct")),
+            }
+        }
+        "progress" => pct(ev.get("value")),
+        "done" => FileEv::Done(s(ev, "filename").filter(|n| !n.is_empty())),
+        "error" => FileEv::Failed(s(ev, "message").unwrap_or_default()),
+        "cancelled" => FileEv::Cancelled,
+        _ => FileEv::Other,
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -123,21 +186,16 @@ impl App {
         });
         on!(on_top_open, |app| app.search_top_open());
         on!(on_top_play, |app| app.search_top_play());
-        on!(on_play_video, |app, i| {
+        on!(on_watch_video, |app, i| {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
             if let Some(t) = t {
-                if app.ui().global::<Srch>().get_playing_video() == t.video_id.as_str() {
-                    app.player_cmd(PlayerCmd::Toggle);
-                } else {
-                    app.player_cmd(PlayerCmd::load(vec![t], 0, String::new(), None));
-                }
+                app.watch_video(t.video_id, t.title);
             }
         });
         on!(on_download_video, |app, i| {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
             if let Some(t) = t {
-                app.download_track(&t, true);
-                app.search_render_videos();
+                app.download_video(&t);
             }
         });
         on!(on_video_options, |app, i| {
@@ -504,6 +562,7 @@ impl App {
                 thumbnail_url: v.thumbnail.clone(),
                 duration_sec: v.duration_seconds,
                 source_url: v.url.clone(),
+                no_keep: true,
                 ..Default::default()
             })
             .collect();
@@ -512,25 +571,24 @@ impl App {
             .map(|v| {
                 let views = v.view_count.map(|n| self.tp("search.views", &[("n", &n.to_string()), ("count", &fmt::number(&lang, n))]));
                 let sub = [Some(v.channel.clone()).filter(|c| !c.is_empty()), views].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-                let d = self.downloads.borrow().by_video.get(&v.id).cloned().unwrap_or_default();
+                let f = self.search.borrow().files.get(&v.id).cloned().unwrap_or_default();
                 VideoItem {
                     id: v.id.clone().into(),
                     title: v.title.clone().into(),
                     sub: sub.into(),
                     thumb: v.thumbnail.clone().into(),
                     duration: v.duration_seconds.map(fmt::duration).unwrap_or_default().into(),
-                    dl: d.phase,
-                    pct: d.pct,
+                    dl: f.phase,
+                    pct: f.pct,
+                    dl_error: f.error.into(),
                 }
             })
             .collect();
-        self.warm_list("search.videos", &tracks, tracks.len());
         self.search.borrow_mut().video_tracks = tracks;
         g.set_videos(ModelRc::new(VecModel::from(items)));
-        self.search_sync_playing();
     }
 
-    /// The top result's play key and the playing video follow the player.
+    /// The top result's play key follows the player.
     pub fn search_sync_playing(&self) {
         let (key, playing) = match self.remote_state() {
             Some(st) => (st.track.map(|t| t.video_id), st.playing),
@@ -543,7 +601,6 @@ impl App {
         let g = ui.global::<Srch>();
         let top = g.get_top();
         g.set_top_playing(playing && key.as_deref() == Some(top.id.as_str()) && top.kind != "artist");
-        g.set_playing_video(if playing { key.unwrap_or_default() } else { String::new() }.into());
     }
 
     /// The top result's card: an artist opens; a song doesn't (its button plays it).
@@ -580,4 +637,154 @@ impl App {
         }
     }
 
+    /// The video as a file on the computer: the server downloads it (its
+    /// "video" preset, an MP4) and it's saved where the person picks, as
+    /// from the link panel.
+    fn download_video(self: &Rc<Self>, t: &Track) {
+        let id = t.video_id.clone();
+        let f = self.search.borrow().files.get(&id).cloned().unwrap_or_default();
+        if matches!(f.phase, 1 | 2) {
+            return;
+        }
+        if let Some(name) = f.unsaved {
+            return self.video_save(id, f.job, name);
+        }
+        self.set_video_file(&id, VideoFile { phase: 1, ..Default::default() });
+        self.search.borrow_mut().file_meta.insert(id.clone(), t.clone());
+        let url = if t.source_url.is_empty() { format!("https://www.youtube.com/watch?v={id}") } else { t.source_url.clone() };
+        let api = self.api();
+        // ext and resolution are what the Downloads page shows for it
+        let body = json!({ "url": url, "format_code": "video", "ext": "mp4", "resolution": "MP4" });
+        self.fetch(async move { api.post::<Value>("/api/download", body).await }, move |app, r| {
+            match r.map(|v| v.get("job_id").and_then(Value::as_str).unwrap_or_default().to_string()) {
+                Ok(job) if !job.is_empty() => {
+                    app.set_video_file(&id, VideoFile { phase: 1, job: job.clone(), ..Default::default() });
+                    app.video_follow(id, job, 0);
+                    // the count of running downloads in the nav
+                    app.poll_jobs();
+                }
+                Ok(_) => app.video_failed(&id, String::new()),
+                Err(e) => {
+                    app.video_failed(&id, e.message.clone());
+                    app.toast_error(&if e.message.is_empty() { app.t("track.downloadFailed") } else { e.message });
+                }
+            }
+        });
+    }
+
+    /// Follow the video's job on its progress socket until the server has
+    /// the file, then save it.
+    fn video_follow(self: &Rc<Self>, id: String, job: String, attempt: u32) {
+        let (task, mut rx) = self.job_socket(&job);
+        let weak = Rc::downgrade(self);
+        let _ = slint::spawn_local(async move {
+            let mut end = FileEv::Lost;
+            // live progress came: a drop after it starts the count over
+            let mut live = false;
+            while let Some(ev) = rx.recv().await {
+                let Some(app) = weak.upgrade() else { break };
+                match file_event(&ev) {
+                    FileEv::Pct(pct) => {
+                        live |= ev.get("type").and_then(Value::as_str) == Some("progress");
+                        app.video_progress(&id, pct);
+                    }
+                    FileEv::Other => {}
+                    e => {
+                        end = e;
+                        break;
+                    }
+                }
+            }
+            task.abort();
+            let Some(app) = weak.upgrade() else { return };
+            match end {
+                FileEv::Done(Some(name)) => app.video_save(id, job, name),
+                FileEv::Done(None) => app.video_failed(&id, String::new()),
+                FileEv::Failed(msg) => app.video_failed(&id, msg),
+                // from the Downloads page
+                FileEv::Cancelled => app.set_video_file(&id, VideoFile::default()),
+                _ => {
+                    let attempt = if live { 0 } else { attempt + 1 };
+                    if attempt > FOLLOW_RETRIES {
+                        let msg = app.t("capture.lostConnection");
+                        return app.video_failed(&id, msg);
+                    }
+                    let weak = Rc::downgrade(&app);
+                    slint::Timer::single_shot(Duration::from_millis(FOLLOW_RETRY_MS), move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.video_follow(id, job, attempt);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    fn video_progress(&self, id: &str, pct: i32) {
+        let f = self.search.borrow().files.get(id).cloned();
+        if let Some(f) = f.filter(|f| f.phase == 1 && f.pct != pct) {
+            self.set_video_file(id, VideoFile { pct, ..f });
+        }
+    }
+
+    /// The server has the file: where to keep it, then fetch it there.
+    fn video_save(self: &Rc<Self>, id: String, job: String, name: String) {
+        self.set_video_file(&id, VideoFile { phase: 1, pct: 100, job: job.clone(), ..Default::default() });
+        self.fetch(crate::pages::capture::save_job_file(self.api(), job.clone(), name.clone()), move |app, r| match r {
+            Ok(Some(path)) => {
+                app.set_video_file(&id, VideoFile { phase: 2, pct: 100, job, ..Default::default() });
+                let t = app.search.borrow().file_meta.get(&id).cloned().unwrap_or_default();
+                let meta = VideoMeta { video_id: id, title: t.title, channel: t.artist, thumbnail: t.thumbnail_url, duration_sec: t.duration_sec };
+                app.video_saved(meta, &path);
+            }
+            Ok(None) => app.set_video_file(&id, VideoFile { job, unsaved: Some(name), ..Default::default() }),
+            Err(e) => {
+                let msg = format!("{}: {}", app.t("capture.saveFailed"), e.message);
+                app.video_failed(&id, msg);
+            }
+        });
+    }
+
+    fn video_failed(&self, id: &str, msg: String) {
+        let error = if msg.is_empty() { self.t("track.downloadFailed") } else { msg };
+        self.set_video_file(id, VideoFile { phase: 3, error, ..Default::default() });
+    }
+
+    /// Keep how the video's download goes, and show it on its row if the
+    /// row is on screen.
+    fn set_video_file(&self, id: &str, f: VideoFile) {
+        let (phase, pct, error) = (f.phase, f.pct, SharedString::from(f.error.as_str()));
+        self.search.borrow_mut().files.insert(id.to_string(), f);
+        let rows = self.ui().global::<Srch>().get_videos();
+        for i in 0..rows.row_count() {
+            if let Some(mut v) = rows.row_data(i).filter(|v| v.id == id) {
+                v.dl = phase;
+                v.pct = pct;
+                v.dl_error = error.clone();
+                rows.set_row_data(i, v);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{file_event, FileEv};
+    use serde_json::json;
+
+    #[test]
+    fn a_video_jobs_events_read_for_its_row() {
+        let snap = |status: &str, pct: f64| json!({ "type": "snapshot", "job": { "id": "j", "status": status, "progress_pct": pct, "error_message": "gone" } });
+        assert_eq!(file_event(&snap("downloading", 41.6)), FileEv::Pct(42));
+        // the name comes in the `done` right after
+        assert_eq!(file_event(&snap("done", 100.0)), FileEv::Pct(100));
+        assert_eq!(file_event(&snap("interrupted", 10.0)), FileEv::Failed("gone".into()));
+        assert_eq!(file_event(&snap("cancelled", 10.0)), FileEv::Cancelled);
+        assert_eq!(file_event(&json!({ "type": "progress", "value": 7.2 })), FileEv::Pct(7));
+        assert_eq!(file_event(&json!({ "type": "status", "value": "merging" })), FileEv::Other);
+        assert_eq!(file_event(&json!({ "type": "done", "filename": "A video.mp4" })), FileEv::Done(Some("A video.mp4".into())));
+        assert_eq!(file_event(&json!({ "type": "done", "filename": null, "imported": 1 })), FileEv::Done(None));
+        assert_eq!(file_event(&json!({ "type": "error", "message": "nope" })), FileEv::Failed("nope".into()));
+        assert_eq!(file_event(&json!({ "type": crate::downloads::SOCKET_LOST })), FileEv::Lost);
+    }
 }

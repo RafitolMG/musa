@@ -111,7 +111,7 @@ def test_a_download_lands_in_the_playlist(monkeypatch, tmp_path):
     _playlist("pl-rec-land", USER)
     monkeypatch.setattr(routes.ytDownloaderFunctions, "get_single_video_info", lambda url: {
         "id": vid, "title": "t", "uploader": "a", "thumbnail": None, "duration_sec": 200,
-        "webpage_url": f"https://www.youtube.com/watch?v={vid}",
+        "webpage_url": f"https://www.youtube.com/watch?v={vid}", "is_music": True,
     })
     monkeypatch.setattr(routes, "_submit_job", lambda target: target())
     req = routes.DownloadRequest(url=f"https://www.youtube.com/watch?v={vid}", format_code="mp3-320", playlist_id="pl-rec-land")

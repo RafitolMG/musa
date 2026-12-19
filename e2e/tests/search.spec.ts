@@ -23,12 +23,26 @@ const section = (page: Page, title: string) =>
 const remoteButton = (page: Page, title: string) =>
   page.getByRole('button', { name: `Listen without downloading: ${title}`, exact: true })
 const remoteRow = (page: Page, title: string) => page.getByRole('listitem').filter({ has: remoteButton(page, title) })
+/** A YouTube video: tapping it opens the video player. */
+const watchLink = (page: Page, title: string) => page.getByRole('link', { name: `Watch: ${title}`, exact: true })
+const videoRow = (page: Page, title: string) => page.getByRole('listitem').filter({ has: watchLink(page, title) })
 const recent = (page: Page) => section(page, 'Recent searches')
 
 async function search(page: Page, q: string) {
   await page.goto('/search')
   await searchBox(page).fill(q)
   await expect(page).toHaveURL(new RegExp(`[?&]q=${encodeURIComponent(q).replace(/%20/g, '(\\+|%20)')}`))
+}
+
+/** The bodies the page sends to /api/download. */
+async function recordDownloads(page: Page): Promise<Record<string, unknown>[]> {
+  const asked: Record<string, unknown>[] = []
+  await page.route('**/api/download', (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>
+    asked.push(body)
+    return route.continue()
+  })
+  return asked
 }
 
 async function jobCount(page: Page, apiURL: string) {
@@ -79,7 +93,7 @@ test.describe('results', () => {
 
     await tab(page, 'Videos').click()
     await expect(page).toHaveURL(/[?&]type=videos/)
-    await expect(remoteButton(page, 'Driftwood')).toBeVisible()
+    await expect(watchLink(page, 'Driftwood')).toBeVisible()
     await expect(page.getByRole('button', { name: 'More download options' }).first()).toBeVisible()
 
     await tab(page, 'All').click()
@@ -176,18 +190,73 @@ test.describe('results', () => {
     await expect(page.getByText('Nothing matches "glass harbor"')).toBeVisible()
   })
 
-  test('the Videos tab lists YouTube videos and previews one', async ({ page }) => {
+  test('the Videos tab lists YouTube videos and opens one in the video player', async ({ page }) => {
     const bike = video(/Bike Chain/)
     await search(page, 'bike chain')
     await tab(page, 'Videos').click()
-    const row = page.getByRole('listitem').filter({ has: remoteButton(page, bike.title) })
+    const row = videoRow(page, bike.title)
     await expect(row).toContainText(bike.channel)
     await expect(row).toContainText(/views/)
-    const preview = page.waitForResponse((r) => r.url().includes(`/api/preview/${bike.id}`) && r.status() < 300)
-    await remoteButton(page, bike.title).click()
-    await preview
-    await expectNowPlaying(page, bike.title)
-    await expectAudible(page)
+    // Not a song: no audio preview.
+    await expect(remoteButton(page, bike.title)).toHaveCount(0)
+    await watchLink(page, bike.title).click()
+    await expect(page).toHaveURL(`/video/${bike.id}`)
+    await expect(page.getByRole('heading', { name: bike.title })).toBeVisible()
+  })
+
+  test('a video from the Videos tab downloads to the device, not to the library', async ({ page, apiURL }) => {
+    const bike = video(/Bike Chain/)
+    const asked = await recordDownloads(page)
+    const keeps: string[] = []
+    page.on('request', (r) => {
+      if (r.url().includes('/keep')) keeps.push(r.url())
+    })
+    await search(page, 'bike chain')
+    await tab(page, 'Videos').click()
+    const row = videoRow(page, bike.title)
+    const saved = page.waitForEvent('download')
+    await row.getByRole('button', { name: 'Download video' }).click()
+    const file = await saved
+    expect(file.suggestedFilename()).toBe('Fixing_a_Squeaky_Bike_Chain_in_5_Minutes.mp4')
+    expect(await file.failure()).toBeNull()
+    await expect(row.getByLabel('Saved to your device')).toBeVisible()
+    expect(asked.map((b) => [b.format_code, b.ext, b.resolution, b.as_file])).toEqual([['video', 'mp4', 'MP4', undefined]])
+
+    // Not in my library, nor in the catalog.
+    const library = (await (await page.request.get(`${apiURL}/api/library`)).json()) as { items: { video_id: string }[] }
+    expect(library.items.map((i) => i.video_id)).not.toContain(bike.id)
+    const state = (await (await page.request.get(`${apiURL}/api/preview/${bike.id}/keep`)).json()) as { status: string }
+    expect(state.status).toBe('none')
+    expect(keeps).toEqual([])
+  })
+
+  test('a video download shows its progress, and once cancelled it is offered again', async ({ page, apiURL }) => {
+    const waves = video(/Ocean Waves/)
+    await recordDownloads(page)
+    await search(page, 'ocean waves')
+    await tab(page, 'Videos').click()
+    const row = videoRow(page, waves.title)
+    await row.getByRole('button', { name: 'Download video' }).click()
+    await expect(row.getByRole('progressbar', { name: 'Downloading…' })).toBeVisible()
+    await expect(row.getByText(/^Downloading… \d+%$/)).toBeVisible()
+
+    const { jobs } = (await (await page.request.get(`${apiURL}/api/jobs`)).json()) as { jobs: { id: string; url: string }[] }
+    const job = jobs.find((j) => j.url.includes(waves.id))!
+    expect((await page.request.post(`${apiURL}/api/jobs/${job.id}/cancel`)).ok()).toBe(true)
+    await expect(row.getByRole('button', { name: 'Download video' })).toBeVisible()
+    await expect(row).toContainText(waves.channel)
+  })
+
+  test('a video download that fails says why in its row', async ({ page }) => {
+    const bike = video(/Bike Chain/)
+    await page.route('**/api/download', (route) => route.fulfill({ status: 502, json: { detail: 'upstream unavailable' } }))
+    await search(page, 'bike chain')
+    await tab(page, 'Videos').click()
+    const row = videoRow(page, bike.title)
+    await row.getByRole('button', { name: 'Download video' }).click()
+    await expect(row).toContainText('The server failed. Try again.')
+    // It can be tried again.
+    await expect(row.getByRole('button', { name: 'Download video' })).toBeVisible()
   })
 
   test('nothing matching says so', async ({ page }) => {

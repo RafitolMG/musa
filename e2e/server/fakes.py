@@ -83,7 +83,18 @@ def _formats(video_id: str) -> list[dict]:
         "height": 360, "width": 640, "fps": 30, "filesize": 9_500_000,
         "url": direct + "&itag=18", "format_note": "360p",
     }]
-    return audio + video + progressive
+    # What the video player streams (backend/src/video_stream.py). No height
+    # nor size, so no download picks it.
+    hls = [{
+        "format_id": "hls-230", "ext": "mp4", "acodec": "none", "vcodec": "avc1.4d401e",
+        "protocol": "m3u8_native", "url": _hls_master(video_id), "manifest_url": _hls_master(video_id),
+        "format_note": "hls",
+    }]
+    return audio + video + progressive + hls
+
+
+def _hls_master(video_id: str) -> str:
+    return f"https://{FAKE_MEDIA_HOST}/api/manifest/hls_variant/id/{video_id}/file/index.m3u8"
 
 
 def _flat_entry(item: dict, *, music_meta: bool = False) -> dict:
@@ -852,9 +863,65 @@ def _spotify(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, text=page, headers={"content-type": "text/html"}, request=request)
 
 
+_HLS_PLAYLIST_RE = re.compile(r"^/api/manifest/hls_playlist/id/([\w-]+)/itag/(\d+)/")
+_HLS_SEGMENT_RE = re.compile(r"^/videoplayback/id/[\w-]+/itag/(\d+)/sq/(\d+)/")
+
+
+def _hls_master_text(video_id: str) -> str:
+    from seed import HLS_AUDIO, HLS_VIDEO
+
+    def playlist(itag: str) -> str:
+        return f"https://{FAKE_MEDIA_HOST}/api/manifest/hls_playlist/id/{video_id}/itag/{itag}/file/index.m3u8"
+
+    lines = ["#EXTM3U", "#EXT-X-INDEPENDENT-SEGMENTS",
+             f'#EXT-X-MEDIA:URI="{playlist(HLS_AUDIO)}",TYPE=AUDIO,GROUP-ID="{HLS_AUDIO}",'
+             'DEFAULT=YES,AUTOSELECT=YES,NAME="Default"']
+    for itag, (w, h) in HLS_VIDEO.items():
+        lines += [f'#EXT-X-STREAM-INF:BANDWIDTH={w * h * 2},CODECS="avc1.4d401e,mp4a.40.2",'
+                  f'RESOLUTION={w}x{h},FRAME-RATE=30,AUDIO="{HLS_AUDIO}"', playlist(itag)]
+    return "\n".join(lines) + "\n"
+
+
+def _hls_media_text(video_id: str, itag: str) -> str | None:
+    path = os.path.join(MEDIA["hls"], f"{itag}.m3u8")
+    if not os.path.exists(path):
+        return None
+    out = []
+    with open(path) as f:
+        for line in f.read().splitlines():
+            m = re.fullmatch(rf"{itag}_(\d+)\.ts", line.strip())
+            out.append(f"https://{FAKE_MEDIA_HOST}/videoplayback/id/{video_id}/itag/{itag}/sq/{m.group(1)}/file/seg.ts"
+                       if m else line)
+    return "\n".join(out) + "\n"
+
+
+def _body(status: int, data: bytes, headers: dict[str, str], request: httpx.Request) -> httpx.Response:
+    # A stream, not content=: video_stream relays with aiter_raw(), which a
+    # response that already read its content refuses.
+    return httpx.Response(status, stream=httpx.ByteStream(data), request=request,
+                          headers={**headers, "content-length": str(len(data))})
+
+
 def _media(request: httpx.Request) -> httpx.Response:
-    with open(MEDIA["m4a"], "rb") as f:
+    path = request.url.path
+    m3u8 = {"content-type": "application/vnd.apple.mpegurl"}
+    if path.startswith("/api/manifest/hls_variant/id/"):
+        return httpx.Response(200, text=_hls_master_text(path.split("/")[5]), headers=m3u8, request=request)
+    m = _HLS_PLAYLIST_RE.match(path)
+    if m:
+        text = _hls_media_text(m.group(1), m.group(2))
+        return httpx.Response(200 if text else 404, text=text or "", headers=m3u8, request=request)
+    m = _HLS_SEGMENT_RE.match(path)
+    if m:
+        seg = os.path.join(MEDIA["hls"], f"{m.group(1)}_{m.group(2)}.ts")
+        if not os.path.exists(seg):
+            return httpx.Response(404, request=request)
+        with open(seg, "rb") as f:
+            return _body(200, f.read(), {"content-type": "video/mp2t"}, request)
+    progressive = request.url.params.get("itag") == "18"
+    with open(MEDIA["progressive" if progressive else "m4a"], "rb") as f:
         data = f.read()
+    kind = "video/mp4" if progressive else "audio/mp4"
     size = len(data)
     rng = request.headers.get("range")
     m = re.match(r"bytes=(\d*)-(\d*)", rng or "")
@@ -862,12 +929,10 @@ def _media(request: httpx.Request) -> httpx.Response:
         start = int(m.group(1) or 0)
         end = int(m.group(2)) if m.group(2) else size - 1
         end = min(end, size - 1)
-        return httpx.Response(206, content=data[start:end + 1], request=request, headers={
-            "content-type": "audio/mp4", "accept-ranges": "bytes",
-            "content-range": f"bytes {start}-{end}/{size}", "content-length": str(end - start + 1),
-        })
-    return httpx.Response(200, content=data, request=request, headers={
-        "content-type": "audio/mp4", "accept-ranges": "bytes", "content-length": str(size)})
+        return _body(206, data[start:end + 1], {
+            "content-type": kind, "accept-ranges": "bytes", "content-range": f"bytes {start}-{end}/{size}",
+        }, request)
+    return _body(200, data, {"content-type": kind, "accept-ranges": "bytes"}, request)
 
 
 HTTP_ROUTES = {

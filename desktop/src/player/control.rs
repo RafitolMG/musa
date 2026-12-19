@@ -1516,8 +1516,8 @@ impl App {
             }
             // a preview isn't in the catalog, where a play has to point:
             // the server keeps the song and counts the play once it's in
-            Some(t) => self.keep_preview(&t.video_id),
-            None => {}
+            Some(t) if t.keepable() => self.keep_preview(&t.video_id),
+            _ => {}
         }
     }
 
