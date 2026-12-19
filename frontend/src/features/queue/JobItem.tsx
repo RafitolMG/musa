@@ -5,7 +5,7 @@ import { errorText } from '@/shared/api/errorText'
 import { ACTIVE_STATUSES, type JobRow, type JobStatus } from '@/shared/api/types'
 import { useLibrary } from '@/features/tracks/likes'
 import { usePlayFrom } from '@/features/tracks/play'
-import { SAVE_LOCATION, saveUrlToDevice, savesNatively } from '@/shared/lib/fileSaver'
+import { SAVE_LOCATION, saveJobFile, savesNatively } from '@/shared/lib/fileSaver'
 import { fmtPercent, fmtRelative, useT } from '@/shared/i18n'
 import { IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
@@ -53,7 +53,7 @@ export function JobItem({ job, showOwner = false }: { job: JobRow; showOwner?: b
   // here until fetched once.
   const fileName = job.file_name
   const save = useMutation({
-    mutationFn: async (name: string) => saveUrlToDevice(await api.fileUrl(job.id), name),
+    mutationFn: (name: string) => saveJobFile(job.id, name),
     onSuccess: () => {
       if (savesNatively()) toast({ message: t('downloads.saved', { where: t(SAVE_LOCATION) }), variant: 'success' })
     },

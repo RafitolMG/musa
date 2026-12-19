@@ -31,6 +31,19 @@ async function search(page: Page, q: string) {
   await expect(page).toHaveURL(new RegExp(`[?&]q=${encodeURIComponent(q).replace(/%20/g, '(\\+|%20)')}`))
 }
 
+/** The Videos tab asks the server for the `video` preset. What the server
+ *  makes of it is for the backend's tests: here the fake's progressive mp4
+ *  (itag 18) stands in. Returns the bodies the page sent. */
+async function standInForVideoPreset(page: Page): Promise<Record<string, unknown>[]> {
+  const asked: Record<string, unknown>[] = []
+  await page.route('**/api/download', (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>
+    asked.push(body)
+    return route.continue({ postData: JSON.stringify({ ...body, format_code: '18' }) })
+  })
+  return asked
+}
+
 async function jobCount(page: Page, apiURL: string) {
   const res = await page.request.get(`${apiURL}/api/jobs`)
   return ((await res.json()) as { jobs: unknown[] }).jobs.length
@@ -188,6 +201,61 @@ test.describe('results', () => {
     await preview
     await expectNowPlaying(page, bike.title)
     await expectAudible(page)
+  })
+
+  test('a video from the Videos tab downloads to the device, not to the library', async ({ page, apiURL }) => {
+    const bike = video(/Bike Chain/)
+    const asked = await standInForVideoPreset(page)
+    const keeps: string[] = []
+    page.on('request', (r) => {
+      if (r.url().includes('/keep')) keeps.push(r.url())
+    })
+    await search(page, 'bike chain')
+    await tab(page, 'Videos').click()
+    const row = remoteRow(page, bike.title)
+    const saved = page.waitForEvent('download')
+    await row.getByRole('button', { name: 'Download video' }).click()
+    const file = await saved
+    expect(file.suggestedFilename()).toBe('Fixing_a_Squeaky_Bike_Chain_in_5_Minutes.mp4')
+    expect(await file.failure()).toBeNull()
+    await expect(row.getByLabel('Saved to your device')).toBeVisible()
+    expect(asked.map((b) => [b.format_code, b.ext, b.resolution, b.as_file])).toEqual([['video', 'mp4', 'MP4', undefined]])
+
+    // Not in my library, nor in the catalog.
+    const library = (await (await page.request.get(`${apiURL}/api/library`)).json()) as { items: { video_id: string }[] }
+    expect(library.items.map((i) => i.video_id)).not.toContain(bike.id)
+    const state = (await (await page.request.get(`${apiURL}/api/preview/${bike.id}/keep`)).json()) as { status: string }
+    expect(state.status).toBe('none')
+    expect(keeps).toEqual([])
+  })
+
+  test('a video download shows its progress, and once cancelled it is offered again', async ({ page, apiURL }) => {
+    const waves = video(/Ocean Waves/)
+    await standInForVideoPreset(page)
+    await search(page, 'ocean waves')
+    await tab(page, 'Videos').click()
+    const row = remoteRow(page, waves.title)
+    await row.getByRole('button', { name: 'Download video' }).click()
+    await expect(row.getByRole('progressbar', { name: 'Downloading…' })).toBeVisible()
+    await expect(row.getByText(/^Downloading… \d+%$/)).toBeVisible()
+
+    const { jobs } = (await (await page.request.get(`${apiURL}/api/jobs`)).json()) as { jobs: { id: string; url: string }[] }
+    const job = jobs.find((j) => j.url.includes(waves.id))!
+    expect((await page.request.post(`${apiURL}/api/jobs/${job.id}/cancel`)).ok()).toBe(true)
+    await expect(row.getByRole('button', { name: 'Download video' })).toBeVisible()
+    await expect(row).toContainText(waves.channel)
+  })
+
+  test('a video download that fails says why in its row', async ({ page }) => {
+    const bike = video(/Bike Chain/)
+    await page.route('**/api/download', (route) => route.fulfill({ status: 502, json: { detail: 'upstream unavailable' } }))
+    await search(page, 'bike chain')
+    await tab(page, 'Videos').click()
+    const row = remoteRow(page, bike.title)
+    await row.getByRole('button', { name: 'Download video' }).click()
+    await expect(row).toContainText('The server failed. Try again.')
+    // It can be tried again.
+    await expect(row.getByRole('button', { name: 'Download video' })).toBeVisible()
   })
 
   test('nothing matching says so', async ({ page }) => {

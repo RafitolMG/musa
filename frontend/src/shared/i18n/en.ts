@@ -517,6 +517,7 @@ export const en: Dict = {
   'search.searchVideos': 'Search YouTube for “{q}”',
   'search.views': { one: '{count} view', other: '{count} views' },
   'search.moreOptions': 'More download options',
+  'search.downloadVideo': 'Download video',
   'stats.window': 'Period',
   'stats.week': 'Week',
   'stats.month': 'Month',
