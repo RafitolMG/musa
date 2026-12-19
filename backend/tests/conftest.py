@@ -8,7 +8,9 @@ reliable and fast, and they don't depend on cross-thread TestClient behaviour.
 import os
 import tempfile
 
-os.environ["YTDL_DATA_DIR"] = tempfile.mkdtemp(prefix="ytdl_pytest_")
+# Not "ytdl_…": the startup reaper (a TestClient lifespan) deletes those from
+# the temp dir, and the next thread to open the database got an empty one.
+os.environ["YTDL_DATA_DIR"] = tempfile.mkdtemp(prefix="musa_pytest_")
 os.environ.pop("DEV_AUTH_BYPASS", None)
 os.environ.setdefault("YTDL_LOGIN_FAIL_DELAY_SEC", "0")  # keep the throttle tests fast
 

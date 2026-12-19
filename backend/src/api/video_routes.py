@@ -1,0 +1,223 @@
+"""
+Routes for watching a YouTube video through the server. Contract: docs/VIDEO.md;
+the work is in src/video_stream.py.
+
+`GET /api/video/{id}` takes the usual credentials (cookie or `mt`) and hands
+back URLs carrying a playback token (`vt`) in their path. Everything under
+`/p/{vt}/` takes that token alone, so a player that can't send a cookie or
+renew anything (mpv, AVPlayer, AirPlay) can follow the playlists on its own.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+from src import auth, config, media_token
+from src import video_stream as vs
+from src.auth import CurrentUser, media_user
+
+router = APIRouter()
+
+# The credential under /p/ is the path, never a cookie, so any origin may read
+# the answers: hls.js in the native app can load them with the WebView's own
+# XHR. Errors carry it too, or a script would see a 401 as a network error.
+_CORS = {"Access-Control-Allow-Origin": "*"}
+_M3U8 = "application/vnd.apple.mpegurl"
+_SEGMENT_TYPES = {"ts": "video/mp2t", "mp4": "video/mp4", "m4s": "video/mp4", "aac": "audio/aac"}
+_ITAG_RE = re.compile(r"^\d{1,4}$")
+_RENDITION_RE = re.compile(r"^(\d{1,4})\.m3u8$")
+_SEGMENT_RE = re.compile(r"^(\d{1,6})\.([A-Za-z0-9]{1,5})$")
+
+
+def _http(status: int, detail: str, *, retry_after: int | None = None, cors: bool = True) -> HTTPException:
+    headers = dict(_CORS) if cors else {}
+    if retry_after:
+        headers["Retry-After"] = str(retry_after)
+    return HTTPException(status_code=status, detail=detail, headers=headers or None)
+
+
+async def _call(aw, *, cors: bool = True):
+    try:
+        return await aw
+    except vs.VideoError as e:
+        raise _http(e.status, e.detail, retry_after=e.retry_after, cors=cors)
+
+
+def _check_id(video_id: str, *, cors: bool = True) -> None:
+    if not vs.VIDEO_ID_RE.match(video_id):
+        raise _http(400, "invalid video id", cors=cors)
+
+
+def _charge_extraction(user: CurrentUser) -> None:
+    # Imported here: routes.py includes this router while it is being imported.
+    from src.api.routes import _enforce_extraction_budget
+
+    _enforce_extraction_budget(user)
+
+
+@router.get("/api/video/{video_id}")
+async def video_info(video_id: str, user: CurrentUser = Depends(media_user)):
+    """What the player needs to show and play a YouTube video, with URLs that
+    carry their own playback token. Resolves the video unless it is cached."""
+    _check_id(video_id, cors=False)
+    # Only a resolution costs budget; opening a cached video again is free.
+    if not vs.pending(video_id):
+        _charge_extraction(user)
+    video = await _call(vs.resolve(video_id), cors=False)
+    vt, ttl = media_token.mint(
+        user.user_id, user.session_id, media_token.SCOPE_VIDEO,
+        video_id=video_id, ttl=vs.token_ttl(video),
+    )
+    base = f"/api/video/{video_id}/p/{vt}"
+    return JSONResponse(
+        {
+            "video_id": video_id,
+            "title": video.title,
+            "channel": video.channel,
+            "duration_sec": video.duration,
+            "thumbnail": video.thumbnail,
+            "is_music": video.is_music,
+            "hls": f"{base}/master.m3u8" if video.master else None,
+            "progressive": f"{base}/progressive.mp4" if video.progressive else None,
+            "expires_in": ttl,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+# A session that logged out stops its streams within this long; meanwhile a
+# segment every few seconds doesn't cost a database read.
+_SESSION_CACHE_SEC = 60.0
+_SESSION_CACHE_MAX = 1024
+_sessions: dict[str, tuple[float, CurrentUser]] = {}
+
+
+async def video_user(video_id: str, vt: str) -> CurrentUser:
+    """The caller of a /p/ route: a video token for this very video, whose
+    session is still alive. Neither `mt` nor the cookie is accepted here."""
+    claims = media_token.verify(vt, scope=media_token.SCOPE_VIDEO)
+    if claims is None or claims.get("vid") != video_id:
+        raise _http(401, "invalid or expired playback token")
+    if config.DEV_AUTH_BYPASS:
+        return auth._DEV_USER
+    sid = claims["sid"]
+    now = time.monotonic()
+    hit = _sessions.get(sid)
+    if hit is not None and hit[0] > now:
+        return hit[1]
+    session = await asyncio.to_thread(auth._get_live_session, sid)
+    if session is None:
+        _sessions.pop(sid, None)
+        raise _http(401, "invalid or expired playback token")
+    user = CurrentUser(
+        session_id=session["id"], user_id=session["user_id"],
+        username=session["username"], role=session["role"],
+    )
+    if len(_sessions) >= _SESSION_CACHE_MAX:
+        _sessions.clear()
+    _sessions[sid] = (now + _SESSION_CACHE_SEC, user)
+    return user
+
+
+def _max_height(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    if not raw.isdigit() or not 144 <= int(raw) <= config.VIDEO_MAX_HEIGHT:
+        raise _http(400, f"max_height must be between 144 and {config.VIDEO_MAX_HEIGHT}")
+    return int(raw)
+
+
+@router.get("/api/video/{video_id}/p/{vt}/master.m3u8")
+async def video_master(video_id: str, vt: str, request: Request, user: CurrentUser = Depends(video_user)):
+    max_height = _max_height(request.query_params.get("max_height"))
+    single = request.query_params.get("single")
+    if single not in (None, "0", "1"):
+        raise _http(400, "single must be 0 or 1")
+    video = await _call(vs.resolve(video_id))
+    if video.master is None:
+        raise _http(404, "the video has no HLS stream")
+    return Response(
+        video.master.render(max_height, single == "1"), media_type=_M3U8,
+        headers={**_CORS, "Cache-Control": "private, max-age=600"},
+    )
+
+
+class _Relay(StreamingResponse):
+    """Upstream bytes passed on as they arrive. The upstream response and the
+    transfer slot are let go however the response ends, client gone included."""
+
+    def __init__(self, upstream: httpx.Response, release, media_type: str, headers: dict[str, str]):
+        for h in ("Content-Length", "Content-Range"):
+            if h in upstream.headers:
+                headers[h] = upstream.headers[h]
+        super().__init__(upstream.aiter_raw(), status_code=upstream.status_code, media_type=media_type, headers=headers)
+        self._upstream = upstream
+        self._release = release
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._upstream.aclose()
+            self._release()
+
+
+async def _relay(user: CurrentUser, open_upstream, media_type: str | None, headers: dict[str, str]) -> _Relay:
+    try:
+        release = vs.acquire_stream(user.user_id)
+    except vs.VideoError as e:
+        raise _http(e.status, e.detail, retry_after=e.retry_after)
+    try:
+        upstream = await _call(open_upstream())
+    except BaseException:
+        release()
+        raise
+    media_type = media_type or upstream.headers.get("Content-Type") or "application/octet-stream"
+    return _Relay(upstream, release, media_type, {**_CORS, **headers})
+
+
+@router.get("/api/video/{video_id}/p/{vt}/progressive.mp4")
+async def video_progressive(video_id: str, vt: str, request: Request, user: CurrentUser = Depends(video_user)):
+    range_header = request.headers.get("range")
+    return await _relay(
+        user,
+        lambda: vs.with_video(video_id, lambda v: vs.open_progressive(v, range_header)),
+        "video/mp4",
+        {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.get("/api/video/{video_id}/p/{vt}/{name}")
+async def video_playlist(video_id: str, vt: str, name: str, user: CurrentUser = Depends(video_user)):
+    m = _RENDITION_RE.match(name)
+    if not m:
+        raise _http(404, "not found")
+    itag = m.group(1)
+    pl = await _call(vs.with_video(video_id, lambda v: vs.media_playlist(v, itag)))
+    return Response(
+        pl.text, media_type=_M3U8,
+        headers={**_CORS, "Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.get("/api/video/{video_id}/p/{vt}/{itag}/{segment}")
+async def video_segment(
+    video_id: str, vt: str, itag: str, segment: str, request: Request,
+    user: CurrentUser = Depends(video_user),
+):
+    m = _SEGMENT_RE.match(segment)
+    if not _ITAG_RE.match(itag) or not m:
+        raise _http(400, "invalid segment")
+    n, ext = int(m.group(1)), m.group(2).lower()
+    range_header = request.headers.get("range")
+    return await _relay(
+        user,
+        lambda: vs.with_video(video_id, lambda v: vs.open_segment(v, itag, n, range_header)),
+        _SEGMENT_TYPES.get(ext),
+        {"Cache-Control": "private, max-age=86400"},
+    )

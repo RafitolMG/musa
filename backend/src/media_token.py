@@ -75,20 +75,33 @@ def _sign(body: str) -> str:
 # access log buys catalog streaming, not the caller's finished downloads.
 SCOPE_STREAM = "stream"
 SCOPE_FILE = "file"
+# Watching one video (docs/VIDEO.md): bound to that video as well, and minted
+# only by GET /api/video/{id}, which sets its lifetime from the video's.
+SCOPE_VIDEO = "video"
 _SCOPE_TTL = {
     SCOPE_STREAM: lambda: config.MEDIA_TOKEN_TTL_SEC,
     SCOPE_FILE: lambda: config.FILE_TOKEN_TTL_SEC,
+    SCOPE_VIDEO: lambda: config.VIDEO_TOKEN_TTL_SEC,
 }
 
 
-def mint(user_id: str, session_id: str, scope: str = SCOPE_STREAM) -> tuple[str, int]:
+def mint(
+    user_id: str,
+    session_id: str,
+    scope: str = SCOPE_STREAM,
+    *,
+    video_id: str | None = None,
+    ttl: int | None = None,
+) -> tuple[str, int]:
     """Return (token, expires_in_seconds) for a media token bound to the session
     that requested it and to one route class. `uid` is informational (logging);
     authorization is done against the live session identified by `sid` at verify
-    time."""
+    time. A video token also carries the one `video_id` it is good for."""
     if scope not in _SCOPE_TTL:
         raise ValueError(f"unknown media token scope: {scope!r}")
-    ttl = _SCOPE_TTL[scope]()
+    if (scope == SCOPE_VIDEO) != (video_id is not None):
+        raise ValueError("a video token needs its video id, and only it takes one")
+    ttl = ttl or _SCOPE_TTL[scope]()
     payload = {
         "p": "media",
         "scp": scope,
@@ -96,6 +109,8 @@ def mint(user_id: str, session_id: str, scope: str = SCOPE_STREAM) -> tuple[str,
         "sid": session_id,
         "exp": int(time.time()) + ttl,
     }
+    if video_id is not None:
+        payload["vid"] = video_id
     body = _b64e(json.dumps(payload, separators=(",", ":")).encode())
     return f"{body}.{_sign(body)}", ttl
 
