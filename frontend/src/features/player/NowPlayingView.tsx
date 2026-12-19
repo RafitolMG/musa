@@ -19,7 +19,8 @@ import { QueueList } from './QueueList'
 import { setSleepTimer, useSleepTimer } from './sleepTimer'
 import { closeNowPlaying, openNowPlaying } from './coverFlight'
 import { CoverSplit, useSongChange } from './songChange'
-import { DeviceButton, PlayingOn } from '@/features/connect/DevicePicker'
+import { DeviceButton } from '@/features/connect/DevicePicker'
+import { EqTick } from '@/shared/ui/NowPlayingTick'
 
 /** Full-screen player: big art, links to artist / album / where the queue
  *  came from, transport, sleep timer and the queue. Swipe the art to skip,
@@ -108,15 +109,17 @@ export default function NowPlayingView({
         </button>
         <div className="min-w-0 flex-1 text-center">
           {p.remote ? (
-            <PlayingOn className="justify-center text-sm font-medium" />
+            <>
+              <div className="text-xs font-medium text-ink-lo">
+                <EqTick playing={p.isPlaying} />
+                {t('connect.playingOn')}
+              </div>
+              <div className="truncate text-sm font-semibold text-cool">{p.remote.name}</div>
+            </>
           ) : ctx && (
             <>
               <div className="text-xs font-medium text-ink-lo">
-                <span className="eq-tick" data-playing={p.isPlaying ? 'true' : 'false'} aria-hidden>
-                  <span />
-                  <span />
-                  <span />
-                </span>
+                <EqTick playing={p.isPlaying} />
                 {t('player.playingFrom')}
               </div>
               {ctx.to ? (

@@ -453,8 +453,9 @@ body::after {
   50% { transform: scaleY(calc(5 / 9)); }
 }
 
-/* Three cyan bars before "Playing from" in the now-playing header. They hang
-   into the left margin so the label stays centred. */
+/* Three cyan bars before "Playing from" and "Playing on" (EqTick). In the
+   now-playing header they hang into the left margin so the label stays
+   centred; `.is-inline` sits them in a row (PlayingOn, in the player bar). */
 .eq-tick {
   display: inline-flex;
   align-items: flex-end;
@@ -465,6 +466,10 @@ body::after {
   margin-left: calc(-1em - 6px);
   margin-right: 6px;
   vertical-align: -1px;
+}
+.eq-tick.is-inline {
+  flex: none;
+  margin: 0;
 }
 .eq-tick > span {
   width: 3px;

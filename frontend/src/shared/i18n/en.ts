@@ -139,7 +139,7 @@ export const en: Dict = {
   'connect.devices': 'Devices',
   'connect.thisBrowser': 'This browser',
   'connect.thisDevice': 'This device',
-  'connect.playingOn': 'Playing on {device}',
+  'connect.playingOn': 'Playing on',
   'connect.queueThere': 'The queue is on {device}',
   'connect.commandFailed': "Couldn't control {device}",
   'connect.transferFailed': "Couldn't move the music to {device}",

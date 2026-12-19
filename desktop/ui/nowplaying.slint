@@ -6,7 +6,7 @@ import { Icon } from "widgets/base.slint";
 import { Cover, Covers } from "widgets/cover.slint";
 import { ScrollBar } from "widgets/page.slint";
 import { MenuFrame, MenuItem, MenuAnchor } from "widgets/menu.slint";
-import { Transport, Scrubber, VolumeControl, TransportButton, LikeButton, ArtistLinks, Halo, DeviceButton, PlayingOn } from "player.slint";
+import { Transport, Scrubber, VolumeControl, TransportButton, LikeButton, ArtistLinks, Halo, DeviceButton } from "player.slint";
 import { QueueList } from "queue.slint";
 import { EqualizerTick } from "widgets/tracks.slint";
 import { CoverCut, Tracking } from "widgets/motion.slint";
@@ -124,8 +124,8 @@ component ControlsBody inherits VerticalLayout {
             menu := SleepMenu { x: 0; y: parent.height + 6px; }
         }
         Rectangle { horizontal-stretch: 1; }
-        if Devices.shown: DeviceButton { }
         VolumeControl { width: 176px; }
+        if Devices.shown: DeviceButton { }
     }
 }
 
@@ -209,11 +209,10 @@ export component NowPlaying inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            if Devices.elsewhere: PlayingOn { opacity: root.late; align: center; font-size: 14px; }
-            if Player.context != "" && !Devices.elsewhere: Rectangle {
+            if Player.context != "" || Devices.elsewhere: Rectangle {
                 opacity: root.late;
                 height: from.preferred-height;
-                from := Text { width: parent.width; text: T.tr("player.playingFrom"); font-size: 12px; font-weight: 500; color: Theme.ink-lo; horizontal-alignment: center; }
+                from := Text { width: parent.width; text: T.tr(Devices.elsewhere ? "connect.playingOn" : "player.playingFrom"); font-size: 12px; font-weight: 500; color: Theme.ink-lo; horizontal-alignment: center; }
                 // hangs off to the left: the label stays centred
                 EqualizerTick {
                     x: (parent.width - from.preferred-width) / 2 - self.width - 6px;
@@ -221,6 +220,12 @@ export component NowPlaying inherits Rectangle {
                     height: 10px;
                     playing: Player.playing;
                 }
+            }
+            // the device lit as the picker lights it
+            if Devices.elsewhere: Text {
+                opacity: root.late;
+                text: Devices.where; font-size: 14px; font-weight: 600; color: Theme.cool;
+                horizontal-alignment: center; overflow: elide;
             }
             if Player.context != "" && !Devices.elsewhere: HorizontalLayout {
                 alignment: center;
