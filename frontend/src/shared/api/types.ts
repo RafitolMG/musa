@@ -100,6 +100,21 @@ export type SearchResponse = {
   results: SearchResultItem[]
 }
 
+/** GET /api/video/{id}: a YouTube video to watch through the server
+ *  (docs/VIDEO.md). The URLs are paths carrying their own playback token. */
+export type VideoInfo = {
+  video_id: string
+  title: string | null
+  channel: string | null
+  duration_sec: number | null
+  thumbnail: string | null
+  is_music: boolean
+  hls: string | null
+  progressive: string | null
+  /** Seconds the URLs stay valid. */
+  expires_in: number
+}
+
 export type HistoryItem = {
   id: string
   title: string | null
@@ -132,6 +147,9 @@ export type LibraryItem = {
   file_size: number | null
   added_at: string
   source_playlist_title: string | null
+  /** A preview that is never kept in the catalog, however long it plays: a
+   *  plain YouTube video (Search › Videos), not a song. */
+  no_keep?: boolean
 }
 
 export type LibraryResponse = {
@@ -626,7 +644,12 @@ export type WsEvent =
       reused?: number
       skipped?: number
     }
-  | { type: 'error'; message: string }
+  | {
+      type: 'error'
+      message: string
+      /** 'not_music': a library import of something that isn't music. */
+      reason?: string
+    }
   | { type: 'cancelled' }
 
 export type YtmSync = {

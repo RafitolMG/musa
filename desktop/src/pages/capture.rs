@@ -509,7 +509,8 @@ impl App {
                 "error" => {
                     end = true;
                     c.status = "error".into();
-                    c.error = s(ev, "message").unwrap_or_default();
+                    // the server's message is in English only
+                    c.error = if s(ev, "reason").as_deref() == Some("not_music") { self.t("capture.notMusic") } else { s(ev, "message").unwrap_or_default() };
                     c.phase = "error";
                 }
                 "cancelled" => {
@@ -533,35 +534,54 @@ impl App {
         end
     }
 
-    /// A file job is done: ask where to keep it and fetch it there.
+    /// A file job is done: ask where to keep it and fetch it there. A video
+    /// goes on the list of saved videos too.
     fn cap_save(self: &Rc<Self>, gen: u64, id: String, name: String) {
-        let api = self.api();
-        self.fetch(
-            async move {
-                let err = |e: String| api::ApiError { status: 0, message: e };
-                let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&name);
-                if let Some(dir) = dirs::download_dir() {
-                    dialog = dialog.set_directory(dir);
-                }
-                let Some(handle) = dialog.save_file().await else { return Ok(None) };
-                let path = handle.path().to_path_buf();
-                let res = api.http.get(api.url(&format!("/api/file/{}", api::enc(&id)))).send().await.map_err(|e| err(e.to_string()))?;
-                if !res.status().is_success() {
-                    return Err(err(res.status().to_string()));
-                }
-                download_to(res, &path).await.map_err(err)?;
-                Ok(Some(path.display().to_string()))
+        let meta = {
+            let c = self.cap.borrow();
+            (!c.is_playlist && c.audio.is_none() && c.video.is_some()).then(|| crate::pages::videos::VideoMeta {
+                video_id: video_id_of(&c.url).unwrap_or_default(),
+                title: c.title.clone(),
+                channel: c.uploader.clone(),
+                thumbnail: c.thumb.clone(),
+                duration_sec: c.duration,
+            })
+        };
+        self.fetch(save_job_file(self.api(), id, name), move |app, r| match r {
+            Ok(Some(path)) => match meta {
+                Some(meta) => app.video_saved(meta, &path),
+                None => app.toast_saved(&path),
             },
-            move |app, r| match r {
-                Ok(Some(path)) => app.toast(&format!("{} · {path}", app.t("capture.done"))),
-                Ok(None) => {}
-                Err(e) => {
-                    let msg = format!("{}: {}", app.t("capture.saveFailed"), e.message);
-                    app.cap_failed(gen, msg);
-                }
-            },
-        );
+            Ok(None) => {}
+            Err(e) => {
+                let msg = format!("{}: {}", app.t("capture.saveFailed"), e.message);
+                app.cap_failed(gen, msg);
+            }
+        });
     }
+
+    pub fn toast_saved(self: &Rc<Self>, path: &str) {
+        self.toast(&format!("{} · {path}", self.t("capture.done")));
+    }
+}
+
+/// A finished file job's file (`/api/file/{job}`), where the person picks
+/// (the downloads folder to start with); `None` if they close the dialog,
+/// which leaves it on the server to ask for again.
+pub async fn save_job_file(api: api::Api, job: String, name: String) -> api::Result<Option<String>> {
+    let err = |e: String| api::ApiError { status: 0, message: e };
+    let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&name);
+    if let Some(dir) = dirs::download_dir() {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(handle) = dialog.save_file().await else { return Ok(None) };
+    let path = handle.path().to_path_buf();
+    let res = api.http.get(api.url(&format!("/api/file/{}", api::enc(&job)))).send().await.map_err(|e| err(e.to_string()))?;
+    if !res.status().is_success() {
+        return Err(err(res.status().to_string()));
+    }
+    download_to(res, &path).await.map_err(err)?;
+    Ok(Some(path.display().to_string()))
 }
 
 /// Into `<name>.part` until it's all there, so a cut download never leaves a

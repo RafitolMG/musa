@@ -132,7 +132,7 @@ impl App {
             cover: t.thumbnail_url.clone().into(),
             duration: fmt::opt_duration(t.duration_sec).into(),
             remote: !t.playable(),
-            kept: !t.playable() && self.player.try_borrow().is_ok_and(|p| p.landed.contains(&t.video_id)),
+            kept: t.keepable() && self.player.try_borrow().is_ok_and(|p| p.landed.contains(&t.video_id)),
             liked: t.playable() && self.is_liked(t),
             dl: 0,
             pct: 0,

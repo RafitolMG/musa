@@ -38,6 +38,9 @@ export function MobileTopBar() {
     return () => window.removeEventListener('scroll', onScroll)
   }, [pathname])
 
+  // The video player has a back button of its own, over this bar.
+  if (pathname.startsWith('/video/')) return null
+
   return (
     // Desktop keeps the bar only for its back button: logo, downloads and
     // profile already live in the sidebar.

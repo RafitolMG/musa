@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FileSaverPlugin.class);
         registerPlugin(MediaSessionPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(VideoScreenPlugin.class);
         super.onCreate(savedInstanceState);
         created = true;
         // A restored activity gets its first intent again: only a fresh start counts.

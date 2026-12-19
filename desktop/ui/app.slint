@@ -16,6 +16,7 @@ import { NowPlaying, NowArt } from "nowplaying.slint";
 import { CollectionPage, Coll, ShelfData } from "pages/collection.slint";
 import { ArtistPage, Art } from "pages/artist.slint";
 import { LibraryPage, Lib } from "pages/library.slint";
+import { Vids, SavedVideoItem, VideoRemoveSheet } from "pages/videos.slint";
 import { SearchPage, Srch, VideoItem } from "pages/search.slint";
 import { Cap, FormatChip, PeekTrack } from "capture.slint";
 import { DownloadsPage, Dls, JobItem } from "pages/downloads.slint";
@@ -29,7 +30,7 @@ import { MenuAnchor } from "widgets/menu.slint";
 import { PlEdit, PlaylistEditSheet, PlaylistDeleteSheet } from "playlist.slint";
 import { Upd, UpdateNotice } from "update.slint";
 
-export { Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
+export { Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Vids, SavedVideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
 
 // `.toast`: what kind it is, the text, its action and an ✕. It pops in, and
 // its clock stops while the pointer is over it.
@@ -131,6 +132,7 @@ export component AppWindow inherits Window {
         if e.text == Key.Escape {
             if Menu.open { MenuAnchor.w = 0; MenuAnchor.h = 0; Menu.close(); return accept; }
             if PlEdit.deleting { PlEdit.close-delete(); self.focus(); return accept; }
+            if Vids.removing { Vids.close-remove(); self.focus(); return accept; }
             if PlEdit.open { PlEdit.close(); self.focus(); return accept; }
             if AddTo.open { AddTo.close(); self.focus(); return accept; }
             if Nav.shortcuts-open { Nav.shortcuts-open = false; self.focus(); return accept; }
@@ -265,11 +267,13 @@ export component AppWindow inherits Window {
         deleting := Stay { open: PlEdit.deleting; }
         menu := Stay { open: Menu.open; }
         shortcuts := Stay { open: Nav.shortcuts-open; }
+        video-remove := Stay { open: Vids.removing; }
         if add-to.up: AddToSheet { closing: !AddTo.open; }
         if edit.up: PlaylistEditSheet { closing: !PlEdit.open; }
         if deleting.up: PlaylistDeleteSheet { closing: !PlEdit.deleting; }
         if menu.up: MenuHost { closing: !Menu.open; }
         if shortcuts.up: ShortcutsSheet { closing: !Nav.shortcuts-open; }
+        if video-remove.up: VideoRemoveSheet { closing: !Vids.removing; }
     }
 
     // Toasts sit above the player and the tabs (the web's .toast-stack):
@@ -299,7 +303,7 @@ export component AppWindow inherits Window {
     property <string> route: Nav.page + Nav.arg;
     // the search box takes them itself
     changed route => { Tip.clear(); if Nav.page != "search" { keys.focus(); } }
-    property <bool> covered: Menu.open || AddTo.open || PlEdit.open || PlEdit.deleting || Nav.shortcuts-open || Player.now-open;
+    property <bool> covered: Menu.open || AddTo.open || PlEdit.open || PlEdit.deleting || Vids.removing || Nav.shortcuts-open || Player.now-open;
     changed covered => { Tip.clear(); if !self.covered { keys.focus(); } }
     TipLayer { }
 

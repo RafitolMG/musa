@@ -22,3 +22,15 @@ export function NowPlayingTick({ playing, className = '' }: { playing: boolean; 
     </span>
   )
 }
+
+/** The three cyan bars before "Playing from" and "Playing on" (`.eq-tick`).
+ *  `inline` sits them in a row; otherwise they hang into the left margin. */
+export function EqTick({ playing, inline = false }: { playing: boolean; inline?: boolean }) {
+  return (
+    <span className={`eq-tick ${inline ? 'is-inline' : ''}`} data-playing={playing ? 'true' : 'false'} aria-hidden>
+      <span />
+      <span />
+      <span />
+    </span>
+  )
+}

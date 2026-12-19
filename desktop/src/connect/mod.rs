@@ -658,10 +658,7 @@ impl App {
                 let on = active == Some(d.id.as_str());
                 rows.push(DeviceRow { id: d.id.clone().into(), name: d.name.clone().into(), kind: d.kind.clone().into(), active: on, enabled: on || (movable && d.transfer) });
             }
-            let elsewhere = remote.map(|id| {
-                let d = c.devices.iter().find(|d| d.id == id);
-                (d.map(|d| d.name.clone()).unwrap_or_default(), d.map(|d| d.kind.clone()).unwrap_or_default())
-            });
+            let elsewhere = remote.map(|id| c.devices.iter().find(|d| d.id == id).map(|d| d.name.clone()).unwrap_or_default());
             let volume_ok = remote.is_none_or(|id| c.devices.iter().find(|d| d.id == id).is_none_or(|d| d.volume));
             let run = c.remote.as_ref().is_some_and(|r| r.playing && !r.buffering) && remote.is_some();
             // only while there's another device to choose
@@ -678,9 +675,7 @@ impl App {
         g.set_shown(shown);
         g.set_devices(ModelRc::new(VecModel::from(rows)));
         g.set_elsewhere(elsewhere.is_some());
-        let (name, kind) = elsewhere.unwrap_or_default();
-        g.set_where(name.into());
-        g.set_where_kind(kind.into());
+        g.set_where(elsewhere.unwrap_or_default().into());
         g.set_volume_ok(volume_ok);
         // the cover of what's shown now
         let shown = self.shown_track();

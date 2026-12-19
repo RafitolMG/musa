@@ -59,9 +59,31 @@ fn override_url() -> Option<String> {
     std::env::var("YTDL_URL").ok().map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty())
 }
 
-fn path() -> Option<PathBuf> {
-    let name = if override_url().is_some() { "settings.dev.json" } else { "settings.json" };
+/// `<config>/ytdl/<stem>.json`, or `<stem>.dev.json` for a run against
+/// another server.
+pub fn file(stem: &str) -> Option<PathBuf> {
+    let name = if override_url().is_some() { format!("{stem}.dev.json") } else { format!("{stem}.json") };
     Some(dirs::config_dir()?.join("ytdl").join(name))
+}
+
+fn path() -> Option<PathBuf> {
+    file("settings")
+}
+
+/// Through `<name>.tmp`, so a crash halfway never leaves half a file; only
+/// this user can read it.
+pub fn write_atomic(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, p)
 }
 
 impl Settings {
@@ -83,19 +105,8 @@ impl Settings {
 
     pub fn save(&self) {
         let Some(p) = path() else { return };
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = p.with_extension("json.tmp");
         let Ok(bytes) = serde_json::to_vec_pretty(self) else { return };
-        if std::fs::write(&tmp, bytes).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-            }
-            let _ = std::fs::rename(&tmp, &p);
-        }
+        let _ = write_atomic(&p, &bytes);
     }
 }
 

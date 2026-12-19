@@ -1,6 +1,6 @@
 [package]
 name = "ytdl-desktop"
-version = "1.0.17"
+version = "1.0.18"
 edition = "2021"
 rust-version = "1.85"
 description = "MUSA for Windows, macOS and Linux, native"
@@ -53,6 +53,10 @@ strip = true
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
+
+# "show in folder" (FileManager1); the media controls already bring it in
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus = "5"
 
 # `cargo packager --release`: .deb and AppImage on Linux, the NSIS installer on
 # Windows, the .dmg on macOS. The build has to be there already (see the

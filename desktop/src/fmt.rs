@@ -37,6 +37,23 @@ pub fn number(lang: &str, n: i64) -> String {
     if n < 0 { format!("-{grouped}") } else { grouped }
 }
 
+/// A file's size: "1,4 GB" / "1.4 GB", one decimal under 100.
+pub fn size(lang: &str, bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let units = ["KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64 / 1024.0;
+    let mut i = 0;
+    while v >= 1024.0 && i < units.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    let n = if v >= 100.0 { format!("{v:.0}") } else { format!("{v:.1}") };
+    let n = if lang == "en" { n } else { n.replace('.', ",") };
+    format!("{n} {}", units[i])
+}
+
 pub const MONTHS_ES: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 pub const MONTHS_EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -236,5 +253,14 @@ mod tests {
         assert_eq!(epoch("1970-01-02T00:00:00Z"), Some(86400));
         assert_eq!(epoch("1970-01-01T01:00:00+01:00"), Some(0));
         assert_eq!(epoch("2026-12-09 10:00:00"), epoch("2026-12-09T10:00:00Z"));
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(size("es", 900), "900 B");
+        assert_eq!(size("es", 1536), "1,5 KB");
+        assert_eq!(size("en", 1536), "1.5 KB");
+        assert_eq!(size("en", 250 * 1024 * 1024), "250 MB");
+        assert_eq!(size("es", 1_503_238_554), "1,4 GB");
     }
 }

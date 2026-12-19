@@ -6,8 +6,10 @@ import { Button, IconButton, Chip, Icon } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
 import { Section, Notice, RowSkeletons, CardGrid, CardSize, Skeleton } from "../widgets/cards.slint";
 import { FilterField, TrackRows } from "../widgets/collection.slint";
+import { Vids, VideoList } from "videos.slint";
 
-// The library: your playlists, albums and artists, and the whole catalog.
+// The library: your playlists, albums and artists, the whole catalog, and
+// the videos saved on this computer.
 export global Lib {
     in property <string> tab: "playlists";
     in-out property <string> filter;
@@ -79,9 +81,12 @@ export component LibraryPage inherits Page {
     // Tabs, filter and sort on one line when they fit, as on a wide window.
     // Otherwise the web's phone layout: the tabs on top (wrapping if they
     // must), then the filter across with the sort beside it.
-    Rectangle {
-        property <length> tabs-w: t1.preferred-width + t2.preferred-width + t3.preferred-width + t4.preferred-width + 3 * 8px;
-        property <length> sort-w: Lib.tab != "catalog" ? sort-box.width + 12px : 0px;
+    tools := Rectangle {
+        // Vídeos only once there's one: most never save a video
+        property <bool> videos-tab: Vids.count > 0 || Lib.tab == "videos";
+        property <bool> sorted: Lib.tab != "catalog" && Lib.tab != "videos";
+        property <length> tabs-w: t1.preferred-width + t2.preferred-width + t3.preferred-width + t4.preferred-width + 3 * 8px + (self.videos-tab ? t5.preferred-width + 8px : 0px);
+        property <length> sort-w: self.sorted ? sort-box.width + 12px : 0px;
         property <bool> one-row: Theme.sm && self.tabs-w + 12px + 240px + self.sort-w <= self.width;
         property <length> tools-y: self.one-row ? 0px : tabs.height + 12px;
         height: self.tools-y + 36px + 20px;
@@ -94,7 +99,10 @@ export component LibraryPage inherits Page {
             t2 := TabChip { id: "albums"; text: T.tr("library.albums"); }
             t3 := TabChip { id: "artists"; text: T.tr("library.artists"); }
             t4 := TabChip { id: "catalog"; text: T.tr("library.catalog"); }
+            if tools.videos-tab: TabChip { id: "videos"; text: T.tr("search.videos"); }
         }
+        // its width, measured whether it shows or not
+        t5 := TabChip { visible: false; id: "videos"; text: T.tr("search.videos"); }
         FilterField {
             x: parent.one-row ? parent.width - parent.sort-w - 240px : 0px;
             y: parent.tools-y;
@@ -104,7 +112,7 @@ export component LibraryPage inherits Page {
             edited(v) => { Lib.filtered(v); }
         }
         sort-box := Rectangle {
-            visible: Lib.tab != "catalog";
+            visible: parent.sorted;
             x: parent.width - self.width;
             y: parent.tools-y;
             width: sort-row.preferred-width;
@@ -152,7 +160,7 @@ export component LibraryPage inherits Page {
     if !Lib.loading && Lib.error != "": Notice { error: true; title: Lib.error; }
     if !Lib.loading && Lib.error == "" && Lib.notice != "": Notice { title: Lib.notice; hint: Lib.notice-hint; }
 
-    if !Lib.loading && Lib.tab != "catalog" && (Lib.cards.length > 0 || Lib.new-tile): CardGrid {
+    if !Lib.loading && Lib.tab != "catalog" && Lib.tab != "videos" && (Lib.cards.length > 0 || Lib.new-tile): CardGrid {
         cards: Lib.cards;
         list: Lib.cards-list;
         new-tile: Lib.new-tile;
@@ -173,6 +181,7 @@ export component LibraryPage inherits Page {
         count: Lib.count;
         scroll-top: -root.scroll-y - self.y;
     }
+    if !Lib.loading && Lib.tab == "videos": VideoList { }
     if !Lib.loading && Lib.tab == "catalog" && Lib.has-more: HorizontalLayout {
         padding-top: 16px;
         alignment: center;

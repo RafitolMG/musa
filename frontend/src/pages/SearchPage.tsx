@@ -10,21 +10,21 @@ import { exploreQuery } from '@/features/catalog/queries'
 import { ExploreBrowse } from '@/features/explore/ExploreSections'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayingStore'
-import { usePreviewWarm } from '@/features/player/previewWarm'
 import { toPreviewItem } from '@/features/catalog/lib'
-import { useExternalDownload } from '@/features/catalog/useExternalDownload'
+import { useVideoDownload } from '@/features/capture/videoDownloads'
+import type { VideoHint } from '@/features/video/hint'
 import { ArtistCard } from '@/features/tracks/cards'
 import { DownloadButton, RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { artistPath, splitArtists } from '@/features/tracks/links'
 import { usePlayFrom } from '@/features/tracks/play'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
+import { SAVE_LOCATION, savesNatively } from '@/shared/lib/fileSaver'
 import { fmtDuration } from '@/shared/lib/format'
 import { useDebounced } from '@/shared/lib/useDebounced'
-import { fmtNumber, getLang, useT } from '@/shared/i18n'
+import { fmtNumber, fmtPercent, getLang, useT } from '@/shared/i18n'
 import { PlayFab } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { CardGrid, MediaCard } from '@/shared/ui/MediaCard'
-import { NowPlayingTick } from '@/shared/ui/NowPlayingTick'
 import { LoadError, RetryButton } from '@/shared/ui/LoadError'
 import { useArtistImage } from '@/features/tracks/artistImages'
 import { CardSkeletons, Chips, Notice, RowSkeletons, Section, Shelf } from '@/shared/ui/Section'
@@ -624,7 +624,6 @@ function VideoResults({ q, query }: { q: string; query: { data?: { results: Sear
 
 function VideoRow({ v, onOptions }: { v: SearchResultItem; onOptions: () => void }) {
   const t = useT()
-  const player = usePlayerActions()
   const item: ExternalCatalogItem = {
     video_id: v.id,
     title: v.title,
@@ -633,34 +632,39 @@ function VideoRow({ v, onOptions }: { v: SearchResultItem; onOptions: () => void
     duration_sec: v.duration_seconds,
     source_url: v.url,
   }
-  const dl = useExternalDownload(item)
-  const { isCurrent, isPlaying } = usePreviewPlayback(v.id)
-  const rowRef = useRef<HTMLLIElement>(null)
-  usePreviewWarm(rowRef, v.id)
+  const dl = useVideoDownload(item)
+  const hint: VideoHint = { title: v.title, channel: v.channel, thumbnail: v.thumbnail, duration_sec: v.duration_seconds }
   return (
-    <li ref={rowRef} className={`track-row !items-start !py-2 ${isCurrent ? 'is-current' : ''}`}>
-      <button
-        type="button"
-        className="track-main !items-start"
-        onClick={() => (isCurrent ? player.togglePlay() : player.play([toPreviewItem(item)]))}
-        aria-label={`${t('track.preview')}: ${v.title}`}
-      >
+    <li className="track-row !items-start !py-2">
+      <Link to={`/video/${encodeURIComponent(v.id)}`} state={{ video: hint }} className="track-main !items-start" aria-label={`${t('video.watch')}: ${v.title}`}>
         <span className="relative w-36 sm:w-44 shrink-0">
           <Cover src={v.thumbnail} shape="video" size="md" className="rounded-sm" />
           {v.duration_seconds ? (
             <span className="absolute bottom-1 right-1 rounded-xs bg-page/85 px-1 font-pixel text-sm text-ink-hi">{fmtDuration(v.duration_seconds)}</span>
           ) : null}
-          {isCurrent && isPlaying && <span className="absolute inset-0 grid place-items-center bg-page/40"><NowPlayingTick playing className="is-large" /></span>}
         </span>
         <span className="min-w-0 flex-1 pt-0.5">
           <span className="track-title line-clamp-2">{v.title}</span>
-          <span className="mt-0.5 block truncate text-[13px] text-ink-lo">
-            {[v.channel, v.view_count != null ? t('search.views', { n: v.view_count, count: fmtNumber(v.view_count) }) : null].filter(Boolean).join(' · ')}
-          </span>
+          {dl.isPending ? (
+            <span className="mt-0.5 block font-pixel text-sm text-cool tabular-nums">
+              {t('track.downloading')} {fmtPercent(dl.pct)}
+            </span>
+          ) : dl.failed ? (
+            <span className="mt-0.5 block truncate text-[13px] text-crit" title={dl.failed}>{dl.failed}</span>
+          ) : (
+            <span className="mt-0.5 block truncate text-[13px] text-ink-lo">
+              {[v.channel, v.view_count != null ? t('search.views', { n: v.view_count, count: fmtNumber(v.view_count) }) : null].filter(Boolean).join(' · ')}
+            </span>
+          )}
         </span>
-      </button>
+      </Link>
       <div className="flex shrink-0 flex-col items-center sm:flex-row">
-        <DownloadButton state={dl} onStart={dl.start} />
+        <DownloadButton
+          state={dl}
+          onStart={dl.start}
+          label={t('search.downloadVideo')}
+          doneLabel={savesNatively() ? t('downloads.saved', { where: t(SAVE_LOCATION) }) : t('capture.done')}
+        />
         <button type="button" onClick={onOptions} aria-label={t('search.moreOptions')} title={t('search.moreOptions')} className="focus-vis more-btn">
           <SlidersHorizontal className="size-[18px]" />
         </button>

@@ -47,6 +47,7 @@ from src import (
 from src.api.admin_routes import router as admin_router
 from src.api.app_routes import router as app_router
 from src.api.auth_routes import router as auth_router
+from src.api.video_routes import router as video_router
 from src.auth import CurrentUser, SessionCookieSent, current_user, media_user, media_user_for, require_admin
 from src.extraction_pool import run_extraction
 from src.legacy_host import LegacyHostSeen
@@ -211,6 +212,7 @@ if config.FRONTEND_ORIGIN:
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(app_router)
+app.include_router(video_router)
 
 # SPA assets (compiled by Vite). In dev the SPA runs on its own port and this
 # mount stays empty; in the Docker image the multi-stage build drops dist/ at
@@ -430,6 +432,19 @@ def _submit_job(target: Callable[[], None]) -> None:
 
 class _Cancelled(Exception):
     """Raised from inside the yt-dlp progress hook to abort a job."""
+
+
+# A library import goes into the shared catalog, where a vlog or a gameplay
+# video is clutter for everyone: those can only be downloaded as files.
+NOT_MUSIC_ERROR = (
+    "This isn't music, so it can't go into the library. "
+    "Download it as a video or as a file instead."
+)
+
+
+class _NotMusic(Exception):
+    def __init__(self) -> None:
+        super().__init__(NOT_MUSIC_ERROR)
 
 
 # ── Background GC: leaked tmp_dirs + abandoned job runtime ─────────────────────
@@ -711,11 +726,14 @@ def start_download(
       - Audio preset (mp3-192, mp3-320, m4a, flac) with `as_file=False`:
         imports the track into the user's music library (shared content-
         addressed storage with dedup). Emits `done {filename: null}` so the
-        frontend doesn't try to download a file.
+        frontend doesn't try to download a file. Only music: anything else
+        fails the job with NOT_MUSIC_ERROR (`error` event with
+        `reason: "not_music"`).
       - Audio preset with `as_file=True`: writes the extracted audio to
         tmp_dir and serves it via /api/file like a video — no library row.
       - Anything else: standard single-video download → tmp_dir → file served
-        via /api/file/{job_id}.
+        via /api/file/{job_id}. `format_code` is a yt-dlp format id, or
+        `video` for one MP4 up to 1080p picked by the server.
     """
     return _queue_download(body, user, job_owner=user.user_id)
 
@@ -775,6 +793,9 @@ def _queue_download(body: DownloadRequest, user: CurrentUser, *, job_owner: str 
                 "thumbnail_url": info.get('thumbnail'),
                 "duration_sec": info.get('duration_sec'),
             })
+
+            if not info.get('is_music'):
+                raise _NotMusic()
 
             db.mark_started(job_id)
 
@@ -866,6 +887,11 @@ def _queue_download(body: DownloadRequest, user: CurrentUser, *, job_owner: str 
             _cancelled.discard(job_id)
             db.cancel(job_id)
             progress_queue.put({"type": "cancelled"})
+
+        except _NotMusic as e:
+            _jobs.pop(job_id, None)
+            db.fail(job_id, str(e))
+            progress_queue.put({"type": "error", "message": str(e), "reason": "not_music"})
 
         except Exception as e:
             traceback.print_exc()
@@ -2914,11 +2940,13 @@ class _Resolved:
     """A video's audio formats (lowest bitrate first) and yt-dlp's own top-level
     pick as a fallback, plus the URLs YouTube has refused since."""
 
-    def __init__(self, formats: list[dict], fallback: dict | None, expires: float):
+    def __init__(self, formats: list[dict], fallback: dict | None, expires: float,
+                 is_music: bool | None = None):
         self.formats = formats
         self.fallback = fallback
         self.expires = expires
         self.refused: set[str] = set()
+        self.is_music = is_music
 
 
 # video_id -> _Resolved
@@ -2994,7 +3022,7 @@ def _resolve_formats(video_id: str) -> _Resolved | None:
         formats = info.get("formats") or []
         fallback = {"url": info["url"], "ext": info.get("ext")} if info.get("url") else None
         if formats or fallback:
-            res = _Resolved(formats, fallback, time.time() + _preview_ttl(formats))
+            res = _Resolved(formats, fallback, time.time() + _preview_ttl(formats), info.get("is_music"))
             _preview_cache_put(video_id, res)
     except Exception:
         traceback.print_exc()
@@ -3331,6 +3359,12 @@ def _start_keep_job(video_id: str, user: CurrentUser) -> str:
     )["job_id"]
 
 
+def _preview_not_music(video_id: str) -> bool:
+    """Its preview already showed it isn't music, so a keep would only fail."""
+    res = _preview_fresh(video_id)
+    return res is not None and res.is_music is False
+
+
 def _download_under_way(video_id: str) -> dict | None:
     """A library import of this video someone has running, to wait for."""
     for job in db.active_single_jobs(video_id):
@@ -3363,9 +3397,10 @@ def keep_preview(video_id: str, user: CurrentUser = Depends(current_user)):
     it's there. Asked again while it downloads (or while someone downloads it
     by hand), or for a while after it failed, nothing new starts. Answers
     `ready` with the catalog track, the
-    play counted; `pending` with the job to follow on /ws/progress; `failed`;
-    or `busy`, as many on their way as there are download slots. Only starting
-    a download spends the extraction budget."""
+    play counted; `pending` with the job to follow on /ws/progress; `failed`,
+    also when it isn't music (at once when its preview told, else its job
+    fails); or `busy`, as many on their way as there are download slots. Only
+    starting a download spends the extraction budget."""
     if not _VIDEO_ID_RE.match(video_id):
         raise HTTPException(status_code=400, detail="invalid video id")
     at = _utc_now()
@@ -3380,6 +3415,8 @@ def keep_preview(video_id: str, user: CurrentUser = Depends(current_user)):
                         keep.plays.append((user.user_id, at))
             elif (job := _download_under_way(video_id)) is not None:
                 keep = _keep_on(video_id, job["id"], job["format_code"], user, at)
+            elif _preview_not_music(video_id):
+                return {"status": "failed"}
             elif sum(k.failed_at is None for k in _keep_cache.values()) >= config.MAX_CONCURRENT_DOWNLOADS:
                 return {"status": "busy"}
             else:

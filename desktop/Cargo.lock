@@ -6971,7 +6971,7 @@ dependencies = [
 
 [[package]]
 name = "ytdl-desktop"
-version = "1.0.17"
+version = "1.0.18"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -6997,6 +6997,7 @@ dependencies = [
  "tokio-tungstenite",
  "url",
  "winresource",
+ "zbus",
 ]
 
 [[package]]

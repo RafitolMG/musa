@@ -36,7 +36,29 @@ def prepare_media(golden_dir: str) -> dict[str, str]:
     _ff(*color, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", out["video_only"])
     _ff(*color, "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "2",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", out["progressive"])
+    out["hls"] = _prepare_hls(os.path.join(golden_dir, "hls"))
     return out
+
+
+# What the fake YouTube master offers: two H.264 variants and their AAC audio,
+# each cut into two 4 s segments (fakes._media serves them).
+HLS_VIDEO = {"230": (640, 360), "231": (854, 480)}
+HLS_AUDIO = "234"
+
+
+def _prepare_hls(out_dir: str) -> str:
+    os.makedirs(out_dir, exist_ok=True)
+
+    def cut(itag: str, *args: str) -> None:
+        _ff(*args, "-t", "8", "-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
+            "-hls_segment_filename", os.path.join(out_dir, f"{itag}_%d.ts"),
+            os.path.join(out_dir, f"{itag}.m3u8"))
+
+    for itag, (w, h) in HLS_VIDEO.items():
+        cut(itag, "-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r=30", "-c:v", "libx264", "-profile:v", "main",
+            "-level", "3.0", "-pix_fmt", "yuv420p", "-crf", "40", "-g", "30", "-force_key_frames", "expr:gte(t,n_forced*4)", "-an")
+    cut(HLS_AUDIO, "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-c:a", "aac", "-b:a", "32k")
+    return out_dir
 
 
 def _ago(now: datetime, days: float, minutes: int = 0) -> str:

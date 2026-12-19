@@ -135,6 +135,7 @@ pub struct App {
     pub radio_seed: RefCell<Option<Track>>,
     pub lib: RefCell<crate::pages::library::LibState>,
     pub search: RefCell<crate::pages::search::SearchState>,
+    pub videos: RefCell<crate::pages::videos::VideosState>,
     pub cap: RefCell<crate::pages::capture::Capture>,
     pub jobs: RefCell<crate::pages::jobs::JobsState>,
     pub import: RefCell<crate::pages::import::ImportState>,
@@ -204,6 +205,7 @@ impl App {
             radio_seed: RefCell::default(),
             lib: RefCell::default(),
             search: RefCell::default(),
+            videos: RefCell::default(),
             cap: RefCell::default(),
             jobs: RefCell::default(),
             import: RefCell::default(),
@@ -238,6 +240,7 @@ impl App {
         app.wire_downloads(ui);
         app.wire_library(ui);
         app.wire_search(ui);
+        app.wire_videos(ui);
         app.wire_capture(ui);
         app.wire_jobs(ui);
         app.wire_import(ui);
@@ -569,6 +572,9 @@ impl App {
                 *app.liked.borrow_mut() = lib.items.iter().map(crate::lists::key).collect();
                 *app.library.borrow_mut() = Some(lib.items);
                 app.refresh_all_liked();
+                // the heart of what's shown: another device's song has no
+                // ownership of its own to go by until now
+                app.sync_player();
                 app.library_changed();
                 // a link just downloaded can be played now
                 if app.ui().global::<Cap>().get_open() {
