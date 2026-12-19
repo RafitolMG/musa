@@ -4,6 +4,7 @@ import { Icons } from "icons.slint";
 import { Player, Devices, DeviceRow } from "state.slint";
 import { Icon, TipTouch, PlayGlyph } from "widgets/base.slint";
 import { NowPlayingTick } from "widgets/lyre.slint";
+import { EqualizerTick } from "widgets/tracks.slint";
 import { MenuFrame } from "widgets/menu.slint";
 import { CoverCut, Tracking, Run } from "widgets/motion.slint";
 import { Cover } from "widgets/cover.slint";
@@ -385,14 +386,18 @@ export component DeviceButton inherits Rectangle {
     picker := DevicePicker { x: root.width - self.width; y: -self.height - 8px; }
 }
 
-// The one line that says which device plays, while it's another one.
+// Under the song in the player bar and the mini player, while another device
+// plays: the label and bars of Now Playing's header, the device lit as the
+// picker lights it.
 export component PlayingOn inherits HorizontalLayout {
-    in property <length> font-size: 12px;
-    in property <LayoutAlignment> align: start;
-    alignment: root.align;
     spacing: 6px;
-    Icon { y: (parent.height - self.height) / 2; source: Kind.icon(Devices.where-kind); size: root.font-size + 2px; tint: Theme.cool; }
-    Text { text: T.p("connect.playingOn", "device", Devices.where); font-size: root.font-size; color: Theme.cool; overflow: elide; vertical-alignment: center; }
+    EqualizerTick { y: (parent.height - self.height) / 2; height: 10px; playing: Player.playing; }
+    HorizontalLayout {
+        // the space between them
+        spacing: 3px;
+        Text { text: T.tr("connect.playingOn"); font-size: 12px; font-weight: 500; color: Theme.ink-lo; vertical-alignment: center; }
+        Text { text: Devices.where; font-size: 12px; font-weight: 500; color: Theme.cool; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+    }
 }
 
 export component PlayerBar inherits Rectangle {
