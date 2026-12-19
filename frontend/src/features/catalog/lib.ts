@@ -21,12 +21,6 @@ export function toPreviewItem(e: ExternalCatalogItem): LibraryItem {
   }
 }
 
-/** A plain YouTube video played as a preview. It isn't a song, so hearing it
- *  doesn't keep it in the catalog. */
-export function toVideoPreviewItem(e: ExternalCatalogItem): LibraryItem {
-  return { ...toPreviewItem(e), no_keep: true }
-}
-
 /** What playing a mix plays: its downloaded songs, then the ones still on
  *  YouTube Music as previews, in the order the mix's page lists them. */
 export function mixQueue(mix: DailyMix): LibraryItem[] {

@@ -100,6 +100,21 @@ export type SearchResponse = {
   results: SearchResultItem[]
 }
 
+/** GET /api/video/{id}: a YouTube video to watch through the server
+ *  (docs/VIDEO.md). The URLs are paths carrying their own playback token. */
+export type VideoInfo = {
+  video_id: string
+  title: string | null
+  channel: string | null
+  duration_sec: number | null
+  thumbnail: string | null
+  is_music: boolean
+  hls: string | null
+  progressive: string | null
+  /** Seconds the URLs stay valid. */
+  expires_in: number
+}
+
 export type HistoryItem = {
   id: string
   title: string | null

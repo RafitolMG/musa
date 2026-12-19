@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { api, wsUrl } from '@/shared/api/client'
 import { errorText, jobErrorText } from '@/shared/api/errorText'
 import { saveJobFile } from '@/shared/lib/fileSaver'
+import { rememberSavedJobVideo } from '@/features/video/savedVideos'
 import { getLang, translate } from '@/shared/i18n'
 import {
   ACTIVE_STATUSES,
@@ -235,7 +236,7 @@ export function useCapture() {
                 const filename = data.filename
                 void (async () => {
                   try {
-                    await saveJobFile(id, filename)
+                    void rememberSavedJobVideo(id, await saveJobFile(id, filename))
                   } catch (e) {
                     setStatus('error')
                     setPhase('error')

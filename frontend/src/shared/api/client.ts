@@ -37,6 +37,7 @@ import type {
   SearchResponse,
   SuggestionsResponse,
   SuggestResponse,
+  VideoInfo,
   YtmPlaylist,
   YtmPlaylistDetail,
   YtmSync,
@@ -336,6 +337,10 @@ export const api = {
     ),
 
   history: (limit = 20) => json<HistoryResponse>(`/api/history?limit=${limit}`),
+
+  /** A YouTube video to watch (not music: nothing is recorded). Resolving one
+   *  that isn't cached takes a few seconds. */
+  video: (videoId: string) => json<VideoInfo>(`/api/video/${encodeURIComponent(videoId)}`),
 
   // ── albums (youtube music) ──
   albumSearch: (q: string, limit = 12) =>
