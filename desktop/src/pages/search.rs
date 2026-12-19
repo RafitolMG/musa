@@ -1,7 +1,8 @@
 //! Search: your songs and the catalog first, then YouTube Music (songs,
 //! albums, artists) and plain YouTube videos. A pasted link opens the link
-//! panel instead. A video previews without ever being kept, and downloads
-//! as a file to the computer, not into the library.
+//! panel instead. A video opens in the system's video player
+//! (pages/videos.rs), and downloads as a file to the computer, not into the
+//! library.
 
 use crate::app::{App, Route};
 use crate::downloads::SOCKET_LOST;
@@ -9,6 +10,7 @@ use crate::lists::Target;
 use crate::menu::split_artists;
 use crate::model::{AlbumCard, Discover, SearchResult, Track};
 use crate::pages::collection::fold;
+use crate::pages::videos::VideoMeta;
 use crate::player::cmd::PlayerCmd;
 use crate::*;
 use serde::Deserialize;
@@ -47,6 +49,8 @@ pub struct SearchState {
     /// Videos saved as files, by id, whatever the search: a row found
     /// again shows how its download goes.
     files: HashMap<String, VideoFile>,
+    /// And what they are, for the list of saved videos once they land.
+    file_meta: HashMap<String, Track>,
 }
 
 /// A video on its way to the computer. Not one of `Downloads`: those make
@@ -182,14 +186,10 @@ impl App {
         });
         on!(on_top_open, |app| app.search_top_open());
         on!(on_top_play, |app| app.search_top_play());
-        on!(on_play_video, |app, i| {
+        on!(on_watch_video, |app, i| {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
             if let Some(t) = t {
-                if app.ui().global::<Srch>().get_playing_video() == t.video_id.as_str() {
-                    app.player_cmd(PlayerCmd::Toggle);
-                } else {
-                    app.player_cmd(PlayerCmd::load(vec![t], 0, String::new(), None));
-                }
+                app.watch_video(t.video_id, t.title);
             }
         });
         on!(on_download_video, |app, i| {
@@ -584,13 +584,11 @@ impl App {
                 }
             })
             .collect();
-        self.warm_list("search.videos", &tracks, tracks.len());
         self.search.borrow_mut().video_tracks = tracks;
         g.set_videos(ModelRc::new(VecModel::from(items)));
-        self.search_sync_playing();
     }
 
-    /// The top result's play key and the playing video follow the player.
+    /// The top result's play key follows the player.
     pub fn search_sync_playing(&self) {
         let (key, playing) = match self.remote_state() {
             Some(st) => (st.track.map(|t| t.video_id), st.playing),
@@ -603,7 +601,6 @@ impl App {
         let g = ui.global::<Srch>();
         let top = g.get_top();
         g.set_top_playing(playing && key.as_deref() == Some(top.id.as_str()) && top.kind != "artist");
-        g.set_playing_video(if playing { key.unwrap_or_default() } else { String::new() }.into());
     }
 
     /// The top result's card: an artist opens; a song doesn't (its button plays it).
@@ -653,6 +650,7 @@ impl App {
             return self.video_save(id, f.job, name);
         }
         self.set_video_file(&id, VideoFile { phase: 1, ..Default::default() });
+        self.search.borrow_mut().file_meta.insert(id.clone(), t.clone());
         let url = if t.source_url.is_empty() { format!("https://www.youtube.com/watch?v={id}") } else { t.source_url.clone() };
         let api = self.api();
         // ext and resolution are what the Downloads page shows for it
@@ -735,7 +733,9 @@ impl App {
         self.fetch(crate::pages::capture::save_job_file(self.api(), job.clone(), name.clone()), move |app, r| match r {
             Ok(Some(path)) => {
                 app.set_video_file(&id, VideoFile { phase: 2, pct: 100, job, ..Default::default() });
-                app.toast_saved(&path);
+                let t = app.search.borrow().file_meta.get(&id).cloned().unwrap_or_default();
+                let meta = VideoMeta { video_id: id, title: t.title, channel: t.artist, thumbnail: t.thumbnail_url, duration_sec: t.duration_sec };
+                app.video_saved(meta, &path);
             }
             Ok(None) => app.set_video_file(&id, VideoFile { job, unsaved: Some(name), ..Default::default() }),
             Err(e) => {

@@ -18,6 +18,8 @@ mod pages;
 mod player;
 mod settings;
 mod update;
+mod video;
+mod videos;
 mod warm;
 
 slint::include_modules!();
