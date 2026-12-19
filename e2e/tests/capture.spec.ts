@@ -68,9 +68,7 @@ test.describe('single video', () => {
     await searchBox(page).fill('squeaky bike')
     await page.getByRole('tab', { name: 'Videos' }).click()
     await expect(page).toHaveURL(/[?&]type=videos/)
-    const row = page
-      .getByRole('listitem')
-      .filter({ has: page.getByRole('button', { name: `Listen without downloading: ${bike.title}` }) })
+    const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: `Watch: ${bike.title}` }) })
     await row.getByRole('button', { name: 'More download options' }).click()
 
     // Not music: only "file to device", with the video resolutions on offer.
