@@ -11,6 +11,7 @@ const IPHONE =
 
 const lateNight = seedPlaylist('late_night')
 const first = byId(lateNight.track_ids[0]).title
+const second = byId(lateNight.track_ids[1]).title
 
 type Lab = {
   keys: Record<string, MediaSessionActionHandler>
@@ -207,6 +208,59 @@ test.describe('on an iPhone', () => {
     await playerBar(page).pause.click()
     await page.waitForTimeout(1_000)
     expect(await paused(page)).toBe(true)
+  })
+
+  test('next from Control Center after a while in the background starts the next song within the command', async ({ page }) => {
+    await page.clock.install()
+    await setUp(page)
+    await playAt12(page)
+    await playerBar(page).pause.click()
+    await expect.poll(() => paused(page)).toBe(true)
+
+    await setHidden(page, true)
+    await page.clock.fastForward(5_000)
+    await setLab(page, { stale: true })
+    const { loads, plays } = await lab(page)
+    await press(page, 'nexttrack')
+
+    await expectNowPlaying(page, second)
+    await expectAudible(page)
+    expect((await audioState(page)).src).toContain(lateNight.track_ids[1])
+    // Started once, within the command: the load effect didn't load it again.
+    const now = await lab(page)
+    expect(now.plays.slice(plays.length)).toEqual([{ inKey: true, stale: false }])
+    expect(now.loads).toBe(loads + 1)
+    expect(await lockScreenState(page)).toBe('playing')
+    await expectNoStopToast(page)
+  })
+
+  test('a skip from the lock screen gets the same second chance as a play', async ({ page }) => {
+    await setUp(page)
+    await playAt12(page)
+
+    // Refused: tried once more, loading it again.
+    await setLab(page, { refuse: 1 })
+    let { loads, plays } = await lab(page)
+    await press(page, 'nexttrack')
+    await expectNowPlaying(page, second)
+    await expectAudible(page)
+    let now = await lab(page)
+    expect(now.plays.slice(plays.length)).toEqual([{ inKey: true, stale: false }, { inKey: false, stale: false }])
+    expect(now.loads).toBe(loads + 2)
+
+    // Paused by nobody right after: undone, once.
+    ;({ loads, plays } = await lab(page))
+    await press(page, 'previoustrack')
+    await expectNowPlaying(page, first)
+    await expect.poll(async () => (await audioState(page)).src, { intervals: [50] }).toContain(lateNight.track_ids[0])
+    await expect.poll(() => paused(page), { intervals: [50] }).toBe(false)
+    await page.locator('audio').evaluate((a: HTMLAudioElement) => a.pause())
+    await expect.poll(() => paused(page), { intervals: [50] }).toBe(false)
+    await expectAudible(page)
+    now = await lab(page)
+    expect(now.plays.slice(plays.length)).toEqual([{ inKey: true, stale: false }, { inKey: false, stale: false }])
+    expect(now.loads).toBe(loads + 1)
+    await expectNoStopToast(page)
   })
 })
 

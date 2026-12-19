@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { afterLoadError, ResumeGuard, REPLAY_WINDOW_MS, SUSPEND_AFTER_MS } from './resumeGuard.ts'
+import { afterLoadError, ARMED_LOAD_MS, ResumeGuard, REPLAY_WINDOW_MS, SUSPEND_AFTER_MS } from './resumeGuard.ts'
 
 const fine = { error: null, networkState: 1, readyState: 4 }
 
@@ -115,6 +115,30 @@ test('a refusal of an earlier resume, or after a pause, is left alone', () => {
   const id = h.begin(0)
   h.willPause()
   assert.equal(h.refused(id), 'ignore')
+})
+
+test('the song a skip from the lock screen starts is watched, once', () => {
+  const g = new ResumeGuard()
+  g.armLoad(1_000)
+  assert.equal(g.takeArmed(1_000 + ARMED_LOAD_MS), true)
+  assert.equal(g.takeArmed(1_000 + ARMED_LOAD_MS), false)
+})
+
+test('a skip that started nothing for a while arms nothing', () => {
+  const g = new ResumeGuard()
+  g.armLoad(1_000)
+  assert.equal(g.takeArmed(1_001 + ARMED_LOAD_MS), false)
+  assert.equal(new ResumeGuard().takeArmed(0), false)
+})
+
+test('a skip that started its song at once leaves nothing armed', () => {
+  const g = new ResumeGuard()
+  g.armLoad(1_000)
+  const id = g.begin(1_000)
+  assert.equal(g.takeArmed(1_500), false)
+  // The song it started has the same second chance as a resume.
+  assert.equal(g.paused(1_500, true, false), 'replay')
+  assert.equal(g.refused(id), 'giveUp')
 })
 
 const err = { playing: false, hadPlayed: true, retryLeft: true, fromApi: true, at: 42, online: true }

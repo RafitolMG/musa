@@ -9,6 +9,9 @@
 export const REPLAY_WINDOW_MS = 2_000
 /** Paused and in the background this long, the app has likely been suspended. */
 export const SUSPEND_AFTER_MS = 4_000
+/** How long a skip from the lock screen waits for the song it starts (the
+ *  continuation at the end of the queue is fetched first). */
+export const ARMED_LOAD_MS = 10_000
 
 const HAVE_NOTHING = 0
 const NETWORK_LOADING = 2
@@ -29,6 +32,7 @@ export class ResumeGuard {
   private suspended = false
   private stale = false
   private attempt = { id: 0, until: 0, spent: true }
+  private armedUntil = 0
 
   /** The app pauses, or changes the source, on purpose. */
   willPause(): void {
@@ -66,8 +70,23 @@ export class ResumeGuard {
   /** A play starts on purpose. Returns its id, for refused(). */
   begin(now: number): number {
     this.asked = false
+    this.armedUntil = 0
     this.attempt = { id: this.attempt.id + 1, until: now + REPLAY_WINDOW_MS, spent: false }
     return this.attempt.id
+  }
+
+  /** A skip from the lock screen: the song it starts gets the same watch as
+   *  a resume, when it starts. */
+  armLoad(now: number): void {
+    this.armedUntil = now + ARMED_LOAD_MS
+  }
+
+  /** Is the song starting now the one a skip from the lock screen asked
+   *  for? Once. */
+  takeArmed(now: number): boolean {
+    const armed = this.armedUntil > 0 && now <= this.armedUntil
+    this.armedUntil = 0
+    return armed
   }
 
   /** Must the paused element load its source again before it plays? */
