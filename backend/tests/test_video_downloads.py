@@ -1,6 +1,7 @@
-"""Videos that aren't music stay out of the library, and so out of the shared
-catalog."""
+"""Videos that aren't music stay out of the library (and so out of the shared
+catalog), and the `video` preset downloads one MP4 to save as a file."""
 import os
+import shutil
 import time
 import uuid
 
@@ -183,9 +184,119 @@ def test_a_preview_resolution_remembers_whether_it_is_music(monkeypatch):
         routes._preview_cache.clear()
 
 
+# ── the `video` preset ────────────────────────────────────────────────────────
+
+def test_the_video_preset_is_not_an_audio_preset():
+    assert ytf.VIDEO_PRESET == "video"
+    assert not ytf.is_audio_quality("video")
+
+
+class _MergingYDL:
+    """yt-dlp downloading `bestvideo+bestaudio` and merging into an MP4, or a
+    single file it then remuxes: either way the file ends up as .mp4 while the
+    info's own `ext` may still name the source container."""
+
+    seen: list[dict] = []
+
+    def __init__(self, params):
+        self.params = params
+        _MergingYDL.seen.append(params)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def _out(self):
+        return os.path.dirname(self.params["outtmpl"])
+
+    def prepare_filename(self, info):
+        return os.path.join(self._out(), f"A_Video.{info['ext']}")
+
+    def extract_info(self, url, download=True):
+        path = os.path.join(self._out(), "A_Video.mp4")
+        with open(path, "wb") as f:
+            f.write(b"\0\0\0\x18ftypmp42")
+        merged = "+" in self.params["format"]
+        return {
+            "id": "x", "title": "A Video", "duration": 10, "fps": 30,
+            "ext": "mp4" if merged else "webm",
+            "format_id": "137+140" if merged else "43",
+            "vcodec": "avc1.640028", "acodec": "mp4a.40.2",
+            "requested_downloads": [{"filepath": path, "ext": "mp4"}],
+        }
+
+
+@pytest.fixture
+def ydl(monkeypatch):
+    _MergingYDL.seen = []
+    monkeypatch.setattr(ytf.yt_dlp, "YoutubeDL", _MergingYDL)
+    monkeypatch.setattr(ytf, "_get_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    return _MergingYDL.seen
+
+
+def test_the_video_preset_asks_for_h264_and_aac_up_to_1080p_merged_into_an_mp4(ydl, tmp_path):
+    path, _ext, acodec, _frames = ytf.download_video("https://www.youtube.com/watch?v=x", "video", str(tmp_path))
+    params = ydl[0]
+    first = params["format"].split("/")[0]
+    assert first == "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]"
+    # Something is always there to fall back to.
+    assert params["format"].endswith("/best")
+    assert params["format_sort"] == ["res:1080"]
+    assert params["merge_output_format"] == "mp4"
+    assert params["ffmpeg_location"] == "/usr/bin/ffmpeg"
+    assert path == str(tmp_path / "A_Video.mp4")
+    assert acodec != "none"
+
+
+def test_without_ffmpeg_the_preset_takes_a_file_that_has_both_streams(ydl, tmp_path, monkeypatch):
+    monkeypatch.setattr(ytf, "_get_ffmpeg_path", lambda: None)
+    ytf.download_video("https://www.youtube.com/watch?v=x", "video", str(tmp_path))
+    assert "+" not in ydl[0]["format"]
+    assert "merge_output_format" not in ydl[0]
+
+
+def test_a_format_id_is_passed_through_as_before(ydl, tmp_path):
+    ytf.download_video("https://www.youtube.com/watch?v=x", "137", str(tmp_path))
+    assert ydl[0]["format"] == "137"
+    assert "merge_output_format" not in ydl[0] and "format_sort" not in ydl[0]
+
+
+@pytest.mark.parametrize("as_file", [True, False])
+def test_the_video_preset_is_served_as_one_mp4_file(ydl, monkeypatch, as_file):
+    monkeypatch.setattr(routes, "_submit_job", lambda fn: fn())
+    monkeypatch.setattr(ytf, "get_basic_info", lambda url: {
+        "title": "A Video", "uploader": "Someone", "duration_sec": 10, "thumbnail_url": None,
+    })
+    monkeypatch.setattr(ytf, "get_video_codec", lambda path: "h264")
+
+    def unexpected(*a, **k):
+        raise AssertionError("yt-dlp already merged the audio in")
+
+    monkeypatch.setattr(ytf, "download_audio", unexpected)
+    monkeypatch.setattr(ytf, "merge_audio_video", unexpected)
+    monkeypatch.setattr(ytf, "transcode_video_to_h264", unexpected)
+
+    vid = _vid()
+    job_id = _download("video", vid, _user(), as_file=as_file)
+    try:
+        row = db.get(job_id)
+        assert row["status"] == db.DONE
+        path = routes._jobs[job_id]["file_path"]
+        assert path.endswith("/A_Video.mp4") and os.path.isfile(path)
+        _meta, end = routes._recent_end(job_id)
+        assert end["type"] == "done" and end["filename"] == "A_Video.mp4"
+        assert db.get_track(vid, "mp3", "320") is None
+    finally:
+        runtime = routes._jobs.pop(job_id, None)
+        if runtime and runtime.get("tmp_dir"):
+            shutil.rmtree(runtime["tmp_dir"], ignore_errors=True)
+
+
 def test_only_a_library_import_can_go_into_a_playlist():
     user = _user()
-    for fmt, as_file in (("mp3-320", True), ("137", False)):
+    for fmt, as_file in (("video", True), ("video", False), ("mp3-320", True), ("137", False)):
         with pytest.raises(HTTPException) as e:
             _download(fmt, _vid(), user, as_file=as_file, playlist_id="pl-mine")
         assert e.value.status_code == 400

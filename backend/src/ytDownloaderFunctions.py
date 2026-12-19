@@ -189,6 +189,36 @@ def _get_cookie_opts() -> dict:
     return opts
 
 
+# `format_code` for "just give me the video": one MP4 the client can save as is.
+VIDEO_PRESET = 'video'
+
+# Up to 1080p, H.264 + AAC first: anything else gets re-encoded to H.264 after
+# the download, which takes ages on the ARM server. `res` in the sort is the
+# shorter side, so a vertical video isn't cut down to 1080 pixels tall.
+_VIDEO_PRESET_FORMAT = (
+    'bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]'
+    '/bestvideo+bestaudio[ext=m4a]'
+    '/bestvideo+bestaudio'
+    '/best'
+)
+_VIDEO_PRESET_SORT = ['res:1080']
+
+
+def _video_preset_opts() -> dict:
+    ffmpeg = _get_ffmpeg_path()
+    if ffmpeg is None:
+        # Nothing can merge two streams: take a file that already has both.
+        return {'format': 'best[ext=mp4]/best'}
+    return {
+        'format': _VIDEO_PRESET_FORMAT,
+        'format_sort': list(_VIDEO_PRESET_SORT),
+        'ffmpeg_location': ffmpeg,
+        'merge_output_format': 'mp4',
+        # The last fallback is a single file that could be something else.
+        'postprocessors': [{'key': 'FFmpegVideoRemuxer', 'preferedformat': 'mp4'}],
+    }
+
+
 def download_video(url, format_code, output_folder, on_progress=None):
     ydl_opts = {
         'format': format_code,
@@ -197,10 +227,16 @@ def download_video(url, format_code, output_folder, on_progress=None):
         'restrictfilenames': True,
         **_get_cookie_opts(),
     }
+    if format_code == VIDEO_PRESET:
+        ydl_opts.update(_video_preset_opts())
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         result = ydl.extract_info(url, download=True)
         video_filename = ydl.prepare_filename(result)
+        # After a merge or a remux the file is wherever yt-dlp says it put it.
+        downloads = result.get('requested_downloads') or []
+        if downloads and downloads[0].get('filepath'):
+            video_filename = downloads[0]['filepath']
         video_ext = result['ext']
         audio_codec = result['acodec']
         duration = float(result.get('duration') or 0)

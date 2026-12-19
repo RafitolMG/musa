@@ -730,7 +730,8 @@ def start_download(
       - Audio preset with `as_file=True`: writes the extracted audio to
         tmp_dir and serves it via /api/file like a video — no library row.
       - Anything else: standard single-video download → tmp_dir → file served
-        via /api/file/{job_id}.
+        via /api/file/{job_id}. `format_code` is a yt-dlp format id, or
+        `video` for one MP4 up to 1080p picked by the server.
     """
     return _queue_download(body, user, job_owner=user.user_id)
 
