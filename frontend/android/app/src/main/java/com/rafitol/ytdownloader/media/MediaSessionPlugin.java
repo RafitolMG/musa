@@ -15,6 +15,8 @@ import android.support.v4.media.MediaDescriptionCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.Base64;
+import android.view.View;
+import android.webkit.WebView;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -44,11 +46,15 @@ public class MediaSessionPlugin extends Plugin {
 
     /** How long a command waits for JS to register its handler (WebView starting, page reloaded). */
     private static final long ACTION_WAIT_MS = 10_000;
+    /** How long a page woken for a command stays awake; then it freezes a minute later, unless it sounds. */
+    private static final long WAKE_MS = 20_000;
 
     private final Map<String, PluginCall> handlers = new ConcurrentHashMap<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     /** Commands not delivered yet, in order. Only touched on the bridge thread. */
     private final ArrayDeque<Action> waiting = new ArrayDeque<>();
+    /** Until when the WebView is told its window is visible though it isn't (main thread). */
+    private long awakeUntil;
 
     private static final class Action {
         final String name;
@@ -70,6 +76,7 @@ public class MediaSessionPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         main.post(() -> {
+            main.removeCallbacks(sleep);
             PlaybackService.detach(this);
             // The WebView and its audio are gone.
             NowPlaying.state = PlaybackStateCompat.STATE_NONE;
@@ -86,6 +93,7 @@ public class MediaSessionPlugin extends Plugin {
      */
     void fireAction(String action, JSObject data, long at) {
         data.put("action", action);
+        wake();
         getBridge().execute(() -> {
             waiting.add(new Action(action, data, at));
             deliverActions();
@@ -94,9 +102,35 @@ public class MediaSessionPlugin extends Plugin {
 
     /** Kept until JS listens, so a command that started the app isn't lost. */
     void fireEvent(String event, JSObject data) {
+        wake();
         // Plugin's listener maps aren't synchronized: addListener runs on the bridge thread.
         getBridge().execute(() -> notifyListeners(event, data, true));
     }
+
+    /**
+     * Chromium freezes a page that has been hidden and silent for a minute
+     * ("stop in background"): with the app in the background, what the car,
+     * a headset or the notification asks for would wait in the frozen page
+     * until the app is opened again. A WebView whose window is visible thaws
+     * its page, so it's told that until JS has had time to act. Also while
+     * playing: only sound above a level counts as sound. Main thread.
+     */
+    private void wake() {
+        WebView webView = getBridge().getWebView();
+        if (webView == null || webView.getWindowVisibility() == View.VISIBLE) return;
+        // Again each time: the window may have been shown and hidden since.
+        webView.dispatchWindowVisibilityChanged(View.VISIBLE);
+        long now = SystemClock.elapsedRealtime();
+        awakeUntil = Math.max(awakeUntil, now + WAKE_MS);
+        main.removeCallbacks(sleep);
+        main.postDelayed(sleep, awakeUntil - now);
+    }
+
+    /** Back to what the window really is: hidden, unless the app was opened meanwhile. */
+    private final Runnable sleep = () -> {
+        WebView webView = getBridge().getWebView();
+        if (webView != null) webView.dispatchWindowVisibilityChanged(webView.getWindowVisibility());
+    };
 
     private void deliverActions() {
         long now = SystemClock.elapsedRealtime();
