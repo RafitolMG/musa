@@ -14,4 +14,5 @@ pub mod prefs;
 pub mod stats;
 pub mod admin;
 pub mod videos;
+pub mod watch;
 pub mod scroll;

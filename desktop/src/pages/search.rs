@@ -1,8 +1,7 @@
 //! Search: your songs and the catalog first, then YouTube Music (songs,
 //! albums, artists) and plain YouTube videos. A pasted link opens the link
-//! panel instead. A video opens in the system's video player
-//! (pages/videos.rs), and downloads as a file to the computer, not into the
-//! library.
+//! panel instead. A video opens its page (pages/watch.rs), and downloads as
+//! a file to the computer, not into the library.
 
 use crate::app::{App, Route};
 use crate::downloads::SOCKET_LOST;
@@ -11,6 +10,7 @@ use crate::menu::split_artists;
 use crate::model::{AlbumCard, Discover, SearchResult, Track};
 use crate::pages::collection::fold;
 use crate::pages::videos::VideoMeta;
+use crate::watching::VideoCard;
 use crate::player::cmd::PlayerCmd;
 use crate::*;
 use serde::Deserialize;
@@ -189,7 +189,8 @@ impl App {
         on!(on_watch_video, |app, i| {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
             if let Some(t) = t {
-                app.watch_video(t.video_id, t.title);
+                let card = VideoCard { video_id: t.video_id, title: t.title, channel: t.artist, duration_sec: t.duration_sec, thumbnail: t.thumbnail_url };
+                app.open_video(card);
             }
         });
         on!(on_download_video, |app, i| {
@@ -572,12 +573,15 @@ impl App {
                 let views = v.view_count.map(|n| self.tp("search.views", &[("n", &n.to_string()), ("count", &fmt::number(&lang, n))]));
                 let sub = [Some(v.channel.clone()).filter(|c| !c.is_empty()), views].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 let f = self.search.borrow().files.get(&v.id).cloned().unwrap_or_default();
+                // left halfway: as on the videos zone
+                let progress = self.videos.borrow().entry(&v.id).map_or(0.0, crate::watching::progress);
                 VideoItem {
                     id: v.id.clone().into(),
                     title: v.title.clone().into(),
                     sub: sub.into(),
                     thumb: v.thumbnail.clone().into(),
                     duration: v.duration_seconds.map(fmt::duration).unwrap_or_default().into(),
+                    progress,
                     dl: f.phase,
                     pct: f.pct,
                     dl_error: f.error.into(),
@@ -640,7 +644,7 @@ impl App {
     /// The video as a file on the computer: the server downloads it (its
     /// "video" preset, an MP4) and it's saved where the person picks, as
     /// from the link panel.
-    fn download_video(self: &Rc<Self>, t: &Track) {
+    pub(crate) fn download_video(self: &Rc<Self>, t: &Track) {
         let id = t.video_id.clone();
         let f = self.search.borrow().files.get(&id).cloned().unwrap_or_default();
         if matches!(f.phase, 1 | 2) {
@@ -720,7 +724,7 @@ impl App {
         });
     }
 
-    fn video_progress(&self, id: &str, pct: i32) {
+    fn video_progress(self: &Rc<Self>, id: &str, pct: i32) {
         let f = self.search.borrow().files.get(id).cloned();
         if let Some(f) = f.filter(|f| f.phase == 1 && f.pct != pct) {
             self.set_video_file(id, VideoFile { pct, ..f });
@@ -745,14 +749,14 @@ impl App {
         });
     }
 
-    fn video_failed(&self, id: &str, msg: String) {
+    fn video_failed(self: &Rc<Self>, id: &str, msg: String) {
         let error = if msg.is_empty() { self.t("track.downloadFailed") } else { msg };
         self.set_video_file(id, VideoFile { phase: 3, error, ..Default::default() });
     }
 
     /// Keep how the video's download goes, and show it on its row if the
-    /// row is on screen.
-    fn set_video_file(&self, id: &str, f: VideoFile) {
+    /// row is on screen (here, or on a video's page).
+    fn set_video_file(self: &Rc<Self>, id: &str, f: VideoFile) {
         let (phase, pct, error) = (f.phase, f.pct, SharedString::from(f.error.as_str()));
         self.search.borrow_mut().files.insert(id.to_string(), f);
         let rows = self.ui().global::<Srch>().get_videos();
@@ -764,6 +768,14 @@ impl App {
                 rows.set_row_data(i, v);
             }
         }
+        self.watch_file_changed(id, phase, pct, &error);
+    }
+
+    /// How a video's file goes: its phase (0 idle, 1 working, 2 saved, 3
+    /// failed), percent and error.
+    pub(crate) fn video_file(&self, id: &str) -> (i32, i32, String) {
+        let f = self.search.borrow().files.get(id).cloned().unwrap_or_default();
+        (f.phase, f.pct, f.error)
     }
 }
 

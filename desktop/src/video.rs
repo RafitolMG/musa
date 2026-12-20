@@ -189,6 +189,32 @@ pub enum Media<'a> {
     File(&'a Path),
 }
 
+/// Where it starts, and where mpv takes requests (mpv.rs).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Opts<'a> {
+    pub start: f64,
+    pub ipc: Option<&'a str>,
+}
+
+/// It can say where it is: mpv itself, over its IPC.
+pub fn follows(p: &Player) -> bool {
+    p.kind == Kind::Mpv
+}
+
+/// It can start a video part of the way in.
+pub fn resumes(p: &Player) -> bool {
+    match p.kind {
+        Kind::Mpv | Kind::Vlc => true,
+        Kind::Iina => matches!(p.how, How::Exe(_)),
+        _ => false,
+    }
+}
+
+/// Whole seconds, as every player reads them.
+fn secs(t: f64) -> String {
+    format!("{}", t.max(0.0).floor() as u64)
+}
+
 /// One line of the title; a player takes it as it is, as one argument.
 fn clean_title(title: &str) -> String {
     title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
@@ -197,7 +223,7 @@ fn clean_title(title: &str) -> String {
 /// The program and its arguments. Never through a shell: each argument goes
 /// as it is, quotes and all. The media is an absolute path or a URL, so it
 /// can't be read as an option.
-pub fn command(p: &Player, media: Media, title: &str) -> (OsString, Vec<OsString>) {
+pub fn command(p: &Player, media: Media, title: &str, opts: Opts) -> (OsString, Vec<OsString>) {
     let title = clean_title(title);
     let mut args: Vec<OsString> = vec![];
     let program = match &p.how {
@@ -216,6 +242,7 @@ pub fn command(p: &Player, media: Media, title: &str) -> (OsString, Vec<OsString
             "open".into()
         }
     };
+    let start = (opts.start >= 1.0).then(|| secs(opts.start));
     if !matches!(p.how, How::OpenApp(_)) {
         match p.kind {
             Kind::Mpv => {
@@ -226,9 +253,29 @@ pub fn command(p: &Player, media: Media, title: &str) -> (OsString, Vec<OsString
                 if !title.is_empty() {
                     args.push(format!("--force-media-title={title}").into());
                 }
+                if let Some(s) = &start {
+                    args.push(format!("--start={s}").into());
+                }
+                if let Some(ipc) = opts.ipc {
+                    args.push(format!("--input-ipc-server={ipc}").into());
+                }
             }
-            Kind::Vlc if !title.is_empty() => args.push(format!("--meta-title={title}").into()),
-            Kind::Iina if !title.is_empty() => args.push(format!("--mpv-force-media-title={title}").into()),
+            Kind::Vlc => {
+                if !title.is_empty() {
+                    args.push(format!("--meta-title={title}").into());
+                }
+                if let Some(s) = &start {
+                    args.push(format!("--start-time={s}").into());
+                }
+            }
+            Kind::Iina => {
+                if !title.is_empty() {
+                    args.push(format!("--mpv-force-media-title={title}").into());
+                }
+                if let Some(s) = &start {
+                    args.push(format!("--mpv-start={s}").into());
+                }
+            }
             _ => {}
         }
     }
@@ -317,8 +364,8 @@ pub fn spawn(mut cmd: Command) -> std::io::Result<tokio::sync::oneshot::Receiver
 }
 
 /// The player with that media.
-pub fn launch(p: &Player, media: Media, title: &str) -> std::io::Result<tokio::sync::oneshot::Receiver<Option<ExitStatus>>> {
-    let (program, args) = command(p, media, title);
+pub fn launch(p: &Player, media: Media, title: &str, opts: Opts) -> std::io::Result<tokio::sync::oneshot::Receiver<Option<ExitStatus>>> {
+    let (program, args) = command(p, media, title, opts);
     let mut cmd = Command::new(program);
     cmd.args(args);
     spawn(cmd)
@@ -458,7 +505,11 @@ mod tests {
     }
 
     fn line(p: &Player, media: Media, title: &str) -> Vec<String> {
-        let (program, args) = command(p, media, title);
+        line_with(p, media, title, Opts::default())
+    }
+
+    fn line_with(p: &Player, media: Media, title: &str, opts: Opts) -> Vec<String> {
+        let (program, args) = command(p, media, title, opts);
         std::iter::once(program).chain(args).map(|a| a.into_string().unwrap()).collect()
     }
 
@@ -499,6 +550,32 @@ mod tests {
         );
         let vlc = Player { kind: Kind::Vlc, how: How::Flatpak { flatpak: "/usr/bin/flatpak".into(), app: "org.videolan.VLC" } };
         assert_eq!(line(&vlc, Media::Url("https://x/m.m3u8"), ""), ["/usr/bin/flatpak", "run", "org.videolan.VLC", "https://x/m.m3u8"]);
+    }
+
+    #[test]
+    fn a_video_starts_where_it_was_left_and_mpv_says_where_it_is() {
+        let url = "https://x/m.m3u8";
+        let opts = Opts { start: 754.9, ipc: Some("/run/user/1000/musa-mpv-1-1.sock") };
+        let mpv = Player { kind: Kind::Mpv, how: How::Exe("/usr/bin/mpv".into()) };
+        assert_eq!(
+            line_with(&mpv, Media::Url(url), "T", opts),
+            ["/usr/bin/mpv", "--force-window=immediate", "--ytdl=no", "--force-media-title=T", "--start=754", "--input-ipc-server=/run/user/1000/musa-mpv-1-1.sock", url]
+        );
+        let pipe = Opts { start: 0.0, ipc: Some(r"\\.\pipe\musa-mpv-1-1") };
+        let win = Player { kind: Kind::Mpv, how: How::Exe(r"C:\mpv\mpv.exe".into()) };
+        assert_eq!(line_with(&win, Media::Url(url), "", pipe), [r"C:\mpv\mpv.exe", "--force-window=immediate", "--ytdl=no", r"--input-ipc-server=\\.\pipe\musa-mpv-1-1", url]);
+        let vlc = Player { kind: Kind::Vlc, how: How::Exe("/usr/bin/vlc".into()) };
+        assert_eq!(line_with(&vlc, Media::Url(url), "T", opts), ["/usr/bin/vlc", "--meta-title=T", "--start-time=754", url]);
+        let iina = Player { kind: Kind::Iina, how: How::Exe("/Applications/IINA.app/Contents/MacOS/iina-cli".into()) };
+        assert_eq!(line_with(&iina, Media::Url(url), "T", opts)[2], "--mpv-start=754");
+        // the others can't: they start at the beginning
+        let haruna = Player { kind: Kind::Haruna, how: How::Exe("/usr/bin/haruna".into()) };
+        assert_eq!(line_with(&haruna, Media::Url(url), "T", opts), ["/usr/bin/haruna", url]);
+        assert!(resumes(&mpv) && resumes(&vlc) && resumes(&iina) && !resumes(&haruna));
+        assert!(!resumes(&Player { kind: Kind::Iina, how: How::OpenApp("/Applications/IINA.app".into()) }));
+        assert!(follows(&mpv) && !follows(&vlc) && !follows(&iina));
+        // under a second is the start
+        assert_eq!(line_with(&vlc, Media::Url(url), "", Opts { start: 0.6, ipc: None }), ["/usr/bin/vlc", url]);
     }
 
     #[test]

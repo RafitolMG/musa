@@ -16,7 +16,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 /// Pages that sit at the root of the sidebar: no back button.
-const ROOTS: [&str; 3] = ["home", "search", "library"];
+const ROOTS: [&str; 4] = ["home", "search", "library", "videos"];
 
 /// A voice's hot, hot-ink and the play key's gradient from its light end to
 /// its deep one. Magenta is the original look and anything unknown.
@@ -36,6 +36,15 @@ pub struct Route {
 
 fn home() -> Route {
     Route { page: "home".into(), arg: String::new() }
+}
+
+/// Where a page that moved is now: the library's Vídeos tab is the videos
+/// zone.
+fn moved(route: Route) -> Route {
+    if route.page == "library" && route.arg == "videos" {
+        return Route { page: "videos".into(), arg: String::new() };
+    }
+    route
 }
 
 /// The pages you went through, like a browser's history: `stack` ends with
@@ -136,6 +145,7 @@ pub struct App {
     pub lib: RefCell<crate::pages::library::LibState>,
     pub search: RefCell<crate::pages::search::SearchState>,
     pub videos: RefCell<crate::pages::videos::VideosState>,
+    pub watch: RefCell<crate::pages::watch::WatchState>,
     pub cap: RefCell<crate::pages::capture::Capture>,
     pub jobs: RefCell<crate::pages::jobs::JobsState>,
     pub import: RefCell<crate::pages::import::ImportState>,
@@ -206,6 +216,7 @@ impl App {
             lib: RefCell::default(),
             search: RefCell::default(),
             videos: RefCell::default(),
+            watch: RefCell::default(),
             cap: RefCell::default(),
             jobs: RefCell::default(),
             import: RefCell::default(),
@@ -847,7 +858,7 @@ impl App {
         // Going somewhere from the now-playing view (a menu's "go to
         // artist") shows the page.
         self.ui().global::<Player>().set_now_open(false);
-        let route = Route { page: page.into(), arg: arg.into() };
+        let route = moved(Route { page: page.into(), arg: arg.into() });
         self.keep_scroll();
         if self.history.borrow_mut().push(route) {
             self.ui().global::<Nav>().set_backward(false);
@@ -916,6 +927,8 @@ impl App {
             "settings" => self.load_settings(),
             "stats" => self.load_stats(),
             "admin" => self.load_admin(),
+            "videos" => self.load_videos(),
+            "video" => self.load_watch(route),
             _ => {}
         }
     }
@@ -925,7 +938,7 @@ impl App {
         let route = self.current();
         match route.page.as_str() {
             "playlist" if self.playlist_shown(&route.arg) => self.playlist_refresh(&route.arg),
-            "liked" | "playlist" | "album" | "artist" | "mix" | "library" => self.load_page(&route),
+            "liked" | "playlist" | "album" | "artist" | "mix" | "library" | "videos" | "video" => self.load_page(&route),
             "home" => self.load_home(false, false),
             _ => {}
         }
@@ -1355,5 +1368,12 @@ mod tests {
         }
         assert_eq!(h.stack.len(), 64);
         assert_eq!(h.current().arg, "99");
+    }
+
+    #[test]
+    fn the_librarys_videos_are_the_videos_zone_now() {
+        assert_eq!(moved(Route { page: "library".into(), arg: "videos".into() }), r("videos"));
+        assert_eq!(moved(Route { page: "library".into(), arg: "albums".into() }), Route { page: "library".into(), arg: "albums".into() });
+        assert_eq!(moved(r("videos")), r("videos"));
     }
 }

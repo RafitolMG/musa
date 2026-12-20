@@ -1,42 +1,96 @@
-//! Videos: watching one in the system's video player (search's Videos tab,
-//! a saved file), and the library's list of those saved on this computer.
+//! Videos: watching one in the system's video player (and telling the
+//! server how far it got), the videos zone (what's left halfway, what you
+//! might like, what's saved on this computer, what you watched), and the
+//! list of videos saved here.
 
 use crate::api::ApiError;
 use crate::app::App;
 use crate::player::cmd::PlayerCmd;
-use crate::video::{self, Media, Player};
+use crate::video::{self, Media, Opts, Player};
 use crate::videos::{self, SavedVideo};
+use crate::watching::{self, HistoryPage, VideoCard, Watched};
 use crate::*;
+use reqwest::Method;
 use serde::Deserialize;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 /// A player that quits this soon, and with an error, couldn't open it.
 const EARLY_EXIT: Duration = Duration::from_secs(20);
+/// The history's page.
+const PAGE: usize = 50;
+/// How long mpv may take to open its IPC server.
+const IPC_WAIT: Duration = Duration::from_secs(30);
+/// How often a playing mpv is looked at.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct VideosState {
     /// Read from disk the first time it's needed.
     list: Option<Vec<SavedVideo>>,
-    /// The files of the rows on screen, in order.
+    /// The files of the saved rows on screen, in order.
     rows: Vec<String>,
     /// The video being looked up to watch.
-    opening: Option<String>,
+    pub(crate) opening: Option<String>,
     /// The file the remove sheet is about.
     removing: Option<String>,
+    /// The history as last heard, with this app's own reports since.
+    pub(crate) history: Option<Vec<Watched>>,
+    next: Option<String>,
+    history_failed: bool,
+    recommended: Option<Vec<VideoCard>>,
+    zone_gen: u64,
+    /// Entries heard of one by one (a video's page), for those past the
+    /// history's first page.
+    single: HashMap<String, Watched>,
+    /// What each of the zone's lists shows, in order.
+    shown: HashMap<&'static str, Vec<VideoCard>>,
+    /// Videos seen in some list, for their page.
+    pub(crate) known: HashMap<String, VideoCard>,
+    /// Each viewing's own IPC server.
+    viewings: u64,
+}
+
+impl VideosState {
+    /// Where that video was left, as far as this app knows.
+    pub(crate) fn entry(&self, id: &str) -> Option<&Watched> {
+        self.history.iter().flatten().find(|w| w.video_id == id).or_else(|| self.single.get(id))
+    }
+
+    /// One entry, as the server has it now.
+    pub(crate) fn heard(&mut self, w: Watched) {
+        if let Some(old) = self.history.iter_mut().flatten().find(|x| x.video_id == w.video_id) {
+            *old = w.clone();
+        }
+        self.single.insert(w.video_id.clone(), w);
+    }
+
+    /// The history's first page, as the server has it now.
+    pub(crate) fn set_history(&mut self, items: Vec<Watched>, next: Option<String>) {
+        self.history = Some(items);
+        self.next = next;
+        self.history_failed = false;
+    }
 }
 
 /// `GET /api/video/{id}`: only what the desktop uses.
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
-struct VideoInfo {
-    title: String,
-    hls: Option<String>,
-    progressive: Option<String>,
+pub(crate) struct VideoInfo {
+    #[serde(deserialize_with = "crate::model::null_default")]
+    pub title: String,
+    #[serde(deserialize_with = "crate::model::null_default")]
+    pub channel: String,
+    #[serde(deserialize_with = "crate::model::null_default")]
+    pub thumbnail: String,
+    pub duration_sec: Option<f64>,
+    pub hls: Option<String>,
+    pub progressive: Option<String>,
 }
 
 /// What's known of a video when it lands on disk.
@@ -48,27 +102,115 @@ pub struct VideoMeta {
     pub duration_sec: Option<f64>,
 }
 
+/// What a viewing says to the app while it goes on.
+enum Viewed {
+    /// A report went: where it was, and the video's length if known.
+    At(f64, Option<f64>),
+    /// The player is gone.
+    Ended(Option<ExitStatus>),
+}
+
+/// What the player opens.
+enum Source {
+    Url(String),
+    File(PathBuf),
+}
+
+/// Where a video was left, from the server's history: none if it isn't
+/// there, or if the history can't be read (it starts from the beginning).
+pub(crate) async fn lookup(api: &api::Api, id: &str) -> Option<Watched> {
+    let w = api.get::<Watched>(&format!("/api/video/history/{}", api::enc(id))).await.ok()?;
+    (w.video_id == id).then_some(w)
+}
+
+/// One viewing, off the UI thread: the reports to the server (fire and
+/// forget: a saved video watched offline must not complain), and what the
+/// app is told. Followed over mpv's IPC when there's one; otherwise one
+/// report as it opens.
+async fn view(api: api::Api, card: VideoCard, start: f64, ipc: Option<String>, mut exit: oneshot::Receiver<Option<ExitStatus>>, tx: mpsc::UnboundedSender<Viewed>) {
+    let path = format!("/api/video/history/{}", api::enc(&card.video_id));
+    // a file saved with no id is no video of the server's
+    let reports = watching::is_video_id(&card.video_id);
+    let report = |pos: f64, dur: Option<f64>| {
+        if !reports {
+            return;
+        }
+        let body = watching::report_body(&card, dur, pos);
+        let (api, path) = (api.clone(), path.clone());
+        tokio::spawn(async move {
+            if let Err(e) = api.call(Method::PUT, &path, Some(body)).await {
+                eprintln!("video history: {e}");
+            }
+        });
+        let _ = tx.send(Viewed::At(pos, dur));
+    };
+    let mut ended: Option<Option<ExitStatus>> = None;
+    let mut followed = false;
+    if let Some(ipc) = &ipc {
+        let since = Instant::now();
+        let link = loop {
+            if let Ok(link) = crate::mpv::connect(ipc).await {
+                break Some(link);
+            }
+            if since.elapsed() > IPC_WAIT {
+                break None;
+            }
+            tokio::select! {
+                status = &mut exit => {
+                    ended = Some(status.ok().flatten());
+                    break None;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+            }
+        };
+        if let Some(mut link) = link {
+            followed = true;
+            crate::mpv::follow(&mut link, LOOK_EVERY, &report).await;
+        }
+    }
+    if !followed {
+        report(start, None);
+    }
+    let status = match ended {
+        Some(s) => s,
+        None => exit.await.ok().flatten(),
+    };
+    if let Some(ipc) = &ipc {
+        crate::mpv::cleanup(ipc);
+    }
+    let _ = tx.send(Viewed::Ended(status));
+}
+
 impl App {
     pub fn wire_videos(self: &Rc<Self>, ui: &AppWindow) {
-        let g = ui.global::<Vids>();
         macro_rules! on {
-            ($set:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {{
+            ($g:expr, $set:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {{
                 let weak = Rc::downgrade(self);
-                g.$set(move |$($arg),*| {
+                $g.$set(move |$($arg),*| {
                     if let Some($app) = weak.upgrade() {
                         $body;
                     }
                 });
             }};
         }
-        on!(on_play, |app, i| app.saved_play(i));
-        on!(on_reveal, |app, i| app.saved_reveal(i));
-        on!(on_remove, |app, i| app.saved_remove(i));
-        on!(on_confirm_remove, |app, delete| app.saved_confirm_remove(delete));
-        on!(on_close_remove, |app| {
+        let g = ui.global::<Vids>();
+        on!(g, on_play, |app, i| app.saved_play(i));
+        on!(g, on_reveal, |app, i| app.saved_reveal(i));
+        on!(g, on_remove, |app, i| app.saved_remove(i));
+        on!(g, on_confirm_remove, |app, delete| app.saved_confirm_remove(delete));
+        on!(g, on_close_remove, |app| {
             app.videos.borrow_mut().removing = None;
             app.ui().global::<Vids>().set_removing(false);
         });
+        let z = ui.global::<Vz>();
+        on!(z, on_open, |app, list, i| app.zone_open(&list, i));
+        on!(z, on_forget, |app, i| app.zone_forget(i));
+        on!(z, on_more, |app| app.zone_more());
+        on!(z, on_ask_clear, |app| app.ui().global::<Vz>().set_clearing(true));
+        on!(z, on_close_clear, |app| app.ui().global::<Vz>().set_clearing(false));
+        on!(z, on_confirm_clear, |app| app.zone_clear());
+        on!(z, on_search, |app| app.search_videos());
+        self.wire_watch(ui);
     }
 
     fn with_saved<R>(&self, f: impl FnOnce(&mut Vec<SavedVideo>) -> R) -> R {
@@ -84,19 +226,26 @@ impl App {
         }
     }
 
-    /// The count the library's Vídeos tab shows by, and the list if it's on
-    /// screen.
+    /// The saved video of that id whose file is still listed.
+    pub(crate) fn saved_video(&self, id: &str) -> Option<SavedVideo> {
+        self.with_saved(|l| l.iter().find(|v| v.video_id == id).cloned())
+    }
+
+    /// The list changed: the pages that show it.
     fn saved_changed(self: &Rc<Self>) {
         let n = self.with_saved(|l| l.len());
         self.ui().global::<Vids>().set_count(n as i32);
-        let route = self.current();
-        if route.page == "library" && route.arg == "videos" {
-            self.lib_render();
+        match self.current().page.as_str() {
+            "videos" => {
+                self.saved_render();
+                self.zone_render();
+            }
+            "video" => self.watch_sync(),
+            _ => {}
         }
     }
 
-    /// The library is opening: its Vídeos tab is there if there's one, and
-    /// files deleted meanwhile leave the list (off this thread: a drive can
+    /// Files deleted meanwhile leave the list (off this thread: a drive can
     /// take its time to answer).
     pub fn saved_check(self: &Rc<Self>) {
         let n = self.with_saved(|l| l.len());
@@ -133,23 +282,15 @@ impl App {
         self.saved_store();
         self.saved_changed();
         let text = format!("{} · {path}", self.t("capture.done"));
-        self.toast_action(&text, &self.t("search.videos"), |app| app.go("library", "videos"));
+        self.toast_action(&text, &self.t("nav.videos"), |app| app.go("videos", ""));
     }
 
-    /// The library's Vídeos tab, filtered (`f` folded, `q` as typed).
-    pub fn saved_render(self: &Rc<Self>, f: &str, q: &str) {
+    /// The zone's Descargados.
+    fn saved_render(self: &Rc<Self>) {
         let ui = self.ui();
-        let g = ui.global::<Lib>();
         let all = self.with_saved(|l| l.clone());
-        let shown: Vec<&SavedVideo> = all.iter().filter(|v| f.is_empty() || videos::matches(v, f)).collect();
-        if all.is_empty() {
-            g.set_notice(self.t("videos.empty").into());
-            g.set_notice_hint(self.t("videos.emptyHint").into());
-        } else if shown.is_empty() {
-            g.set_notice(self.tp("search.noResults", &[("q", q)]).into());
-        }
         let lang = self.lang();
-        let items: Vec<SavedVideoItem> = shown
+        let items: Vec<SavedVideoItem> = all
             .iter()
             .map(|v| {
                 let size = (v.size > 0).then(|| fmt::size(&lang, v.size));
@@ -162,7 +303,7 @@ impl App {
                 }
             })
             .collect();
-        self.videos.borrow_mut().rows = shown.iter().map(|v| v.path.clone()).collect();
+        self.videos.borrow_mut().rows = all.iter().map(|v| v.path.clone()).collect();
         ui.global::<Vids>().set_items(ModelRc::new(VecModel::from(items)));
     }
 
@@ -181,34 +322,17 @@ impl App {
 
     fn saved_play(self: &Rc<Self>, i: i32) {
         if let Some(v) = self.saved_row(i) {
-            self.play_file(v);
+            self.watch_video(saved_card(&v));
         }
     }
 
-    /// A saved video, in the player found (the system's default app without one).
-    fn play_file(self: &Rc<Self>, v: SavedVideo) {
-        self.fetch(async move { Ok(tokio::task::spawn_blocking(video::find_here).await.ok().flatten()) }, move |app, r| {
-            let path = PathBuf::from(&v.path);
-            if !path.exists() {
-                return app.saved_gone(&v.path);
-            }
-            let player: Option<Player> = r.ok().flatten();
-            let started = match &player {
-                Some(p) => video::launch(p, Media::File(&path), &v.title).map(|exit| app.watch_exit(exit)),
-                None => video::open_default(path.as_os_str()),
-            };
-            match started {
-                Ok(()) => app.pause_for_video(),
-                Err(e) => {
-                    eprintln!("video: couldn't open {}: {e}", v.path);
-                    app.toast_error(&app.t("video.openFailed"));
-                }
-            }
-        });
+    fn saved_reveal(self: &Rc<Self>, i: i32) {
+        if let Some(v) = self.saved_row(i) {
+            self.reveal_saved(v);
+        }
     }
 
-    fn saved_reveal(self: &Rc<Self>, i: i32) {
-        let Some(v) = self.saved_row(i) else { return };
+    pub(crate) fn reveal_saved(self: &Rc<Self>, v: SavedVideo) {
         let path = v.path.clone();
         self.fetch(
             async move {
@@ -268,58 +392,228 @@ impl App {
         );
     }
 
-    /// Search's Videos tab: the video's stream through MUSA in the system's
-    /// player. One saved here plays from its file.
-    pub fn watch_video(self: &Rc<Self>, id: String, title: String) {
-        let saved = self.with_saved(|l| l.iter().find(|v| v.video_id == id && Path::new(&v.path).exists()).cloned());
-        if let Some(v) = saved {
-            return self.play_file(v);
+    // ── watching ──
+
+    /// What's known of a video: from a list it was in, the history, or a
+    /// file saved here; at least its id.
+    pub(crate) fn video_card(&self, id: &str) -> VideoCard {
+        let s = self.videos.borrow();
+        if let Some(c) = s.known.get(id) {
+            return c.clone();
         }
+        if let Some(w) = s.entry(id) {
+            return w.card();
+        }
+        drop(s);
+        if let Some(v) = self.saved_video(id) {
+            return saved_card(&v);
+        }
+        VideoCard { video_id: id.to_string(), ..Default::default() }
+    }
+
+    /// Its page, remembering what it is.
+    pub(crate) fn open_video(self: &Rc<Self>, card: VideoCard) {
+        let id = card.video_id.clone();
+        self.videos.borrow_mut().known.insert(id.clone(), card);
+        self.go("video", &id);
+    }
+
+    /// Watch it in the system's player, from where it was left: from its
+    /// file if it's saved here, else the stream through MUSA.
+    pub(crate) fn watch_video(self: &Rc<Self>, card: VideoCard) {
+        let id = card.video_id.clone();
         if self.videos.borrow().opening.as_deref() == Some(id.as_str()) {
             return;
         }
         self.videos.borrow_mut().opening = Some(id.clone());
-        self.ui().global::<Srch>().set_opening_video(id.clone().into());
+        self.watch_sync();
         let api = self.api();
-        let path = format!("/api/video/{}", api::enc(&id));
+        let saved = self.saved_video(&id).map(|v| PathBuf::from(v.path));
+        let known = self.videos.borrow().entry(&id).cloned();
+        let valid = watching::is_video_id(&id);
         self.fetch(
             async move {
-                let info = api.get::<VideoInfo>(&path).await?;
+                let file = match saved {
+                    Some(p) => tokio::task::spawn_blocking(move || p.exists().then_some(p)).await.ok().flatten(),
+                    None => None,
+                };
                 let player = tokio::task::spawn_blocking(video::find_here).await.ok().flatten();
-                Ok((info, player))
+                // a file here doesn't wait long for a server that may not
+                // be there; a stream is being looked up meanwhile anyway
+                let wait = Duration::from_secs(if file.is_some() { 3 } else { 30 });
+                let left = async {
+                    if !valid {
+                        return None;
+                    }
+                    tokio::time::timeout(wait, lookup(&api, &id)).await.ok().flatten()
+                };
+                let info = async {
+                    match (&file, valid) {
+                        (None, true) => api.get::<VideoInfo>(&format!("/api/video/{}", api::enc(&id))).await.map(Some),
+                        _ => Ok(None),
+                    }
+                };
+                let (left, info) = tokio::join!(left, info);
+                Ok((file, player, left, info?))
             },
             move |app, r| {
+                let id = card.video_id.clone();
                 // a later click took over
                 if app.videos.borrow().opening.as_deref() != Some(id.as_str()) {
                     return;
                 }
                 app.videos.borrow_mut().opening = None;
-                app.ui().global::<Srch>().set_opening_video(SharedString::default());
-                match r {
-                    Ok((info, player)) => app.watch_stream(info, player, &title),
-                    Err(e) => app.video_error(&e),
+                app.watch_sync();
+                let (file, player, left, info) = match r {
+                    Ok(v) => v,
+                    Err(e) => return app.video_error(&e),
+                };
+                // the server's word on it when there is one, then what the list said
+                let card = match &info {
+                    Some(i) => VideoCard {
+                        title: if i.title.is_empty() { card.title } else { i.title.clone() },
+                        channel: if i.channel.is_empty() { card.channel } else { i.channel.clone() },
+                        thumbnail: if card.thumbnail.is_empty() { i.thumbnail.clone() } else { card.thumbnail },
+                        duration_sec: i.duration_sec.or(card.duration_sec),
+                        video_id: id,
+                    },
+                    None => card,
+                };
+                // what this app knows comes after the server's, which may
+                // not have been reachable
+                let start = watching::resume_at(left.as_ref().or(known.as_ref()));
+                match (file, info) {
+                    (Some(f), _) => {
+                        app.start_viewing(card, player, Source::File(f), start);
+                    }
+                    (None, Some(info)) => app.watch_stream(card, info, player, start),
+                    // a saved video whose file is gone
+                    (None, None) => {
+                        if let Some(v) = app.saved_video(&card.video_id) {
+                            app.saved_gone(&v.path);
+                        }
+                    }
                 }
             },
         );
     }
 
-    fn watch_stream(self: &Rc<Self>, info: VideoInfo, player: Option<Player>, title: &str) {
+    fn watch_stream(self: &Rc<Self>, card: VideoCard, info: VideoInfo, player: Option<Player>, start: f64) {
         let api = self.api();
-        let title = if info.title.is_empty() { title } else { info.title.as_str() };
-        let started = match (player, info.hls, info.progressive) {
-            (Some(p), Some(hls), _) => video::launch(&p, Media::Url(&video::single(&api.url(&hls))), title).map(|exit| self.watch_exit(exit)),
-            (Some(p), None, Some(mp4)) => video::launch(&p, Media::Url(&api.url(&mp4)), title).map(|exit| self.watch_exit(exit)),
+        match (player, info.hls, info.progressive) {
+            (Some(p), Some(hls), _) => {
+                self.start_viewing(card, Some(p), Source::Url(video::single(&api.url(&hls))), start);
+            }
+            (Some(p), None, Some(mp4)) => {
+                self.start_viewing(card, Some(p), Source::Url(api.url(&mp4)), start);
+            }
             // no player: the browser plays the 360p MP4
-            (None, _, Some(mp4)) => video::open_default(std::ffi::OsStr::new(&api.url(&mp4))).map(|()| self.toast_info(&self.t("video.inBrowser"))),
-            (None, Some(_), None) => return self.toast_error(&self.t("video.noPlayer")),
-            (_, None, None) => return self.toast_error(&self.t("video.openFailed")),
+            (None, _, Some(mp4)) => {
+                if self.start_viewing(card, None, Source::Url(api.url(&mp4)), start) {
+                    self.toast_info(&self.t("video.inBrowser"));
+                }
+            }
+            (None, Some(_), None) => self.toast_error(&self.t("video.noPlayer")),
+            (_, None, None) => self.toast_error(&self.t("video.openFailed")),
+        }
+    }
+
+    /// The player on it, followed from here; without one, the system's
+    /// default app (the browser, for a URL). True if it started.
+    fn start_viewing(self: &Rc<Self>, card: VideoCard, player: Option<Player>, src: Source, start: f64) -> bool {
+        let start = match &player {
+            Some(p) if video::resumes(p) => start,
+            _ => 0.0,
         };
-        match started {
-            Ok(()) => self.pause_for_video(),
+        let ipc = player.as_ref().filter(|p| video::follows(p)).and_then(|p| self.ipc_endpoint(p));
+        let media = match &src {
+            Source::Url(u) => Media::Url(u),
+            Source::File(f) => Media::File(f),
+        };
+        let started = match &player {
+            Some(p) => video::launch(p, media, &card.title, Opts { start, ipc: ipc.as_deref() }).map(Some),
+            None => {
+                let target = match &src {
+                    Source::Url(u) => std::ffi::OsStr::new(u.as_str()),
+                    Source::File(f) => f.as_os_str(),
+                };
+                video::open_default(target).map(|()| None)
+            }
+        };
+        let exit = match started {
+            Ok(exit) => exit,
             Err(e) => {
                 eprintln!("video: couldn't start the player: {e}");
                 self.toast_error(&self.t("video.openFailed"));
+                return false;
             }
+        };
+        self.pause_for_video();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (exit, waits) = match exit {
+            Some(rx) => (rx, true),
+            // nothing to wait for: it's ended for us as it opens
+            None => {
+                let (tx, rx) = oneshot::channel();
+                let _ = tx.send(None);
+                (rx, false)
+            }
+        };
+        rt().spawn(view(self.api(), card.clone(), start, ipc, exit, tx));
+        let weak = Rc::downgrade(self);
+        let opened = Instant::now();
+        let _ = slint::spawn_local(async move {
+            while let Some(ev) = rx.recv().await {
+                let Some(app) = weak.upgrade() else { return };
+                match ev {
+                    Viewed::At(pos, dur) => app.viewed(&card, pos, dur),
+                    // a player that ends with an error right away couldn't
+                    // open it (mpv on a stream it can't read); one that ends
+                    // well was just closed
+                    Viewed::Ended(Some(status)) if waits && !status.success() && opened.elapsed() < EARLY_EXIT => {
+                        eprintln!("video: the player ended with {status}");
+                        app.toast_error(&app.t("video.playerFailed"));
+                    }
+                    Viewed::Ended(_) => {}
+                }
+            }
+        });
+        true
+    }
+
+    /// Where this viewing's mpv takes requests (mpv.rs).
+    fn ipc_endpoint(&self, p: &Player) -> Option<String> {
+        let n = {
+            let mut s = self.videos.borrow_mut();
+            s.viewings += 1;
+            s.viewings
+        };
+        let tag = format!("{}-{n}", std::process::id());
+        let runtime = dirs::runtime_dir();
+        let path = crate::mpv::endpoint(video::Os::here(), &p.how, runtime.as_deref(), &std::env::temp_dir(), &tag)?;
+        // the flatpak's share of the runtime dir is made when it first runs
+        if matches!(p.how, video::How::Flatpak { .. }) {
+            std::fs::create_dir_all(Path::new(&path).parent()?).ok()?;
+        }
+        Some(path)
+    }
+
+    /// A report went: the history here has it, and what shows it follows.
+    fn viewed(self: &Rc<Self>, card: &VideoCard, pos: f64, dur: Option<f64>) {
+        {
+            let now = chrono::Utc::now().to_rfc3339();
+            let mut s = self.videos.borrow_mut();
+            if let Some(h) = s.history.as_mut() {
+                watching::record(h, card, dur, pos, &now);
+            }
+            let mut one: Vec<Watched> = s.single.remove(&card.video_id).into_iter().collect();
+            watching::record(&mut one, card, dur, pos, &now);
+            s.single.extend(one.into_iter().map(|w| (w.video_id.clone(), w)));
+        }
+        match self.current().page.as_str() {
+            "videos" => self.zone_render(),
+            "video" => self.watch_sync(),
+            _ => {}
         }
     }
 
@@ -344,24 +638,243 @@ impl App {
         }
     }
 
-    /// A player that ends with an error right away couldn't open it (mpv
-    /// on a stream it can't read); one that ends well was just closed.
-    fn watch_exit(self: &Rc<Self>, exit: oneshot::Receiver<Option<ExitStatus>>) {
-        let started = Instant::now();
-        let weak = Rc::downgrade(self);
-        let _ = slint::spawn_local(async move {
-            let Ok(Some(status)) = exit.await else { return };
-            if status.success() || started.elapsed() > EARLY_EXIT {
+    // ── the zone ──
+
+    pub fn load_videos(self: &Rc<Self>) {
+        let gen = {
+            let mut s = self.videos.borrow_mut();
+            s.zone_gen += 1;
+            s.zone_gen
+        };
+        self.saved_check();
+        self.saved_render();
+        let cached = self.videos.borrow().history.is_some();
+        self.ui().global::<Vz>().set_loading(!cached);
+        self.ui().global::<Vz>().set_clearing(false);
+        if cached {
+            self.zone_render();
+        }
+        let api = self.api();
+        self.fetch(async move { api.get::<HistoryPage>(&format!("/api/video/history?limit={PAGE}")).await }, move |app, r| {
+            if app.videos.borrow().zone_gen != gen {
                 return;
             }
-            if let Some(app) = weak.upgrade() {
-                eprintln!("video: the player ended with {status}");
-                app.toast_error(&app.t("video.playerFailed"));
+            match r {
+                Ok(page) => {
+                    let (items, next) = watching::history(page);
+                    app.videos.borrow_mut().set_history(items, next);
+                }
+                Err(e) => {
+                    app.videos.borrow_mut().history_failed = true;
+                    if !e.offline() {
+                        eprintln!("video history: {e}");
+                    }
+                }
+            }
+            app.ui().global::<Vz>().set_loading(false);
+            app.zone_render();
+        });
+        let api = self.api();
+        self.fetch(async move { api.get::<watching::CardList>("/api/video/recommended?limit=24").await }, move |app, r| {
+            if app.videos.borrow().zone_gen != gen {
+                return;
+            }
+            // Nothing to recommend, or no way to: the section stays hidden.
+            // The server may come back short while YouTube is slow to fill
+            // it in: what it said before stays until it has more.
+            let new = r.map(watching::cards).unwrap_or_default();
+            {
+                let mut s = app.videos.borrow_mut();
+                let had = s.recommended.as_ref().is_some_and(|l| !l.is_empty());
+                let watched = s.history.as_ref().is_some_and(|h| !h.is_empty());
+                if !(new.is_empty() && had && watched) {
+                    s.recommended = Some(new);
+                }
+            }
+            app.zone_render();
+        });
+    }
+
+    fn video_item(&self, c: &VideoCard, sub: String, progress: f32) -> VideoItem {
+        VideoItem {
+            id: c.video_id.clone().into(),
+            title: c.title.clone().into(),
+            sub: sub.into(),
+            thumb: thumb_of(c).into(),
+            duration: fmt::opt_duration(c.duration_sec).into(),
+            progress,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn zone_render(self: &Rc<Self>) {
+        let ui = self.ui();
+        let g = ui.global::<Vz>();
+        let (history, next, failed, recommended) = {
+            let s = self.videos.borrow();
+            (s.history.clone(), s.next.clone(), s.history_failed, s.recommended.clone().unwrap_or_default())
+        };
+        let saved = self.with_saved(|l| l.len());
+        let lang = self.lang();
+        let hist = history.clone().unwrap_or_default();
+        let cont = watching::continue_watching(&hist);
+        let item_of = |w: &Watched, when: bool| {
+            let at = when.then(|| fmt::relative(&lang, &w.watched_at)).filter(|s| !s.is_empty());
+            let sub = [Some(w.channel.clone()).filter(|c| !c.is_empty()), at].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            self.video_item(&w.card(), sub, watching::progress(w))
+        };
+        g.set_continue_items(ModelRc::new(VecModel::from(cont.iter().map(|w| item_of(w, false)).collect::<Vec<_>>())));
+        g.set_for_you(ModelRc::new(VecModel::from(recommended.iter().map(|c| self.video_item(c, c.channel.clone(), 0.0)).collect::<Vec<_>>())));
+        g.set_history(ModelRc::new(VecModel::from(hist.iter().map(|w| item_of(w, true)).collect::<Vec<_>>())));
+        g.set_has_more(next.is_some());
+        let error = failed && history.is_none();
+        g.set_error(if error { self.t("common.loadError") } else { String::new() }.into());
+        g.set_empty(!error && history.is_some() && hist.is_empty() && saved == 0);
+        let mut s = self.videos.borrow_mut();
+        s.shown.insert("continue", cont.iter().map(Watched::card).collect());
+        s.shown.insert("for-you", recommended);
+        s.shown.insert("history", hist.iter().map(Watched::card).collect());
+    }
+
+    fn zone_open(self: &Rc<Self>, list: &str, i: i32) {
+        let card = self.videos.borrow().shown.get(list).and_then(|l| l.get(usize::try_from(i).ok()?).cloned());
+        if let Some(card) = card {
+            self.open_video(card);
+        }
+    }
+
+    /// Out of the history at once; back if the server says no.
+    fn zone_forget(self: &Rc<Self>, i: i32) {
+        let Some(card) = self.videos.borrow().shown.get("history").and_then(|l| l.get(usize::try_from(i).ok()?).cloned()) else { return };
+        if let Some(h) = self.videos.borrow_mut().history.as_mut() {
+            h.retain(|w| w.video_id != card.video_id);
+        }
+        self.zone_render();
+        let api = self.api();
+        let path = format!("/api/video/history/{}", api::enc(&card.video_id));
+        self.fetch(async move { api.call(Method::DELETE, &path, None).await }, |app, r| {
+            if let Err(e) = r {
+                app.toast_error(&app.t("videos.forgetFailed"));
+                eprintln!("video history: {e}");
+                if app.current().page == "videos" {
+                    app.load_videos();
+                }
             }
         });
     }
+
+    fn zone_more(self: &Rc<Self>) {
+        let Some(next) = self.videos.borrow().next.clone() else { return };
+        let ui = self.ui();
+        let g = ui.global::<Vz>();
+        if g.get_more_busy() {
+            return;
+        }
+        g.set_more_busy(true);
+        let api = self.api();
+        let gen = self.videos.borrow().zone_gen;
+        let path = format!("/api/video/history?limit={PAGE}&before={}", api::enc(&next));
+        self.fetch(async move { api.get::<HistoryPage>(&path).await }, move |app, r| {
+            app.ui().global::<Vz>().set_more_busy(false);
+            if app.videos.borrow().zone_gen != gen {
+                return;
+            }
+            match r {
+                Ok(page) => {
+                    let (items, next) = watching::history(page);
+                    let mut s = app.videos.borrow_mut();
+                    let h = s.history.get_or_insert_with(Vec::new);
+                    for w in items {
+                        if !h.iter().any(|x| x.video_id == w.video_id) {
+                            h.push(w);
+                        }
+                    }
+                    s.next = next;
+                }
+                Err(e) => app.api_error(&e),
+            }
+            app.zone_render();
+        });
+    }
+
+    /// The whole history, on every device: Seguir viendo and Para ti come
+    /// from it, so they go too.
+    fn zone_clear(self: &Rc<Self>) {
+        let ui = self.ui();
+        let g = ui.global::<Vz>();
+        if g.get_clear_busy() {
+            return;
+        }
+        g.set_clear_busy(true);
+        let api = self.api();
+        self.fetch(async move { api.call(Method::DELETE, "/api/video/history", None).await }, |app, r| {
+            let ui = app.ui();
+            let g = ui.global::<Vz>();
+            g.set_clear_busy(false);
+            match r {
+                Ok(_) => {
+                    g.set_clearing(false);
+                    {
+                        let mut s = app.videos.borrow_mut();
+                        s.history = Some(vec![]);
+                        s.next = None;
+                        s.recommended = Some(vec![]);
+                    }
+                    app.zone_render();
+                }
+                Err(e) => {
+                    eprintln!("video history: {e}");
+                    app.toast_error(&app.t("videos.clearFailed"));
+                }
+            }
+        });
+    }
+
+    /// Search, on its Videos tab, ready to type.
+    fn search_videos(self: &Rc<Self>) {
+        self.search.borrow_mut().tab = "videos".into();
+        let ui = self.ui();
+        ui.global::<Srch>().set_tab("videos".into());
+        self.go("search", "");
+        let nav = ui.global::<Nav>();
+        nav.set_search_focus(nav.get_search_focus() + 1);
+    }
+}
+
+/// A saved video as a card.
+fn saved_card(v: &SavedVideo) -> VideoCard {
+    VideoCard {
+        video_id: v.video_id.clone(),
+        title: if v.title.is_empty() { file_name(&v.path) } else { v.title.clone() },
+        channel: v.channel.clone(),
+        duration_sec: v.duration_sec,
+        thumbnail: v.thumbnail.clone(),
+    }
+}
+
+/// Its thumbnail; YouTube has one for every id.
+pub(crate) fn thumb_of(c: &VideoCard) -> String {
+    if !c.thumbnail.is_empty() || !watching::is_video_id(&c.video_id) {
+        return c.thumbnail.clone();
+    }
+    format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", c.video_id)
 }
 
 fn file_name(path: &str) -> String {
     Path::new(path).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_video_with_no_thumbnail_gets_youtubes() {
+        let card = VideoCard { video_id: "abcDEF12345".into(), ..Default::default() };
+        assert_eq!(thumb_of(&card), "https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg");
+        let own = VideoCard { thumbnail: "https://i.ytimg.com/vi/abcDEF12345/mqdefault.jpg".into(), ..card };
+        assert_eq!(thumb_of(&own), "https://i.ytimg.com/vi/abcDEF12345/mqdefault.jpg");
+        // a file saved with no id has nothing to show
+        assert_eq!(thumb_of(&VideoCard::default()), "");
+    }
 }
