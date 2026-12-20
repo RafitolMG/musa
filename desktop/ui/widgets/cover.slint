@@ -26,7 +26,9 @@ export component Cover inherits Rectangle {
     in property <int> px: 48;
     in property <bool> round;
     in property <length> radius: px <= 56 ? 2px : 4px;
-    property <image> img: url == "" ? @image-url("") : Covers.get(url, px, Covers.rev);
+    // a video's frame, 16:9 and whole, `px` across
+    in property <bool> wide;
+    property <image> img: url == "" ? @image-url("") : Covers.get(wide ? url + "#16x9" : url, px, Covers.rev);
     border-radius: round ? self.width / 2 : radius;
     clip: true;
     background: Theme.page-mid;

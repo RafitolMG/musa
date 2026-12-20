@@ -154,6 +154,13 @@ def _shape_entry(entry: dict) -> dict | None:
     }
 
 
+# How far a search pages. YouTube hands results 20 at a time and ytsearch
+# can't start part-way down the list, so a page n deep fetches the ones before
+# it too.
+SEARCH_DEPTH = 100
+_SEARCH_STEP = 20
+
+
 def search(q: str, limit: int = 20) -> list[dict]:
     """
     Run a YouTube search via yt-dlp. Flat extraction — listing-level metadata
@@ -163,7 +170,7 @@ def search(q: str, limit: int = 20) -> list[dict]:
     q = q.strip()
     if not q:
         return []
-    limit = max(1, min(limit, 50))
+    limit = max(1, min(limit, SEARCH_DEPTH))
 
     cache_key = f"{limit}:{q.lower()}"
     cached = _SEARCH_CACHE.get(cache_key)
@@ -190,6 +197,22 @@ def search(q: str, limit: int = 20) -> list[dict]:
     results = [shaped for e in entries if (shaped := _shape_entry(e)) is not None]
     _SEARCH_CACHE.set(cache_key, results)
     return results
+
+
+def search_page(q: str, offset: int, limit: int) -> tuple[list[dict], int | None]:
+    """`limit` results from `offset` on, and the offset of the next page (None
+    at the end or at SEARCH_DEPTH). Past the first page the search is asked
+    for whole steps of 20, so pages of any size share the cache."""
+    if offset <= 0:
+        want = results = search(q, limit=limit)
+        n = limit
+    else:
+        n = min(SEARCH_DEPTH, -(-(offset + limit) // _SEARCH_STEP) * _SEARCH_STEP)
+        results = search(q, limit=n)
+        want = results[offset:offset + limit]
+    end = max(0, offset) + len(want)
+    more = len(results) > end or (len(results) >= n and end < SEARCH_DEPTH)
+    return want, end if want and more and end < SEARCH_DEPTH else None
 
 
 def related(video_id: str, limit: int = 20) -> list[dict]:

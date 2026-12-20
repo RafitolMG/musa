@@ -11,6 +11,7 @@ const pages = {
   home: () => import('@/pages/HomePage'),
   search: () => import('@/pages/SearchPage'),
   library: () => import('@/pages/LibraryPage'),
+  videos: () => import('@/pages/VideosPage'),
   downloads: () => import('@/pages/DownloadsPage'),
   playlist: () => import('@/pages/PlaylistDetailPage'),
   liked: () => import('@/pages/LikedSongsPage'),
@@ -31,6 +32,7 @@ const pages = {
 const HomePage = lazy(pages.home)
 const SearchPage = lazy(pages.search)
 const LibraryPage = lazy(pages.library)
+const VideosPage = lazy(pages.videos)
 const DownloadsPage = lazy(pages.downloads)
 const PlaylistDetailPage = lazy(pages.playlist)
 const LikedSongsPage = lazy(pages.liked)
@@ -90,6 +92,7 @@ export function AppRouter() {
           <Route index element={<HomePage />} />
           <Route path="search" element={<SearchPage />} />
           <Route path="library" element={<LibraryPage />} />
+          <Route path="videos" element={<VideosPage />} />
           <Route path="downloads" element={<DownloadsPage />} />
           <Route path="playlists/liked" element={<LikedSongsPage />} />
           <Route path="playlists/:id" element={<PlaylistDetailPage />} />

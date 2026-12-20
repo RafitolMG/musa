@@ -10,14 +10,18 @@ renew anything (mpv, AVPlayer, AirPlay) can follow the playlists on its own.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import re
 import time
+from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
 
-from src import auth, config, media_token
+from src import auth, config, db, media_token, rate_limit
+from src import video_related as vr
 from src import video_stream as vs
 from src.auth import CurrentUser, media_user
 
@@ -58,6 +62,152 @@ def _charge_extraction(user: CurrentUser) -> None:
     from src.api.routes import _enforce_extraction_budget
 
     _enforce_extraction_budget(user)
+
+
+# ── History, related and recommended ───────────────────────────────────────────
+# Declared before /api/video/{video_id}: "recommended" has eleven characters,
+# like an id, and "history" would be answered as a malformed one.
+
+_related_limiter = rate_limit.SlidingWindowLimiter(config.VIDEO_RELATED_PER_MIN, 60)
+_HISTORY_PAGE_MAX = 200
+_RECOMMENDED_MAX = 48
+_RECOMMENDED_SEEDS = 5
+# A recommended list with nothing cached calls YouTube for at most this many
+# of its seeds, and waits this long for them; what is late fills the cache for
+# the next time.
+_RECOMMENDED_CALLS = 3
+_RECOMMENDED_WAIT_SEC = 3.0
+_OFFSET_RE = re.compile(r" (\d{2}:?\d{2})$")
+
+
+def _may_call_youtube(user: CurrentUser) -> bool:
+    return user.is_admin or _related_limiter.check(user.user_id)[0]
+
+
+def _clamp(n: int, lo: int, hi: int) -> int:
+    return max(lo, min(n, hi))
+
+
+class HistoryEntry(BaseModel):
+    title: str | None = Field(default=None, max_length=1000)
+    channel: str | None = Field(default=None, max_length=1000)
+    thumbnail: str | None = Field(default=None, max_length=2048)
+    duration_sec: float | None = Field(default=None, le=1e7, allow_inf_nan=False)
+    position_sec: float = Field(le=1e7, allow_inf_nan=False)
+
+
+def _history_item(row: dict) -> dict:
+    return {
+        "video_id": row["video_id"],
+        "title": row["title"],
+        "channel": row["channel"],
+        "duration_sec": row["duration_sec"],
+        "thumbnail": row["thumbnail"] or vr.thumbnail(row["video_id"]),
+        "position_sec": row["position_sec"],
+        "finished": row["finished"],
+        "watched_at": row["watched_at"],
+    }
+
+
+def _before(raw: str) -> str:
+    # The `+` of an offset sent unescaped arrives as a space.
+    try:
+        dt = datetime.fromisoformat(_OFFSET_RE.sub(r"+\1", raw.strip()))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="before must be an ISO 8601 date")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return db.watched_iso(dt)
+
+
+@router.put("/api/video/history/{video_id}", status_code=204)
+async def history_put(video_id: str, body: HistoryEntry, user: CurrentUser = Depends(media_user)):
+    """Where the user is in a video. Sent while it plays; the last one wins."""
+    _check_id(video_id, cors=False)
+    # A saved video may send a local file; the other devices need a URL.
+    thumbnail = body.thumbnail if body.thumbnail and body.thumbnail.startswith("https://") else None
+    duration = round(body.duration_sec) if body.duration_sec and body.duration_sec >= 1 else None
+    # Whatever the client left out, from the player's resolution if there is one.
+    v = vs.cached(video_id)
+    await asyncio.to_thread(
+        db.put_video_history, user.user_id, video_id,
+        title=body.title or (v.title if v else None),
+        channel=body.channel or (v.channel if v else None),
+        thumbnail=thumbnail,
+        duration_sec=duration or (v.duration if v else None),
+        position_sec=body.position_sec,
+    )
+    return Response(status_code=204)
+
+
+@router.get("/api/video/history")
+def history_list(limit: int = 50, before: str | None = None, user: CurrentUser = Depends(media_user)):
+    """The user's watched videos, newest first, `limit` at a time."""
+    cursor = _before(before) if before else None
+    items, nxt = db.list_video_history(user.user_id, limit=_clamp(limit, 1, _HISTORY_PAGE_MAX), before=cursor)
+    return {"items": [_history_item(r) for r in items], "next": nxt}
+
+
+@router.delete("/api/video/history", status_code=204)
+def history_clear(user: CurrentUser = Depends(media_user)):
+    db.delete_video_history(user.user_id)
+    return Response(status_code=204)
+
+
+@router.get("/api/video/history/{video_id}")
+def history_get(video_id: str, user: CurrentUser = Depends(media_user)):
+    """One entry, to resume a video opened from anywhere."""
+    _check_id(video_id, cors=False)
+    row = db.get_video_history(user.user_id, video_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="not in the history")
+    return _history_item(row)
+
+
+@router.delete("/api/video/history/{video_id}", status_code=204)
+def history_delete(video_id: str, user: CurrentUser = Depends(media_user)):
+    _check_id(video_id, cors=False)
+    db.delete_video_history(user.user_id, video_id)
+    return Response(status_code=204)
+
+
+@router.get("/api/video/recommended")
+async def video_recommended(limit: int = 24, user: CurrentUser = Depends(media_user)):
+    """The related lists of the last videos watched, taken in turns, without
+    anything already watched. Never slow: what isn't cached in time is left
+    out this once."""
+    limit = _clamp(limit, 1, _RECOMMENDED_MAX)
+    seen = await asyncio.to_thread(db.video_history_seen, user.user_id)
+    calls = 0
+    pending = []
+    for vid, title in seen[:_RECOMMENDED_SEEDS]:
+        if vr.costs_a_call(vid):
+            if calls >= _RECOMMENDED_CALLS or not _may_call_youtube(user):
+                continue
+            calls += 1
+        pending.append(vr.start(vid, title))
+    if pending:
+        await asyncio.wait(pending, timeout=_RECOMMENDED_WAIT_SEC)
+    lists = [f.result().items for f in pending if f.done() and not f.cancelled() and f.exception() is None]
+    taken = {vid for vid, _ in seen}
+    items = []
+    for row in itertools.zip_longest(*lists):
+        for c in row:
+            if c is not None and c["video_id"] not in taken:
+                taken.add(c["video_id"])
+                items.append(c)
+    return {"items": items[:limit]}
+
+
+@router.get("/api/video/{video_id}/related")
+async def video_related(video_id: str, limit: int = vr.PAGE, user: CurrentUser = Depends(media_user)):
+    """What to watch after this video. A problem with YouTube is an empty list,
+    never an error."""
+    _check_id(video_id, cors=False)
+    limit = _clamp(limit, 1, vr.LIMIT_MAX)
+    if vr.costs_a_call(video_id, limit) and not _may_call_youtube(user):
+        return {"items": vr.peek(video_id, limit)}
+    return {"items": await vr.related(video_id, limit)}
 
 
 @router.get("/api/video/{video_id}")

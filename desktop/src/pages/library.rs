@@ -1,6 +1,5 @@
 //! The library: your playlists (and the public ones), albums and artists
-//! grouped from your songs, the whole catalog, and the videos saved on this
-//! computer (pages/videos.rs).
+//! grouped from your songs, and the whole catalog.
 
 use crate::app::{App, Route};
 use crate::lists::Target;
@@ -228,7 +227,7 @@ impl App {
     }
 
     pub fn load_library(self: &Rc<Self>, route: &Route) {
-        let tab = if ["playlists", "albums", "artists", "catalog", "videos"].contains(&route.arg.as_str()) { route.arg.clone() } else { "playlists".into() };
+        let tab = if ["playlists", "albums", "artists", "catalog"].contains(&route.arg.as_str()) { route.arg.clone() } else { "playlists".into() };
         let gen = {
             let mut l = self.lib.borrow_mut();
             l.gen += 1;
@@ -249,9 +248,7 @@ impl App {
         g.set_others_list(OTHERS.into());
         g.set_has_more(false);
         self.lib_sort_text();
-        self.saved_check();
         match tab.as_str() {
-            "videos" => self.lib_render(),
             "playlists" => {
                 g.set_loading(self.lib.borrow().mine.is_none());
                 if self.lib.borrow().mine.is_some() {
@@ -369,7 +366,7 @@ impl App {
     fn lib_filter(self: &Rc<Self>, text: String) {
         self.lib.borrow_mut().filter = text;
         let wait = match self.lib_tab().as_str() {
-            "playlists" | "videos" => return self.lib_render(),
+            "playlists" => return self.lib_render(),
             // The catalog filters on the server: wait for a pause in typing.
             "catalog" => 250,
             // albums and artists rebuild every card: not on every key
@@ -421,7 +418,6 @@ impl App {
         let from = Some(Route { page: "library".into(), arg: tab.clone() });
         let no_results = || self.tp("search.noResults", &[("q", &q)]);
         match tab.as_str() {
-            "videos" => self.saved_render(&f, &q),
             "playlists" => {
                 let (mine, all) = {
                     let l = self.lib.borrow();

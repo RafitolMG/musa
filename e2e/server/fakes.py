@@ -935,7 +935,36 @@ def _media(request: httpx.Request) -> httpx.Response:
     return _body(200, data, {"content-type": kind, "accept-ranges": "bytes"}, request)
 
 
+def _fmt_clock(sec: int) -> str:
+    h, rest = divmod(sec, 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _youtube(request: httpx.Request) -> httpx.Response:
+    """InnerTube's `next`, what fills the column beside youtube.com's player
+    (backend/src/video_related.py), in its compactVideoRenderer shape. One
+    page: a continuation gets nothing more."""
+    if request.method != "POST" or request.url.path != "/youtubei/v1/next":
+        return httpx.Response(404, request=request)
+    body = json.loads(request.content or b"{}")
+    video_id = body.get("videoId")
+    items = []
+    if isinstance(video_id, str):
+        for v in W.related_videos(video_id):
+            items.append({"compactVideoRenderer": {
+                "videoId": v["id"],
+                "title": {"simpleText": v["title"]},
+                "longBylineText": {"runs": [{"text": v["channel"]}]},
+                "lengthText": {"simpleText": _fmt_clock(v["duration"])},
+                "navigationEndpoint": {"watchEndpoint": {"videoId": v["id"]}},
+            }})
+    data = {"contents": {"twoColumnWatchNextResults": {"secondaryResults": {"secondaryResults": {"results": items}}}}}
+    return httpx.Response(200, json=data, request=request)
+
+
 HTTP_ROUTES = {
+    "www.youtube.com": _youtube,
     "suggestqueries.google.com": _suggest,
     "open.spotify.com": _spotify,
     FAKE_HOMEAUTH_HOST: _homeauth,

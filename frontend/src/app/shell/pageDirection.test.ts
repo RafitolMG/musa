@@ -20,6 +20,12 @@ test('tabs go the way they sit in the bar', () => {
   assert.equal(pageDirection('/artists/X', '/', false), 'back')
 })
 
+test('Vídeos is the last tab', () => {
+  assert.equal(pageDirection('/library', '/videos', false), 'forward')
+  assert.equal(pageDirection('/videos', '/library', false), 'back')
+  assert.equal(pageDirection('/video/abcDEF12345', '/videos', false), 'back')
+})
+
 test('up from a page to its own tab goes back', () => {
   assert.equal(pageDirection('/playlists/a', '/library', false), 'back')
   assert.equal(pageDirection('/downloads', '/library', false), 'back')

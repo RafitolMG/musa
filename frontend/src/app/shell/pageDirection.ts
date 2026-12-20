@@ -3,8 +3,9 @@ const TABS: ((path: string) => boolean)[] = [
   (p) => p === '/',
   (p) => p === '/search' || p.startsWith('/artists') || p.startsWith('/explore'),
   (p) => p === '/library' || p.startsWith('/playlists') || p.startsWith('/albums') || p === '/downloads',
+  (p) => p === '/videos' || p.startsWith('/video/'),
 ]
-const ROOTS = ['/', '/search', '/library']
+const ROOTS = ['/', '/search', '/library', '/videos']
 
 /** Which way a page change goes. Back: through history, to a tab left of the
  *  one you're in, or up from a page to its own tab. Forward otherwise. */

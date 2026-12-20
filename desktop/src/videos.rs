@@ -1,6 +1,6 @@
 //! The videos this app saved on this computer (videos.json, next to the
-//! settings), for the library's Vídeos tab. Only what's needed to show and
-//! open them: the file itself is the person's.
+//! settings), for the videos zone. Only what's needed to show and open
+//! them: the file itself is the person's.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -57,13 +57,6 @@ pub fn drop_paths(videos: &mut Vec<SavedVideo>, paths: &[String]) -> bool {
     let before = videos.len();
     videos.retain(|v| !paths.contains(&v.path));
     videos.len() != before
-}
-
-/// As the library's other tabs filter: the title or the channel, accents
-/// and case aside.
-pub fn matches(v: &SavedVideo, folded_filter: &str) -> bool {
-    let fold = crate::pages::collection::fold;
-    fold(&v.title).contains(folded_filter) || fold(&v.channel).contains(folded_filter)
 }
 
 #[cfg(test)]
@@ -133,16 +126,5 @@ mod tests {
         assert_eq!(list.iter().map(|v| v.video_id.as_str()).collect::<Vec<_>>(), ["a", "c"]);
         assert!(!drop_paths(&mut list, &went));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_filter_looks_at_title_and_channel() {
-        let v = SavedVideo { title: "Canción Única".into(), channel: "El Canal".into(), ..Default::default() };
-        let fold = crate::pages::collection::fold;
-        assert!(matches(&v, &fold("cancion")));
-        assert!(matches(&v, &fold("el canal")));
-        assert!(!matches(&v, &fold("unica canal")));
-        assert!(!matches(&v, &fold("otra")));
-        assert!(matches(&v, ""));
     }
 }

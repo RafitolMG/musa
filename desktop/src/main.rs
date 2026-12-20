@@ -14,6 +14,7 @@ mod lists;
 mod menu;
 mod model;
 mod motion;
+mod mpv;
 mod pages;
 mod player;
 mod settings;
@@ -21,6 +22,7 @@ mod update;
 mod video;
 mod videos;
 mod warm;
+mod watching;
 
 slint::include_modules!();
 
