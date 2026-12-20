@@ -1,5 +1,7 @@
+import logging
 import shutil
 import threading
+import time
 import yt_dlp
 import os
 import json
@@ -20,8 +22,13 @@ def _get_ffmpeg_path():
     return shutil.which('ffmpeg')
 
 
+# uvicorn's logger: the app's own loggers have no handler, so info would be lost.
+log = logging.getLogger("uvicorn.error")
+
 _COOKIES_DATA_PATH: str | None = None
 _COOKIES_DATA_ERROR: str | None = None
+
+
 
 
 def _resolve_cookies_file() -> str | None:
@@ -187,6 +194,62 @@ def _get_cookie_opts() -> dict:
             opts['cookiesfrombrowser'] = ('firefox',)
 
     return opts
+
+
+def _get_anon_opts() -> dict:
+    """_get_cookie_opts() without the account: the same JS runtimes, cache and
+    retries, no cookies. For calls that only list things (searches, mixes,
+    album pages): with the cookies, every user's search landed in that
+    account's YouTube history."""
+    opts = _get_cookie_opts()
+    opts.pop('cookiefile', None)
+    opts.pop('cookiesfrombrowser', None)
+    return opts
+
+
+# YouTube asking for a signed-in session before it answers: the bot check a
+# datacenter IP gets, and the login errors yt-dlp raises, which all end in its
+# "Use --cookies…" hint. A plain not-found or network error doesn't match.
+_SIGN_IN_CHECK_RE = re.compile(
+    r"not a bot|sign in to confirm|login[ _]required|login details are needed"
+    r"|only available for registered users|--cookies",
+    re.IGNORECASE,
+)
+
+_anon_fallbacks: dict = {"count": 0, "last_at": None}
+_anon_fallbacks_lock = threading.Lock()
+
+
+def is_sign_in_check(error: BaseException) -> bool:
+    return bool(_SIGN_IN_CHECK_RE.search(str(error)))
+
+
+def anon_fallback_stats() -> dict:
+    """How many listings had to be asked again with the cookies since the
+    process started, and when the last one was (unix time or None). A count that
+    keeps climbing means YouTube is turning this IP away without a session."""
+    with _anon_fallbacks_lock:
+        return dict(_anon_fallbacks)
+
+
+def extract_listing(url: str, opts: dict) -> dict | None:
+    """`extract_info(url, download=False)` for a call that only lists things.
+    Goes out without the cookies, and once more with them only when YouTube
+    won't answer without a session. Any other failure raises as it came."""
+    try:
+        with yt_dlp.YoutubeDL({**opts, **_get_anon_opts()}) as ydl:
+            return ydl.extract_info(url, download=False)
+    except Exception as e:
+        cookie_opts = _get_cookie_opts()
+        has_account = 'cookiefile' in cookie_opts or 'cookiesfrombrowser' in cookie_opts
+        if not has_account or not is_sign_in_check(e):
+            raise
+        with _anon_fallbacks_lock:
+            _anon_fallbacks["count"] += 1
+            _anon_fallbacks["last_at"] = int(time.time())
+        log.info("yt-dlp: %s asked to sign in without cookies, retrying with them", url)
+    with yt_dlp.YoutubeDL({**opts, **cookie_opts}) as ydl:
+        return ydl.extract_info(url, download=False)
 
 
 # `format_code` for "just give me the video": one MP4 the client can save as is.

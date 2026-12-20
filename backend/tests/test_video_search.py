@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+import yt_dlp
 
 from src import search as search_mod
 from src.api import routes
@@ -87,6 +88,6 @@ def test_search_itself_goes_up_to_the_depth(monkeypatch):
             seen["url"] = url
             return {"entries": []}
 
-    monkeypatch.setattr(search_mod.yt_dlp, "YoutubeDL", FakeYDL)
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
     search_mod.search("depth check paging", limit=500)
     assert seen["url"] == f"ytsearch{search_mod.SEARCH_DEPTH}:depth check paging"

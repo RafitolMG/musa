@@ -2,6 +2,8 @@
 unbounded in-memory maps."""
 import threading
 
+import yt_dlp
+
 from src import discovery, search
 from src.api import auth_routes
 
@@ -70,7 +72,7 @@ def test_related_cache_is_keyed_by_limit(monkeypatch):
             ranges.append(self.params.get("playlist_items"))
         return {"entries": [{"id": f"v{i}", "title": f"t{i}"} for i in range(40)]}
 
-    monkeypatch.setattr(search.yt_dlp.YoutubeDL, "extract_info", fake_extract)
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", fake_extract)
 
     search.related("seed", limit=12)
     search.related("seed", limit=40)
