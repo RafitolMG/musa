@@ -9,7 +9,7 @@ use crate::player::cmd::PlayerCmd;
 use crate::video::{self, Media, Opts, Player};
 use crate::videos::{self, SavedVideo};
 use crate::watching::{self, HistoryPage, VideoCard, Watched};
-use crate::youtube::{self, ForYou, Link, Upload, Uploads};
+use crate::youtube::{self, ForYou, Link, Recommended, Upload, Uploads};
 use crate::*;
 use reqwest::Method;
 use serde::Deserialize;
@@ -716,16 +716,22 @@ impl App {
 
     fn zone_recommended(self: &Rc<Self>, gen: u64) {
         let api = self.api();
-        self.fetch(async move { api.get::<watching::CardList>("/api/video/recommended?limit=24").await }, move |app, r| {
+        let asked = self.videos.borrow().for_you.asking();
+        self.fetch(async move { api.get::<Recommended>("/api/video/recommended?limit=24").await }, move |app, r| {
             if app.videos.borrow().zone_gen != gen {
                 return;
             }
-            // Nothing to recommend, or no way to: the section stays hidden.
-            let new = r.map(watching::cards).unwrap_or_default();
             {
                 let mut s = app.videos.borrow_mut();
                 let watched = s.history.as_ref().is_some_and(|h| !h.is_empty());
-                s.for_you.answer(new, watched);
+                match r {
+                    Ok(r) => {
+                        s.for_you.heard_dismissed(r.dismissed, asked);
+                        s.for_you.answer(watching::cards(watching::CardList { items: r.items }), watched);
+                    }
+                    // Nothing to recommend, or no way to: the section stays hidden.
+                    Err(_) => s.for_you.answer(vec![], watched),
+                }
             }
             app.zone_render();
         });
@@ -789,13 +795,13 @@ impl App {
         };
         g.set_subscriptions(ModelRc::new(VecModel::from(subs.iter().map(upload).collect::<Vec<_>>())));
         g.set_for_you(ModelRc::new(VecModel::from(recommended.iter().map(|c| self.video_item(c, c.channel.clone(), 0.0)).collect::<Vec<_>>())));
-        let (hidden, dismissed) = {
-            let st = self.settings.borrow();
-            (st.youtube_invite_hidden, st.videos_dismissed)
-        };
+        let hidden = self.settings.borrow().youtube_invite_hidden;
         g.set_invite(self.link() == Link::NotLinked && !hidden);
-        g.set_dismissed(dismissed);
-        g.set_undismiss_busy(self.videos.borrow().undismissing);
+        {
+            let s = self.videos.borrow();
+            g.set_dismissed(s.for_you.any_dismissed());
+            g.set_undismiss_busy(s.undismissing);
+        }
         g.set_history(ModelRc::new(VecModel::from(hist.iter().map(|w| item_of(w, true)).collect::<Vec<_>>())));
         g.set_has_more(next.is_some());
         let error = failed && history.is_none();
@@ -912,13 +918,7 @@ impl App {
         let path = format!("/api/video/recommended/{}/dismiss", api::enc(id));
         self.fetch(async move { api.call(Method::POST, &path, None).await }, move |app, r| {
             match r {
-                Ok(_) => {
-                    let mut s = app.settings.borrow_mut();
-                    if !s.videos_dismissed {
-                        s.videos_dismissed = true;
-                        s.save();
-                    }
-                }
+                Ok(_) => app.videos.borrow_mut().for_you.took(),
                 Err(e) => {
                     eprintln!("video dismiss: {e}");
                     app.videos.borrow_mut().for_you.undo(undo);
@@ -977,11 +977,6 @@ impl App {
     /// The server has no "No me interesa" of this user any more.
     pub(crate) fn videos_forgot_dismissals(&self) {
         self.videos.borrow_mut().for_you.cleared();
-        let mut s = self.settings.borrow_mut();
-        if s.videos_dismissed {
-            s.videos_dismissed = false;
-            s.save();
-        }
     }
 
     /// Search, on its Videos tab, ready to type.

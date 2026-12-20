@@ -715,7 +715,6 @@ impl App {
         *self.search.borrow_mut() = Default::default();
         // the videos zone is the account's; the videos saved here aren't
         self.videos.borrow_mut().forget_account();
-        self.settings.borrow_mut().videos_dismissed = false;
         self.yt_reset();
         let ui = self.ui();
         ui.global::<Srch>().set_text(SharedString::default());

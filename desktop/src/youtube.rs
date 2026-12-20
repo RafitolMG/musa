@@ -253,6 +253,17 @@ pub fn uploads(list: Uploads) -> Vec<Upload> {
     list.items.into_iter().filter(|u| is_video_id(&u.card.video_id) && seen.insert(u.card.video_id.clone())).collect()
 }
 
+/// `GET /api/video/recommended`
+#[derive(Deserialize, Default, Debug)]
+#[serde(default)]
+pub struct Recommended {
+    pub items: Vec<VideoCard>,
+    /// How many "No me interesa" the user has. A server from before it said
+    /// leaves it out: 0.
+    #[serde(deserialize_with = "null_default")]
+    pub dismissed: u32,
+}
+
 /// A card taken out of «Para ti», to put back where it was.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Undo {
@@ -271,6 +282,11 @@ pub struct ForYou {
     /// None until the server first answers.
     items: Option<Vec<VideoCard>>,
     hidden: HashSet<String>,
+    /// How many "No me interesa" the server has, as far as this app knows.
+    dismissed: u32,
+    /// How many it has taken from here, ever: an answer asked for before
+    /// some of them doesn't count those.
+    takes: u32,
 }
 
 impl ForYou {
@@ -299,6 +315,29 @@ impl ForYou {
         self.set(items);
     }
 
+    /// To hand back with the answer to a question asked now.
+    pub fn asking(&self) -> u32 {
+        self.takes
+    }
+
+    /// How many "No me interesa" the server said there were, in the answer
+    /// to a question asked at `asked`; those it took from here after that
+    /// come on top.
+    pub fn heard_dismissed(&mut self, n: u32, asked: u32) {
+        self.dismissed = n.saturating_add(self.takes.saturating_sub(asked));
+    }
+
+    /// The server took a "No me interesa" from here.
+    pub fn took(&mut self) {
+        self.takes += 1;
+        self.dismissed += 1;
+    }
+
+    /// There's something to forget: the way to do it shows.
+    pub fn any_dismissed(&self) -> bool {
+        self.dismissed > 0
+    }
+
     /// "No me interesa": out now.
     pub fn dismiss(&mut self, id: &str) -> Option<Undo> {
         let list = self.items.as_mut()?;
@@ -322,6 +361,7 @@ impl ForYou {
     /// Every "No me interesa" was forgotten: they may come back.
     pub fn cleared(&mut self) {
         self.hidden.clear();
+        self.dismissed = 0;
     }
 }
 
@@ -597,6 +637,47 @@ mod tests {
         f.cleared();
         f.set(cards(&["a", "b"]));
         assert_eq!(ids(&f), ["a", "b"]);
+    }
+
+    #[test]
+    fn the_recommended_list_says_how_many_were_turned_down() {
+        let r: Recommended = serde_json::from_str(r#"{"items": [{"video_id": "abcDEF12345"}], "dismissed": 3}"#).unwrap();
+        assert_eq!((r.items.len(), r.dismissed), (1, 3));
+        // a server from before it said, or a null
+        let r: Recommended = serde_json::from_str(r#"{"items": []}"#).unwrap();
+        assert_eq!(r.dismissed, 0);
+        let r: Recommended = serde_json::from_str(r#"{"items": [], "dismissed": null}"#).unwrap();
+        assert_eq!(r.dismissed, 0);
+    }
+
+    #[test]
+    fn the_way_to_forget_them_shows_only_with_something_to_forget() {
+        let mut f = ForYou::default();
+        assert!(!f.any_dismissed());
+        f.heard_dismissed(2, f.asking());
+        assert!(f.any_dismissed());
+        // forgotten on another device
+        f.heard_dismissed(0, f.asking());
+        assert!(!f.any_dismissed());
+        // one here shows it at once, once the server has it
+        f.set(cards(&["a", "b"]));
+        f.dismiss("a");
+        assert!(!f.any_dismissed());
+        f.took();
+        assert!(f.any_dismissed());
+        // and an answer to a question asked before that doesn't hide it
+        let asked = f.asking();
+        f.dismiss("b");
+        f.took();
+        f.heard_dismissed(1, asked);
+        assert!(f.any_dismissed());
+        f.heard_dismissed(0, asked);
+        assert!(f.any_dismissed());
+        f.cleared();
+        assert!(!f.any_dismissed());
+        // an answer asked for after that says what there is
+        f.heard_dismissed(0, f.asking());
+        assert!(!f.any_dismissed());
     }
 
     #[test]

@@ -73,7 +73,7 @@
   "videos.inviteHide": "Ocultar",
   "videos.notInterested": "No me interesa",
   "videos.dismissFailed": "No se ha podido quitar el vídeo",
-  "videos.undismiss": "Volver a mostrar los «No me interesa»",
+  "videos.undismiss": "Restablecer «No me interesa»",
   "videos.undismissed": "Los vídeos que no te interesaban pueden volver a salir",
   "videos.undismissFailed": "No se han podido recuperar"
  },
@@ -151,7 +151,7 @@
   "videos.inviteHide": "Hide",
   "videos.notInterested": "Not interested",
   "videos.dismissFailed": "Couldn't remove the video",
-  "videos.undismiss": "Show “Not interested” videos again",
+  "videos.undismiss": "Reset \"Not interested\"",
   "videos.undismissed": "Videos you weren't interested in can show up again",
   "videos.undismissFailed": "Couldn't bring them back"
  }

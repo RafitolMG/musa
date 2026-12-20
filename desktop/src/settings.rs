@@ -48,15 +48,11 @@ pub struct Settings {
     /// The videos zone's invitation to connect a YouTube account was hidden.
     #[serde(default)]
     pub youtube_invite_hidden: bool,
-    /// Something was marked "No me interesa" from here, so the way to undo
-    /// them all shows.
-    #[serde(default)]
-    pub videos_dismissed: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, account: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new(), voice: "magenta".into(), device_id: String::new(), youtube_invite_hidden: false, videos_dismissed: false }
+        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, account: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new(), voice: "magenta".into(), device_id: String::new(), youtube_invite_hidden: false }
     }
 }
 
@@ -127,5 +123,11 @@ mod tests {
         assert_eq!(moved("https://ytdl.rafitolmg.dev/".into()), DEFAULT_SERVER);
         assert_eq!(moved("http://localhost:9877".into()), "http://localhost:9877");
         assert_eq!(moved(DEFAULT_SERVER.into()), DEFAULT_SERVER);
+    }
+
+    #[test]
+    fn a_file_with_keys_from_before_still_loads() {
+        let s: Settings = serde_json::from_str(r#"{"server": "http://localhost:9877", "session": "abc", "videos_dismissed": true}"#).unwrap();
+        assert_eq!((s.server.as_str(), s.session.as_deref(), s.voice.as_str()), ("http://localhost:9877", Some("abc"), "magenta"));
     }
 }
