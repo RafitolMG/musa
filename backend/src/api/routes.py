@@ -41,6 +41,7 @@ from src import (
     spotify,
     stats,
     ytDownloaderFunctions,
+    youtube_account,
     ytm_sync,
     ytmusic,
 )
@@ -48,6 +49,7 @@ from src.api.admin_routes import router as admin_router
 from src.api.app_routes import router as app_router
 from src.api.auth_routes import router as auth_router
 from src.api.video_routes import router as video_router
+from src.api.youtube_routes import router as youtube_router
 from src.auth import CurrentUser, SessionCookieSent, current_user, media_user, media_user_for, require_admin
 from src.extraction_pool import run_extraction
 from src.legacy_host import LegacyHostSeen
@@ -113,12 +115,14 @@ async def lifespan(app: FastAPI):
     reaper = asyncio.create_task(_reaper_loop())
     ytm = asyncio.create_task(ytm_sync.loop(_enqueue_ytm_play))
     credits = asyncio.create_task(artists.repair_loop())
+    youtube = asyncio.create_task(youtube_account.loop())
     try:
         yield
     finally:
         reaper.cancel()
         ytm.cancel()
         credits.cancel()
+        youtube.cancel()
 
 
 # `/api/file` serves a completed job's own bytes, so it takes the narrow,
@@ -213,6 +217,7 @@ app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(app_router)
 app.include_router(video_router)
+app.include_router(youtube_router)
 
 # SPA assets (compiled by Vite). In dev the SPA runs on its own port and this
 # mount stays empty; in the Docker image the multi-stage build drops dist/ at

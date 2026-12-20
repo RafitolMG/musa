@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from src import auth, config, db, media_token, rate_limit
 from src import video_related as vr
 from src import video_stream as vs
+from src import youtube_account as ya
 from src.auth import CurrentUser, media_user
 
 router = APIRouter()
@@ -64,9 +65,10 @@ def _charge_extraction(user: CurrentUser) -> None:
     _enforce_extraction_budget(user)
 
 
-# ── History, related and recommended ───────────────────────────────────────────
+# ── History, related, recommended and subscriptions ───────────────────────────
 # Declared before /api/video/{video_id}: "recommended" has eleven characters,
-# like an id, and "history" would be answered as a malformed one.
+# like an id, and "history" or "subscriptions" would be answered as a
+# malformed one.
 
 _related_limiter = rate_limit.SlidingWindowLimiter(config.VIDEO_RELATED_PER_MIN, 60)
 _HISTORY_PAGE_MAX = 200
@@ -77,6 +79,7 @@ _RECOMMENDED_SEEDS = 5
 # the next time.
 _RECOMMENDED_CALLS = 3
 _RECOMMENDED_WAIT_SEC = 3.0
+_SUBSCRIPTIONS_MAX = 60
 _OFFSET_RE = re.compile(r" (\d{2}:?\d{2})$")
 
 
@@ -197,6 +200,16 @@ async def video_recommended(limit: int = 24, user: CurrentUser = Depends(media_u
                 taken.add(c["video_id"])
                 items.append(c)
     return {"items": items[:limit]}
+
+
+@router.get("/api/video/subscriptions")
+async def video_subscriptions(limit: int = 30, user: CurrentUser = Depends(media_user)):
+    """The newest uploads of the channels the user follows on YouTube; empty
+    without a linked account."""
+    limit = _clamp(limit, 1, _SUBSCRIPTIONS_MAX)
+    if not await asyncio.to_thread(ya.linked, user.user_id):
+        return {"items": []}
+    return {"items": await ya.subscription_uploads(user.user_id, limit)}
 
 
 @router.get("/api/video/{video_id}/related")
