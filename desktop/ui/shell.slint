@@ -272,7 +272,7 @@ component SideTop inherits VerticalLayout {
         SideNav { full: root.full; icon: Icons.house; label: T.tr("nav.home"); active: Nav.page == "home"; clicked => { Nav.go("home", ""); } }
         SideNav { full: root.full; icon: Icons.search; label: T.tr("nav.search"); active: Nav.page == "search"; clicked => { Nav.go("search", ""); } }
         SideNav { full: root.full; icon: Icons.library; label: T.tr("nav.library"); active: Nav.page == "library"; clicked => { Nav.go("library", ""); } }
-        SideNav { full: root.full; icon: Icons.tv-minimal-play; label: T.tr("nav.videos"); active: Nav.page == "videos"; clicked => { Nav.go("videos", ""); } }
+        SideNav { full: root.full; icon: Icons.film; label: T.tr("nav.videos"); active: Nav.page == "videos"; clicked => { Nav.go("videos", ""); } }
         SideNav { full: root.full; icon: Icons.download; label: T.tr("nav.downloads"); badge: Lists.active-jobs; active: Nav.page == "downloads"; clicked => { Nav.go("downloads", ""); } }
     }
 }
@@ -542,6 +542,6 @@ export component BottomNav inherits Rectangle {
         BottomTab { width: root.width / 4; icon: Icons.house; label: T.tr("nav.home"); active: root.owner == "home"; clicked => { Nav.go("home", ""); } }
         BottomTab { width: root.width / 4; icon: Icons.search; label: T.tr("nav.search"); active: root.owner == "search"; clicked => { Nav.go("search", ""); } }
         BottomTab { width: root.width / 4; icon: Icons.library; label: T.tr("nav.library"); active: root.owner == "library"; clicked => { Nav.go("library", ""); } }
-        BottomTab { width: root.width / 4; icon: Icons.tv-minimal-play; label: T.tr("nav.videos"); active: root.owner == "videos"; clicked => { Nav.go("videos", ""); } }
+        BottomTab { width: root.width / 4; icon: Icons.film; label: T.tr("nav.videos"); active: root.owner == "videos"; clicked => { Nav.go("videos", ""); } }
     }
 }

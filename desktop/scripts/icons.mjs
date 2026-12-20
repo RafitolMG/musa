@@ -16,7 +16,7 @@ const ICONS = `AlertTriangle ArrowDown ArrowDownToLine ArrowLeft ArrowRight Arro
   ListPlus ListStart LoaderCircle Lock LogIn LogOut Maximize2 Mic2 MicVocal MonitorDown Moon Pause Pencil
   Play Plus Radio RefreshCw Repeat Repeat1 RotateCcw Search Settings Share2 Shield Shuffle SkipBack
   SkipForward SlidersHorizontal Sparkles Tags Trash2 TriangleAlert UserRound Volume1 Volume2 VolumeX
-  Wand2 WifiOff X Minimize2 MonitorSmartphone AppWindow Monitor MonitorSpeaker Smartphone TvMinimalPlay`.split(/\s+/)
+  Wand2 WifiOff X Minimize2 MonitorSmartphone AppWindow Monitor MonitorSpeaker Smartphone Film`.split(/\s+/)
 // Drawn solid on the web (`fill-current`).
 const FILLED = ['Play', 'Pause', 'Heart', 'SkipBack', 'SkipForward']
 
