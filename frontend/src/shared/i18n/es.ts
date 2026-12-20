@@ -209,6 +209,7 @@ export const es = {
   'video.seconds': '{n} s',
   'video.upNext': 'A continuación',
   'video.autoplay': 'Reproducción automática',
+  'video.autoplayShort': 'Automática',
   'video.nextIn': 'Siguiente en',
   'video.playNow': 'Ver ahora',
   'search.inLibrary': 'En el catálogo',

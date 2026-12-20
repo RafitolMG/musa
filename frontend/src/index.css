@@ -2465,6 +2465,12 @@ body.video-open::after {
   opacity: 0;
   pointer-events: none;
 }
+/* The next video counting down: only that over the last frame. */
+.video-stage.is-next .video-top,
+.video-stage.is-next .video-chrome,
+.video-stage.is-next .video-center {
+  visibility: hidden;
+}
 /* Volume only where there are no volume keys, and room for it. */
 .video-volume {
   display: none;

@@ -127,8 +127,12 @@ test('at the end the next video plays by itself after a countdown; Cancel stops 
   const overlay = page.getByRole('group', { name: 'Up next' })
   await expect(overlay).toBeVisible()
   await expect(overlay).toContainText(wheel.title)
+  // Only the countdown over the frame: the player's own controls step aside.
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeHidden()
+  await expect(page.getByRole('slider', { name: 'Seek' })).toBeHidden()
   await overlay.getByRole('button', { name: 'Cancel' }).click()
   await expect(overlay).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible()
   await page.waitForTimeout(6000)
   await expect(page).toHaveURL(`/video/${bike.id}`)
 

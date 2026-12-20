@@ -27,10 +27,10 @@ export function RelatedVideos({
   return (
     <section aria-labelledby={heading} className="px-4 pb-10 md:px-0">
       <div className="mb-2 flex items-center gap-3">
-        <h2 id={heading} className="section-title flex-1 whitespace-nowrap">
+        <h2 id={heading} className="section-title min-w-0 flex-1 truncate">
           {t('video.upNext')}
         </h2>
-        <Switch checked={autoplay} onChange={onAutoplay} label={t('video.autoplay')} className="-mr-1" />
+        <Switch checked={autoplay} onChange={onAutoplay} label={t('video.autoplayShort')} name={t('video.autoplay')} className="-mr-1" />
       </div>
       {loading ? (
         <VideoRowSkeletons count={4} />

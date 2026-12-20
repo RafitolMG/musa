@@ -718,7 +718,7 @@ export function VideoPlayer({
   return (
     <div
       ref={stageRef}
-      className={`video-stage ${fs === 'app' ? 'is-app-fullscreen' : ''} ${chrome ? '' : 'is-idle'}`}
+      className={`video-stage ${fs === 'app' ? 'is-app-fullscreen' : ''} ${chrome ? '' : 'is-idle'} ${showNext ? 'is-next' : ''}`}
       onPointerMove={(e) => e.pointerType === 'mouse' && poke()}
     >
       <video
@@ -887,7 +887,7 @@ export function VideoPlayer({
         </div>
       </div>
 
-      {menu && (
+      {menu && !showNext && (
         <SettingsMenu
           choices={choices}
           current={quality}
@@ -1104,6 +1104,14 @@ function NextOverlay({ next, onGo, onCancel }: { next: VideoCard; onGo: () => vo
   const [left, setLeft] = useState(NEXT_IN_SEC)
   const goRef = useRef(onGo)
   goRef.current = onGo
+  const box = useRef<HTMLDivElement>(null)
+
+  // The controls hide under it: a keyboard user who was on one lands here
+  // instead of on the page.
+  useEffect(() => {
+    const el = box.current
+    if (el?.parentElement?.contains(document.activeElement)) el.focus()
+  }, [])
 
   useEffect(() => {
     const from = Date.now()
@@ -1128,7 +1136,7 @@ function NextOverlay({ next, onGo, onCancel }: { next: VideoCard; onGo: () => vo
   }, [onCancel])
 
   return (
-    <div className="video-next" role="group" aria-label={t('video.upNext')}>
+    <div ref={box} tabIndex={-1} className="video-next outline-none" role="group" aria-label={t('video.upNext')}>
       <div className="video-next-card">
         <span className="video-next-thumb">
           <Cover src={next.thumbnail} shape="video" size="md" className="rounded-sm" />

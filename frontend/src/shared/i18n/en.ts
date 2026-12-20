@@ -204,6 +204,7 @@ export const en: Dict = {
   'video.seconds': '{n} s',
   'video.upNext': 'Up next',
   'video.autoplay': 'Autoplay',
+  'video.autoplayShort': 'Autoplay',
   'video.nextIn': 'Next in',
   'video.playNow': 'Play now',
   'search.inLibrary': 'In the catalog',
