@@ -127,12 +127,18 @@ def _get_conn() -> sqlite3.Connection:
 
 
 @contextmanager
-def _write(event: dict | None = None) -> Iterator[sqlite3.Connection]:
+def _write(event: dict | None = None, *, quiet: bool = False) -> Iterator[sqlite3.Connection]:
     """Serialize writes across threads. SQLite handles concurrent readers.
 
     `event`, filled in by the caller inside the block, describes the write for
     the listeners (the engine applies a play or a listen in place instead of
-    re-reading everything)."""
+    re-reading everything).
+
+    `quiet`: a write to tables nothing in memory follows, done often (the video
+    history, every few seconds while a video plays). It leaves `generation`
+    alone, so what is cached against the snapshot's (Explore's genre tags)
+    stays valid. Should it touch a watched table after all, it is announced
+    like any other."""
     global generation
     conn = _get_conn()
     with _write_lock:
@@ -146,6 +152,8 @@ def _write(event: dict | None = None) -> Iterator[sqlite3.Connection]:
             _take_touched()
             raise
         touched = _take_touched()
+        if quiet and not touched:
+            return
         for fn in _write_listeners:
             try:
                 fn(touched, event or None, generation + 1)
@@ -553,6 +561,29 @@ def _migrate_legacy_host_hits(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_video_history(conn: sqlite3.Connection) -> None:
+    # The videos each user has watched and where they left them, one row per
+    # video, so every device can resume and list them. Not music: the engine
+    # never reads it, and it isn't one of WATCHED_TABLES.
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS video_history (
+            user_id      TEXT NOT NULL,
+            video_id     TEXT NOT NULL,
+            title        TEXT,
+            channel      TEXT,
+            thumbnail    TEXT,
+            duration_sec INTEGER,
+            position_sec INTEGER NOT NULL DEFAULT 0,
+            finished     INTEGER NOT NULL DEFAULT 0,
+            watched_at   TEXT NOT NULL,
+            PRIMARY KEY (user_id, video_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_video_history_user_time ON video_history(user_id, watched_at DESC);
+        """
+    )
+
+
 # (version, migration_fn) in apply order. Bump past `current` runs only the new ones.
 _MIGRATIONS: list[tuple[int, Any]] = [
     (1, _migrate_jobs_owner_id),
@@ -569,6 +600,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (12, _migrate_session_client),
     (13, _migrate_jobs_retry_links),
     (14, _migrate_legacy_host_hits),
+    (15, _migrate_video_history),
 ]
 
 
@@ -2376,3 +2408,132 @@ def catalog_items(video_ids: list[str], viewer_id: str) -> dict[str, dict[str, A
         for r in rows:
             out[r["video_id"]] = dict(r)
     return out
+
+
+# ── Video history ──────────────────────────────────────────────────────────────
+# Where each user left each video (docs/VIDEO.md). Upserted every few seconds
+# while a video plays, so it stays out of the engine: no watched table, no event,
+# and quiet writes.
+
+VIDEO_HISTORY_MAX = 500
+_VIDEO_HISTORY_COLS = "video_id, title, channel, thumbnail, duration_sec, position_sec, finished, watched_at"
+_last_watched = {"at": datetime.min.replace(tzinfo=timezone.utc)}
+
+
+def watched_iso(dt: datetime) -> str:
+    """The one spelling of a `watched_at`, so the strings sort like the times.
+    `Z` rather than `+00:00`: a `+` left unescaped in a query string arrives as
+    a space."""
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _watched_now() -> str:
+    # Never the same value twice, since the history is paged by it. Called
+    # under the write lock.
+    now = max(datetime.now(timezone.utc), _last_watched["at"] + timedelta(microseconds=1))
+    _last_watched["at"] = now
+    return watched_iso(now)
+
+
+def video_finished(position: float, duration: int | None) -> bool:
+    """Within the last 5 % of the video or its last 20 seconds."""
+    return bool(duration) and position >= duration - max(20.0, 0.05 * duration)
+
+
+def _video_history_row(row: sqlite3.Row) -> dict[str, Any]:
+    out = dict(row)
+    out["finished"] = bool(out["finished"])
+    return out
+
+
+def put_video_history(
+    user_id: str, video_id: str, *, title: str | None, channel: str | None,
+    thumbnail: str | None, duration_sec: int | None, position_sec: float,
+) -> None:
+    """Upsert the user's entry for a video, as watched now. What isn't sent is
+    kept from the entry before; the position is clamped to the duration."""
+    with _write(quiet=True) as conn:
+        old = conn.execute(
+            "SELECT title, channel, thumbnail, duration_sec FROM video_history"
+            " WHERE user_id = ? AND video_id = ?",
+            (user_id, video_id),
+        ).fetchone()
+        if old is not None:
+            title = title or old["title"]
+            channel = channel or old["channel"]
+            thumbnail = thumbnail or old["thumbnail"]
+            duration_sec = duration_sec or old["duration_sec"]
+        position = max(0.0, position_sec)
+        if duration_sec:
+            position = min(position, float(duration_sec))
+        conn.execute(
+            f"""
+            INSERT INTO video_history ({_VIDEO_HISTORY_COLS}, user_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id, video_id) DO UPDATE SET
+                title = excluded.title, channel = excluded.channel,
+                thumbnail = excluded.thumbnail, duration_sec = excluded.duration_sec,
+                position_sec = excluded.position_sec, finished = excluded.finished,
+                watched_at = excluded.watched_at
+            """,
+            (video_id, title, channel, thumbnail, duration_sec, int(position),
+             int(video_finished(position, duration_sec)), _watched_now(), user_id),
+        )
+        if old is None:
+            # A new entry: past the cap, the oldest go.
+            conn.execute(
+                "DELETE FROM video_history WHERE user_id = ? AND watched_at < ("
+                " SELECT watched_at FROM video_history WHERE user_id = ?"
+                " ORDER BY watched_at DESC LIMIT 1 OFFSET ?)",
+                (user_id, user_id, VIDEO_HISTORY_MAX - 1),
+            )
+
+
+def list_video_history(
+    user_id: str, *, limit: int, before: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Newest first, and the `before` that gets the next page (None at the end)."""
+    sql = f"SELECT {_VIDEO_HISTORY_COLS} FROM video_history WHERE user_id = ?"
+    params: list[Any] = [user_id]
+    if before:
+        sql += " AND watched_at < ?"
+        params.append(before)
+    rows = _get_conn().execute(sql + " ORDER BY watched_at DESC LIMIT ?", (*params, limit + 1)).fetchall()
+    items = [_video_history_row(r) for r in rows[:limit]]
+    return items, items[-1]["watched_at"] if len(rows) > limit else None
+
+
+def get_video_history(user_id: str, video_id: str) -> dict[str, Any] | None:
+    row = _get_conn().execute(
+        f"SELECT {_VIDEO_HISTORY_COLS} FROM video_history WHERE user_id = ? AND video_id = ?",
+        (user_id, video_id),
+    ).fetchone()
+    return _video_history_row(row) if row else None
+
+
+def video_history_seen(user_id: str) -> list[tuple[str, str | None]]:
+    """Every (video_id, title) in the user's history, newest first."""
+    return [
+        (r[0], r[1]) for r in _get_conn().execute(
+            "SELECT video_id, title FROM video_history WHERE user_id = ? ORDER BY watched_at DESC",
+            (user_id,),
+        )
+    ]
+
+
+def video_title(video_id: str) -> str | None:
+    """A title anyone's history has for the video."""
+    row = _get_conn().execute(
+        "SELECT title FROM video_history WHERE video_id = ? AND title IS NOT NULL LIMIT 1",
+        (video_id,),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def delete_video_history(user_id: str, video_id: str | None = None) -> None:
+    """One entry, or all of the user's."""
+    with _write(quiet=True) as conn:
+        if video_id is None:
+            conn.execute("DELETE FROM video_history WHERE user_id = ?", (user_id,))
+        else:
+            conn.execute("DELETE FROM video_history WHERE user_id = ? AND video_id = ?", (user_id, video_id))

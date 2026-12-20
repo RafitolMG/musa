@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownToLine, FileUp, Heart, ListMusic, Lock, Plus } from 'lucide-react'
 import { api } from '@/shared/api/client'
@@ -13,7 +13,6 @@ import { useLibrary } from '@/features/tracks/likes'
 import { albumPath, playlistPath, splitArtists } from '@/features/tracks/links'
 import { usePlayFrom } from '@/features/tracks/play'
 import { VirtualTrackList } from '@/features/tracks/VirtualTrackList'
-import { VideosTab } from '@/features/video/VideosTab'
 import { catalogToLibrary, playlistRowToLibrary } from '@/shared/lib/libraryItem'
 import { useDebounced } from '@/shared/lib/useDebounced'
 import { useT } from '@/shared/i18n'
@@ -25,7 +24,7 @@ import { CardGrid, MediaCard } from '@/shared/ui/MediaCard'
 import { CardSkeletons, Chips, Notice, RowSkeletons, Section } from '@/shared/ui/Section'
 import { useToast } from '@/shared/ui/ToastProvider'
 
-type Tab = 'playlists' | 'albums' | 'artists' | 'catalog' | 'offline' | 'videos'
+type Tab = 'playlists' | 'albums' | 'artists' | 'catalog' | 'offline'
 type Sort = 'recent' | 'name' | 'count'
 
 // What each tab shows comes from these: opening the tab asks again for any of
@@ -36,7 +35,6 @@ const TAB_QUERIES: Record<Tab, readonly (readonly string[])[]> = {
   artists: [['library']],
   catalog: [['catalog', 'browse']],
   offline: [],
-  videos: [],
 }
 
 const fold = (s: string | null | undefined) =>
@@ -79,8 +77,10 @@ export default function LibraryPage() {
     { value: 'artists', label: t('library.artists') },
     { value: 'catalog', label: t('library.catalog') },
     ...(off.supported ? [{ value: 'offline' as const, label: t('library.offline') }] : []),
-    { value: 'videos', label: t('library.videos') },
   ]
+
+  // Videos moved to a tab of their own.
+  if ((tab as string) === 'videos') return <Navigate to="/videos" replace />
 
   return (
     <div>
@@ -94,7 +94,7 @@ export default function LibraryPage() {
 
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
         <Chips<Tab> label={t('library.title')} value={tab} onChange={setTab} options={tabs} className="flex-1" />
-        {tab !== 'offline' && tab !== 'videos' && (
+        {tab !== 'offline' && (
           <div className="flex items-center gap-2">
             <FilterField value={filter} onChange={setFilter} placeholder={t('library.filterPlaceholder')} label={t('library.filter')} />
             {tab !== 'catalog' && (
@@ -118,7 +118,6 @@ export default function LibraryPage() {
       {tab === 'artists' && <ArtistsTab filter={f} q={filter.trim()} sort={sort} />}
       {tab === 'catalog' && <CatalogTab filter={f} />}
       {tab === 'offline' && <OfflineTab />}
-      {tab === 'videos' && <VideosTab />}
 
       {creating && <CreatePlaylistSheet onClose={() => setCreating(false)} />}
     </div>

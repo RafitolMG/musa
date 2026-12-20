@@ -1,0 +1,151 @@
+import { Theme, Motion } from "../theme.slint";
+import { T } from "../i18n.slint";
+import { Icons } from "../icons.slint";
+import { Button, Variant, IconButton, Icon } from "../widgets/base.slint";
+import { Page } from "../widgets/page.slint";
+import { Section } from "../widgets/cards.slint";
+import { Cover } from "../widgets/cover.slint";
+import { ProgressRing } from "../widgets/tracks.slint";
+import { NowPlayingTick } from "../widgets/lyre.slint";
+import { VideoItem, VideoRow, VideoRowSkeletons } from "../widgets/video.slint";
+
+// One video's page: its poster, what it is, the keys to watch it (in the
+// system's player) and to save it, and what to watch next.
+export global Watch {
+    in property <string> id;
+    in property <string> title;
+    in property <string> channel;
+    in property <string> thumb;
+    in property <string> duration;
+    // how much of it was watched, 0 to 1
+    in property <float> progress;
+    // the stream is being looked up for the player
+    in property <bool> opening;
+    // saved on this computer: it plays from the file
+    in property <bool> saved;
+    // the file being made: 0 idle, 1 working, 2 saved, 3 failed
+    in property <int> dl;
+    in property <int> pct;
+    in property <string> dl-error;
+    in property <bool> related-loading;
+    in property <[VideoItem]> related;
+    callback watch();
+    callback download();
+    callback reveal();
+    callback open(int);
+    callback download-related(int);
+}
+
+export component WatchPage inherits Page {
+    // As wide as leaves the title in sight under it (the web's
+    // .video-measure); the page's width on a narrow window.
+    property <length> avail: min(root.width, root.content-max) - 2 * Theme.page-pad;
+    property <length> stage-w: !Theme.md ? root.avail : min(root.avail, max(360px, (root.visible-height - 176px) * 16 / 9));
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            width: root.stage-w;
+            stage := Rectangle {
+                height: root.stage-w * 9 / 16;
+                border-radius: Theme.r-md;
+                background: Theme.page-mid;
+                drop-shadow-blur: 40px;
+                drop-shadow-color: Theme.cool.with-alpha(0.12);
+                Rectangle {
+                    border-radius: Theme.r-md;
+                    clip: true;
+                    Cover { url: Watch.thumb; px: root.stage-w / 1px; wide: true; radius: 0px; }
+                    Rectangle {
+                        background: Theme.page.with-alpha(Watch.opening ? 0.6 : st.has-hover ? 0.45 : 0.15);
+                        animate background { duration: Motion.fast; easing: Motion.ease; }
+                    }
+                    // the play sign, and while the stream is looked up the
+                    // waiting lyre in its place (the web's pp-btn is-waiting)
+                    Rectangle {
+                        width: 64px; height: 64px;
+                        border-radius: 32px;
+                        background: Watch.opening ? transparent : Theme.page.with-alpha(st.has-hover ? 0.75 : 0.55);
+                        border-width: 2px;
+                        border-color: Watch.opening ? Theme.hot : st.has-hover ? Theme.cool.with-alpha(0.7) : Theme.ink-hi.with-alpha(0.25);
+                        animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+                        if !Watch.opening: Icon { source: Icons.play-filled; size: 28px; tint: Theme.ink-hi; }
+                        if Watch.opening: NowPlayingTick {
+                            waiting: true;
+                            cell: max(1phx, round(32px / 16 / 1phx) * 1phx);
+                            x: round((parent.absolute-position.x + (parent.width - self.width) / 2) / 1phx) * 1phx - parent.absolute-position.x;
+                            y: round((parent.absolute-position.y + (parent.height - self.height) / 2) / 1phx) * 1phx - parent.absolute-position.y;
+                        }
+                    }
+                    if Watch.duration != "": Rectangle {
+                        x: parent.width - self.width - 10px;
+                        y: parent.height - self.height - (Watch.progress > 0 ? 14px : 10px);
+                        width: dur.preferred-width + 12px; height: 24px;
+                        border-radius: 2px;
+                        background: #0d0420d9;
+                        dur := Text { text: Watch.duration; font-family: Theme.pixel; font-size: 18px; color: Theme.ink-hi; }
+                    }
+                    if Watch.progress > 0: Rectangle {
+                        y: parent.height - self.height;
+                        height: 4px;
+                        background: Theme.ink-hi.with-alpha(0.25);
+                        Rectangle { x: 0; width: parent.width * clamp(Watch.progress, 0, 1); background: Theme.hot; }
+                    }
+                }
+                st := TouchArea { mouse-cursor: pointer; clicked => { Watch.watch(); } }
+            }
+            VerticalLayout {
+                padding-top: 16px;
+                padding-bottom: 36px;
+                spacing: 4px;
+                Text { text: Watch.title; font-size: Theme.md ? 20px : 18px; font-weight: 650; color: Theme.ink-hi; wrap: word-wrap; overflow: elide; max-height: Theme.md ? 52px : 46px; }
+                if Watch.channel != "": Text { text: Watch.channel; font-size: 15px; color: Theme.ink-mid; overflow: elide; }
+                if Watch.dl == 1: Text {
+                    text: T.tr("track.downloading") + " " + Watch.pct + (T.lang == "es" ? " %" : "%");
+                    font-family: Theme.pixel; font-size: 16px; color: Theme.cool;
+                }
+                if Watch.dl == 3: Text { text: Watch.dl-error; font-size: 14px; color: Theme.crit; wrap: word-wrap; }
+                HorizontalLayout {
+                    padding-top: 12px;
+                    spacing: 8px;
+                    alignment: start;
+                    Button { variant: Variant.primary; icon: Icons.play-filled; text: T.tr("video.watch"); busy: Watch.opening; clicked => { Watch.watch(); } }
+                    if Watch.saved: VerticalLayout {
+                        alignment: center;
+                        IconButton { variant: "outline"; icon: Icons.folder-open; label: T.tr("videos.showInFolder"); clicked => { Watch.reveal(); } }
+                    }
+                    if !Watch.saved && Watch.dl == 1: Rectangle {
+                        width: 40px; height: 40px;
+                        ProgressRing { pct: Watch.pct; }
+                    }
+                    if !Watch.saved && Watch.dl != 1: VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            variant: "outline";
+                            icon: Watch.dl == 2 ? Icons.check : Icons.cloud-download;
+                            tint: Theme.cool;
+                            enabled: Watch.dl != 2;
+                            label: T.tr(Watch.dl == 2 ? "capture.done" : "search.downloadVideo");
+                            clicked => { Watch.download(); }
+                        }
+                    }
+                }
+            }
+            if Watch.related-loading || Watch.related.length > 0: Section {
+                title: T.tr("video.upNext");
+                if Watch.related-loading: VideoRowSkeletons { count: 4; }
+                if !Watch.related-loading: Rectangle {
+                    height: rel.preferred-height;
+                    rel := VerticalLayout {
+                        x: -8px; width: parent.width + 16px;
+                        spacing: 4px;
+                        for v[i] in Watch.related: VideoRow {
+                            v: v;
+                            open => { Watch.open(i); }
+                            download => { Watch.download-related(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

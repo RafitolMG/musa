@@ -98,6 +98,8 @@ export type SearchResultItem = {
 
 export type SearchResponse = {
   results: SearchResultItem[]
+  /** The next page's `offset`; null at the end (100 deep at most). */
+  next_offset?: number | null
 }
 
 /** GET /api/video/{id}: a YouTube video to watch through the server
@@ -113,6 +115,34 @@ export type VideoInfo = {
   progressive: string | null
   /** Seconds the URLs stay valid. */
   expires_in: number
+}
+
+/** A video as lists show it: related, recommended, the watch history. */
+export type VideoCard = {
+  video_id: string
+  title: string
+  channel: string | null
+  duration_sec: number | null
+  thumbnail: string | null
+}
+
+export type VideoHistoryEntry = VideoCard & {
+  position_sec: number
+  /** Watched to the end (the last 5 % or 20 s). */
+  finished: boolean
+  /** ISO 8601. */
+  watched_at: string
+}
+
+export type VideoHistoryPage = { items: VideoHistoryEntry[]; next: string | null }
+
+/** What the player tells the history: PUT /api/video/history/{id}. */
+export type VideoProgress = {
+  title: string
+  channel: string | null
+  thumbnail: string | null
+  duration_sec: number | null
+  position_sec: number
 }
 
 export type HistoryItem = {

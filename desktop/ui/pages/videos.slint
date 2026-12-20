@@ -1,11 +1,13 @@
 import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
-import { Button, Variant, IconButton, Icon } from "../widgets/base.slint";
-import { Cover } from "../widgets/cover.slint";
+import { Button, Variant, IconButton } from "../widgets/base.slint";
+import { Page, PageTitle } from "../widgets/page.slint";
+import { Section, Notice } from "../widgets/cards.slint";
 import { Sheet } from "../overlays.slint";
+import { VideoItem, VideoThumb, VideoRow, VideoRowSkeletons, VideoShelf, VideoCardSkeletons } from "../widgets/video.slint";
 
-// A video this app saved on this computer (the library's Vídeos tab).
+// A video this app saved on this computer (the zone's Descargados).
 export struct SavedVideoItem {
     title: string,
     sub: string,
@@ -13,8 +15,31 @@ export struct SavedVideoItem {
     duration: string,
 }
 
+// The videos zone: what you left halfway, what you might like, what's on
+// this computer and what you watched.
+export global Vz {
+    in property <bool> loading;
+    in property <string> error;
+    in property <[VideoItem]> continue-items;
+    in property <[VideoItem]> for-you;
+    in property <[VideoItem]> history;
+    in property <bool> has-more;
+    in property <bool> more-busy;
+    // nothing watched and nothing saved
+    in property <bool> empty;
+    // the "clear history" sheet
+    in property <bool> clearing;
+    in property <bool> clear-busy;
+    callback open(/* list: continue, for-you, history */ string, int);
+    callback forget(int);
+    callback more();
+    callback ask-clear();
+    callback confirm-clear();
+    callback close-clear();
+    callback search();
+}
+
 export global Vids {
-    // saved videos at all: the tab shows only then
     in property <int> count;
     in property <[SavedVideoItem]> items;
     callback play(int);
@@ -36,30 +61,13 @@ component SavedVideoRow inherits Rectangle {
     animate background { duration: Motion.fast; easing: Motion.ease; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { Vids.play(root.index); } }
     row := HorizontalLayout {
-        padding-left: 8px; padding-right: 4px; padding-top: 10px; padding-bottom: 10px;
+        padding-left: 8px; padding-right: 4px; padding-top: 14px; padding-bottom: 14px;
         spacing: 12px;
-        Rectangle {
-            width: Theme.sm ? 176px : 128px;
-            height: self.width * 9 / 16;
-            border-radius: 2px;
-            clip: true;
-            Cover { url: root.v.thumb; px: 352; width: parent.width; height: parent.height; }
-            Rectangle {
-                background: Theme.page.with-alpha(touch.has-hover ? 0.45 : 0);
-                animate background { duration: Motion.fast; easing: Motion.ease; }
-                Icon { source: Icons.play-filled; size: 28px; tint: Theme.ink-hi; opacity: touch.has-hover ? 1 : 0; animate opacity { duration: Motion.fast; easing: Motion.ease; } }
-            }
-            if root.v.duration != "": Rectangle {
-                x: parent.width - self.width - 4px; y: parent.height - self.height - 4px;
-                width: dur.preferred-width + 8px; height: 18px;
-                border-radius: 1px;
-                background: #0d0420d9;
-                dur := Text { text: root.v.duration; font-family: Theme.pixel; font-size: 14px; color: Theme.ink-hi; }
-            }
-        }
+        VideoThumb { width: Theme.sm ? 176px : 144px; url: root.v.thumb; duration: root.v.duration; hover: touch.has-hover; }
         VerticalLayout {
             horizontal-stretch: 1;
-            alignment: center;
+            alignment: start;
+            padding-top: 2px;
             spacing: 2px;
             Text { text: root.v.title; font-size: 15px; font-weight: 550; color: Theme.ink-hi; wrap: word-wrap; overflow: elide; max-height: 40px; }
             Text { text: root.v.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
@@ -78,6 +86,83 @@ export component VideoList inherits Rectangle {
         x: -8px; width: parent.width + 16px;
         spacing: 4px;
         for v[i] in Vids.items: SavedVideoRow { v: v; index: i; }
+    }
+}
+
+// The history goes, on every device.
+export component HistoryClearSheet inherits Sheet {
+    title: T.tr("videos.clearHistory");
+    close => { Vz.close-clear(); }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 16px;
+        Text { text: T.tr("videos.clearConfirm"); font-size: 16px; color: Theme.ink-mid; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button { text: T.tr("common.cancel"); clicked => { Vz.close-clear(); } }
+            Button { variant: Variant.danger; icon: Icons.trash-2; text: T.tr("common.clear"); busy: Vz.clear-busy; clicked => { Vz.confirm-clear(); } }
+        }
+    }
+}
+
+export component VideosPage inherits Page {
+    PageTitle { text: T.tr("nav.videos"); }
+    Rectangle { height: 20px; }
+    if Vz.loading: VerticalLayout {
+        spacing: 12px;
+        padding-bottom: 36px;
+        VideoCardSkeletons { }
+    }
+    if Vz.loading: VideoRowSkeletons { count: 3; }
+    if !Vz.loading && Vz.error != "": VerticalLayout {
+        padding-bottom: 36px;
+        Notice { error: true; title: Vz.error; }
+    }
+    if !Vz.loading && Vz.empty: VerticalLayout {
+        padding-bottom: 36px;
+        Notice {
+            title: T.tr("videos.empty");
+            hint: T.tr("videos.emptyHint");
+            Button { text: T.tr("videos.search"); icon: Icons.search; variant: Variant.primary; clicked => { Vz.search(); } }
+        }
+    }
+    if !Vz.loading && Vz.continue-items.length > 0: Section {
+        title: T.tr("videos.continue");
+        VideoShelf { items: Vz.continue-items; open(i) => { Vz.open("continue", i); } }
+    }
+    if !Vz.loading && Vz.for-you.length > 0: Section {
+        title: T.tr("videos.forYou");
+        VideoShelf { items: Vz.for-you; open(i) => { Vz.open("for-you", i); } }
+    }
+    if Vids.items.length > 0: Section {
+        title: T.tr("videos.saved");
+        VideoList { }
+    }
+    if !Vz.loading && Vz.history.length > 0: Section {
+        title: T.tr("videos.history");
+        text-action: T.tr("videos.clearHistory");
+        text-act => { Vz.ask-clear(); }
+        Rectangle {
+            height: hist.preferred-height;
+            hist := VerticalLayout {
+                x: -8px; width: parent.width + 16px;
+                spacing: 4px;
+                for v[i] in Vz.history: VideoRow {
+                    v: v;
+                    can-download: false;
+                    can-remove: true;
+                    remove-label: T.tr("videos.forget");
+                    open => { Vz.open("history", i); }
+                    remove => { Vz.forget(i); }
+                }
+            }
+        }
+        if Vz.has-more: HorizontalLayout {
+            padding-top: 16px;
+            alignment: center;
+            Button { text: T.tr("common.showMore"); busy: Vz.more-busy; clicked => { Vz.more(); } }
+        }
     }
 }
 

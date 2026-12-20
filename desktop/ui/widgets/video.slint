@@ -1,0 +1,242 @@
+import { Theme, Motion } from "../theme.slint";
+import { T } from "../i18n.slint";
+import { Icons } from "../icons.slint";
+import { Icon, IconButton, Spinner } from "base.slint";
+import { Cover } from "cover.slint";
+import { Skeleton } from "cards.slint";
+import { ProgressRing } from "tracks.slint";
+
+// A YouTube video in a list: search's Videos, up next, the videos zone.
+export struct VideoItem {
+    id: string,
+    title: string,
+    sub: string,
+    thumb: string,
+    duration: string,
+    // how much of it was watched, 0 to 1
+    progress: float,
+    // the file: 0 idle, 1 working, 2 saved, 3 failed
+    dl: int,
+    pct: int,
+    dl-error: string,
+}
+
+// The thumbnail, with its length and how far it was watched. The play sign
+// over it on hover, a spinner while the stream is looked up.
+export component VideoThumb inherits Rectangle {
+    in property <string> url;
+    in property <string> duration;
+    in property <float> progress;
+    in property <bool> hover;
+    in property <bool> opening;
+    height: self.width * 9 / 16;
+    border-radius: 2px;
+    clip: true;
+    Cover { url: root.url; px: root.width / 1px; wide: true; radius: 0px; width: parent.width; height: parent.height; }
+    Rectangle {
+        background: Theme.page.with-alpha(root.opening ? 0.6 : root.hover ? 0.45 : 0);
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+        if !root.opening: Icon { source: Icons.play-filled; size: 28px; tint: Theme.ink-hi; opacity: root.hover ? 1 : 0; animate opacity { duration: Motion.fast; easing: Motion.ease; } }
+        if root.opening: Spinner { size: 28px; tint: Theme.ink-hi; }
+    }
+    if root.duration != "": Rectangle {
+        x: parent.width - self.width - 4px;
+        y: parent.height - self.height - (root.progress > 0 ? 7px : 4px);
+        width: dur.preferred-width + 8px; height: 18px;
+        border-radius: 1px;
+        background: #0d0420d9;
+        dur := Text { text: root.duration; font-family: Theme.pixel; font-size: 14px; color: Theme.ink-hi; }
+    }
+    if root.progress > 0: Rectangle {
+        y: parent.height - self.height;
+        height: 3px;
+        background: Theme.ink-hi.with-alpha(0.25);
+        Rectangle { x: 0; width: parent.width * clamp(root.progress, 0, 1); background: Theme.hot; }
+    }
+}
+
+// One video as a row (.track-row): the thumbnail, its title and what's
+// under it, and its keys on the right.
+export component VideoRow inherits Rectangle {
+    in property <VideoItem> v;
+    in property <bool> opening;
+    in property <bool> can-download: true;
+    in property <bool> can-options;
+    in property <bool> can-remove;
+    in property <string> remove-label;
+    callback open();
+    callback download();
+    callback options();
+    callback remove();
+    property <int> keys: (root.can-download ? 1 : 0) + (root.can-options ? 1 : 0) + (root.can-remove ? 1 : 0);
+    height: row.preferred-height;
+    border-radius: 6px;
+    // .track-row: violet under the mouse
+    background: touch.has-hover ? Theme.violet.with-alpha(0.1) : Theme.violet.with-alpha(0);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
+    row := HorizontalLayout {
+        padding-left: 8px; padding-right: 4px; padding-top: 14px; padding-bottom: 14px;
+        spacing: 12px;
+        VideoThumb {
+            width: Theme.sm ? 176px : 144px;
+            url: root.v.thumb; duration: root.v.duration; progress: root.v.progress;
+            hover: touch.has-hover; opening: root.opening;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            padding-top: 2px;
+            spacing: 2px;
+            Text { text: root.v.title; font-size: 15px; font-weight: 550; color: Theme.ink-hi; wrap: word-wrap; overflow: elide; max-height: 40px; }
+            if root.v.dl == 1: Text {
+                text: T.tr("track.downloading") + " " + root.v.pct + (T.lang == "es" ? " %" : "%");
+                font-family: Theme.pixel; font-size: 14px; color: Theme.cool;
+            }
+            if root.v.dl != 1: Text { text: root.v.dl == 3 ? root.v.dl-error : root.v.sub; font-size: 13px; color: root.v.dl == 3 ? Theme.crit : Theme.ink-lo; overflow: elide; }
+        }
+        // side by side from sm up, one over the other below
+        if root.keys > 0: Rectangle {
+            width: Theme.sm ? root.keys * 40px : 40px;
+            horizontal-stretch: 0;
+            if root.can-download: Rectangle {
+                x: 0; y: 0;
+                width: 40px; height: 40px;
+                if root.v.dl == 1: ProgressRing { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; pct: root.v.pct; }
+                if root.v.dl != 1: IconButton {
+                    icon: root.v.dl == 2 ? Icons.check : Icons.cloud-download;
+                    tint: Theme.cool;
+                    enabled: root.v.dl != 2;
+                    label: T.tr(root.v.dl == 2 ? "capture.done" : "search.downloadVideo");
+                    clicked => { root.download(); }
+                }
+            }
+            if root.can-options: IconButton {
+                x: Theme.sm && root.can-download ? 40px : 0px; y: !Theme.sm && root.can-download ? 40px : 0px;
+                icon: Icons.sliders-horizontal; icon-size: 18px; label: T.tr("search.moreOptions");
+                clicked => { root.options(); }
+            }
+            if root.can-remove: IconButton {
+                property <int> before: (root.can-download ? 1 : 0) + (root.can-options ? 1 : 0);
+                x: Theme.sm ? self.before * 40px : 0px; y: Theme.sm ? 0px : self.before * 40px;
+                icon: Icons.x; icon-size: 18px; label: root.remove-label;
+                clicked => { root.remove(); }
+            }
+        }
+    }
+}
+
+// The rows' look while they load.
+export component VideoRowSkeletons inherits VerticalLayout {
+    in property <int> count: 4;
+    spacing: 4px;
+    for i in root.count: HorizontalLayout {
+        padding-left: 8px; padding-top: 14px; padding-bottom: 14px; spacing: 12px;
+        Skeleton { width: Theme.sm ? 176px : 144px; height: self.width * 9 / 16; border-radius: 2px; }
+        VerticalLayout {
+            alignment: start; padding-top: 4px; spacing: 8px;
+            Skeleton { height: 14px; width: 60%; }
+            Skeleton { height: 12px; width: 30%; }
+        }
+    }
+}
+
+// A shelf's video: wider than a cover, the same hover as MediaCard (up
+// 2px with a cyan edge).
+export global VideoCardSize {
+    out property <length> width: Theme.xl ? 256px : Theme.sm ? 240px : 200px;
+    out property <length> gap: Theme.sm ? 16px : 12px;
+}
+
+export component VideoCard inherits Rectangle {
+    in property <VideoItem> v;
+    callback open();
+    width: VideoCardSize.width;
+    // the same for all, whatever the title's lines, so the hover boxes of a
+    // shelf line up
+    height: self.width * 9 / 16 + 8px + 61.5px;
+    property <length> lift: touch.has-hover && !Motion.reduce ? 2px : 0px;
+    animate lift { duration: Motion.fast; easing: Motion.ease; }
+    transform-scale: touch.pressed && !Motion.reduce ? 0.98 : 1;
+    animate transform-scale { duration: Motion.fast; easing: Motion.ease; }
+    touch := TouchArea {
+        x: -8px; y: -8px - root.lift; width: parent.width + 16px; height: parent.height + 16px;
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+        Rectangle {
+            border-radius: 6px;
+            background: touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
+            border-width: 1px;
+            border-color: touch.has-hover ? Theme.cool.with-alpha(0.7) : Theme.cool.with-alpha(0);
+            animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+        }
+        VerticalLayout {
+            x: 8px; y: 8px; width: root.width; height: root.height;
+            alignment: start;
+            spacing: 8px;
+            VideoThumb {
+                width: root.width;
+                url: root.v.thumb; duration: root.v.duration; progress: root.v.progress; hover: touch.has-hover;
+            }
+            // two lines of title at most, the channel right under it
+            VerticalLayout {
+                spacing: 2px;
+                Text { height: min(self.preferred-height, 40px); text: root.v.title; font-size: 14px; font-weight: 600; color: Theme.ink-hi; wrap: word-wrap; overflow: elide; }
+                Text { height: 19.5px; vertical-alignment: center; text: root.v.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
+            }
+        }
+    }
+}
+
+// A row of video cards across; the arrows show on hover when there's more
+// (as Shelf's).
+export component VideoShelf inherits Rectangle {
+    in property <[VideoItem]> items;
+    callback open(int);
+    property <length> step: VideoCardSize.width + VideoCardSize.gap;
+    property <length> content: items.length * step - VideoCardSize.gap;
+    property <length> card-h: VideoCardSize.width * 9 / 16 + 8px + 61.5px;
+    height: root.card-h + 12px;
+    hover := TouchArea {
+    flick := Flickable {
+        y: -4px;
+        height: root.card-h + 28px;
+        interactive: false;
+        content-width: max(root.width, root.content);
+        content-x: 0px;
+        animate content-x { duration: Motion.slow; easing: Motion.ease; }
+        HorizontalLayout {
+            spacing: VideoCardSize.gap;
+            alignment: start;
+            padding-top: 4px;
+            for v[i] in root.items: VideoCard { v: v; open => { root.open(i); } }
+        }
+    }
+    if hover.has-hover && flick.content-x < 0px: Rectangle {
+        x: -20px; y: VideoCardSize.width * 9 / 32 - 16px; width: 40px; height: 40px;
+        border-radius: 2px; background: #1a0a2ef2; border-width: 1px; border-color: Theme.border;
+        drop-shadow-blur: 16px; drop-shadow-offset-y: 4px; drop-shadow-color: #00000080;
+        Icon { source: Icons.chevron-left; tint: Theme.ink-hi; size: 20px; }
+        TouchArea { mouse-cursor: pointer; clicked => { flick.content-x = min(0px, flick.content-x + root.width * 0.85); } }
+    }
+    if hover.has-hover && flick.content-x > root.width - flick.content-width + 1px: Rectangle {
+        x: root.width - 20px; y: VideoCardSize.width * 9 / 32 - 16px; width: 40px; height: 40px;
+        border-radius: 2px; background: #1a0a2ef2; border-width: 1px; border-color: Theme.border;
+        drop-shadow-blur: 16px; drop-shadow-offset-y: 4px; drop-shadow-color: #00000080;
+        Icon { source: Icons.chevron-right; tint: Theme.ink-hi; size: 20px; }
+        TouchArea { mouse-cursor: pointer; clicked => { flick.content-x = max(root.width - flick.content-width, flick.content-x - root.width * 0.85); } }
+    }
+    }
+}
+
+export component VideoCardSkeletons inherits HorizontalLayout {
+    in property <int> count: 5;
+    spacing: VideoCardSize.gap;
+    alignment: start;
+    for i in root.count: VerticalLayout {
+        spacing: 8px;
+        Skeleton { width: VideoCardSize.width; height: self.width * 9 / 16; border-radius: 2px; }
+        Skeleton { width: VideoCardSize.width * 0.8; height: 14px; }
+        Skeleton { width: VideoCardSize.width * 0.5; height: 12px; }
+    }
+}

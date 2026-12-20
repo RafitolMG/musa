@@ -28,6 +28,9 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_secs(60);
 /// Downloaded images kept to make other sizes from.
 const ORIGINALS: usize = 24;
+/// A video frame asked for whole (`Cover.wide`), not cropped square. A
+/// fragment: never sent with the URL.
+const WIDE: &str = "#16x9";
 /// YT Music art bigger than 544 px is made on request, and a burst of those
 /// gets a 429 from Google; only the now-playing view wants it. After one
 /// fails, the 544 for this long.
@@ -53,6 +56,8 @@ struct Inner {
     fetching: RefCell<HashMap<String, Vec<(Key, bool)>>>,
     originals: RefCell<VecDeque<(String, Arc<Vec<u8>>)>>,
     big_rest: Cell<Option<Instant>>,
+    /// Videos with no 1280×720 frame: the 480 one for them.
+    no_maxres: RefCell<std::collections::HashSet<String>>,
     bytes: Cell<usize>,
     clock: Cell<u64>,
     start: Instant,
@@ -80,9 +85,11 @@ pub fn small(url: &str) -> String {
 
 /// i.ytimg.com frames are 16:9; slots are square. Small ones take the
 /// bar-free 320×180 frame, big ones the 480×360 one (letterboxed: its 16:9
-/// picture is the middle 270 rows). YT Music art comes at 544 px but where
-/// it's drawn bigger. Anything else passes through.
-fn source(url: &str, px: u32, big: bool) -> (String, bool) {
+/// picture is the middle 270 rows). A whole frame (`wide`, `px` across)
+/// takes the 320 one up to its width, and the 1280×720 one drawn big where
+/// the video has one (`maxres`). YT Music art comes at 544 px but where it's
+/// drawn bigger. Anything else passes through.
+fn source(url: &str, px: u32, big: bool, wide: bool, maxres: bool) -> (String, bool) {
     if !(big && px >= BIG) {
         if let Some(s) = sized(url, 544) {
             return (s, false);
@@ -91,8 +98,10 @@ fn source(url: &str, px: u32, big: bool) -> (String, bool) {
     let rest = url.split_once("i.ytimg.com/vi/").or_else(|| url.split_once("i.ytimg.com/vi_webp/")).map(|(_, r)| r);
     if let Some(rest) = rest {
         if let Some(id) = rest.split('/').next() {
-            return if px <= 192 {
+            return if px <= if wide { 320 } else { 192 } {
                 (format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"), false)
+            } else if wide && maxres && px >= BIG {
+                (format!("https://i.ytimg.com/vi/{id}/maxresdefault.jpg"), false)
             } else {
                 (format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"), true)
             };
@@ -117,11 +126,19 @@ fn backdrop(sq: image::DynamicImage) -> image::RgbaImage {
     out
 }
 
-fn decode(bytes: &[u8], px: u32, letterboxed: bool) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+fn decode(bytes: &[u8], px: u32, letterboxed: bool, wide: bool) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     let img = image::load_from_memory(bytes).ok()?;
     let (w, h) = (img.width(), img.height());
     // Centre square; a letterboxed frame first loses its bars.
     let frame_h = if letterboxed { (w * 9 / 16).min(h) } else { h };
+    if wide {
+        let fw = w.min(frame_h * 16 / 9);
+        let fh = (fw * 9 / 16).min(frame_h);
+        let frame = img.crop_imm((w - fw) / 2, (h - fh) / 2, fw, fh);
+        let out = if fw > px { frame.resize_exact(px, (px * 9 / 16).max(1), image::imageops::FilterType::Triangle) } else { frame };
+        let rgba = out.to_rgba8();
+        return Some(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()));
+    }
     let side = w.min(frame_h);
     let x = (w - side) / 2;
     let y = (h - side) / 2;
@@ -147,6 +164,7 @@ impl Covers {
             fetching: RefCell::default(),
             originals: RefCell::default(),
             big_rest: Cell::new(None),
+            no_maxres: RefCell::default(),
             bytes: Cell::new(0),
             clock: Cell::new(0),
             start: Instant::now(),
@@ -214,7 +232,12 @@ impl Covers {
     }
 
     fn fetch(&self, key: Key) {
-        let (src, letterboxed) = source(&key.0, key.1, self.big_ok());
+        let (url, wide) = match key.0.strip_suffix(WIDE) {
+            Some(u) => (u, true),
+            None => (key.0.as_str(), false),
+        };
+        let maxres = !self.0.no_maxres.borrow().contains(url);
+        let (src, letterboxed) = source(url, key.1, self.big_ok(), wide, maxres);
         let kept = self.0.originals.borrow().iter().find(|(u, _)| *u == src).map(|(_, b)| b.clone());
         if let Some(bytes) = kept {
             return self.make(key, bytes, letterboxed);
@@ -256,9 +279,16 @@ impl Covers {
                     if big {
                         this.0.big_rest.set(Some(Instant::now()));
                     }
+                    // a video with no big frame: the 480 one, at once
+                    let no_maxres = src.ends_with("/maxresdefault.jpg");
+                    if no_maxres {
+                        for (k, _) in &waiting {
+                            this.0.no_maxres.borrow_mut().insert(k.0.trim_end_matches(WIDE).to_string());
+                        }
+                    }
                     for (key, _) in waiting {
                         let tick = this.0.running.borrow_mut().remove(&key).unwrap_or_default();
-                        if big {
+                        if big || no_maxres {
                             this.0.queue.borrow_mut().insert(key, (Instant::now(), tick));
                         } else {
                             this.0.failed.borrow_mut().insert(key, Instant::now());
@@ -273,7 +303,8 @@ impl Covers {
     /// One size of an image that's here.
     fn make(&self, key: Key, bytes: Arc<Vec<u8>>, letterboxed: bool) {
         let px = key.1;
-        let job = crate::rt().spawn_blocking(move || decode(&bytes, px, letterboxed));
+        let wide = key.0.ends_with(WIDE);
+        let job = crate::rt().spawn_blocking(move || decode(&bytes, px, letterboxed, wide));
         let this = self.clone();
         let _ = slint::spawn_local(async move {
             let buf = job.await.ok().flatten();
@@ -347,25 +378,53 @@ impl Covers {
 
 #[cfg(test)]
 mod tests {
-    use super::{small, source};
+    use super::{decode, small, source};
 
     #[test]
     fn video_frames_take_the_small_stills() {
-        assert_eq!(source("https://i.ytimg.com/vi_webp/abc/maxresdefault.webp", 96, true), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
-        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 384, true), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
+        assert_eq!(source("https://i.ytimg.com/vi_webp/abc/maxresdefault.webp", 96, true, false, true), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
+        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 384, true, false, true), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
         let art = "https://yt3.googleusercontent.com/x=w544-h544-l90-rj";
-        assert_eq!(source(art, 96, true), (art.into(), false));
+        assert_eq!(source(art, 96, true, false, true), (art.into(), false));
+    }
+
+    #[test]
+    fn a_whole_frame_takes_the_still_as_wide_as_its_drawn() {
+        let url = "https://i.ytimg.com/vi/abc/hqdefault.jpg?sqp=x";
+        assert_eq!(source(url, 256, true, true, true), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
+        assert_eq!(source(url, 512, true, true, true), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
+        assert_eq!(source(url, 768, true, true, true), ("https://i.ytimg.com/vi/abc/maxresdefault.jpg".into(), false));
+        // the video has none that big
+        assert_eq!(source(url, 768, true, true, false), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
+    }
+
+    #[test]
+    fn a_whole_frame_keeps_its_shape() {
+        use image::{ImageFormat, RgbaImage};
+        let png = |w, h| {
+            let mut out = std::io::Cursor::new(vec![]);
+            RgbaImage::new(w, h).write_to(&mut out, ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        // 480×360 with bars: its 480×270 picture, down to 256 across
+        let frame = decode(&png(480, 360), 256, true, true).unwrap();
+        assert_eq!((frame.width(), frame.height()), (256, 144));
+        // smaller than asked: as it is
+        let frame = decode(&png(320, 180), 512, false, true).unwrap();
+        assert_eq!((frame.width(), frame.height()), (320, 180));
+        let square = decode(&png(320, 180), 96, false, false).unwrap();
+        assert_eq!((square.width(), square.height()), (96, 96));
     }
 
     #[test]
     fn music_art_is_big_only_where_drawn_big() {
         let big = "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj";
         let at544 = "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj";
-        assert_eq!(source(big, 96, true).0, at544);
-        assert_eq!(source(big, 0, true).0, at544);
-        assert_eq!(source(big, 768, true).0, big);
+        assert_eq!(source(big, 96, true, false, true).0, at544);
+        assert_eq!(source(big, 0, true, false, true).0, at544);
+        assert_eq!(source(big, 768, true, false, true).0, big);
         // after Google said no to a big one
-        assert_eq!(source(big, 768, false).0, at544);
+        assert_eq!(source(big, 768, false, false, true).0, at544);
         assert_eq!(small(big), at544);
         assert_eq!(small("https://lh3.googleusercontent.com/abc=s120"), "https://lh3.googleusercontent.com/abc=s120");
         assert_eq!(small("https://example.com/a=w1080-h1080"), "https://example.com/a=w1080-h1080");
