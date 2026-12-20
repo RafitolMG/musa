@@ -86,9 +86,14 @@ class HomeAuth:
         self.down = False
         self.token_refusal: tuple[int, str | None] | None = None
         self.unlink_status = 204
-        # HomeAuth keeps a token per user until a minute before it expires.
+        # HomeAuth keeps a token per user until a minute before it expires,
+        # unless asked with ?fresh=true.
         self.keep_tokens = False
         self.kept: dict[str, str] = {}
+        self.fresh_asks = 0
+        # Tokens Google refuses however fresh (a grant gone bad at Google
+        # that HomeAuth hasn't noticed yet).
+        self.dead_tokens = False
 
     def connect(self, uid: str, account: str = "main") -> None:
         """What HomeAuth's page, Google's consent and HomeAuth's callback
@@ -107,7 +112,7 @@ class HomeAuth:
             body["code"] = code
         return httpx.Response(status, json=body)
 
-    def _token(self, uid: str) -> httpx.Response:
+    def _token(self, uid: str, fresh: bool) -> httpx.Response:
         if not self.app["googleAvailable"]:
             return self._error(404, "feature_off")
         if self.token_refusal:
@@ -121,8 +126,8 @@ class HomeAuth:
             return self._error(409, "missing_scopes")
         if p["state"] == "revoked":
             return self._error(410, "revoked")
-        token = self.kept.get(uid) if self.keep_tokens else None
-        token = token or self.g.issue(p["account"])
+        token = self.kept.get(uid) if self.keep_tokens and not fresh else None
+        token = token or ("ya29.dead" if self.dead_tokens else self.g.issue(p["account"]))
         self.kept[uid] = token
         return httpx.Response(200, json={"accessToken": token, "expiresIn": 3599,
                                          "scopes": list(self.app["googleScopes"]), "email": p["email"]})
@@ -141,9 +146,11 @@ class HomeAuth:
             return self._error(404, None)
         uid, token = m.group(1), m.group(2)
         if uid in self.unknown:
-            return self._error(404, None)
+            return self._error(404, "unknown_user")
         if token and method == "POST":
-            return self._token(uid)
+            fresh = request.url.params.get("fresh") == "true"
+            self.fresh_asks += fresh
+            return self._token(uid, fresh)
         p = self.people.get(uid)
         if method == "GET":
             return httpx.Response(200, json={
@@ -520,7 +527,8 @@ def test_a_google_account_musa_was_never_let_use_isnt_linked(user, ha):
     assert rows("youtube_links", u["uid"]) == []
 
 
-@pytest.mark.parametrize("change", ["disconnected", "musa removed", "missing scopes", "revoked at google"])
+@pytest.mark.parametrize("change", ["disconnected", "musa removed", "missing scopes", "revoked at google",
+                                    "unknown to homeauth"])
 def test_whatever_homeauth_takes_away_is_revoked_until_connected_again(user, g, change):
     g.subs = [sub_item(1)]
     u = user()
@@ -532,6 +540,8 @@ def test_whatever_homeauth_takes_away_is_revoked_until_connected_again(user, g, 
         p["granted"] = False
     elif change == "missing scopes":
         p["missing"] = ["https://www.googleapis.com/auth/youtube.force-ssl"]
+    elif change == "unknown to homeauth":
+        g.ha.unknown.add(u["uid"])
     else:
         p["state"] = "revoked"
     later(u)
@@ -541,6 +551,7 @@ def test_whatever_homeauth_takes_away_is_revoked_until_connected_again(user, g, 
     # Revoked links wait for their owner; connecting again brings it back.
     assert u["uid"] not in db.youtube_due(time.time() + 10 * 86400, 1000)
     before = g.calls("www.googleapis.com/youtube/v3/channels")
+    g.ha.unknown.discard(u["uid"])
     link(u, g)
     assert status(u)["state"] == "ok"
     assert g.calls("www.googleapis.com/youtube/v3/channels") == before + 1
@@ -604,22 +615,26 @@ def test_a_token_google_refuses_is_asked_for_again_once(user, g):
     u = user()
     link(u, g)
     token_path = f"/api/apps/me/google/{u['uid']}/token"
+    # HomeAuth keeps the token it gave: asked again, it must skip it.
+    g.ha.keep_tokens = True
     before = g.ha.calls("POST", token_path)
     g.access.clear()
     asyncio.run(ya.sync(u["uid"], warm=False))
-    assert g.ha.calls("POST", token_path) == before + 1
+    assert g.ha.calls("POST", token_path) == before + 1 and g.ha.fresh_asks == 1
     assert status(u)["state"] == "ok"
-    # HomeAuth hands the same one back: an error, tried again in an hour, and
+    # Google refuses the fresh one too: an error, tried again in an hour, and
     # not revoked, which only HomeAuth says.
-    g.ha.keep_tokens = True
-    asyncio.run(ya.sync(u["uid"], warm=False))
+    g.ha.dead_tokens = True
     g.access.clear()
+    g.ha.kept.clear()
     asyncio.run(ya.sync(u["uid"], warm=False))
-    assert status(u)["state"] == "error"
+    assert g.ha.fresh_asks == 2
+    row = rows("youtube_links", u["uid"])[0]
+    assert row["state"] == "error" and 3500 < row["next_sync_at"] - time.time() <= 3600
 
 
 @pytest.mark.parametrize("http,code", [(404, "not_connected"), (403, "not_granted"), (409, "missing_scopes"),
-                                       (410, "revoked"), (410, None), (403, None)])
+                                       (410, "revoked"), (404, "unknown_user"), (410, None), (403, None)])
 def test_tokens_homeauth_refuses_for_good_leave_it_revoked(user, g, http, code):
     g.subs = [sub_item(1)]
     u = user()
@@ -631,7 +646,8 @@ def test_tokens_homeauth_refuses_for_good_leave_it_revoked(user, g, http, code):
     assert row["state"] == "revoked" and row["subscriptions"] == 1
 
 
-@pytest.mark.parametrize("http,code", [(503, "google_unavailable"), (429, None), (500, None), (401, None)])
+@pytest.mark.parametrize("http,code", [(503, "google_unavailable"), (429, None), (429, "rate_limited"),
+                                       (500, None), (401, None)])
 def test_trouble_getting_a_token_is_an_error_tried_again_in_an_hour(user, g, http, code):
     u = user()
     link(u, g)
@@ -1191,6 +1207,7 @@ def test_the_homeauth_client_reads_its_answers(monkeypatch):
         "/api/apps/me/google/off/token": (404, {"status": 404, "code": "feature_off"}),
         "/api/apps/me/google/old/token": (410, {"status": 410, "error": "Gone"}),
         "/api/apps/me/google/busy/token": (429, {"status": 429}),
+        "/api/apps/me/google/u%2F1/token?fresh=true": (200, {"accessToken": "ya29.y", "expiresIn": 0}),
     }
     seen = []
 
@@ -1206,7 +1223,8 @@ def test_the_homeauth_client_reads_its_answers(monkeypatch):
     assert got.usable and got.email == "a@b.c"
     assert homeauth.google_link("gone") is None
     assert homeauth.google_token("u/1") == homeauth.GoogleToken("ya29.x", 1200, ("a",))
-    for who, code in (("off", "feature_off"), ("old", "revoked"), ("busy", None)):
+    assert homeauth.google_token("u/1", fresh=True) == homeauth.GoogleToken("ya29.y", 300, ())
+    for who, code in (("off", "feature_off"), ("old", "revoked"), ("busy", "google_unavailable")):
         with pytest.raises(homeauth.HomeAuthError) as e:
             homeauth.google_token(who)
         assert e.value.reason == code, who

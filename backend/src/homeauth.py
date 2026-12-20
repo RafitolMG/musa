@@ -325,8 +325,14 @@ MISSING_SCOPES = "missing_scopes"
 REVOKED = "revoked"
 GOOGLE_UNAVAILABLE = "google_unavailable"
 FEATURE_OFF = "feature_off"
-_CODE_BY_STATUS = {404: NOT_CONNECTED, 403: NOT_GRANTED, 409: MISSING_SCOPES, 410: REVOKED, 503: GOOGLE_UNAVAILABLE}
-_CODES = {NOT_CONNECTED, NOT_GRANTED, MISSING_SCOPES, REVOKED, GOOGLE_UNAVAILABLE, FEATURE_OFF}
+UNKNOWN_USER = "unknown_user"
+# Without a code, what the status means. 429 is HomeAuth's rate limit, which
+# passes like Google being down.
+_CODE_BY_STATUS = {
+    404: NOT_CONNECTED, 403: NOT_GRANTED, 409: MISSING_SCOPES, 410: REVOKED, 429: GOOGLE_UNAVAILABLE,
+    503: GOOGLE_UNAVAILABLE,
+}
+_CODES = {NOT_CONNECTED, NOT_GRANTED, MISSING_SCOPES, REVOKED, GOOGLE_UNAVAILABLE, FEATURE_OFF, UNKNOWN_USER}
 # Shorter than a login: these sit in front of a page the user is looking at.
 _GOOGLE_TIMEOUT = 5.0
 
@@ -426,7 +432,8 @@ def app_info() -> AppInfo:
 
 
 def google_link(user_id: str) -> GoogleLink | None:
-    """None when HomeAuth doesn't know the user."""
+    """None when HomeAuth doesn't know the user (404 `unknown_user`). A
+    disabled user comes back as not connected."""
     resp = _app_call("GET", _google_path(user_id))
     if resp.status_code == 404:
         return None
@@ -443,10 +450,11 @@ def google_link(user_id: str) -> GoogleLink | None:
     )
 
 
-def google_token(user_id: str) -> GoogleToken:
+def google_token(user_id: str, *, fresh: bool = False) -> GoogleToken:
     """An access token for the user's Google account, narrowed to this app's
-    scopes. A refusal is a HomeAuthError whose `reason` is HomeAuth's code."""
-    resp = _app_call("POST", f"{_google_path(user_id)}/token")
+    scopes. A refusal is a HomeAuthError whose `reason` is HomeAuth's code.
+    `fresh` skips the token HomeAuth has kept, for when Google refused it."""
+    resp = _app_call("POST", f"{_google_path(user_id)}/token" + ("?fresh=true" if fresh else ""))
     if resp.status_code != 200:
         raise HomeAuthError(
             f"google token answered {resp.status_code}", status_code=resp.status_code, reason=_code(resp),

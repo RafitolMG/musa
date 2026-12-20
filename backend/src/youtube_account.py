@@ -108,7 +108,8 @@ _UNKNOWN = object()
 
 # Where HomeAuth sends the phone and desktop apps' browser at the end.
 RETURN_PATH = "/api/youtube/return"
-_GONE = {homeauth.NOT_CONNECTED, homeauth.NOT_GRANTED, homeauth.MISSING_SCOPES, homeauth.REVOKED}
+_GONE = {homeauth.NOT_CONNECTED, homeauth.NOT_GRANTED, homeauth.MISSING_SCOPES, homeauth.REVOKED,
+         homeauth.UNKNOWN_USER}
 
 
 def _app_info() -> homeauth.AppInfo | None:
@@ -289,7 +290,7 @@ async def _access_token(user_id: str, *, fresh: bool = False) -> str:
     if not fresh and hit and hit[1] > time.monotonic() + 60:
         return hit[0]
     try:
-        token = await asyncio.to_thread(homeauth.google_token, user_id)
+        token = await asyncio.to_thread(functools.partial(homeauth.google_token, user_id, fresh=fresh))
     except homeauth.HomeAuthError as e:
         _access.pop(user_id, None)
         if e.reason in _GONE:
@@ -371,8 +372,9 @@ async def _pages(call: Call, resource: str, params: dict, cap: int, parse, key: 
 
 async def _caller(user_id: str) -> Call:
     """Data API calls with this user's own token, asked of HomeAuth again
-    when Google refuses it. Never anyone else's. Refused twice, it's an
-    error like any other: only HomeAuth says the account is gone."""
+    (past the one it keeps) when Google refuses it. Never anyone else's.
+    Refused twice, it's an error like any other: only HomeAuth says the
+    account is gone."""
     token = await _access_token(user_id)
 
     async def call(resource: str, params: dict) -> dict:
