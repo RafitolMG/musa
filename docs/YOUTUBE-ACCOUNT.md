@@ -7,13 +7,20 @@ of it to rank "Para ti" (docs/VIDEO.md). It also lets them import their own
 private playlists and their liked videos, which the server's account can't
 see.
 
+The link itself lives in **HomeAuth**, not in MUSA. HomeAuth signs the user in
+with Google, keeps the refresh token and hands MUSA short-lived access tokens
+when it asks. That way any of the owner's apps can use the same Google
+account: each one asks for its own scopes, and the user lets each one in.
+
 - **Scope:** `https://www.googleapis.com/auth/youtube.readonly`, nothing else.
+  HomeAuth adds `openid email` for itself, to show which account is connected.
 - **What the token is for:** a user's token only reads that user's channel,
   subscriptions and likes, and lists the playlists that user imports. It is
   never used for yt-dlp, downloads, search or anyone else. Those keep running
   on the server's own account (`YT_COOKIES_DATA`).
-- **Off until configured:** with no OAuth client set up, the endpoints say
-  `available: false` and the clients show nothing for it.
+- **Off until configured:** while HomeAuth has no Google client, or doesn't
+  list YouTube among MUSA's scopes, the endpoints say `available: false` and
+  the clients show nothing for it.
 
 The YouTube Data API has no home feed and no watch history, so MUSA can't copy
 YouTube's own recommendations. What it learns from is: subscriptions, likes,
@@ -21,126 +28,167 @@ what the user watches in MUSA, and their "No me interesa".
 
 ## Setup
 
-Once, by the owner of the server. It takes about ten minutes in the Google
-Cloud console (https://console.cloud.google.com), signed in with any Google
-account; it doesn't have to be the one the server uses for yt-dlp.
+Once, by the owner of the servers. There are three places: Google Cloud,
+HomeAuth and MUSA.
 
-### 1. Create a project
+### 1. Google Cloud
 
-1. In the project picker at the top, **New project**.
-2. Name: `MUSA`. No organization is needed.
-3. **Create**, then select it in the picker.
+The Google Cloud project and OAuth client are the ones MUSA used when it
+signed users in itself. Only the redirect URI moves, to HomeAuth. In
+https://console.cloud.google.com, with the `MUSA` project selected:
 
-### 2. Enable the YouTube Data API v3
+1. **Google Auth Platform → Clients → MUSA web.**
+2. **Authorized redirect URIs:**
+   - add `https://auth.rafitolmg.dev/api/connections/google/callback`. It must
+     match to the character: `https`, no trailing slash;
+   - remove `https://musa.rafitolmg.dev/api/youtube/oauth/callback`: nothing
+     answers there any more.
+3. **Save.** The client ID and secret don't change.
 
-1. **APIs & Services → Library**.
-2. Search for **YouTube Data API v3**, open it and press **Enable**.
+The rest stays as it was set up:
 
-The free quota is 10,000 units a day per project. A sync costs 1 unit plus 1
-per page of 50 subscriptions or likes: 61 at most (2,000 subscriptions and
-1,000 likes), usually far less. New uploads come from public RSS feeds, which
-cost nothing. Importing a playlist costs 1 unit to see whether it's private,
-and for a private one or the liked videos 2 more per 50 tracks (the items and
-their lengths): 21 at most, since an import stops at 500 tracks.
-
-### 3. The OAuth consent screen
-
-In **Google Auth Platform** (the menu calls it **OAuth consent screen** in some
-versions of the console):
-
-1. **Get started.**
-   - App name: `MUSA`.
-   - User support email: yours.
-   - Audience: **External**.
-   - Contact email: yours.
-   - Accept the policy and **Create**.
-2. **Branding → Authorized domains:** add `rafitolmg.dev`, and **Save**. Leave
-   the logo empty: uploading one asks for a brand review.
-3. **Data Access → Add or remove scopes:** tick
-   `.../auth/youtube.readonly` ("View your YouTube account"). If it isn't in
-   the list, paste the full URL into **Manually add scopes**. **Update**, then
-   **Save**.
-4. **Audience → Publish app**, and confirm. The status must read
-   **In production**.
-
-**Why production.** In **Testing**, Google lets only the listed test users in,
-and the refresh tokens it gives for a sensitive scope like this one expire
-after 7 days: every user would have to connect again each week (MUSA shows
-them as revoked). In production the tokens last until the user removes access.
+- **YouTube Data API v3** enabled (APIs & Services → Library). The free quota
+  is 10,000 units a day per project. A sync costs 1 unit plus 1 per page of 50
+  subscriptions or likes: 61 at most (2,000 subscriptions and 1,000 likes),
+  usually far less. New uploads come from public RSS feeds, which cost
+  nothing. Importing a playlist costs 1 unit to see whether it's private, and
+  for a private one or the liked videos 2 more per 50 tracks (the items and
+  their lengths): 21 at most, since an import stops at 500 tracks.
+- **Audience: In production.** In Testing, Google lets only the listed test
+  users in, and the refresh tokens it gives for a sensitive scope like
+  `youtube.readonly` expire after 7 days. In production they last until the
+  user removes access.
+- **Authorized domains:** `rafitolmg.dev`, which covers both
+  `auth.rafitolmg.dev` and `musa.rafitolmg.dev`.
 
 **"Google hasn't verified this app".** `youtube.readonly` is a sensitive
 scope, and the app isn't verified (verification asks for a privacy policy, a
 demo video and a review that makes no sense for a home server). So every user
-sees that warning on the way in. To go on:
-
-1. **Advanced**.
-2. **Go to MUSA (unsafe)**.
-3. **Continue** on the consent page.
-
-It's the expected path for a personal app; tell the users before they try.
+sees that warning on the way in. To go on: **Advanced → Go to MUSA (unsafe) →
+Continue**. It's the expected path for a personal app; tell the users before
+they try. The name on that screen is the consent screen's app name (**Branding
+→ App name**), `MUSA` today; it can be changed to something that fits every
+app that will use it, without touching anything else.
 
 **The 100-user cap.** An unverified app can be authorized by at most 100
 different Google accounts over the whole life of the project. Accounts that
-disconnect still count, and the number never resets. For MUSA's users that is
-plenty; if it ever isn't, the way out is verification (or a new project, whose
-users would all have to connect again).
+disconnect still count, and the number never resets. Since the project and
+client stay, the accounts that linked before count already. If it's ever not
+enough, the way out is verification (or a new project, whose users would all
+have to connect again).
 
-### 4. The OAuth client
+**Starting from nothing** (a new project): create it, enable the YouTube Data
+API v3, set up the consent screen (External, with `youtube.readonly`, published
+to production) and create a **Web application** client with the redirect URI
+above. Copy the client secret when it's shown: the console doesn't show it
+again.
 
-1. **Google Auth Platform → Clients → Create client.**
-2. Application type: **Web application**.
-3. Name: `MUSA web`.
-4. **Authorized redirect URIs → Add URI:**
-   `https://musa.rafitolmg.dev/api/youtube/oauth/callback`. It must match to
-   the character: `https`, no trailing slash.
-5. Leave **Authorized JavaScript origins** empty and press **Create**.
-6. Copy the **Client ID** and the **Client secret** now: the console doesn't
-   show the secret again. Lost, it's a new secret on the same client.
+### 2. HomeAuth
 
-The web app, the Android and iOS apps and the desktop app all use this one web
-client: they open Google's page in a browser, and Google always sends the user
-back to the server.
-
-### 5. Environment variables in Coolify
-
-In the MUSA service, **Environment Variables**:
+**Environment variables** of the HomeAuth service in Coolify:
 
 | Variable | Value |
 |---|---|
-| `GOOGLE_OAUTH_CLIENT_ID` | the client ID, `….apps.googleusercontent.com` |
-| `GOOGLE_OAUTH_CLIENT_SECRET` | the client secret, `GOCSPX-…` |
-| `GOOGLE_OAUTH_TOKEN_KEY` | a random key: `openssl rand -hex 32` |
-| `YTDL_PUBLIC_ORIGIN` | only if the server isn't `https://musa.rafitolmg.dev` |
+| `HOMEAUTH_GOOGLE_CLIENT_ID` | the client ID, `….apps.googleusercontent.com` (what MUSA had as `GOOGLE_OAUTH_CLIENT_ID`) |
+| `HOMEAUTH_GOOGLE_CLIENT_SECRET` | the client secret, `GOCSPX-…` (MUSA's `GOOGLE_OAUTH_CLIENT_SECRET`) |
+| `HOMEAUTH_GOOGLE_TOKEN_KEY` | `openssl rand -hex 32` |
 
-Save and **Redeploy**. Then, in MUSA: **Ajustes → Cuenta de YouTube →
-Conectar con Google**.
+Save and **Redeploy**. `HOMEAUTH_GOOGLE_TOKEN_KEY` encrypts the refresh tokens
+in HomeAuth's database. Keep a copy: if it changes or goes missing, the stored
+tokens can't be read and everyone has to connect again. In production HomeAuth
+refuses to start with the client set and no key.
 
-`GOOGLE_OAUTH_TOKEN_KEY` encrypts the refresh tokens in the database. Keep a
-copy: if it changes or goes missing, the stored tokens can't be read and every
-user has to connect again. Without it, the key is derived from
-`MEDIA_TOKEN_SECRET`, or from the `media-token.secret` file the server keeps
-beside the database when that isn't set. That works, but then whoever has a
-copy of the data volume has the key too; with the variable set, a copy of the
-database alone is useless.
+**The MUSA application**, in HomeAuth's **Admin → Applications → MUSA**:
 
-`YTDL_PUBLIC_ORIGIN` is where browsers reach the server; the redirect URI is
-that plus `/api/youtube/oauth/callback`, and must be listed in the client
-(step 4). For local development, add `http://localhost:8000/api/youtube/oauth/callback`
-(or wherever the backend runs) to the client and set the variable to match.
+| Field | Value |
+|---|---|
+| `app_url` | `https://musa.rafitolmg.dev` |
+| `google_scopes` | `https://www.googleapis.com/auth/youtube.readonly` |
+
+`app_url` is where HomeAuth may send people back to: MUSA asks for
+`<app_url>/videos` on the web and `<app_url>/api/youtube/return` in the apps.
+Without it the user ends on HomeAuth's account page and has to come back to
+MUSA on their own. Without YouTube in `google_scopes`, MUSA keeps the feature
+off.
+
+### 3. MUSA
+
+Nothing new: MUSA talks to HomeAuth with the `HOMEAUTH_BASE_URL`,
+`HOMEAUTH_PUBLIC_URL` and `HOMEAUTH_APP_API_KEY` it already has. The variables
+of MUSA's own sign-in are no longer read; remove them from the MUSA service in
+Coolify:
+
+- `GOOGLE_OAUTH_CLIENT_ID`
+- `GOOGLE_OAUTH_CLIENT_SECRET`
+- `GOOGLE_OAUTH_TOKEN_KEY`
+- `YTDL_PUBLIC_ORIGIN`
+
+MUSA sees HomeAuth's change within a minute. Then, in MUSA: **Ajustes → Cuenta
+de YouTube → Conectar con Google**.
+
+**Local development:** in the dev HomeAuth, the MUSA application's `app_url`
+is where the browser loads MUSA (the Vite dev server, which passes `/api` on),
+and the Google client lists that HomeAuth's own redirect URI,
+`<its public URL>/api/connections/google/callback`.
 
 ## How it works
 
-**Linking.** The client asks `POST /api/youtube/link` for Google's URL and
-opens it. The server's sign-in is the OAuth web flow:
+**Linking.** The client asks `POST /api/youtube/link` where to go, and opens
+it: HomeAuth's page,
+`<HOMEAUTH_PUBLIC_URL>/connect/google?app=<MUSA's name in HomeAuth>&return=<back>`.
 
-- PKCE (S256), `access_type=offline` and `prompt=consent`, so a refresh token
-  comes back every time.
-- `state` is random, valid for 10 minutes and used once. Only its hash is kept,
-  with the user, where to send them back (`web` or `app`) and the PKCE verifier.
-  A user has at most 5 sign-ins in progress; older ones are dropped.
-- On the way back, `/api/youtube/oauth/callback` exchanges the code, checks that
-  the scope was granted, keeps the refresh token encrypted and starts the
-  first sync. Linking again replaces the grant and revokes the old one.
+- HomeAuth asks the user to sign in if they aren't, says what MUSA wants
+  ("leer tus suscripciones y tus «me gusta» de YouTube") and, on **Continuar
+  con Google**, sends them to Google's consent. If their Google account in
+  HomeAuth already has the scope, **Permitir** lets MUSA in without going to
+  Google.
+- At the end HomeAuth sends the browser back to `return` with
+  `?google=connected`, `denied` (Cancelar) or `error`:
+  - `web`: `<app_url>/videos?google=…`. The web says how it went and takes the
+    mark off the address.
+  - `app`: `<app_url>/api/youtube/return?google=…`, a page that says to go
+    back to MUSA. The Android and iOS apps open HomeAuth with
+    `@capacitor/browser`, the desktop app in the system browser; they ask the
+    server when it closes or the app comes back to the front.
+- MUSA learns about the link when it's asked: `GET /api/youtube/link` asks
+  HomeAuth whether the user's Google account is connected and let to MUSA. The
+  first time it is, MUSA starts reading it (the answer says `syncing`) and the
+  first sync runs right after.
+
+**What MUSA asks HomeAuth**, always server to server with the API key:
+
+| Call | When | Kept |
+|---|---|---|
+| `GET /api/apps/me` | to know whether the feature is on, and MUSA's name and `app_url` | a minute; while HomeAuth doesn't answer, the last answer stands and it's asked again every 15 s at most |
+| `GET /api/apps/me/google/{userId}` | `GET /api/youtube/link` | a minute per user, except for 10 minutes after they press Connect, so the app sees the link at once |
+| `POST /api/apps/me/google/{userId}/token` | the sync and the playlist imports | in memory, until a minute before it expires |
+| `DELETE /api/apps/me/google/{userId}` | Disconnect | |
+
+**States.** HomeAuth says whether the account is usable; MUSA says how its
+last sync went.
+
+- `ok`: the last sync went through.
+- `syncing`: one is running now.
+- `error`: the last sync failed (Google down or over quota, HomeAuth not
+  answering, a token Google refused). What was read before stays; it is tried
+  again in an hour.
+- `revoked`: HomeAuth won't give MUSA a token any more, whatever the reason:
+
+  | HomeAuth | Why |
+  |---|---|
+  | `not_connected` | the user disconnected Google in HomeAuth |
+  | `not_granted` | they took MUSA off it, in HomeAuth's account page |
+  | `missing_scopes` | MUSA's `google_scopes` grew and they didn't give the new ones yet |
+  | `revoked` | Google refused the grant: removed at https://myaccount.google.com/permissions, or expired |
+
+  What was read before stays and keeps shaping the Vídeos zone until the user
+  connects again (the clients' «Volver a conectar») or disconnects. Only
+  HomeAuth's word makes a link revoked, and only HomeAuth's word brings it
+  back: the next `GET /api/youtube/link` after it's usable again sets it to
+  `ok` and syncs.
+
+A user whose Google account HomeAuth has, but who never let MUSA use it, is
+just not linked.
 
 **Syncing.** One pass reads the user's channel (title and avatar), their
 subscriptions (up to 2,000) and their liked videos (up to 1,000, newest like
@@ -150,17 +198,6 @@ first), and replaces what was there in one go. It runs:
 - every 24 hours, give or take one, so users linked at the same time drift
   apart (the background checks who is due every 5 minutes, 5 users at a time);
 - when the user asks (`POST /api/youtube/sync`), at most once a minute.
-
-**States.**
-
-- `ok`: the last sync went through.
-- `syncing`: one is running now.
-- `error`: the last sync failed (Google down, quota, network). What was read
-  before stays; it is tried again in an hour.
-- `revoked`: the grant is gone. The user removed MUSA at
-  https://myaccount.google.com/permissions, the token expired, the scope is
-  missing, or the encryption key changed. What was read before stays and keeps
-  shaping the Vídeos zone until the user connects again or disconnects.
 
 **Uploads.** Each followed channel's RSS feed
 (`https://www.youtube.com/feeds/videos.xml?channel_id=…`, its latest 15
@@ -178,10 +215,13 @@ are told by their `/shorts/` link or a `#shorts` in the title. An entry with no
 views yet is a premiere or a stream still to come, and is left out. Feeds of
 channels nobody follows any more are dropped.
 
-**Disconnecting** (`DELETE /api/youtube/link`) deletes the token, the
-subscriptions, the likes, the sign-ins in progress and every "No me interesa"
-of the user, then revokes the grant at Google. A failure at Google is ignored:
-nothing is left on the server either way.
+**Disconnecting** (`DELETE /api/youtube/link`) first tells HomeAuth that MUSA
+no longer uses the account (`DELETE /api/apps/me/google/{userId}`), then
+deletes the subscriptions, the likes and every "No me interesa" of the user.
+The Google connection itself stays in HomeAuth for the user's other apps; they
+remove it there. If HomeAuth can't be told, nothing changes and the answer is
+a 503: otherwise the next look at the link would find it granted and bring it
+back.
 
 **Importing playlists.** yt-dlp lists a playlist with the server's YouTube
 account (`YT_COOKIES_DATA`), which can't see a user's private playlists or
@@ -206,9 +246,9 @@ for the import itself, in the library and as a zip) list it as follows:
 - Mixes (`RD…`), albums (`OLAK5uy_…`), YouTube Music's liked songs (`LM`) and
   Watch later (`WL`): yt-dlp, as before, with no call to Google.
 
-If Google doesn't answer, an ordinary playlist goes to yt-dlp; the liked videos
-fail with a message to try later. A grant found dead while listing leaves the
-link revoked and says to connect again.
+If Google or HomeAuth doesn't answer, an ordinary playlist goes to yt-dlp; the
+liked videos fail with a message to try later. HomeAuth refusing the token
+while listing leaves the link revoked and says to connect again.
 
 Only the listing changes: every track downloads with the server's account, as
 always. A private video inside the playlist can't, and is skipped like any
@@ -217,15 +257,15 @@ playlist is told to link theirs.
 
 ## Endpoints
 
-All take the session cookie, except the callback.
+All take the session cookie, except the return page.
 
 | Method and path | Answer |
 |---|---|
 | `GET /api/youtube/link` | the link's state, below |
-| `POST /api/youtube/link` | `{"url": …}`: Google's consent page |
+| `POST /api/youtube/link` | `{"url": …}`: HomeAuth's connect page |
 | `DELETE /api/youtube/link` | 204: disconnect |
 | `POST /api/youtube/sync` | 202: sync now |
-| `GET /api/youtube/oauth/callback` | where Google sends the user back |
+| `GET /api/youtube/return` | where HomeAuth sends the apps' browser back |
 | `GET /api/video/subscriptions` | the «Suscripciones» shelf (docs/VIDEO.md) |
 | `POST /api/video/recommended/{video_id}/dismiss` | 204: "No me interesa" (docs/VIDEO.md) |
 | `DELETE /api/video/recommended/dismissed` | 204: forget them all (docs/VIDEO.md) |
@@ -240,59 +280,64 @@ All take the session cookie, except the callback.
  "state": "ok"}
 ```
 
-- Not configured: `{"available": false, "linked": false}`, nothing else.
-- Configured, not linked: `{"available": true, "linked": false}`, nothing else.
+- Off: `{"available": false, "linked": false}`, nothing else.
+- On, not linked: `{"available": true, "linked": false}`, nothing else.
 - `channel` is `null` until the first sync, and for an account with no YouTube
   channel. `synced_at` is `null` until the first sync.
 - `state`: `ok`, `syncing`, `error` or `revoked`; `linked` stays `true` in all
   four.
+- With HomeAuth not answering, the link as MUSA last knew it.
 
 ### POST /api/youtube/link
 
-Body `{"return": "web" | "app"}` (`web` when left out) → `{"url": "https://accounts.google.com/o/oauth2/v2/auth?…"}`.
+Body `{"return": "web" | "app"}` (`web` when left out) →
+`{"url": "https://auth.rafitolmg.dev/connect/google?app=musa&return=…"}`.
 
-- `web`: the web app navigates its own tab there.
-- `app`: the Android and iOS apps open it with `@capacitor/browser`, the desktop
-  app in the system browser.
-- 404 when the feature isn't configured; 422 for another `return`.
+- `web`: the web app navigates its own tab there; it comes back to
+  `/videos?google=…`.
+- `app`: the phone and desktop apps open it in a browser; it ends on the
+  return page.
+- 404 when the feature is off; 422 for another `return`.
 
-### GET /api/youtube/oauth/callback
+### GET /api/youtube/return
 
-`?code=…&state=…` from Google (or `?error=…&state=…` when the user says no).
+`?google=connected`, `denied` or `error`, from HomeAuth. A small page in MUSA's
+colours and its Inter (`/fonts/inter-latin.woff2` from the web build; the
+system's sans without it), with no scripts:
 
-- `web`: 303 to `/videos?youtube=linked`, or `/videos?youtube=error`.
-- `app`: a small page in MUSA's colours and its Inter (`/fonts/inter-latin.woff2`
-  from the web build; the system's sans without it), with no scripts:
-  «Cuenta conectada. Ya puedes volver a MUSA.» (200) or «No se ha podido
-  conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo.» (400).
-- A `state` that is unknown, used or expired gets the second page: there is no
-  telling where it came from.
-- On the web, if the browser coming back has a session, it must be the one
-  that asked; otherwise it's an error.
+- `connected`: «Cuenta conectada. Ya puedes volver a MUSA.» (200)
+- `denied`: «No se ha conectado la cuenta. Ya puedes volver a MUSA.» (200)
+- anything else: «No se ha podido conectar la cuenta. Vuelve a MUSA e
+  inténtalo de nuevo.» (400)
+
+It changes nothing on the server and says nothing about whose account it was:
+the app asks `GET /api/youtube/link` when it comes back.
 
 ### DELETE /api/youtube/link
 
-204, linked or not.
+204, linked or not. 503 when HomeAuth can't be told, and then nothing changed.
 
 ### POST /api/youtube/sync
 
 202 with no body, and the sync runs after the answer. Within a minute of the
 last one, or while one runs, it's a 202 that does nothing. 404 when the
-feature isn't configured, 409 when not linked. Poll `GET /api/youtube/link`
-for the outcome.
+feature is off, 409 when not linked. Poll `GET /api/youtube/link` for the
+outcome.
 
 ## Security
 
-- Refresh tokens are encrypted with AES-256-GCM (`src/token_box.py`), the user
-  id as associated data, so a token copied to another row doesn't open.
-  Access tokens live in memory only.
-- `state` is 256 bits from `secrets`, kept hashed, single use, 10 minutes.
-  PKCE binds the code to the server that asked for it.
-- Google is only ever called through `src/google_youtube.py`: its OAuth
-  endpoints, `www.googleapis.com/youtube/v3` with the user's own token, and the
-  public feeds with no token at all. No redirects are followed, and feeds over
-  2 MB are dropped.
+- MUSA keeps no Google token at rest. Refresh tokens are HomeAuth's, encrypted
+  there with `HOMEAUTH_GOOGLE_TOKEN_KEY`. The access tokens MUSA gets from
+  HomeAuth live in its memory only and expire within the hour.
+- HomeAuth only gives MUSA tokens narrowed to MUSA's `google_scopes`, for
+  users who let MUSA in, and only to MUSA's API key. The key never leaves the
+  server.
+- Google is only ever called through `src/google_youtube.py`:
+  `www.googleapis.com/youtube/v3` with the user's own token, and the public
+  feeds with no token at all. No redirects are followed, and feeds over 2 MB
+  are dropped.
 - Everything synced is read and written under the user's own id. The feeds are
   the only thing shared, and they're public.
-- The callback page has `Content-Security-Policy: default-src 'none'` (inline
-  styles aside), `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+- The return page has `Content-Security-Policy: default-src 'none'` (inline
+  styles and the app's font aside), `Cache-Control: no-store` and
+  `Referrer-Policy: no-referrer`.
