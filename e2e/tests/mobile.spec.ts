@@ -28,7 +28,7 @@ async function playLateNight(page: Page) {
 }
 
 test.describe('phone layout @mobile', () => {
-  test('the bottom nav moves between Home, Search and Library', async ({ page }) => {
+  test('the bottom nav moves between Home, Search, Library and Videos', async ({ page }) => {
     await page.goto('/')
     await expect(bottomNav(page)).toBeVisible()
     // No desktop sidebar on phones.
@@ -37,6 +37,7 @@ test.describe('phone layout @mobile', () => {
     const stops = [
       { name: 'Search', url: /\/search$/, marker: page.getByRole('textbox', { name: 'Search songs, artists, albums or paste a link' }) },
       { name: 'Library', url: /\/library$/, marker: page.getByRole('heading', { level: 1, name: 'Your library' }) },
+      { name: 'Videos', url: /\/videos$/, marker: page.getByRole('heading', { level: 1, name: 'Videos' }) },
       { name: 'Home', url: /\/$/, marker: page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)/ }) },
     ]
     for (const s of stops) {
