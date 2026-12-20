@@ -759,7 +759,7 @@ impl App {
             title: c.title.clone().into(),
             sub: sub.into(),
             thumb: thumb_of(c).into(),
-            duration: fmt::opt_duration(c.duration_sec).into(),
+            duration: length(c.duration_sec).into(),
             progress,
             ..Default::default()
         }
@@ -1005,6 +1005,12 @@ fn saved_card(v: &SavedVideo) -> VideoCard {
     }
 }
 
+/// A video's length on its thumbnail: none when it isn't known (an upload
+/// read from its channel's feed has none).
+pub(crate) fn length(sec: Option<f64>) -> String {
+    fmt::opt_duration(sec.filter(|s| *s > 0.0))
+}
+
 /// Its thumbnail; YouTube has one for every id.
 pub(crate) fn thumb_of(c: &VideoCard) -> String {
     if !c.thumbnail.is_empty() || !watching::is_video_id(&c.video_id) {
@@ -1020,6 +1026,13 @@ fn file_name(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_length_only_when_known() {
+        assert_eq!(length(Some(754.0)), "12:34");
+        assert_eq!(length(None), "");
+        assert_eq!(length(Some(0.0)), "");
+    }
 
     #[test]
     fn a_video_with_no_thumbnail_gets_youtubes() {
