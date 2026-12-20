@@ -4,6 +4,7 @@ paging, and the RSS feeds, one of them a trimmed real one
 (tests/fixtures/yt_feed_channel.xml). Nothing here goes to the network."""
 import asyncio
 import base64
+import datetime as dt
 import hashlib
 import pathlib
 import sqlite3
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from src import config, db, token_box
 from src import google_youtube as google
+from src import video_recommend as rec
 from src import video_related as vr
 from src import youtube_account as ya
 from src.api import video_routes
@@ -256,6 +258,8 @@ def test_everything_but_the_callback_needs_a_session():
     assert c.delete("/api/youtube/link").status_code == 401
     assert c.post("/api/youtube/sync").status_code == 401
     assert c.get("/api/video/subscriptions").status_code == 401
+    assert c.post("/api/video/recommended/nb-ex_m8C4I/dismiss").status_code == 401
+    assert c.delete("/api/video/recommended/dismissed").status_code == 401
 
 
 def test_configured_but_not_linked(user):
@@ -489,6 +493,7 @@ def test_disconnecting_revokes_and_wipes_everything(user, g):
     link(u, g)
     link(other, g)
     token = token_box.open_(rows("youtube_links", u["uid"])[0]["refresh_token"], u["uid"])
+    assert u["c"].post("/api/video/recommended/up000000001/dismiss").status_code == 204
     start(u)
     r = u["c"].delete("/api/youtube/link")
     assert r.status_code == 204 and r.content == b""
@@ -606,6 +611,8 @@ def test_writes_leave_the_engine_and_explore_alone(user, g):
     link(u, g)
     u["c"].post("/api/youtube/sync")
     u["c"].get("/api/video/subscriptions")
+    u["c"].post("/api/video/recommended/up000000001/dismiss")
+    u["c"].delete("/api/video/recommended/dismissed")
     u["c"].delete("/api/youtube/link")
     assert db.generation == gen
 
@@ -713,6 +720,159 @@ def test_subscriptions_are_each_users_own(user, g):
     assert [i["video_id"] for i in b["c"].get("/api/video/subscriptions").json()["items"]] == ["up000000002"]
     assert c["c"].get("/api/video/subscriptions").json() == {"items": []}
     assert status(c) == {"available": True, "linked": False}
+
+
+# ── Para ti ────────────────────────────────────────────────────────────────────
+
+
+def related_cached(video_id: str, items: list[dict]) -> None:
+    vr._put(video_id, vr._Entry(items, None, time.monotonic() + 3600))
+
+
+def card(vid: str, channel: str | None) -> dict:
+    return vr.card(vid, f"t {vid}", channel, 600)
+
+
+def recommended(u, **params) -> list[dict]:
+    r = u["c"].get("/api/video/recommended", params=params)
+    assert r.status_code == 200, r.text
+    return r.json()["items"]
+
+
+def ids(items: list[dict]) -> list[str]:
+    return [i["video_id"] for i in items]
+
+
+def test_ranking_follows_channel_affinity(user, g):
+    g.subs = [sub_item(1, "Seguido")]
+    g.likes = [like_item("lk000000001", 2, channel_title="Gustado"), like_item("lk000000002", 2, channel_title="Gustado")]
+    u = user()
+    link(u, g)
+    db.put_video_history(u["uid"], "seen0000001", title="t", channel="Visto", thumbnail=None,
+                         duration_sec=1200, position_sec=1200)
+    # Further down the related list, but from channels the user is close to.
+    related_cached("seen0000001", [card("ra000000001", "Nadie"), card("ra000000002", "Otro"),
+                                   card("ra000000003", "Seguido"), card("ra000000004", "Gustado"),
+                                   card("ra000000005", "Visto")])
+    related_cached("lk000000001", [])
+    related_cached("lk000000002", [])
+    items = recommended(u)
+    # Subscribed, then liked twice, then watched and finished in MUSA.
+    assert ids(items) == ["ra000000003", "ra000000004", "ra000000005", "ra000000001", "ra000000002"]
+    assert set(items[0]) == {"video_id", "title", "channel", "duration_sec", "thumbnail"}
+
+
+def test_ranking_mixes_fresh_uploads_and_drops_whats_watched_liked_or_dismissed(user, g):
+    g.subs = [sub_item(1, "Seguido")]
+    g.likes = [like_item("lk000000001", 3, channel_title="Otro")]
+    g.feeds[cid(1)] = atom(cid(1), "Seguido", [
+        ("up000000001", "Hoy", ago(0.2), False),
+        ("up000000002", "Visto", ago(0.3), False),
+        ("up000000003", "Short", ago(0.1), True),
+        ("up000000004", "Hace un año", ago(365), False),
+    ])
+    u = user()
+    link(u, g)
+    db.put_video_history(u["uid"], "up000000002", title="t", channel="Seguido", thumbnail=None,
+                         duration_sec=600, position_sec=30)
+    related_cached("up000000002", [card("lk000000001", "Otro"), card("rw000000001", "Otro"),
+                                   card("rw000000002", "Tercero")])
+    related_cached("lk000000001", [card("rl000000001", "Cuarto"), card("up000000002", "Seguido")])
+    assert u["c"].post("/api/video/recommended/rw000000002/dismiss").status_code == 204
+    items = ids(recommended(u))
+    assert items[0] == "up000000001"
+    assert set(items) == {"up000000001", "rw000000001", "rl000000001"}
+
+
+def test_at_most_two_per_channel_in_the_first_24(user, g):
+    g.subs = [sub_item(1, "Prolífico")]
+    g.feeds[cid(1)] = atom(cid(1), "Prolífico", [(f"pp{i:09d}", "x", ago(i / 10), False) for i in range(15)])
+    u = user()
+    link(u, g)
+    db.put_video_history(u["uid"], "seen0000001", title="t", channel="Otro", thumbnail=None,
+                         duration_sec=600, position_sec=60)
+    related_cached("seen0000001", [card(f"rr{i:09d}", f"Canal {i // 3}") for i in range(60)])
+    items = recommended(u, limit=48)
+    first = [i["channel"] for i in items[:24]]
+    assert len(items[:24]) == 24
+    assert max(first.count(c) for c in set(first)) == 2
+    assert first.count("Prolífico") == 2
+    assert len(items) == 48
+    # Fewer than 24 different enough: the list stops short instead.
+    v = user()
+    link(v, g)
+    db.put_video_history(v["uid"], "seen0000002", title="t", channel="Otro", thumbnail=None,
+                         duration_sec=600, position_sec=60)
+    related_cached("seen0000002", [card(f"ss{i:09d}", "Uno") for i in range(10)])
+    got = recommended(v)
+    assert [i["channel"] for i in got].count("Uno") == 2 and len(got) == 4
+
+
+def signals(dismissed: dict) -> rec.Signals:
+    return rec.Signals.of(subscriptions=[], likes=[], history=[], dismissed=dismissed)
+
+
+def test_dismissing_a_channel_again_and_again_sinks_it():
+    lists = [(1.0, [card("aa000000001", "Pesado"), card("bb000000001", "Otro")])]
+    assert ids(rec.rank([], lists, signals({}), 24)) == ["aa000000001", "bb000000001"]
+    once = {"xx000000001": "Pesado"}
+    assert ids(rec.rank([], lists, signals(once), 24)) == ["bb000000001", "aa000000001"]
+    thrice = {**once, "xx000000002": "Pesado", "xx000000003": "pesado"}
+    assert signals(thrice).affinity("pesado") < signals(once).affinity("pesado") < 0
+
+
+def test_like_seeds_are_the_latest_and_two_that_change_daily():
+    likes = [{"video_id": f"lk{i:09d}", "title": None} for i in range(60)]
+    day1 = rec.like_seeds("u", likes, dt.date(2026, 12, 20))
+    assert [v for v, _ in day1[:3]] == ["lk000000000", "lk000000001", "lk000000002"]
+    assert len(day1) == 5 and all(3 <= int(v[2:]) < 50 for v, _ in day1[3:])
+    assert day1 == rec.like_seeds("u", likes, dt.date(2026, 12, 20))
+    assert rec.like_seeds("u", [], dt.date(2026, 12, 20)) == []
+
+
+def test_without_a_link_recommended_is_as_before_minus_dismissed(user, g):
+    u = user()
+    db.put_video_history(u["uid"], "seen0000001", title="t", channel=None, thumbnail=None,
+                         duration_sec=600, position_sec=60)
+    related_cached("seen0000001", [card("aa000000001", "Pesado"), card("bb000000001", "Otro"),
+                                   card("cc000000001", "Pesado"), card("dd000000001", "Tercero")])
+    assert ids(recommended(u)) == ["aa000000001", "bb000000001", "cc000000001", "dd000000001"]
+    assert u["c"].post("/api/video/recommended/aa000000001/dismiss").status_code == 204
+    assert ids(recommended(u)) == ["bb000000001", "cc000000001", "dd000000001"]
+    # The channel came from what the user was shown.
+    assert db.video_dismissed(u["uid"]) == {"aa000000001": "Pesado"}
+    # Twice from one channel: the rest of it goes last.
+    assert u["c"].post("/api/video/recommended/zz000000001/dismiss").status_code == 204
+    with db._write() as conn:
+        conn.execute("UPDATE video_dismissed SET channel = 'Pesado' WHERE user_id = ?", (u["uid"],))
+    assert ids(recommended(u)) == ["bb000000001", "dd000000001", "cc000000001"]
+    r = u["c"].delete("/api/video/recommended/dismissed")
+    assert r.status_code == 204 and r.content == b""
+    assert ids(recommended(u))[0] == "aa000000001"
+
+
+def test_dismiss_checks_the_id_and_is_each_users_own(user, g):
+    a, b = user(), user()
+    assert a["c"].post("/api/video/recommended/not-an-id/dismiss").status_code == 400
+    assert a["c"].post("/api/video/recommended/aa000000001/dismiss").status_code == 204
+    assert a["c"].post("/api/video/recommended/aa000000001/dismiss").status_code == 204  # again: still 204
+    assert db.video_dismissed(b["uid"]) == {}
+    db.put_video_history(b["uid"], "seen0000001", title="t", channel=None, thumbnail=None,
+                         duration_sec=600, position_sec=60)
+    related_cached("seen0000001", [card("aa000000001", "X")])
+    assert ids(recommended(b)) == ["aa000000001"]
+
+
+def test_recommended_is_each_users_own(user, g):
+    g.subs = [sub_item(1, "Seguido")]
+    g.feeds[cid(1)] = atom(cid(1), "Seguido", [("up000000001", "Hoy", ago(0.2), False)])
+    a, b = user(), user()
+    link(a, g)
+    assert ids(recommended(a)) == ["up000000001"]
+    assert recommended(b) == []
+    g.subs = []
+    link(b, g)
+    assert recommended(b) == []
 
 
 # ── Database ──────────────────────────────────────────────────────────────────
