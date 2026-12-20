@@ -869,8 +869,8 @@ impl App {
         });
     }
 
-    /// The whole history, on every device: Seguir viendo and Para ti come
-    /// from it, so they go too.
+    /// The whole history, on every device: Seguir viendo goes with it, and
+    /// Para ti, which partly came from it, is asked for again.
     fn zone_clear(self: &Rc<Self>) {
         let ui = self.ui();
         let g = ui.global::<Vz>();
@@ -893,6 +893,7 @@ impl App {
                         s.for_you.set(vec![]);
                     }
                     app.zone_render();
+                    app.zone_feeds();
                 }
                 Err(e) => {
                     eprintln!("video history: {e}");
