@@ -156,8 +156,7 @@ component YouTubeCard inherits Card {
             VerticalLayout {
                 alignment: center;
                 Text {
-                    height: 30px; vertical-alignment: center;
-                    text: YtLink.channel; font-family: Theme.pixel; font-size: 30px; color: YtLink.state == "revoked" ? Theme.ink-lo : Theme.cool; overflow: elide;
+                    text: YtLink.channel; font-size: 16px; font-weight: 600; color: YtLink.state == "revoked" ? Theme.ink-lo : Theme.ink-hi; overflow: elide;
                 }
             }
         }
@@ -189,7 +188,7 @@ component YouTubeCard inherits Card {
                 busy: YtLink.sync-busy || YtLink.state == "syncing";
                 clicked => { YtLink.sync(); }
             }
-            Button { text: T.tr("settings.youtubeDisconnect"); icon: Icons.unlink; variant: Variant.danger; clicked => { YtLink.ask-disconnect(); } }
+            Button { text: T.tr("settings.youtubeDisconnect"); icon: Icons.unlink; clicked => { YtLink.ask-disconnect(); } }
         }
         if YtLink.state == "revoked" && YtLink.waiting: VerticalLayout { padding-top: 12px; Waiting { } }
     }
