@@ -41,6 +41,7 @@ pub struct SearchState {
     albums: Option<Vec<AlbumCard>>,
     videos: Option<Vec<SearchResult>>,
     videos_failed: bool,
+    videos_next: Option<u32>,
     suggest: Option<Vec<String>>,
     debounce: Option<slint::Timer>,
     /// The songs the rows play, and the videos as tracks.
@@ -112,6 +113,8 @@ struct Albums {
 #[serde(default)]
 struct Videos {
     results: Vec<SearchResult>,
+    /// The next page's offset; none at the end.
+    next_offset: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -188,6 +191,10 @@ impl App {
         on!(on_top_play, |app| app.search_top_play());
         on!(on_watch_video, |app, i| {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
+            // with no length, it's live or a premiere: the server won't play it
+            if t.as_ref().is_some_and(|t| t.duration_sec.is_none()) {
+                return app.toast_info(&app.t("video.live"));
+            }
             if let Some(t) = t {
                 let card = VideoCard { video_id: t.video_id, title: t.title, channel: t.artist, duration_sec: t.duration_sec, thumbnail: t.thumbnail_url };
                 app.open_video(card);
@@ -199,6 +206,7 @@ impl App {
                 app.download_video(&t);
             }
         });
+        on!(on_more_videos, |app| app.search_more_videos());
         on!(on_video_options, |app, i| {
             let url = app.search.borrow().videos.as_ref().and_then(|v| v.get(i as usize)).map(|v| v.url.clone());
             if let Some(url) = url {
@@ -311,6 +319,7 @@ impl App {
                 s.albums = None;
                 s.videos = None;
                 s.videos_failed = false;
+                s.videos_next = None;
                 s.suggest = None;
                 true
             }
@@ -381,7 +390,10 @@ impl App {
             get!(Videos, format!("/api/search?q={qe}&limit=20"), |app, r| {
                 let mut s = app.search.borrow_mut();
                 match r {
-                    Ok(v) => s.videos = Some(v.results),
+                    Ok(v) => {
+                        s.videos = Some(v.results);
+                        s.videos_next = v.next_offset;
+                    }
                     Err(_) => s.videos_failed = true,
                 }
             });
@@ -393,6 +405,43 @@ impl App {
             });
         }
         let _ = tab;
+    }
+
+    /// The Videos tab's next page, after what's shown.
+    fn search_more_videos(self: &Rc<Self>) {
+        let ui = self.ui();
+        let g = ui.global::<Srch>();
+        let (gen, q, offset) = {
+            let s = self.search.borrow();
+            (s.gen, s.q.clone(), s.videos_next)
+        };
+        let Some(offset) = offset else { return };
+        if g.get_videos_more_busy() {
+            return;
+        }
+        g.set_videos_more_busy(true);
+        let api = self.api();
+        let path = format!("/api/search?q={}&limit=20&offset={offset}", api::enc(&q));
+        self.fetch(async move { api.get::<Videos>(&path).await }, move |app, r| {
+            app.ui().global::<Srch>().set_videos_more_busy(false);
+            if app.search.borrow().gen != gen {
+                return;
+            }
+            match r {
+                Ok(v) => {
+                    let mut s = app.search.borrow_mut();
+                    let list = s.videos.get_or_insert_with(Vec::new);
+                    for r in v.results {
+                        if !list.iter().any(|x| x.id == r.id) {
+                            list.push(r);
+                        }
+                    }
+                    s.videos_next = v.next_offset;
+                }
+                Err(e) => app.api_error(&e),
+            }
+            app.search_render();
+        });
     }
 
     fn search_render(self: &Rc<Self>) {
@@ -535,10 +584,11 @@ impl App {
     fn search_render_videos(self: &Rc<Self>) {
         let ui = self.ui();
         let g = ui.global::<Srch>();
-        let (q, videos, failed) = {
+        let (q, videos, failed, more) = {
             let s = self.search.borrow();
-            (s.q.clone(), s.videos.clone(), s.videos_failed)
+            (s.q.clone(), s.videos.clone(), s.videos_failed, s.videos_next.is_some())
         };
+        g.set_videos_more(more);
         g.set_loading(videos.is_none() && !failed);
         g.set_notice_hint(SharedString::default());
         g.set_notice_error(failed);

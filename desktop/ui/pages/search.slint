@@ -57,6 +57,10 @@ export global Srch {
     in property <[string]> suggestions;
     // a video opens its page (pages/watch.slint)
     in property <[VideoItem]> videos;
+    // there's a next page of them
+    in property <bool> videos-more;
+    in property <bool> videos-more-busy;
+    callback more-videos();
     callback edited(string);
     callback submit();
     callback pick-tab(string);
@@ -377,6 +381,11 @@ export component SearchPage inherits Page {
                 open => { Srch.watch-video(i); }
                 download => { Srch.download-video(i); }
                 options => { Srch.video-options(i); }
+            }
+            if Srch.videos-more: HorizontalLayout {
+                padding-top: 12px;
+                alignment: center;
+                Button { text: T.tr("common.showMore"); busy: Srch.videos-more-busy; clicked => { Srch.more-videos(); } }
             }
         }
     }
