@@ -1,6 +1,7 @@
 """
 Download what the account behind the cookies plays on YouTube Music into one
-user's library.
+user's library. Those are the sync's own cookies when configured (see
+config.YTM_SYNC_COOKIES_DATA / _FILE), so yt-dlp can run on another account.
 
 YouTube Music's history page (FEmusic_history) is the only place those plays
 are readable: youtube.com's watch history leaves them out, and the page keeps
@@ -40,7 +41,34 @@ class SyncError(Exception):
     pass
 
 
+# YTDL_YTM_SYNC_COOKIES_DATA decoded to a tempfile: the value it came from,
+# the file, and why decoding failed.
+_data_file: dict = {"data": None, "path": None, "error": None}
+_data_lock = threading.Lock()
+
+
+def _data_cookies_path() -> str | None:
+    data = config.YTM_SYNC_COOKIES_DATA.strip()
+    with _data_lock:
+        path = _data_file["path"]
+        if _data_file["data"] != data or (path and not os.path.isfile(path)):
+            if path and os.path.isfile(path):
+                os.unlink(path)  # someone's cookies: don't leave the old copy behind
+            _data_file.update(data=data, path=None, error=None)
+            try:
+                _data_file["path"] = ytDownloaderFunctions.cookies_data_to_file(data, prefix="ytm-sync-cookies-")
+            except ValueError as e:
+                _data_file["error"] = str(e)
+        return _data_file["path"]
+
+
 def cookies_path() -> str | None:
+    """The sync account's cookies.txt: YTDL_YTM_SYNC_COOKIES_DATA, then
+    YTDL_YTM_SYNC_COOKIES_FILE, then the yt-dlp cookies. A sync variable that
+    is set but unusable gives None rather than falling through to the yt-dlp
+    account."""
+    if config.YTM_SYNC_COOKIES_DATA.strip():
+        return _data_cookies_path()
     if config.YTM_SYNC_COOKIES_FILE:
         return config.YTM_SYNC_COOKIES_FILE if os.path.isfile(config.YTM_SYNC_COOKIES_FILE) else None
     return ytDownloaderFunctions._resolve_cookies_file()
@@ -53,6 +81,8 @@ def available() -> bool:
 def _client():
     path = cookies_path()
     if not path:
+        if config.YTM_SYNC_COOKIES_DATA.strip() and _data_file["error"]:
+            raise SyncError("YTDL_YTM_SYNC_COOKIES_DATA could not be read: " + _data_file["error"])
         raise SyncError("no YouTube cookies configured")
     jar = MozillaCookieJar(path)
     try:

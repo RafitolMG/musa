@@ -1,13 +1,18 @@
 """Listings (searches, mixes, album pages) go out without the server's YouTube
 cookies and only retry with them when YouTube asks to sign in; downloads and
-streams keep them."""
+streams keep them. The YouTube Music history sync can use its own account."""
+import base64
+import importlib
 import logging
+import os
+import stat
+import tempfile
 
 import pytest
 import yt_dlp
 from yt_dlp.utils import DownloadError
 
-from src import config, explore, search, video_stream, ytmusic
+from src import config, explore, search, video_stream, ytm_sync, ytmusic
 from src import ytDownloaderFunctions as ytf
 from src.api import admin_routes, routes
 from src.auth import CurrentUser
@@ -198,3 +203,80 @@ def test_admin_system_shows_the_fallback_count(monkeypatch):
     assert got == ytf.anon_fallback_stats()
     assert set(got) == {"count", "last_at"}
 
+
+# ── YouTube Music history sync account ────────────────────────────────────────
+
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+@pytest.fixture
+def sync_env(monkeypatch, tmp_path):
+    """Sync cookies unset, decoded files kept in tmp_path, a server account."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(ytm_sync, "_data_file", {"data": None, "path": None, "error": None})
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_DATA", "")
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_FILE", "")
+    server = tmp_path / "server.txt"
+    server.write_text(JAR.format("server"))
+    monkeypatch.delenv("YT_COOKIES_DATA", raising=False)
+    monkeypatch.setenv("YT_COOKIES_FILE", str(server))
+    file_jar = tmp_path / "sync-file.txt"
+    file_jar.write_text(JAR.format("fromfile"))
+    return {"server": str(server), "file": str(file_jar)}
+
+
+def test_sync_cookies_data_is_decoded_to_a_private_file_and_wins(sync_env, monkeypatch):
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_FILE", sync_env["file"])
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_DATA", _b64(JAR.format("owner")))
+
+    path = ytm_sync.cookies_path()
+    assert path not in (sync_env["file"], sync_env["server"])
+    with open(path) as f:
+        assert f.read() == JAR.format("owner")
+    assert stat.S_IMODE(os.stat(path).st_mode) & 0o077 == 0
+    assert ytm_sync.cookies_path() == path, "decoded once, not on every call"
+
+    seen = {}
+    import ytmusicapi
+
+    monkeypatch.setattr(ytmusicapi, "YTMusic", lambda auth=None, **kw: seen.setdefault("auth", auth))
+    ytm_sync._client()
+    assert "SAPISID=owner" in seen["auth"]["cookie"]
+
+
+def test_changing_the_sync_cookies_data_replaces_the_old_copy(sync_env, monkeypatch):
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_DATA", _b64(JAR.format("first")))
+    first = ytm_sync.cookies_path()
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_DATA", _b64(JAR.format("second")))
+    second = ytm_sync.cookies_path()
+    assert second != first and not os.path.exists(first)
+    with open(second) as f:
+        assert "second" in f.read()
+
+
+def test_unreadable_sync_cookies_data_does_not_fall_back(sync_env, monkeypatch):
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_FILE", sync_env["file"])
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_DATA", "not base64 at all!")
+    assert ytm_sync.cookies_path() is None
+    assert not ytm_sync.available()
+    with pytest.raises(ytm_sync.SyncError, match="YTDL_YTM_SYNC_COOKIES_DATA could not be read"):
+        ytm_sync._client()
+
+
+def test_sync_cookies_without_data_use_the_file_then_the_server_account(sync_env, monkeypatch):
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_FILE", sync_env["file"])
+    assert ytm_sync.cookies_path() == sync_env["file"]
+    monkeypatch.setattr(config, "YTM_SYNC_COOKIES_FILE", "")
+    assert ytm_sync.cookies_path() == sync_env["server"]
+
+
+def test_config_reads_the_sync_cookies_data_variable(monkeypatch):
+    monkeypatch.setenv("YTDL_YTM_SYNC_COOKIES_DATA", "c29tZQ==")
+    try:
+        importlib.reload(config)
+        assert config.YTM_SYNC_COOKIES_DATA == "c29tZQ=="
+    finally:
+        monkeypatch.delenv("YTDL_YTM_SYNC_COOKIES_DATA")
+        importlib.reload(config)
+    assert config.YTM_SYNC_COOKIES_DATA == ""

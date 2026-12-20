@@ -29,6 +29,24 @@ _COOKIES_DATA_PATH: str | None = None
 _COOKIES_DATA_ERROR: str | None = None
 
 
+def cookies_data_to_file(data: str, prefix: str = 'yt-cookies-') -> str:
+    """Decode a base64 cookies.txt into a tempfile only this user can read
+    (mkstemp creates it 0600) and return its path. ValueError when `data` isn't
+    base64 of UTF-8 text."""
+    import base64
+    import tempfile
+    try:
+        content = base64.b64decode(data, validate=True).decode('utf-8')
+    except Exception as e:
+        raise ValueError(f"base64 decode failed: {e}") from None
+    fd, path = tempfile.mkstemp(prefix=prefix, suffix='.txt')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(content)
+    except Exception:
+        os.unlink(path)
+        raise
+    return path
 
 
 def _resolve_cookies_file() -> str | None:
@@ -47,22 +65,12 @@ def _resolve_cookies_file() -> str | None:
     data = os.environ.get('YT_COOKIES_DATA', '').strip()
     if data:
         if _COOKIES_DATA_PATH is None or not os.path.isfile(_COOKIES_DATA_PATH):
-            import base64
-            import tempfile
             try:
-                content = base64.b64decode(data, validate=True).decode('utf-8')
-            except Exception as e:
-                _COOKIES_DATA_ERROR = f"base64 decode failed: {e}"
+                _COOKIES_DATA_PATH = cookies_data_to_file(data)
+            except ValueError as e:
+                _COOKIES_DATA_ERROR = str(e)
             else:
                 _COOKIES_DATA_ERROR = None
-                fd, path = tempfile.mkstemp(prefix='yt-cookies-', suffix='.txt')
-                try:
-                    with os.fdopen(fd, 'w') as f:
-                        f.write(content)
-                except Exception:
-                    os.unlink(path)
-                    raise
-                _COOKIES_DATA_PATH = path
         if _COOKIES_DATA_PATH and os.path.isfile(_COOKIES_DATA_PATH):
             return _COOKIES_DATA_PATH
 
