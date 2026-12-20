@@ -342,9 +342,9 @@ export const api = {
       `/api/search/suggest?q=${encodeURIComponent(q)}&hl=${encodeURIComponent(hl)}`,
     ),
 
-  search: (q: string, limit = 20) =>
+  search: (q: string, limit = 20, offset = 0) =>
     json<SearchResponse>(
-      `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+      `/api/search?q=${encodeURIComponent(q)}&limit=${limit}${offset ? `&offset=${offset}` : ''}`,
     ),
 
   history: (limit = 20) => json<HistoryResponse>(`/api/history?limit=${limit}`),

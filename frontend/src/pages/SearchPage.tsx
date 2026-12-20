@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { History, Search, SlidersHorizontal, X } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -22,7 +22,7 @@ import { SAVE_LOCATION, savesNatively } from '@/shared/lib/fileSaver'
 import { fmtDuration } from '@/shared/lib/format'
 import { useDebounced } from '@/shared/lib/useDebounced'
 import { fmtNumber, fmtPercent, getLang, useT } from '@/shared/i18n'
-import { PlayFab } from '@/shared/ui/Button'
+import { Button, PlayFab } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { CardGrid, MediaCard } from '@/shared/ui/MediaCard'
 import { LoadError, RetryButton } from '@/shared/ui/LoadError'
@@ -289,9 +289,11 @@ function Results({
     staleTime: 5 * 60_000,
     enabled: settled && (tab === 'all' || tab === 'albums'),
   })
-  const videos = useQuery({
+  const videos = useInfiniteQuery({
     queryKey: ['video-search', q],
-    queryFn: () => api.search(q, 20),
+    queryFn: ({ pageParam }) => api.search(q, 20, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.next_offset ?? undefined,
     staleTime: 5 * 60_000,
     enabled: settled && tab === 'videos',
   })
@@ -599,12 +601,26 @@ function TopResult({
   )
 }
 
-function VideoResults({ q, query }: { q: string; query: { data?: { results: SearchResultItem[] }; isPending: boolean; isError: boolean } }) {
+type VideoSearch = {
+  data?: { pages: { results: SearchResultItem[] }[] }
+  isPending: boolean
+  isError: boolean
+  hasNextPage: boolean
+  isFetchingNextPage: boolean
+  isFetchNextPageError: boolean
+  fetchNextPage: () => unknown
+}
+
+function VideoResults({ q, query }: { q: string; query: VideoSearch }) {
   const t = useT()
   const [open, setOpen] = useState<string | null>(null)
+  const rows = useMemo(() => {
+    // A later page can repeat one from before: YouTube's order shifts.
+    const seen = new Set<string>()
+    return (query.data?.pages ?? []).flatMap((p) => p.results).filter((v) => !seen.has(v.id) && !!seen.add(v.id))
+  }, [query.data])
   if (query.isPending) return <RowSkeletons count={8} />
-  if (query.isError) return <Notice tone="error" title={t('common.loadError')} />
-  const rows = query.data?.results ?? []
+  if (query.isError && !query.data) return <Notice tone="error" title={t('common.loadError')} />
   if (rows.length === 0) return <Notice icon={<Search className="size-6" />} title={t('search.noResults', { q })} />
   return (
     <>
@@ -618,6 +634,13 @@ function VideoResults({ q, query }: { q: string; query: { data?: { results: Sear
           <VideoRow key={v.id} v={v} onOptions={() => setOpen(v.url)} />
         ))}
       </ul>
+      {query.hasNextPage && (
+        <div className="mt-4 flex justify-center">
+          <Button size="sm" onClick={() => void query.fetchNextPage()} busy={query.isFetchingNextPage}>
+            {query.isFetchNextPageError ? t('common.retry') : t('common.showMore')}
+          </Button>
+        </div>
+      )}
     </>
   )
 }
@@ -641,7 +664,10 @@ function VideoRow({ v, onOptions }: { v: SearchResultItem; onOptions: () => void
           <Cover src={v.thumbnail} shape="video" size="md" className="rounded-sm" />
           {v.duration_seconds ? (
             <span className="absolute bottom-1 right-1 rounded-xs bg-page/85 px-1 font-pixel text-sm text-ink-hi">{fmtDuration(v.duration_seconds)}</span>
-          ) : null}
+          ) : (
+            // No length: a live stream or a premiere, which the player can't show.
+            <span className="absolute bottom-1 right-1 rounded-xs bg-page/85 px-1 font-pixel text-sm uppercase tracking-widest text-hot-ink">{t('search.live')}</span>
+          )}
         </span>
         <span className="min-w-0 flex-1 pt-0.5">
           <span className="track-title line-clamp-2">{v.title}</span>

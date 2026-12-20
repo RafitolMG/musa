@@ -98,6 +98,8 @@ export type SearchResultItem = {
 
 export type SearchResponse = {
   results: SearchResultItem[]
+  /** The next page's `offset`; null at the end (100 deep at most). */
+  next_offset?: number | null
 }
 
 /** GET /api/video/{id}: a YouTube video to watch through the server
