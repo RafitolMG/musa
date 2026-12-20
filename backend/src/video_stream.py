@@ -16,6 +16,8 @@ single process and video is most of what it sends.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import functools
 import logging
 import os
@@ -202,6 +204,23 @@ def _itag_of(url: str) -> str | None:
     return q if q.isdigit() else None
 
 
+def _audio_rank(attrs: dict[str, str]) -> int:
+    """YouTube lists a variant again for each audio track it has, the track in
+    YT-EXT-XTAGS (base64 protobuf: acont "original", "dubbed-auto"...). They
+    share the itag, so only one can stay: the original first, then the one
+    with no tag (the default), an automatic dub last."""
+    tags = attrs.get("YT-EXT-XTAGS")
+    if not tags:
+        return 1
+    try:
+        raw = base64.b64decode(tags + "=" * (-len(tags) % 4))
+    except (binascii.Error, ValueError):
+        return 2
+    if b"original" in raw:
+        return 0
+    return 3 if b"dubbed" in raw else 2
+
+
 def _height(attrs: dict[str, str]) -> int:
     _, _, h = attrs.get("RESOLUTION", "").partition("x")
     return int(h) if h.isdigit() else 0
@@ -283,6 +302,7 @@ def parse_master(text: str, base: str, max_height: int) -> Master | None:
     groups = {a.group for a in audio}
 
     variants: list[_Variant] = []
+    ranks: dict[str, int] = {}
     for line, a, url in raw_variants:
         kinds = {c.strip().split(".")[0] for c in a.get("CODECS", "").split(",") if c.strip()}
         if not kinds & _H264 or kinds & _OTHER_VIDEO:
@@ -299,9 +319,20 @@ def parse_master(text: str, base: str, max_height: int) -> Master | None:
         itag = _itag_of(url)
         if itag is None or not allowed_upstream(url):
             continue
-        renditions.setdefault(itag, url)
         bandwidth = a.get("BANDWIDTH", "")
-        variants.append(_Variant(line, itag, height, int(bandwidth) if bandwidth.isdigit() else 0, group))
+        v = _Variant(line, itag, height, int(bandwidth) if bandwidth.isdigit() else 0, group)
+        # One variant per itag: two with the same playlist name left hls.js
+        # waiting for the first segment once it picked the second.
+        rank = _audio_rank(a)
+        if itag in ranks:
+            if rank >= ranks[itag]:
+                continue
+            # In its place: Apple's player starts with the first one listed.
+            variants = [v if x.itag == itag else x for x in variants]
+        else:
+            variants.append(v)
+        ranks[itag] = rank
+        renditions[itag] = url
     if not variants:
         return None
     used = {v.audio for v in variants}

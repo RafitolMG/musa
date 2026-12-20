@@ -47,11 +47,12 @@ def frame(colour, width, dx=0):
             f'stroke-linecap="round" stroke-linejoin="round">{paths}</g>')
 
 
-def lyre(frame_colour=INK, strings=INK, small=False, cut=()):
+def lyre(frame_colour=INK, strings=INK, small=False, cut=(), weights=None):
     """Strokes in the 120 grid; strings first so the frame covers their ends.
-    `small`, for 64 px and under, thickens every line. `cut`: copies of the
-    frame, (colour, shift), drawn under everything."""
-    fw, sw = (11.5, 8.5) if small else (9, 6)
+    `small`, for 64 px and under, thickens every line; `weights` (frame,
+    strings) sets them outright. `cut`: copies of the frame, (colour, shift),
+    drawn under everything."""
+    fw, sw = weights or ((11.5, 8.5) if small else (9, 6))
     out = ''.join(frame(colour, fw, dx) for colour, dx in cut)
     out += f'<g fill="none" stroke="{strings}" stroke-width="{sw}" stroke-linecap="round">'
     out += ''.join(f'<path d="M{x} {a}V{b}"/>' for x, a, b in STRINGS)
@@ -83,6 +84,13 @@ def svg(inner, box=120):
 def app_icon(px, radius=26.0):
     """Magenta tile, white lyre. radius 0: full bleed, for iOS and Android."""
     return svg(f'<rect width="120" height="120" rx="{radius}" fill="{HOT}"/>' + placed(lyre(**sized(px)), 0.78))
+
+
+def tab_icon():
+    """The browser tab's: shown at 16 to 32 px (16 times the screen's scale),
+    so the lyre fills more of the tile and its lines are thicker. Vector, so
+    a 1.25 or 1.6 screen doesn't get uneven pixels as the 16 px grid did."""
+    return svg(f'<rect width="120" height="120" rx="26" fill="{HOT}"/>' + placed(lyre(weights=(14, 10)), 0.9))
 
 
 def mac_icon(px):
@@ -205,7 +213,13 @@ def app_logos():
     # The frame alone: lyre.slint draws it three times, the cut's copies
     # tinted under the strings and the white one over them.
     (img / 'lyre-frame.svg').write_text(svg(frame(INK, 11)))
-    (ROOT / 'frontend/public/favicon.svg').write_text(pixel(HOT))
+    public = ROOT / 'frontend/public'
+    (public / 'favicon.svg').write_text(tab_icon())
+    # For what doesn't read an SVG icon (and asks for /favicon.ico anyway).
+    ico = [render(tab_icon(), px) for px in (16, 32, 48)]
+    ico[-1].save(public / 'favicon.ico', sizes=[im.size for im in ico], append_images=ico[:-1])
+    # iOS rounds it itself.
+    save(render(app_icon(180, radius=0), 180), 'frontend/public/apple-touch-icon.png', rgb=True)
 
 
 if __name__ == '__main__':
