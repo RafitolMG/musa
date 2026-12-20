@@ -13,7 +13,7 @@ import asyncio
 import itertools
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,8 +21,10 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from src import auth, config, db, media_token, rate_limit
+from src import video_recommend as rec
 from src import video_related as vr
 from src import video_stream as vs
+from src import youtube_account as ya
 from src.auth import CurrentUser, media_user
 
 router = APIRouter()
@@ -64,9 +66,10 @@ def _charge_extraction(user: CurrentUser) -> None:
     _enforce_extraction_budget(user)
 
 
-# ── History, related and recommended ───────────────────────────────────────────
+# ── History, related, recommended and subscriptions ───────────────────────────
 # Declared before /api/video/{video_id}: "recommended" has eleven characters,
-# like an id, and "history" would be answered as a malformed one.
+# like an id, and "history" or "subscriptions" would be answered as a
+# malformed one.
 
 _related_limiter = rate_limit.SlidingWindowLimiter(config.VIDEO_RELATED_PER_MIN, 60)
 _HISTORY_PAGE_MAX = 200
@@ -77,6 +80,7 @@ _RECOMMENDED_SEEDS = 5
 # the next time.
 _RECOMMENDED_CALLS = 3
 _RECOMMENDED_WAIT_SEC = 3.0
+_SUBSCRIPTIONS_MAX = 60
 _OFFSET_RE = re.compile(r" (\d{2}:?\d{2})$")
 
 
@@ -171,32 +175,104 @@ def history_delete(video_id: str, user: CurrentUser = Depends(media_user)):
     return Response(status_code=204)
 
 
-@router.get("/api/video/recommended")
-async def video_recommended(limit: int = 24, user: CurrentUser = Depends(media_user)):
-    """The related lists of the last videos watched, taken in turns, without
-    anything already watched. Never slow: what isn't cached in time is left
-    out this once."""
-    limit = _clamp(limit, 1, _RECOMMENDED_MAX)
-    seen = await asyncio.to_thread(db.video_history_seen, user.user_id)
+async def _related_lists(user: CurrentUser, seeds: list[tuple[str, str | None]]) -> list[list[dict]]:
+    """The related list of each seed, aligned with them ([] for one not back
+    in time). Lists already cached cost nothing; of the rest, only a few are
+    asked for, and only for a short while."""
     calls = 0
-    pending = []
-    for vid, title in seen[:_RECOMMENDED_SEEDS]:
+    pending: list[asyncio.Future | None] = []
+    for vid, title in seeds:
         if vr.costs_a_call(vid):
             if calls >= _RECOMMENDED_CALLS or not _may_call_youtube(user):
+                pending.append(None)
                 continue
             calls += 1
         pending.append(vr.start(vid, title))
-    if pending:
-        await asyncio.wait(pending, timeout=_RECOMMENDED_WAIT_SEC)
-    lists = [f.result().items for f in pending if f.done() and not f.cancelled() and f.exception() is None]
-    taken = {vid for vid, _ in seen}
-    items = []
-    for row in itertools.zip_longest(*lists):
-        for c in row:
-            if c is not None and c["video_id"] not in taken:
-                taken.add(c["video_id"])
-                items.append(c)
-    return {"items": items[:limit]}
+    started = [f for f in pending if f is not None]
+    if started:
+        await asyncio.wait(started, timeout=_RECOMMENDED_WAIT_SEC)
+    return [
+        f.result().items if f is not None and f.done() and not f.cancelled() and f.exception() is None else []
+        for f in pending
+    ]
+
+
+async def _personal(user: CurrentUser, limit: int, seen: list[tuple[str, str | None]],
+                    dismissed: dict[str, str | None]) -> list[dict]:
+    """For a linked account: subscriptions, likes and the history, ranked."""
+    uid = user.user_id
+    now = datetime.now(timezone.utc)
+    since = db.watched_iso(now - timedelta(days=rec.UPLOADS_DAYS))[:19] + "Z"
+    subscriptions, likes, history, uploads = await asyncio.gather(
+        asyncio.to_thread(db.youtube_subscriptions, uid),
+        asyncio.to_thread(db.youtube_likes, uid),
+        asyncio.to_thread(db.video_history_signals, uid),
+        asyncio.to_thread(db.youtube_feed_uploads, uid, limit=rec.UPLOADS_MAX, since=since),
+    )
+    for u in uploads:
+        u["thumbnail"] = vr.thumbnail(u["video_id"])
+    signals = rec.Signals.of(subscriptions=subscriptions, likes=likes, history=history, dismissed=dismissed)
+    seeds = rec.seeds(seen[:_RECOMMENDED_SEEDS], rec.like_seeds(uid, likes, now.date()))
+    lists = await _related_lists(user, [(vid, title) for vid, title, _ in seeds])
+    return rec.rank(uploads, [(w, items) for (_, _, w), items in zip(seeds, lists)], signals, limit, now)
+
+
+@router.get("/api/video/recommended")
+async def video_recommended(limit: int = 24, user: CurrentUser = Depends(media_user)):
+    """For a linked YouTube account, see _personal. Otherwise the related
+    lists of the last videos watched, taken in turns, without anything already
+    watched or dismissed. Never slow: what isn't cached in time is left out
+    this once."""
+    limit = _clamp(limit, 1, _RECOMMENDED_MAX)
+    seen, dismissed, linked = await asyncio.gather(
+        asyncio.to_thread(db.video_history_seen, user.user_id),
+        asyncio.to_thread(db.video_dismissed, user.user_id),
+        asyncio.to_thread(ya.linked, user.user_id),
+    )
+    if linked:
+        items = await _personal(user, limit, seen, dismissed)
+    else:
+        lists = await _related_lists(user, seen[:_RECOMMENDED_SEEDS])
+        taken = {vid for vid, _ in seen} | set(dismissed)
+        items = []
+        for row in itertools.zip_longest(*[lst for lst in lists if lst]):
+            for c in row:
+                if c is not None and c["video_id"] not in taken:
+                    taken.add(c["video_id"])
+                    items.append(c)
+        items = rec.demote_dismissed_channels(items, dismissed)[:limit]
+    rec.remember(user.user_id, items)
+    return {"items": items}
+
+
+@router.post("/api/video/recommended/{video_id}/dismiss", status_code=204)
+async def recommended_dismiss(video_id: str, user: CurrentUser = Depends(media_user)):
+    """"No me interesa": the video never comes back in "Para ti", and its
+    channel counts for less."""
+    _check_id(video_id, cors=False)
+    channel = rec.served_channel(user.user_id, video_id)
+    if channel is None:
+        channel = await asyncio.to_thread(db.video_channel_of, user.user_id, video_id)
+    if channel is None and (v := vs.cached(video_id)) is not None:
+        channel = v.channel
+    await asyncio.to_thread(db.video_dismiss, user.user_id, video_id, channel)
+    return Response(status_code=204)
+
+
+@router.delete("/api/video/recommended/dismissed", status_code=204)
+def recommended_dismissed_clear(user: CurrentUser = Depends(media_user)):
+    db.video_dismissed_clear(user.user_id)
+    return Response(status_code=204)
+
+
+@router.get("/api/video/subscriptions")
+async def video_subscriptions(limit: int = 30, user: CurrentUser = Depends(media_user)):
+    """The newest uploads of the channels the user follows on YouTube; empty
+    without a linked account."""
+    limit = _clamp(limit, 1, _SUBSCRIPTIONS_MAX)
+    if not await asyncio.to_thread(ya.linked, user.user_id):
+        return {"items": []}
+    return {"items": await ya.subscription_uploads(user.user_id, limit)}
 
 
 @router.get("/api/video/{video_id}/related")

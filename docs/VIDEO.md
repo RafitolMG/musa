@@ -17,7 +17,10 @@ What the server does:
   segments, no transcoding, no remuxing);
 - relays format 18 (360p, H.264 + AAC in one MP4) as a progressive fallback;
 - lists what to watch next (YouTube's own related videos) and, from each
-  user's watch history, what to recommend them.
+  user's watch history, what to recommend them;
+- for a user who linked their YouTube account (docs/YOUTUBE-ACCOUNT.md), the
+  new uploads of the channels they follow, and recommendations shaped by
+  those channels and their likes.
 
 A video is not music: it never becomes a track, a play or a listen, and the
 music engine never sees it. What each user has watched, and where they left
@@ -39,6 +42,9 @@ ended are refused.
 | `GET /api/video/{video_id}/p/{vt}/progressive.mp4` | `vt` | format 18, with Range |
 | `GET /api/video/{video_id}/related` | cookie or `mt` | videos to watch next |
 | `GET /api/video/recommended` | cookie or `mt` | videos for this user |
+| `POST /api/video/recommended/{video_id}/dismiss` | cookie or `mt` | "No me interesa" (204) |
+| `DELETE /api/video/recommended/dismissed` | cookie or `mt` | forgets every "No me interesa" (204) |
+| `GET /api/video/subscriptions` | cookie or `mt` | new uploads of the channels the user follows |
 | `GET /api/video/history` | cookie or `mt` | the user's history, newest first |
 | `GET /api/video/history/{video_id}` | cookie or `mt` | one entry of it |
 | `PUT /api/video/history/{video_id}` | cookie or `mt` | where the user is in a video (204) |
@@ -166,8 +172,9 @@ Related, recommended and history items share one shape:
  "thumbnail": "https://i.ytimg.com/vi/nb-ex_m8C4I/mqdefault.jpg"}
 ```
 
-- `title` and `channel` may be `null`; so may `duration_sec`, but only in the
-  history (no client sent the video's length).
+- `title` and `channel` may be `null`; so may `duration_sec`, in the history
+  (no client sent the video's length) and for an upload of a followed channel
+  (its feed doesn't say, and the user hasn't watched or liked it).
 - `thumbnail` is never `null`. In related and recommended lists it is always
   the `mqdefault.jpg` (320x180, 16:9, no black bars); in the history it is
   what the client sent, or that one.
@@ -258,14 +265,73 @@ resuming a video opened from anywhere but the history.
 {"items": [VideoCard, …]}
 ```
 
-The related lists of the user's last 5 watched videos, taken in turns (the
-first of each, then the second of each…), without repeats and without anything
-already in their history. Empty with no history: the client then offers a
-search instead.
+**Without a linked YouTube account:** the related lists of the user's last 5
+watched videos, taken in turns (the first of each, then the second of each…),
+without repeats and without anything already in their history or dismissed.
+Videos of a channel dismissed more than once go last. Empty with no history:
+the client then offers a search instead.
+
+**With a linked account** (docs/YOUTUBE-ACCOUNT.md), the candidates are:
+
+- the uploads of the last 30 days from the channels the user follows (no
+  Shorts, nothing finished);
+- the related lists of their latest 3 likes and of 2 older ones that change
+  each day;
+- the related lists of their last 5 watched videos, as above.
+
+Liked and watched seeds take turns, so the few calls a request may make go to
+both. Each candidate scores:
+
+- by where it came from: its place in a related list, the seed's weight
+  (watched above liked, the newer the more), or a flat score for an upload;
+- for an upload, how fresh it is (halving every 2 days);
+- a little more when several lists bring it;
+- half of its channel's affinity, which adds up: following the channel, how
+  many of its videos the user liked, how long they watched it in MUSA and how
+  many of its videos they finished; and takes away for each of its videos they
+  dismissed.
+
+Never in the list: anything in the history (watched or finished), liked or
+dismissed. Then, best first, no channel gets more than 2 of the first 24
+places; when the candidates can't fill 24 that way, the list stops short
+rather than break the rule. Channels are matched by name.
 
 It never waits long. Lists already cached cost nothing; of the rest it fetches
 3 at most, and gives them 3 s. What isn't back by then is left out this time
-and is cached for the next request, so a first answer may be short.
+and is cached for the next request, so a first answer may be short. Uploads
+and likes come from the database; a recommended request never reads a feed.
+
+### "No me interesa"
+
+`POST /api/video/recommended/{video_id}/dismiss` → 204. The video never comes
+back in the recommended list, and its channel weighs less there (with a linked
+account; without one, a channel dismissed twice goes last). The channel is the
+one of the card the user was last shown, or else what the server knows of the
+video. Dismissing again is a 204 too. At most 1,000 a user; past that the
+oldest go.
+
+`DELETE /api/video/recommended/dismissed` → 204: forgets them all.
+Disconnecting the YouTube account forgets them too.
+
+The client hides the card at once and puts it back, with an error toast, if
+the call fails.
+
+### GET /api/video/subscriptions
+
+`?limit=N` (1 to 60, default 30).
+
+```json
+{"items": [{"video_id": "hUYP14z7zOQ", "title": "I Recreated Video Games in Real Life",
+            "channel": "MrBeast", "duration_sec": null,
+            "thumbnail": "https://i.ytimg.com/vi/hUYP14z7zOQ/mqdefault.jpg",
+            "published_at": "2026-12-16T17:00:07Z"}, …]}
+```
+
+The newest uploads of the channels the user follows on YouTube, newest first:
+a VideoCard and when it was published. No Shorts (told by their link or a
+`#shorts` in the title), nothing the user finished, nothing still to premiere.
+`{"items": []}` without a linked account. Read from each channel's RSS feed,
+kept per channel; how fresh they are is in docs/YOUTUBE-ACCOUNT.md.
 
 ## Caching and expiry
 
@@ -387,5 +453,6 @@ stream or a premiere, which the player refuses.
 - Related lists only ever call `https://www.youtube.com/youtubei/v1/next`, with
   no cookies and no redirects followed, and take nothing from the request but
   the checked `video_id`. Answers over 8 MB are dropped.
-- A user's history is only ever read and written under their own user id;
-  nothing in the requests names another user.
+- A user's history, "No me interesa" and YouTube account data are only ever
+  read and written under their own user id; nothing in the requests names
+  another user.
