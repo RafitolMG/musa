@@ -372,6 +372,9 @@ def test_linking_from_the_app_syncs_and_shows_the_account(user, g):
     assert "Cuenta conectada. Ya puedes volver a MUSA." in r.text
     assert "<script" not in r.text and "#0d0420" in r.text
     assert "default-src 'none'" in r.headers["content-security-policy"]
+    # The app's own Inter, from where the web build serves it.
+    assert "url(/fonts/inter-latin.woff2)" in r.text and "font-family:Inter" in r.text
+    assert "font-src 'self'" in r.headers["content-security-policy"]
     assert r.headers["cache-control"] == "no-store"
     s = status(u)
     assert s["available"] and s["linked"] and s["state"] == "ok"

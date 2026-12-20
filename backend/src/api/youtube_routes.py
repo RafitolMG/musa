@@ -67,7 +67,7 @@ def sync_now(background: BackgroundTasks, user: CurrentUser = Depends(current_us
 _NO_TRACE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 _PAGE_HEADERS = {
     **_NO_TRACE,
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
 }
 _LYRE = (
@@ -83,17 +83,27 @@ _LYRE = (
     '<rect x="4" y="13" width="2" height="1"/><rect x="10" y="13" width="2" height="1"/>'
     '<rect x="6" y="14" width="4" height="1"/></g></svg>'
 )
+# The app's Inter, from the web build's fonts (frontend/public/fonts, served at
+# /fonts/ beside the app; see frontend/src/fonts.css). Only the Latin file: the
+# page is in Spanish. Without the build, the system's sans takes over.
+_INTER = (
+    "@font-face{font-family:Inter;font-style:normal;font-weight:400 700;font-display:swap;"
+    "src:url(/fonts/inter-latin.woff2) format('woff2');"
+    "unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,"
+    "U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}"
+)
 LINKED_TEXT = "Cuenta conectada. Ya puedes volver a MUSA."
 FAILED_TEXT = "No se ha podido conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo."
 
 
 def _page(text: str, status: int = 200) -> HTMLResponse:
-    """What the app's browser shows at the end: no scripts, nothing to load."""
+    """What the app's browser shows at the end: no scripts, and nothing to
+    load but the app's own font."""
     body = (
         '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="color-scheme" content="dark"><title>MUSA</title><style>'
-        "html,body{margin:0;height:100%;background:#0d0420;color:#fdf4ff}"
+        f"{_INTER}html,body{{margin:0;height:100%;background:#0d0420;color:#fdf4ff}}"
         "body{display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;"
         "font:17px/1.5 Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;text-align:center}"
         "main{display:flex;flex-direction:column;align-items:center;gap:20px;max-width:22em}"

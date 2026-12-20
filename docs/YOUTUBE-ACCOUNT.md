@@ -261,9 +261,10 @@ Body `{"return": "web" | "app"}` (`web` when left out) → `{"url": "https://acc
 `?code=…&state=…` from Google (or `?error=…&state=…` when the user says no).
 
 - `web`: 303 to `/videos?youtube=linked`, or `/videos?youtube=error`.
-- `app`: a small page in MUSA's colours, with no scripts: «Cuenta conectada.
-  Ya puedes volver a MUSA.» (200) or «No se ha podido conectar la cuenta.
-  Vuelve a MUSA e inténtalo de nuevo.» (400).
+- `app`: a small page in MUSA's colours and its Inter (`/fonts/inter-latin.woff2`
+  from the web build; the system's sans without it), with no scripts:
+  «Cuenta conectada. Ya puedes volver a MUSA.» (200) or «No se ha podido
+  conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo.» (400).
 - A `state` that is unknown, used or expired gets the second page: there is no
   telling where it came from.
 - On the web, if the browser coming back has a session, it must be the one
