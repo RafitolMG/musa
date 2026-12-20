@@ -1,8 +1,8 @@
 """Importing a playlist the server's own YouTube account can't see: a linked
 user's private playlists and their liked videos are listed with their own
-account (docs/YOUTUBE-ACCOUNT.md); the tracks still download as always. Google
-is the fake of test_youtube_account, yt-dlp's listing and the downloads are
-faked here; nothing goes to the network."""
+account (docs/YOUTUBE-ACCOUNT.md); the tracks still download as always.
+HomeAuth and Google are the fakes of test_youtube_account, yt-dlp's listing
+and the downloads are faked here; nothing goes to the network."""
 # The fixtures come from test_youtube_account, and the tests name them.
 # ruff: noqa: F811
 import os
@@ -189,7 +189,8 @@ def test_liked_videos_need_a_linked_account(user, g, ytdlp, monkeypatch):
     # Liked Music and Watch later, and anything with the feature off: as before.
     for lid in ("LM", "WL"):
         assert "belongs to the account signed in on the server" in preview(plain, lid).json()["detail"]
-    monkeypatch.setattr(config, "GOOGLE_OAUTH_CLIENT_ID", "")
+    g.ha.app["googleAvailable"] = False
+    ya._app_cache.clear()
     assert "belongs to the account signed in on the server" in preview(plain, "LL").json()["detail"]
 
 

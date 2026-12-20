@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -81,8 +82,12 @@ class AuthResult:
     profile: Profile = Profile()
 
 
-def _client() -> httpx.Client:
-    return httpx.Client(base_url=config.HOMEAUTH_BASE_URL, timeout=httpx.Timeout(8.0))
+# Tests put an httpx.MockTransport here.
+_transport: httpx.BaseTransport | None = None
+
+
+def _client(timeout: float = 8.0) -> httpx.Client:
+    return httpx.Client(base_url=config.HOMEAUTH_BASE_URL, timeout=httpx.Timeout(timeout), transport=_transport)
 
 
 def _extract_refresh_cookie(headers: httpx.Headers) -> str | None:
@@ -306,3 +311,161 @@ def ping() -> PingResult:
         reachable=True, api_key_valid=api_key_valid, latency_ms=latency,
         status_code=resp.status_code, base_url=base, error=error,
     )
+
+
+# ── Google accounts ────────────────────────────────────────────────────────────
+# The link to each person's Google account lives in HomeAuth, which hands
+# this app short-lived access tokens for the scopes it was set up with
+# (docs/YOUTUBE-ACCOUNT.md). All of it is server-to-server, with the API key.
+
+# HomeAuth's `code` for each refusal of the token endpoint.
+NOT_CONNECTED = "not_connected"
+NOT_GRANTED = "not_granted"
+MISSING_SCOPES = "missing_scopes"
+REVOKED = "revoked"
+GOOGLE_UNAVAILABLE = "google_unavailable"
+FEATURE_OFF = "feature_off"
+_CODE_BY_STATUS = {404: NOT_CONNECTED, 403: NOT_GRANTED, 409: MISSING_SCOPES, 410: REVOKED, 503: GOOGLE_UNAVAILABLE}
+_CODES = {NOT_CONNECTED, NOT_GRANTED, MISSING_SCOPES, REVOKED, GOOGLE_UNAVAILABLE, FEATURE_OFF}
+# Shorter than a login: these sit in front of a page the user is looking at.
+_GOOGLE_TIMEOUT = 5.0
+
+
+@dataclass(frozen=True)
+class AppInfo:
+    """`GET /api/apps/me`: this app as HomeAuth knows it."""
+
+    name: str
+    app_url: str | None
+    google_scopes: tuple[str, ...]
+    google_available: bool
+
+
+@dataclass(frozen=True)
+class GoogleLink:
+    """`GET /api/apps/me/google/{userId}`: the person's Google account as far
+    as this app is concerned."""
+
+    connected: bool
+    granted: bool
+    email: str | None
+    state: str | None
+    missing_scopes: tuple[str, ...]
+
+    @property
+    def usable(self) -> bool:
+        """Connected, let to this app, with every scope it needs, and not
+        refused by Google since."""
+        return self.connected and self.granted and self.state != REVOKED and not self.missing_scopes
+
+    @property
+    def why_not(self) -> str:
+        if not self.connected:
+            return NOT_CONNECTED
+        if not self.granted:
+            return NOT_GRANTED
+        if self.missing_scopes:
+            return MISSING_SCOPES
+        return REVOKED
+
+
+@dataclass(frozen=True)
+class GoogleToken:
+    access_token: str
+    expires_in: int
+    scopes: tuple[str, ...]
+
+
+def _strings(v: Any) -> tuple[str, ...]:
+    return tuple(s for s in v if isinstance(s, str)) if isinstance(v, list) else ()
+
+
+def _code(resp: httpx.Response) -> str | None:
+    """What HomeAuth's error says went wrong: its `code`, or what the status
+    means for these endpoints when there isn't one."""
+    body = _error_body(resp)
+    for key in ("code", "error"):
+        if body.get(key) in _CODES:
+            return body[key]
+    return _CODE_BY_STATUS.get(resp.status_code)
+
+
+def _app_call(method: str, path: str) -> httpx.Response:
+    if not config.HOMEAUTH_APP_API_KEY:
+        raise HomeAuthError("HOMEAUTH_APP_API_KEY is not set", status_code=500)
+    try:
+        with _client(_GOOGLE_TIMEOUT) as cli:
+            return cli.request(method, path, headers={"X-Api-Key": config.HOMEAUTH_APP_API_KEY})
+    except httpx.RequestError as e:
+        raise HomeAuthError(f"auth service unreachable: {type(e).__name__}", unreachable=True) from e
+
+
+def _google_path(user_id: str) -> str:
+    return f"/api/apps/me/google/{quote(user_id, safe='')}"
+
+
+def _json_body(resp: httpx.Response) -> dict[str, Any]:
+    body = _error_body(resp)
+    if not body:
+        raise HomeAuthError("auth service answered without a body", status_code=resp.status_code)
+    return body
+
+
+def app_info() -> AppInfo:
+    resp = _app_call("GET", "/api/apps/me")
+    if resp.status_code != 200:
+        raise HomeAuthError(f"apps/me answered {resp.status_code}", status_code=resp.status_code)
+    body = _json_body(resp)
+    url = body.get("appUrl")
+    return AppInfo(
+        name=str(body.get("name") or ""),
+        app_url=url.rstrip("/") if isinstance(url, str) and url.startswith(("https://", "http://")) else None,
+        google_scopes=_strings(body.get("googleScopes")),
+        google_available=body.get("googleAvailable") is True,
+    )
+
+
+def google_link(user_id: str) -> GoogleLink | None:
+    """None when HomeAuth doesn't know the user."""
+    resp = _app_call("GET", _google_path(user_id))
+    if resp.status_code == 404:
+        return None
+    if resp.status_code != 200:
+        raise HomeAuthError(f"google status answered {resp.status_code}", status_code=resp.status_code)
+    body = _json_body(resp)
+    state = body.get("state")
+    return GoogleLink(
+        connected=body.get("connected") is True,
+        granted=body.get("granted") is True,
+        email=_text(body.get("email"), 320),
+        state=state if isinstance(state, str) else None,
+        missing_scopes=_strings(body.get("missingScopes")),
+    )
+
+
+def google_token(user_id: str) -> GoogleToken:
+    """An access token for the user's Google account, narrowed to this app's
+    scopes. A refusal is a HomeAuthError whose `reason` is HomeAuth's code."""
+    resp = _app_call("POST", f"{_google_path(user_id)}/token")
+    if resp.status_code != 200:
+        raise HomeAuthError(
+            f"google token answered {resp.status_code}", status_code=resp.status_code, reason=_code(resp),
+            retry_after=resp.headers.get("retry-after"),
+        )
+    body = _json_body(resp)
+    token = body.get("accessToken")
+    if not isinstance(token, str) or not token:
+        raise HomeAuthError("google token answered without a token", status_code=200)
+    try:
+        expires = int(body.get("expiresIn") or 0)
+    except (TypeError, ValueError):
+        expires = 0
+    return GoogleToken(token, expires if expires > 0 else 300, _strings(body.get("scopes")))
+
+
+def google_unlink(user_id: str) -> None:
+    """This app stops using the person's Google account. Done already, or
+    nothing to undo (an unknown user, the feature off): fine too."""
+    resp = _app_call("DELETE", _google_path(user_id))
+    if resp.status_code not in (200, 204, 404):
+        raise HomeAuthError(f"google unlink answered {resp.status_code}", status_code=resp.status_code)

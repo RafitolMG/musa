@@ -1,21 +1,21 @@
-"""«Conectar con Google» (docs/YOUTUBE-ACCOUNT.md). Google is a fake behind an
-httpx MockTransport: its OAuth endpoints (PKCE checked), the Data API with
-paging, and the RSS feeds, one of them a trimmed real one
+"""«Conectar con Google» (docs/YOUTUBE-ACCOUNT.md). HomeAuth, which keeps the
+link, is a fake behind an httpx MockTransport: what MUSA may use, each person's
+Google account, the tokens it hands out and MUSA's grant. So is Google, for the
+Data API with paging and the RSS feeds, one of them a trimmed real one
 (tests/fixtures/yt_feed_channel.xml). Nothing here goes to the network."""
 import asyncio
-import base64
 import datetime as dt
-import hashlib
 import pathlib
+import re
 import sqlite3
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from src import config, db, token_box
+from src import config, db, homeauth
 from src import google_youtube as google
 from src import video_recommend as rec
 from src import video_related as vr
@@ -27,7 +27,9 @@ from src.rate_limit import SlidingWindowLimiter
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 FEED = (FIXTURES / "yt_feed_channel.xml").read_bytes()
 FEED_CHANNEL = "UCX6OQ3DkcsbYNE6H8uQQuVA"
-CALLBACK = "/api/youtube/oauth/callback"
+API_KEY = "musa-test-api-key"
+APP_URL = "https://musa.test"
+HOMEAUTH_PUBLIC = "https://auth.test"
 
 
 def cid(i: int) -> str:
@@ -70,16 +72,105 @@ def ago(days: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - days * 86400))
 
 
+class HomeAuth:
+    """HomeAuth's API for apps, as MUSA uses it (X-Api-Key, ApiError bodies
+    with a `code`)."""
+
+    def __init__(self, google: "Google"):
+        self.g = google
+        self.app = {"name": "musa", "appUrl": APP_URL, "googleScopes": [google_scope()], "googleAvailable": True}
+        # user id -> their Google account in HomeAuth
+        self.people: dict[str, dict] = {}
+        self.unknown: set[str] = set()
+        self.requests: list[tuple[str, str]] = []
+        self.down = False
+        self.token_refusal: tuple[int, str | None] | None = None
+        self.unlink_status = 204
+        # HomeAuth keeps a token per user until a minute before it expires.
+        self.keep_tokens = False
+        self.kept: dict[str, str] = {}
+
+    def connect(self, uid: str, account: str = "main") -> None:
+        """What HomeAuth's page, Google's consent and HomeAuth's callback
+        leave behind: connected, and MUSA let use it."""
+        self.people[uid] = {"connected": True, "granted": True, "state": "ok", "missing": [],
+                            "email": f"{account}@gmail.test", "account": account}
+        self.kept.pop(uid, None)
+
+    def calls(self, method: str, pattern: str) -> int:
+        return sum(1 for m, p in self.requests if m == method and re.fullmatch(pattern, p))
+
+    @staticmethod
+    def _error(status: int, code: str | None) -> httpx.Response:
+        body = {"status": status, "error": "Error", "message": "refused", "path": "/api/apps/me"}
+        if code:
+            body["code"] = code
+        return httpx.Response(status, json=body)
+
+    def _token(self, uid: str) -> httpx.Response:
+        if not self.app["googleAvailable"]:
+            return self._error(404, "feature_off")
+        if self.token_refusal:
+            return self._error(*self.token_refusal)
+        p = self.people.get(uid)
+        if not p or not p["connected"]:
+            return self._error(404, "not_connected")
+        if not p["granted"]:
+            return self._error(403, "not_granted")
+        if p["missing"]:
+            return self._error(409, "missing_scopes")
+        if p["state"] == "revoked":
+            return self._error(410, "revoked")
+        token = self.kept.get(uid) if self.keep_tokens else None
+        token = token or self.g.issue(p["account"])
+        self.kept[uid] = token
+        return httpx.Response(200, json={"accessToken": token, "expiresIn": 3599,
+                                         "scopes": list(self.app["googleScopes"]), "email": p["email"]})
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        method, path = request.method, unquote(request.url.path)
+        self.requests.append((method, path))
+        if self.down:
+            raise httpx.ConnectError("HomeAuth is down", request=request)
+        if request.headers.get("x-api-key") != API_KEY:
+            return self._error(401, None)
+        if (method, path) == ("GET", "/api/apps/me"):
+            return httpx.Response(200, json=self.app)
+        m = re.fullmatch(r"/api/apps/me/google/([^/]+)(/token)?", path)
+        if not m:
+            return self._error(404, None)
+        uid, token = m.group(1), m.group(2)
+        if uid in self.unknown:
+            return self._error(404, None)
+        if token and method == "POST":
+            return self._token(uid)
+        p = self.people.get(uid)
+        if method == "GET":
+            return httpx.Response(200, json={
+                "connected": bool(p and p["connected"]), "granted": bool(p and p["granted"]),
+                "email": p["email"] if p else None, "state": p["state"] if p else None,
+                "missingScopes": list(p["missing"]) if p else [],
+            })
+        if method == "DELETE":
+            if self.unlink_status != 204:
+                return self._error(self.unlink_status, None)
+            if p:
+                p["granted"] = False
+            return httpx.Response(204)
+        return self._error(405, None)
+
+
+def google_scope() -> str:
+    return google.SCOPE
+
+
 class Google:
-    """Google as far as MUSA uses it."""
+    """Google as far as MUSA uses it: the Data API with the tokens HomeAuth
+    hands out, and the feeds."""
 
     def __init__(self):
         self.n = 0
-        self.codes: dict[str, tuple[str, str]] = {}  # code -> (challenge, redirect_uri)
-        self.refresh_alive: dict[str, bool] = {}
         self.access: set[str] = set()
-        self.revoked: list[str] = []
-        self.revoke_status = 200
         self.requests: list[tuple[str, str, dict]] = []
         self.channel = {"snippet": {"title": "Rafa", "thumbnails": {"default": {"url": "https://yt3.ggpht.com/me"}}}}
         self.subs: list[dict] = []
@@ -87,13 +178,11 @@ class Google:
         self.feeds: dict[str, bytes] = {}
         self.api_status: int | None = None
         self.api_reason = "backendError"
-        self.scope = google.SCOPE
-        self.give_refresh = True
         self.feed_delay = 0.0
         self.in_feed = 0
         self.max_in_feed = 0
-        # Whose Google account signs in at the consent page, and whose each
-        # token is: playlists are visible by owner.
+        # Whose Google account connects in HomeAuth, and whose each token is:
+        # playlists are visible by owner.
         self.account = "main"
         self.owner: dict[str, str] = {}
         self.bearers: list[tuple[str, str | None]] = []  # (resource, account of the token)
@@ -102,34 +191,24 @@ class Google:
         self.durations: dict[str, str] = {}
         self.items_status: int | None = None
         self.ll_status: int | None = None
+        self.ha = HomeAuth(self)
 
-    def authorize(self, url: str) -> tuple[str, str]:
-        """The user says yes on the consent page: (state, code)."""
-        q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+    def issue(self, account: str) -> str:
         self.n += 1
-        code = f"code-{self.n}"
-        self.codes[code] = (q["code_challenge"], q["redirect_uri"])
-        return q["state"], code
+        token = f"ya29.at-{self.n}"
+        self.access.add(token)
+        self.owner[token] = account
+        return token
 
     def kill(self) -> None:
-        for k in self.refresh_alive:
-            self.refresh_alive[k] = False
+        """The user removed the access at Google: HomeAuth's next refresh is
+        refused, and it marks the connection revoked."""
+        for p in self.ha.people.values():
+            p["state"] = "revoked"
         self.access.clear()
 
     def calls(self, path: str) -> int:
         return sum(1 for _, p, _ in self.requests if p == path)
-
-    def _tokens(self, *, with_refresh: bool, account: str) -> dict:
-        self.n += 1
-        access = f"at-{self.n}"
-        self.access.add(access)
-        self.owner[access] = account
-        body = {"access_token": access, "expires_in": 3599, "scope": self.scope, "token_type": "Bearer"}
-        if with_refresh:
-            body["refresh_token"] = f"1//rt-{self.n}-secret"
-            self.refresh_alive[body["refresh_token"]] = True
-            self.owner[body["refresh_token"]] = account
-        return body
 
     def _page(self, items: list[dict], params: dict) -> httpx.Response:
         start = int(params.get("pageToken") or 0)
@@ -183,24 +262,6 @@ class Google:
         path = url.host + url.path
         params = dict(url.params)
         self.requests.append((request.method, path, params))
-        if path == "oauth2.googleapis.com/token":
-            form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
-            assert form["client_id"] == "cid" and form["client_secret"] == "csecret"
-            if form["grant_type"] == "authorization_code":
-                challenge, redirect = self.codes.pop(form["code"], (None, None))
-                verifier = form.get("code_verifier", "")
-                proof = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-                if challenge is None or proof != challenge or redirect != form["redirect_uri"]:
-                    return httpx.Response(400, json={"error": "invalid_grant"})
-                return httpx.Response(200, json=self._tokens(with_refresh=self.give_refresh, account=self.account))
-            if not self.refresh_alive.get(form["refresh_token"]):
-                return httpx.Response(400, json={"error": "invalid_grant", "error_description": "Token has been expired or revoked."})
-            return httpx.Response(200, json=self._tokens(with_refresh=False, account=self.owner[form["refresh_token"]]))
-        if path == "oauth2.googleapis.com/revoke":
-            token = parse_qs(request.content.decode())["token"][0]
-            self.revoked.append(token)
-            self.refresh_alive.pop(token, None)
-            return httpx.Response(self.revoke_status, json={})
         if url.host == "www.googleapis.com":
             if request.headers.get("authorization", "").removeprefix("Bearer ") not in self.access:
                 return httpx.Response(401, json={"error": {"code": 401, "errors": [{"reason": "authError"}]}})
@@ -245,24 +306,35 @@ async def _no_youtube(request: httpx.Request) -> httpx.Response:
     raise AssertionError(f"related lists must come from the cache here, not {request.url}")
 
 
+def _forget() -> None:
+    """MUSA's memory of HomeAuth and of the last test."""
+    for state in (google._client_state, vr._cache, vr._inflight, vr._client_state, ya._feeds,
+                  ya._app_cache, ya._link_cache, ya._pending, ya._access, ya._last_manual):
+        state.clear()
+
+
 @pytest.fixture(autouse=True)
 def g(monkeypatch):
     fake = Google()
-    monkeypatch.setattr(config, "GOOGLE_OAUTH_CLIENT_ID", "cid")
-    monkeypatch.setattr(config, "GOOGLE_OAUTH_CLIENT_SECRET", "csecret")
+    monkeypatch.setattr(config, "HOMEAUTH_APP_API_KEY", API_KEY)
+    monkeypatch.setattr(config, "HOMEAUTH_PUBLIC_URL", HOMEAUTH_PUBLIC)
+    monkeypatch.setattr(homeauth, "_transport", httpx.MockTransport(fake.ha))
     monkeypatch.setattr(google, "_transport", httpx.MockTransport(fake))
     monkeypatch.setattr(vr, "_transport", httpx.MockTransport(_no_youtube))
     monkeypatch.setattr(video_routes, "_related_limiter", SlidingWindowLimiter(1000, 60))
-    for state in (google._client_state, vr._cache, vr._inflight, vr._client_state, ya._feeds):
-        state.clear()
+    _forget()
     # Feeds are shared by everyone who follows the channel: each test starts
     # with none read.
     with db._write(quiet=True) as conn:
         conn.execute("DELETE FROM youtube_feeds")
         conn.execute("DELETE FROM youtube_uploads")
     yield fake
-    for state in (google._client_state, vr._cache, vr._inflight, vr._client_state, ya._feeds):
-        state.clear()
+    _forget()
+
+
+@pytest.fixture
+def ha(g) -> HomeAuth:
+    return g.ha
 
 
 @pytest.fixture
@@ -280,41 +352,58 @@ def start(u, mode="web") -> str:
     return r.json()["url"]
 
 
-def callback(state, code=None, *, client=None, **extra):
-    params = {"state": state, **({"code": code} if code else {}), **extra}
-    return (client or TestClient(app)).get(CALLBACK, params=params, follow_redirects=False)
-
-
-def link(u, g, mode="app") -> httpx.Response:
-    state, code = g.authorize(start(u, mode))
-    r = callback(state, code)
-    assert r.status_code == (200 if mode == "app" else 303), r.text
-    return r
-
-
 def status(u) -> dict:
     r = u["c"].get("/api/youtube/link")
     assert r.status_code == 200, r.text
     return r.json()
 
 
+def link(u, g, mode="app") -> dict:
+    """Connect as a user would: MUSA sends them to HomeAuth, they connect
+    Google there, and the app asks MUSA once they're back. That answer says
+    it's syncing; the first sync has run by the time it returns."""
+    start(u, mode)
+    g.ha.connect(u["uid"], g.account)
+    s = status(u)
+    assert s["linked"] and s["state"] == "syncing", s
+    return s
+
+
+def later(u=None) -> None:
+    """A minute on: MUSA asks HomeAuth again."""
+    if u is None:
+        ya._link_cache.clear()
+    else:
+        ya._link_cache.pop(u["uid"], None)
+
+
 def rows(table: str, uid: str) -> list[dict]:
     return [dict(r) for r in db._get_conn().execute(f"SELECT * FROM {table} WHERE user_id = ?", (uid,))]
 
 
-# ── Link and status ────────────────────────────────────────────────────────────
+# ── Whether it's on ────────────────────────────────────────────────────────────
 
 
-def test_unconfigured_the_feature_is_off(user, monkeypatch):
-    monkeypatch.setattr(config, "GOOGLE_OAUTH_CLIENT_SECRET", "")
+@pytest.mark.parametrize("why", ["no api key", "no google in homeauth", "no youtube scope", "homeauth never answered"])
+def test_the_feature_is_off_until_homeauth_lets_musa_read_youtube(user, ha, monkeypatch, why):
+    if why == "no api key":
+        monkeypatch.setattr(config, "HOMEAUTH_APP_API_KEY", "")
+    elif why == "no google in homeauth":
+        ha.app["googleAvailable"] = False
+    elif why == "no youtube scope":
+        ha.app["googleScopes"] = ["openid", "email"]
+    else:
+        ha.down = True
     u = user()
     assert status(u) == {"available": False, "linked": False}
     assert u["c"].post("/api/youtube/link", json={"return": "web"}).status_code == 404
     assert u["c"].post("/api/youtube/sync").status_code == 404
     assert u["c"].get("/api/video/subscriptions").json() == {"items": []}
+    if why == "no api key":
+        assert ha.requests == []
 
 
-def test_everything_but_the_callback_needs_a_session():
+def test_everything_but_the_return_page_needs_a_session():
     c = TestClient(app)
     assert c.get("/api/youtube/link").status_code == 401
     assert c.post("/api/youtube/link", json={"return": "web"}).status_code == 401
@@ -323,59 +412,69 @@ def test_everything_but_the_callback_needs_a_session():
     assert c.get("/api/video/subscriptions").status_code == 401
     assert c.post("/api/video/recommended/nb-ex_m8C4I/dismiss").status_code == 401
     assert c.delete("/api/video/recommended/dismissed").status_code == 401
+    assert c.get("/api/youtube/return", params={"google": "connected"}).status_code == 200
 
 
-def test_configured_but_not_linked(user):
+def test_on_but_not_linked(user):
     u = user()
     assert status(u) == {"available": True, "linked": False}
     assert u["c"].post("/api/youtube/sync").status_code == 409
 
 
-def test_the_consent_url(user):
+def test_what_homeauth_says_about_musa_is_kept_a_minute(user, ha):
     u = user()
-    url = start(u)
-    parsed = urlparse(url)
-    assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == "https://accounts.google.com/o/oauth2/v2/auth"
-    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-    assert q["client_id"] == "cid"
-    assert q["redirect_uri"] == f"{config.PUBLIC_ORIGIN}/api/youtube/oauth/callback"
-    assert q["scope"] == "https://www.googleapis.com/auth/youtube.readonly"
-    assert (q["response_type"], q["access_type"], q["prompt"]) == ("code", "offline", "consent")
-    assert q["code_challenge_method"] == "S256" and len(q["code_challenge"]) == 43
-    assert len(q["state"]) >= 40
-    # Random every time, and only its hash is kept.
-    assert parse_qs(urlparse(start(u)).query)["state"][0] != q["state"]
-    kept = {r["state"] for r in rows("youtube_oauth_states", u["uid"])}
-    assert q["state"] not in kept and hashlib.sha256(q["state"].encode()).hexdigest() in kept
+    for _ in range(5):
+        status(u)
+    assert ha.calls("GET", "/api/apps/me") == 1
+    ya._app_cache["at"] -= ya._APP_FRESH_SEC
+    status(u)
+    assert ha.calls("GET", "/api/apps/me") == 2
+    # HomeAuth down: what it said last stands, asked again every 15 s at most.
+    ha.down = True
+    ya._app_cache["at"] -= ya._APP_FRESH_SEC
+    for _ in range(3):
+        assert u["c"].post("/api/youtube/link", json={"return": "web"}).status_code == 200
+    assert ha.calls("GET", "/api/apps/me") == 3
+    ya._app_cache["failed"] -= ya._APP_RETRY_SEC
+    ha.down = False
+    ha.app["googleAvailable"] = False
+    assert status(u) == {"available": False, "linked": False}
+    assert ha.calls("GET", "/api/apps/me") == 4
+
+
+# ── Connecting ─────────────────────────────────────────────────────────────────
+
+
+def test_connect_goes_to_homeauths_page(user, ha):
+    u = user()
+    for mode, back in (("web", f"{APP_URL}/videos"), ("app", f"{APP_URL}/api/youtube/return")):
+        parsed = urlparse(start(u, mode))
+        assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == f"{HOMEAUTH_PUBLIC}/connect/google"
+        assert parse_qs(parsed.query) == {"app": ["musa"], "return": [back]}
+    # Nothing to send back to: HomeAuth keeps them on its account page.
+    ha.app["appUrl"] = None
+    ya._app_cache.clear()
+    assert parse_qs(urlparse(start(u, "app")).query) == {"app": ["musa"]}
+    # Nothing about it is kept but that the user is on their way.
+    assert ha.calls("GET", r"/api/apps/me/google/.+") == 0
 
 
 def test_link_body_is_checked(user):
     u = user()
     assert u["c"].post("/api/youtube/link", json={"return": "tv"}).status_code == 422
-    assert u["c"].post("/api/youtube/link").status_code == 200  # web by default
+    assert u["c"].post("/api/youtube/link").json()["url"].endswith("%2Fvideos")  # web by default
 
 
-def test_a_user_keeps_few_sign_ins_in_progress(user):
-    u = user()
-    for _ in range(8):
-        start(u)
-    assert len(rows("youtube_oauth_states", u["uid"])) == ya._STATES_PER_USER
-
-
-def test_linking_from_the_app_syncs_and_shows_the_account(user, g):
+def test_connecting_shows_the_account_and_syncs(user, g):
     g.subs = [sub_item(1), sub_item(2)]
     g.likes = [like_item("lk000000001", 1)]
     g.feeds[cid(1)] = atom(cid(1), "Canal 1", [("up000000001", "Nuevo", ago(1), False)])
     u = user()
-    r = link(u, g, "app")
-    assert r.headers["content-type"].startswith("text/html")
-    assert "Cuenta conectada. Ya puedes volver a MUSA." in r.text
-    assert "<script" not in r.text and "#0d0420" in r.text
-    assert "default-src 'none'" in r.headers["content-security-policy"]
-    # The app's own Inter, from where the web build serves it.
-    assert "url(/fonts/inter-latin.woff2)" in r.text and "font-family:Inter" in r.text
-    assert "font-src 'self'" in r.headers["content-security-policy"]
-    assert r.headers["cache-control"] == "no-store"
+    start(u, "app")
+    assert status(u) == {"available": True, "linked": False}
+    g.ha.connect(u["uid"])
+    first = status(u)
+    assert first["linked"] and first["state"] == "syncing" and first["channel"] is None
     s = status(u)
     assert s["available"] and s["linked"] and s["state"] == "ok"
     assert s["channel"] == {"title": "Rafa", "thumbnail": "https://yt3.ggpht.com/me"}
@@ -385,187 +484,223 @@ def test_linking_from_the_app_syncs_and_shows_the_account(user, g):
     assert g.calls("www.youtube.com/feeds/videos.xml") == 2
 
 
-def test_linking_from_the_web_goes_back_to_the_videos_zone(user, g):
+def test_while_connecting_homeauth_is_asked_every_time(user, ha):
     u = user()
-    r = link(u, g, "web")
-    assert r.status_code == 303 and r.headers["location"] == "/videos?youtube=linked"
-    assert r.headers["referrer-policy"] == "no-referrer"
-    assert status(u)["linked"]
+    start(u, "web")
+    for _ in range(3):
+        assert status(u)["linked"] is False
+    assert ha.calls("GET", f"/api/apps/me/google/{u['uid']}") == 3
+    ha.connect(u["uid"])
+    assert status(u)["linked"] is True
+    # Linked, the answer is kept a minute again.
+    for _ in range(3):
+        status(u)
+    assert ha.calls("GET", f"/api/apps/me/google/{u['uid']}") == 4
 
 
-def test_a_failed_callback_says_so_both_ways(user, g):
+def test_otherwise_homeauths_answer_is_kept_a_minute(user, ha):
     u = user()
-    state, _ = g.authorize(start(u, "web"))
-    r = callback(state, error="access_denied")
-    assert r.status_code == 303 and r.headers["location"] == "/videos?youtube=error"
-    state, _ = g.authorize(start(u, "app"))
-    r = callback(state, "a-code-google-never-gave")
-    assert r.status_code == 400 and "No se ha podido conectar la cuenta" in r.text
-    assert "<script" not in r.text
+    assert status(u)["linked"] is False
+    # Connected in HomeAuth without going through MUSA: seen a minute later.
+    ha.connect(u["uid"])
+    assert status(u)["linked"] is False
+    later(u)
+    assert status(u)["linked"] is True
+    assert ha.calls("GET", f"/api/apps/me/google/{u['uid']}") == 2
+
+
+def test_a_google_account_musa_was_never_let_use_isnt_linked(user, ha):
+    u = user()
+    ha.connect(u["uid"])
+    ha.people[u["uid"]]["granted"] = False  # connected for another app
     assert status(u) == {"available": True, "linked": False}
+    ha.unknown.add(u["uid"])
+    later(u)
+    assert status(u) == {"available": True, "linked": False}
+    assert rows("youtube_links", u["uid"]) == []
 
 
-def test_the_state_is_used_once(user, g):
+@pytest.mark.parametrize("change", ["disconnected", "musa removed", "missing scopes", "revoked at google"])
+def test_whatever_homeauth_takes_away_is_revoked_until_connected_again(user, g, change):
+    g.subs = [sub_item(1)]
     u = user()
-    state, code = g.authorize(start(u, "app"))
-    assert callback(state, code).status_code == 200
-    # The same state again, even with a code Google would take: refused.
-    g.codes["fresh-code"] = next(iter(g.codes.values()), ("x", "y"))
-    r = callback(state, "fresh-code")
-    assert r.status_code == 400 and "No se ha podido" in r.text
+    link(u, g)
+    p = g.ha.people[u["uid"]]
+    if change == "disconnected":
+        p["connected"] = False
+    elif change == "musa removed":
+        p["granted"] = False
+    elif change == "missing scopes":
+        p["missing"] = ["https://www.googleapis.com/auth/youtube.force-ssl"]
+    else:
+        p["state"] = "revoked"
+    later(u)
+    s = status(u)
+    assert s["linked"] and s["state"] == "revoked"
+    assert s["subscriptions"] == 1, "what was read stays until disconnected"
+    # Revoked links wait for their owner; connecting again brings it back.
+    assert u["uid"] not in db.youtube_due(time.time() + 10 * 86400, 1000)
+    before = g.calls("www.googleapis.com/youtube/v3/channels")
+    link(u, g)
+    assert status(u)["state"] == "ok"
+    assert g.calls("www.googleapis.com/youtube/v3/channels") == before + 1
 
 
-def test_the_state_expires_after_ten_minutes(user, g):
-    assert ya.STATE_TTL_SEC == 600
+def test_homeauth_down_leaves_the_link_as_it_was(user, g):
+    u, v = user(), user()
+    link(u, g)
+    g.ha.down = True
+    later()
+    assert status(u)["state"] == "ok"
+    assert status(v) == {"available": True, "linked": False}
+
+
+def test_the_return_page(user):
+    c = TestClient(app)
+    for google_says, code, text in (
+        ("connected", 200, "Cuenta conectada. Ya puedes volver a MUSA."),
+        ("denied", 200, "No se ha conectado la cuenta. Ya puedes volver a MUSA."),
+        ("error", 400, "No se ha podido conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo."),
+        (None, 400, "No se ha podido conectar la cuenta."),
+    ):
+        r = c.get("/api/youtube/return", params={"google": google_says} if google_says else {})
+        assert r.status_code == code and text in r.text, google_says
+        assert r.headers["content-type"].startswith("text/html")
+        assert "<script" not in r.text and "#0d0420" in r.text
+        assert "default-src 'none'" in r.headers["content-security-policy"]
+        # The app's own Inter, from where the web build serves it.
+        assert "url(/fonts/inter-latin.woff2)" in r.text and "font-family:Inter" in r.text
+        assert "font-src 'self'" in r.headers["content-security-policy"]
+        assert r.headers["cache-control"] == "no-store"
+        assert r.headers["referrer-policy"] == "no-referrer"
+    # Whatever it's told, the page changes nothing.
     u = user()
-    state, code = g.authorize(start(u, "web"))
-    with db._write() as conn:
-        conn.execute("UPDATE youtube_oauth_states SET expires_at = ? WHERE user_id = ?", (time.time() - 1, u["uid"]))
-    r = callback(state, code)
-    # Expired, the state names nobody: the neutral page, and it is gone.
-    assert r.status_code == 400 and "No se ha podido" in r.text
-    assert rows("youtube_oauth_states", u["uid"]) == []
+    c.get("/api/youtube/return", params={"google": "connected"})
     assert status(u)["linked"] is False
-
-
-def test_unknown_or_missing_states_are_refused():
-    for params in ({"state": "made-up", "code": "x"}, {"code": "x"}, {}):
-        r = TestClient(app).get(CALLBACK, params=params, follow_redirects=False)
-        assert r.status_code == 400 and "No se ha podido" in r.text
-
-
-def test_pkce_the_verifier_must_match(user, g, monkeypatch):
-    u = user()
-    state, code = g.authorize(start(u, "app"))
-    with db._write() as conn:
-        conn.execute("UPDATE youtube_oauth_states SET verifier = 'not-the-one' WHERE user_id = ?", (u["uid"],))
-    assert callback(state, code).status_code == 400
-    assert status(u)["linked"] is False
-
-
-def test_without_the_scope_or_a_refresh_token_nothing_is_linked(user, g):
-    u = user()
-    g.scope = "openid"
-    state, code = g.authorize(start(u, "app"))
-    assert callback(state, code).status_code == 400
-    assert g.revoked, "a grant without the scope is given back"
-    g.scope, g.give_refresh = google.SCOPE, False
-    state, code = g.authorize(start(u, "app"))
-    assert callback(state, code).status_code == 400
-    assert status(u)["linked"] is False
-
-
-def test_the_state_links_its_own_user_and_a_web_session_must_match(user, g):
-    a, b = user(), user()
-    state, code = g.authorize(start(a, "app"))
-    # Whoever's browser finishes it, the state names a.
-    assert callback(state, code, client=b["c"]).status_code == 200
-    assert status(a)["linked"] and not status(b)["linked"]
-    # On the web, the browser coming back is the one that asked.
-    state, code = g.authorize(start(a, "web"))
-    r = callback(state, code, client=b["c"])
-    assert r.headers["location"] == "/videos?youtube=error"
+    assert TestClient(app).get("/api/youtube/oauth/callback").status_code == 404
 
 
 # ── Tokens ─────────────────────────────────────────────────────────────────────
 
 
-def test_refresh_tokens_are_encrypted_in_the_database(user, g):
+def test_access_tokens_come_from_homeauth_and_stay_in_memory(user, g):
     u = user()
     link(u, g)
-    plain = next(t for t in g.refresh_alive)
-    stored = rows("youtube_links", u["uid"])[0]["refresh_token"]
-    assert stored.startswith("v1.") and plain not in stored and "secret" not in stored
-    raw = pathlib.Path(db._DB_PATH).read_bytes() + pathlib.Path(db._DB_PATH + "-wal").read_bytes()
-    assert plain.encode() not in raw
-    assert token_box.open_(stored, u["uid"]) == plain
-    # Bound to its owner: on another user's row it doesn't open.
-    assert token_box.open_(stored, "someone-else") is None
-
-
-def test_access_tokens_are_refreshed_when_needed(user, g):
-    u = user()
-    link(u, g)
-    ya._access.pop(u["uid"])  # a restart
-    before = g.calls("oauth2.googleapis.com/token")
+    token_path = f"/api/apps/me/google/{u['uid']}/token"
+    assert g.ha.calls("POST", token_path) == 1
     asyncio.run(ya.sync(u["uid"], warm=False))
-    assert g.calls("oauth2.googleapis.com/token") == before + 1
-    assert status(u)["state"] == "ok"
-    # An access token Google stops taking: refreshed once, and the call goes on.
+    assert g.ha.calls("POST", token_path) == 1, "kept in memory until a minute before it expires"
+    ya._access[u["uid"]] = (ya._access[u["uid"]][0], time.monotonic() + 59)
+    asyncio.run(ya.sync(u["uid"], warm=False))
+    assert g.ha.calls("POST", token_path) == 2
+    # Nothing about it is written: no column, and not in the database files.
+    token = ya._access[u["uid"]][0]
+    assert not {"refresh_token", "access_token"} & set(rows("youtube_links", u["uid"])[0])
+    raw = pathlib.Path(db._DB_PATH).read_bytes() + pathlib.Path(db._DB_PATH + "-wal").read_bytes()
+    assert token.encode() not in raw and b"ya29." not in raw
+
+
+def test_a_token_google_refuses_is_asked_for_again_once(user, g):
+    u = user()
+    link(u, g)
+    token_path = f"/api/apps/me/google/{u['uid']}/token"
+    before = g.ha.calls("POST", token_path)
     g.access.clear()
     asyncio.run(ya.sync(u["uid"], warm=False))
-    assert g.calls("oauth2.googleapis.com/token") == before + 2
+    assert g.ha.calls("POST", token_path) == before + 1
     assert status(u)["state"] == "ok"
+    # HomeAuth hands the same one back: an error, tried again in an hour, and
+    # not revoked, which only HomeAuth says.
+    g.ha.keep_tokens = True
+    asyncio.run(ya.sync(u["uid"], warm=False))
+    g.access.clear()
+    asyncio.run(ya.sync(u["uid"], warm=False))
+    assert status(u)["state"] == "error"
 
 
-def test_a_dead_refresh_token_is_revoked(user, g):
+@pytest.mark.parametrize("http,code", [(404, "not_connected"), (403, "not_granted"), (409, "missing_scopes"),
+                                       (410, "revoked"), (410, None), (403, None)])
+def test_tokens_homeauth_refuses_for_good_leave_it_revoked(user, g, http, code):
     g.subs = [sub_item(1)]
     u = user()
     link(u, g)
-    g.kill()
-    ya._access.pop(u["uid"])
+    ya._access.clear()
+    g.ha.token_refusal = (http, code)
     asyncio.run(ya.sync(u["uid"], warm=False))
-    s = status(u)
-    assert s["linked"] and s["state"] == "revoked"
-    assert s["subscriptions"] == 1, "what was read stays until disconnected"
-    assert rows("youtube_links", u["uid"])[0]["refresh_token"] is None
-    # Revoked links wait for their owner; connecting again brings it back.
-    assert u["uid"] not in db.youtube_due(time.time() + 10 * 86400, 1000)
+    row = rows("youtube_links", u["uid"])[0]
+    assert row["state"] == "revoked" and row["subscriptions"] == 1
+
+
+@pytest.mark.parametrize("http,code", [(503, "google_unavailable"), (429, None), (500, None), (401, None)])
+def test_trouble_getting_a_token_is_an_error_tried_again_in_an_hour(user, g, http, code):
+    u = user()
     link(u, g)
+    ya._access.clear()
+    g.ha.token_refusal = (http, code)
+    asyncio.run(ya.sync(u["uid"], warm=False))
+    row = rows("youtube_links", u["uid"])[0]
+    assert row["state"] == "error"
+    assert 3500 < row["next_sync_at"] - time.time() <= 3600
+    g.ha.token_refusal = None
+    asyncio.run(ya.sync(u["uid"], warm=False))
     assert status(u)["state"] == "ok"
 
 
-def test_a_key_that_changed_reads_as_revoked(user, g, monkeypatch):
+def test_homeauth_unreachable_for_a_token_is_an_error(user, g):
     u = user()
     link(u, g)
-    ya._access.pop(u["uid"])
-    monkeypatch.setattr(config, "GOOGLE_OAUTH_TOKEN_KEY", "another key")
-    monkeypatch.setattr(token_box, "_box", {})
+    ya._access.clear()
+    g.ha.down = True
     asyncio.run(ya.sync(u["uid"], warm=False))
-    assert status(u)["state"] == "revoked"
+    assert rows("youtube_links", u["uid"])[0]["state"] == "error"
+
+
+def test_feature_turned_off_in_homeauth_asks_what_musa_may_use_again(user, g):
+    u = user()
+    link(u, g)
+    ya._access.clear()
+    g.ha.app["googleAvailable"] = False
+    asyncio.run(ya.sync(u["uid"], warm=False))
+    assert rows("youtube_links", u["uid"])[0]["state"] == "error"
+    assert status(u) == {"available": False, "linked": False}
 
 
 def test_trouble_at_google_is_an_error_tried_again_in_an_hour(user, g):
     u = user()
     link(u, g)
-    g.api_status = 403
-    g.api_reason = "quotaExceeded"
-    asyncio.run(ya.sync(u["uid"], warm=False))
-    assert status(u)["state"] == "error"
-    row = rows("youtube_links", u["uid"])[0]
-    assert "quotaExceeded" in row["error"]
-    assert 3500 < row["next_sync_at"] - time.time() <= 3600
-    g.api_status = None
-    asyncio.run(ya.sync(u["uid"], warm=False))
-    assert status(u)["state"] == "ok"
-
-
-def test_linking_again_revokes_the_previous_grant(user, g):
-    u = user()
-    link(u, g)
-    first = next(iter(g.refresh_alive))
-    link(u, g)
-    assert first in g.revoked
+    for reason in ("quotaExceeded", "insufficientPermissions"):
+        g.api_status = 403
+        g.api_reason = reason
+        asyncio.run(ya.sync(u["uid"], warm=False))
+        assert status(u)["state"] == "error"
+        row = rows("youtube_links", u["uid"])[0]
+        assert reason in row["error"]
+        assert 3500 < row["next_sync_at"] - time.time() <= 3600
+        g.api_status = None
+        asyncio.run(ya.sync(u["uid"], warm=False))
+        assert status(u)["state"] == "ok"
 
 
 # ── Disconnect ─────────────────────────────────────────────────────────────────
 
 
-def test_disconnecting_revokes_and_wipes_everything(user, g):
+def test_disconnecting_takes_musa_off_in_homeauth_and_wipes_everything(user, g):
     g.subs = [sub_item(1), sub_item(2)]
     g.likes = [like_item("lk000000001", 1)]
     g.feeds[cid(1)] = atom(cid(1), "Canal 1", [("up000000001", "Nuevo", ago(1), False)])
     u, other = user(), user()
     link(u, g)
     link(other, g)
-    token = token_box.open_(rows("youtube_links", u["uid"])[0]["refresh_token"], u["uid"])
     assert u["c"].post("/api/video/recommended/up000000001/dismiss").status_code == 204
-    start(u)
     r = u["c"].delete("/api/youtube/link")
     assert r.status_code == 204 and r.content == b""
-    assert token in g.revoked
-    for table in ("youtube_links", "youtube_subscriptions", "youtube_likes", "youtube_oauth_states", "video_dismissed"):
+    assert g.ha.calls("DELETE", f"/api/apps/me/google/{u['uid']}") == 1
+    # MUSA's grant goes; the Google connection stays in HomeAuth for the
+    # user's other apps.
+    assert g.ha.people[u["uid"]]["granted"] is False and g.ha.people[u["uid"]]["connected"] is True
+    for table in ("youtube_links", "youtube_subscriptions", "youtube_likes", "video_dismissed"):
         assert rows(table, u["uid"]) == [], table
+    assert u["uid"] not in ya._access
     assert status(u) == {"available": True, "linked": False}
     assert u["c"].get("/api/video/subscriptions").json() == {"items": []}
     # The other user keeps theirs, and the channels they follow keep their feeds.
@@ -573,13 +708,21 @@ def test_disconnecting_revokes_and_wipes_everything(user, g):
     assert db._get_conn().execute("SELECT 1 FROM youtube_uploads WHERE channel_id = ?", (cid(1),)).fetchone()
 
 
-def test_a_failed_revoke_still_disconnects(user, g):
+def test_disconnecting_while_homeauth_cant_be_told_changes_nothing(user, g):
     u = user()
     link(u, g)
-    g.revoke_status = 503
+    for trouble in ("down", 503):
+        g.ha.down = trouble == "down"
+        g.ha.unlink_status = 503 if trouble == 503 else 204
+        assert u["c"].delete("/api/youtube/link").status_code == 503
+        assert rows("youtube_links", u["uid"])
+    g.ha.down, g.ha.unlink_status = False, 204
     assert u["c"].delete("/api/youtube/link").status_code == 204
     assert status(u)["linked"] is False
     assert u["c"].delete("/api/youtube/link").status_code == 204  # nothing left: still 204
+    # HomeAuth not knowing the user, or the feature off there: nothing to undo.
+    g.ha.unlink_status = 404
+    assert u["c"].delete("/api/youtube/link").status_code == 204
 
 
 def test_a_sync_that_ends_after_a_disconnect_writes_nothing(user, g):
@@ -967,21 +1110,46 @@ def test_dismissed_are_capped(user, monkeypatch):
     assert set(db.video_dismissed(u["uid"])) == {"dd000000002", "dd000000003", "dd000000004"}
 
 
-def test_migration_creates_the_tables_on_an_older_database():
+def test_migrations_create_the_tables_and_keep_no_google_token():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.executescript(db._SCHEMA)
     db._run_migrations(conn)
     conn.execute("UPDATE schema_meta SET version = 15")
-    for t in ("youtube_links", "youtube_oauth_states", "youtube_subscriptions", "youtube_likes",
+    for t in ("youtube_links", "youtube_subscriptions", "youtube_likes",
               "youtube_feeds", "youtube_uploads", "video_dismissed"):
         conn.execute(f"DROP TABLE {t}")
     db._run_migrations(conn)
-    assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] >= 16
+    assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] >= 17
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
-    assert {"youtube_links", "youtube_oauth_states", "youtube_subscriptions", "youtube_likes",
+    assert {"youtube_links", "youtube_subscriptions", "youtube_likes",
             "youtube_feeds", "youtube_uploads", "video_dismissed", "idx_youtube_uploads_time"} <= names
+    assert "youtube_oauth_states" not in names
+    assert "refresh_token" not in {r[1] for r in conn.execute("PRAGMA table_info(youtube_links)")}
     assert not {"youtube_links", "video_dismissed"} & set(db.WATCHED_TABLES)
+
+
+def test_the_move_to_homeauth_keeps_what_was_synced():
+    """A database from when MUSA did its own sign-in: the sign-ins in
+    progress and the refresh tokens go; the rest stays."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(db._SCHEMA)
+    for version, fn in db._MIGRATIONS:
+        if version <= 16:
+            fn(conn)
+    conn.execute("CREATE TABLE schema_meta (version INTEGER NOT NULL)")
+    conn.execute("INSERT INTO schema_meta (version) VALUES (16)")
+    conn.execute(
+        "INSERT INTO youtube_links (user_id, link_id, refresh_token, channel_title, state, subscriptions, likes,"
+        " linked_at, next_sync_at) VALUES ('u1', 'l1', 'v1.sealed', 'Rafa', 'ok', 3, 4, '2026-12-20', 0)")
+    conn.execute("INSERT INTO youtube_oauth_states VALUES ('h', 'u1', 'web', 'v', 0)")
+    conn.execute("INSERT INTO youtube_subscriptions (user_id, channel_id) VALUES ('u1', ?)", (cid(1),))
+    db._run_migrations(conn)
+    row = dict(conn.execute("SELECT * FROM youtube_links").fetchone())
+    assert "refresh_token" not in row
+    assert (row["link_id"], row["channel_title"], row["subscriptions"], row["likes"]) == ("l1", "Rafa", 3, 4)
+    assert conn.execute("SELECT COUNT(*) FROM youtube_subscriptions").fetchone()[0] == 1
 
 
 def test_the_client_module_reads_google_errors(monkeypatch):
@@ -999,12 +1167,52 @@ def test_the_client_module_reads_google_errors(monkeypatch):
 
     async def main():
         google._client_state.clear()
-        with pytest.raises(google.Revoked):
+        with pytest.raises(google.GoogleError) as e:
             await google.api("t", "channels", {})
+        assert e.value.reason == "insufficientPermissions" and not isinstance(e.value, google.Unauthorized)
         with pytest.raises(google.Unauthorized):
             await google.api("t", "videos", {})
         with pytest.raises(google.GoogleError) as e:
             await google.api("t", "subscriptions", {})
-        assert e.value.reason == "quotaExceeded" and not isinstance(e.value, google.Revoked)
+        assert e.value.reason == "quotaExceeded"
 
     asyncio.run(main())
+
+
+def test_the_homeauth_client_reads_its_answers(monkeypatch):
+    answers = {
+        "/api/apps/me": (200, {"name": "musa", "appUrl": "https://musa.test/", "googleScopes": ["a", 3, "b"],
+                               "googleAvailable": True}),
+        "/api/apps/me/google/u%2F1": (200, {"connected": True, "granted": True, "email": "a@b.c", "state": "ok",
+                                            "missingScopes": []}),
+        "/api/apps/me/google/gone": (404, {"status": 404}),
+        "/api/apps/me/google/u%2F1/token": (200, {"accessToken": "ya29.x", "expiresIn": 1200, "scopes": ["a"],
+                                                  "email": "a@b.c"}),
+        "/api/apps/me/google/off/token": (404, {"status": 404, "code": "feature_off"}),
+        "/api/apps/me/google/old/token": (410, {"status": 410, "error": "Gone"}),
+        "/api/apps/me/google/busy/token": (429, {"status": 429}),
+    }
+    seen = []
+
+    def h(request):
+        seen.append(request.headers.get("x-api-key"))
+        status, body = answers[request.url.raw_path.decode()]
+        return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(config, "HOMEAUTH_APP_API_KEY", "k")
+    monkeypatch.setattr(homeauth, "_transport", httpx.MockTransport(h))
+    assert homeauth.app_info() == homeauth.AppInfo("musa", "https://musa.test", ("a", "b"), True)
+    got = homeauth.google_link("u/1")
+    assert got.usable and got.email == "a@b.c"
+    assert homeauth.google_link("gone") is None
+    assert homeauth.google_token("u/1") == homeauth.GoogleToken("ya29.x", 1200, ("a",))
+    for who, code in (("off", "feature_off"), ("old", "revoked"), ("busy", None)):
+        with pytest.raises(homeauth.HomeAuthError) as e:
+            homeauth.google_token(who)
+        assert e.value.reason == code, who
+    assert set(seen) == {"k"}
+    for link, why in ((homeauth.GoogleLink(False, False, None, None, ()), "not_connected"),
+                      (homeauth.GoogleLink(True, False, None, "ok", ()), "not_granted"),
+                      (homeauth.GoogleLink(True, True, None, "ok", ("x",)), "missing_scopes"),
+                      (homeauth.GoogleLink(True, True, None, "revoked", ()), "revoked")):
+        assert not link.usable and link.why_not == why

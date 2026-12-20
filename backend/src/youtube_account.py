@@ -3,10 +3,11 @@
 Google account, read-only, and MUSA reads their subscriptions and liked videos
 once a day to shape their Vídeos zone.
 
-- The sign-in is OAuth's web flow with PKCE. `state` is random, used once, valid
-  for 10 minutes and names the user and where to send them back.
-- The refresh token is sealed at rest (src/token_box.py); access tokens live in
-  memory only.
+- The link lives in HomeAuth: its page signs the user in with Google, and it
+  keeps the refresh token. MUSA sends the user there and asks HomeAuth whether
+  the account is connected and let to MUSA, and for an access token when it
+  needs one. Access tokens live in memory only; MUSA never sees a refresh
+  token.
 - A user's token is only ever used to read that user's channel, subscriptions
   and likes, through src/google_youtube.py. Never for yt-dlp, search or anyone
   else.
@@ -16,13 +17,11 @@ once a day to shape their Vídeos zone.
 from __future__ import annotations
 
 import asyncio
-import base64
 import functools
-import hashlib
 import logging
 import random
 import re
-import secrets
+import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -30,16 +29,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
-from src import config, db, token_box
+from src import config, db, homeauth
 from src import google_youtube as google
 from src import video_stream as vs
 
 log = logging.getLogger("uvicorn.error")
 
-STATE_TTL_SEC = 600
-_STATES_PER_USER = 5
 SUBSCRIPTIONS_MAX = 2000
 LIKES_MAX = 1000
 _PAGE = 50
@@ -67,14 +64,6 @@ _DURATION_RE = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?
 _SHORT_TITLE_RE = re.compile(r"#shorts?\b", re.IGNORECASE)
 
 
-def available() -> bool:
-    return bool(config.GOOGLE_OAUTH_CLIENT_ID and config.GOOGLE_OAUTH_CLIENT_SECRET)
-
-
-def redirect_uri() -> str:
-    return f"{config.PUBLIC_ORIGIN}/api/youtube/oauth/callback"
-
-
 def _iso(value: str | None) -> str | None:
     """`2026-12-20T10:53:00Z`, from any ISO 8601 time."""
     if not value:
@@ -92,94 +81,179 @@ def _describe(e: BaseException) -> str:
     return (" ".join(str(e).split()) or type(e).__name__)[:200]
 
 
-# ── Sign-in ────────────────────────────────────────────────────────────────────
+class Revoked(google.GoogleError):
+    """HomeAuth won't give MUSA a token for the user any more: they
+    disconnected Google there, took MUSA off it, Google refused the grant, or
+    MUSA now needs a scope they didn't give. Only connecting again fixes it."""
 
 
-def _state_key(state: str) -> str:
-    # Only a hash is kept: the database alone can't finish someone's sign-in.
-    return hashlib.sha256(state.encode()).hexdigest()
+# ── HomeAuth ───────────────────────────────────────────────────────────────────
+
+# What HomeAuth says about this app (GET /api/apps/me), asked again after a
+# minute. While HomeAuth doesn't answer, the last answer stands, and it is
+# tried again every 15 seconds at most.
+_APP_FRESH_SEC = 60
+_APP_RETRY_SEC = 15
+_app_cache: dict[str, Any] = {}
+_app_lock = threading.Lock()
+
+# What HomeAuth says about each user's account, kept a minute; not while they
+# are on their way to connect it (`_pending`), so the app sees it at once.
+_LINK_FRESH_SEC = 60
+_PENDING_SEC = 600
+_LINKS_KEPT = 4096
+_link_cache: dict[str, tuple[float, homeauth.GoogleLink | None]] = {}
+_pending: dict[str, float] = {}
+_UNKNOWN = object()
+
+# Where HomeAuth sends the phone and desktop apps' browser at the end.
+RETURN_PATH = "/api/youtube/return"
+_GONE = {homeauth.NOT_CONNECTED, homeauth.NOT_GRANTED, homeauth.MISSING_SCOPES, homeauth.REVOKED}
 
 
-def _b64(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+def _app_info() -> homeauth.AppInfo | None:
+    """This app as HomeAuth knows it; None when it was never heard from."""
+    if not config.HOMEAUTH_APP_API_KEY:
+        return None
+    now = time.monotonic()
+    known = _app_cache.get("info")
+    if known is not None and now - _app_cache["at"] < _APP_FRESH_SEC:
+        return known
+    if now - _app_cache.get("failed", -_APP_RETRY_SEC) < _APP_RETRY_SEC:
+        return known
+    # One asks; the rest go on with what is known, or wait when nothing is.
+    if not _app_lock.acquire(blocking=known is None):
+        return known
+    try:
+        if _app_cache.get("info") is not None and time.monotonic() - _app_cache["at"] < _APP_FRESH_SEC:
+            return _app_cache["info"]
+        try:
+            info = homeauth.app_info()
+        except homeauth.HomeAuthError as e:
+            log.warning("HomeAuth didn't say what MUSA may use: %s", _describe(e))
+            _app_cache["failed"] = time.monotonic()
+            return _app_cache.get("info")
+        _app_cache.update(info=info, at=time.monotonic())
+        _app_cache.pop("failed", None)
+        return info
+    finally:
+        _app_lock.release()
 
 
-def start_link(user_id: str, return_mode: str) -> str:
-    """Google's consent page for this user, coming back to `return_mode`."""
-    state = secrets.token_urlsafe(32)
-    verifier = secrets.token_urlsafe(64)
-    now = time.time()
-    db.youtube_state_put(
-        _state_key(state), user_id=user_id, return_mode=return_mode, verifier=verifier,
-        expires_at=now + STATE_TTL_SEC, now=now, keep=_STATES_PER_USER,
-    )
-    challenge = _b64(hashlib.sha256(verifier.encode()).digest())
-    return google.auth_url(state=state, challenge=challenge, redirect_uri=redirect_uri())
+def _forget_app() -> None:
+    """Ask HomeAuth again next time."""
+    _app_cache.pop("failed", None)
+    if "info" in _app_cache:
+        _app_cache["at"] = -_APP_FRESH_SEC
 
 
-class LinkFailed(Exception):
+def available() -> bool:
+    """HomeAuth has a Google client, and lets MUSA read YouTube with it."""
+    info = _app_info()
+    return bool(info and info.google_available and info.name and google.SCOPE in info.google_scopes)
+
+
+def connect_page() -> str:
+    """HomeAuth's page that connects a Google account to an app."""
+    return f"{config.HOMEAUTH_PUBLIC_URL}/connect/google"
+
+
+def connect_url(user_id: str, return_mode: str) -> str | None:
+    """Where to send the user to connect their account: HomeAuth's page,
+    which goes on to Google's and then back to the web's Vídeos zone or, for
+    the apps, to the return page. None when the feature is off."""
+    info = _app_info()
+    if not available() or info is None:
+        return None
+    query = {"app": info.name}
+    # HomeAuth only sends people back under the app_url it has for MUSA.
+    # Without one, they end on HomeAuth's account page.
+    if info.app_url:
+        query["return"] = info.app_url + ("/videos" if return_mode == "web" else RETURN_PATH)
+    now = time.monotonic()
+    if len(_pending) > _LINKS_KEPT:
+        for k in [k for k, until in _pending.items() if until <= now]:
+            _pending.pop(k, None)
+    _pending[user_id] = now + _PENDING_SEC
+    return f"{connect_page()}?{urlencode(query)}"
+
+
+def _homeauth_link(user_id: str) -> homeauth.GoogleLink | None | object:
+    """HomeAuth's word on the user's account: None for a user it doesn't
+    know, _UNKNOWN when it didn't answer."""
+    now = time.monotonic()
+    hit = _link_cache.get(user_id)
+    if hit and now - hit[0] < _LINK_FRESH_SEC and _pending.get(user_id, 0) <= now:
+        return hit[1]
+    try:
+        got = homeauth.google_link(user_id)
+    except homeauth.HomeAuthError as e:
+        log.info("HomeAuth didn't say whether %s is connected: %s", user_id, _describe(e))
+        return _UNKNOWN
+    if len(_link_cache) >= _LINKS_KEPT:
+        _link_cache.clear()
+    _link_cache[user_id] = (now, got)
+    return got
+
+
+async def _reconcile(user_id: str) -> bool:
+    """Bring MUSA's link in line with HomeAuth's. True when it just became
+    usable (new, or connected again) and wants its first sync."""
+    got = await asyncio.to_thread(_homeauth_link, user_id)
+    if got is _UNKNOWN:
+        return False  # what MUSA has stands until HomeAuth answers
+    link = await asyncio.to_thread(db.youtube_link, user_id)
+    if isinstance(got, homeauth.GoogleLink) and got.usable:
+        _pending.pop(user_id, None)
+        if link is None:
+            return await asyncio.to_thread(
+                db.youtube_link_create, user_id, link_id=uuid.uuid4().hex, next_sync_at=time.time())
+        if link["state"] == db.YOUTUBE_REVOKED:
+            return await asyncio.to_thread(
+                db.youtube_link_update, user_id, link["link_id"],
+                state=db.YOUTUBE_OK, error=None, next_sync_at=time.time())
+        return False
+    # Not (or no longer) usable. Never linked here: nothing to say. Linked:
+    # revoked, with what was read kept, until they connect again or
+    # disconnect.
+    if link is not None and link["state"] != db.YOUTUBE_REVOKED:
+        why = got.why_not if isinstance(got, homeauth.GoogleLink) else homeauth.NOT_CONNECTED
+        await _mark_revoked(user_id, link, why)
+    return False
+
+
+async def status(user_id: str) -> tuple[dict, bool]:
+    """GET /api/youtube/link, and whether a first sync should start now."""
+    if not await asyncio.to_thread(available):
+        return {"available": False, "linked": False}, False
+    start = await _reconcile(user_id)
+    out = await asyncio.to_thread(_view, user_id)
+    if start and out["linked"]:
+        out["state"] = "syncing"
+    return out, start
+
+
+class HomeAuthDown(Exception):
     pass
 
 
-async def finish_link(state: str | None, code: str | None, error: str | None,
-                      session_user: str | None = None) -> tuple[str | None, str | None, bool]:
-    """Google sent the user back. Returns (return_mode, user_id, linked); the
-    first two are None when `state` names no sign-in in progress."""
-    row = await asyncio.to_thread(db.youtube_state_take, _state_key(state), time.time()) if state else None
-    if row is None:
-        return None, None, False
-    mode, user_id = row["return_mode"], row["user_id"]
-    try:
-        # The web flow happens in the browser that asked, so its session, if
-        # it has one, must be the one that asked.
-        if mode == "web" and session_user is not None and session_user != user_id:
-            raise LinkFailed("signed in as someone else")
-        if error or not code:
-            raise LinkFailed(f"google: {error or 'no code'}")
-        tokens = await google.exchange(code, row["verifier"], redirect_uri())
-        if google.SCOPE not in tokens.scope.split():
-            await _revoke_quietly(tokens.access_token)
-            raise LinkFailed("the YouTube scope wasn't granted")
-        if not tokens.refresh_token:
-            raise LinkFailed("no refresh token came back")
-        link_id = uuid.uuid4().hex
-        old = await asyncio.to_thread(
-            db.youtube_link_save, user_id, link_id=link_id,
-            refresh_token=token_box.seal(tokens.refresh_token, user_id), next_sync_at=time.time(),
-        )
-        _access[user_id] = (tokens.access_token, time.monotonic() + tokens.expires_in, link_id)
-        previous = token_box.open_(old["refresh_token"], user_id) if old else None
-        if previous and previous != tokens.refresh_token:
-            await _revoke_quietly(previous)
-        return mode, user_id, True
-    except (LinkFailed, google.GoogleError) as e:
-        log.warning("youtube link for %s failed: %s", user_id, _describe(e))
-        return mode, user_id, False
-
-
-async def _revoke_quietly(token: str) -> None:
-    try:
-        await asyncio.wait_for(google.revoke(token), timeout=5.0)
-    except Exception as e:
-        log.info("youtube revoke failed (ignored): %s", _describe(e))
-
-
 async def unlink(user_id: str) -> None:
-    """Forget everything read from the account, then revoke the grant at
-    Google (a failure there is ignored)."""
-    old = await asyncio.to_thread(db.youtube_unlink, user_id)
-    _access.pop(user_id, None)
-    _last_manual.pop(user_id, None)
+    """MUSA stops using the account: HomeAuth drops MUSA's grant (the Google
+    connection stays there, for the user's other apps), then everything read
+    from it goes. When HomeAuth can't be told, nothing changes."""
+    if config.HOMEAUTH_APP_API_KEY:
+        try:
+            await asyncio.to_thread(homeauth.google_unlink, user_id)
+        except homeauth.HomeAuthError as e:
+            log.warning("HomeAuth didn't take MUSA off %s's Google account: %s", user_id, _describe(e))
+            raise HomeAuthDown(str(e)) from e
+    await asyncio.to_thread(db.youtube_unlink, user_id)
+    for memory in (_access, _last_manual, _link_cache, _pending):
+        memory.pop(user_id, None)
     await asyncio.to_thread(db.youtube_prune_feeds)
-    token = token_box.open_(old["refresh_token"], user_id) if old else None
-    if token:
-        await _revoke_quietly(token)
 
 
-def view(user_id: str) -> dict:
-    """GET /api/youtube/link."""
-    if not available():
-        return {"available": False, "linked": False}
+def _view(user_id: str) -> dict:
     link = db.youtube_link(user_id)
     if link is None:
         return {"available": True, "linked": False}
@@ -195,30 +269,37 @@ def view(user_id: str) -> dict:
     }
 
 
+def view(user_id: str) -> dict:
+    """The link as MUSA has it, without asking HomeAuth about the user."""
+    return _view(user_id) if available() else {"available": False, "linked": False}
+
+
 def linked(user_id: str) -> bool:
     return available() and db.youtube_link(user_id) is not None
 
 
 # ── Tokens ─────────────────────────────────────────────────────────────────────
 
-# user_id -> (access token, monotonic expiry, link_id). Never written to disk.
-_access: dict[str, tuple[str, float, str]] = {}
+# user_id -> (access token, monotonic expiry). Never written to disk.
+_access: dict[str, tuple[str, float]] = {}
 
 
-async def _access_token(user_id: str, link: dict, *, fresh: bool = False) -> str:
+async def _access_token(user_id: str, *, fresh: bool = False) -> str:
     hit = _access.get(user_id)
-    if not fresh and hit and hit[2] == link["link_id"] and hit[1] > time.monotonic() + 60:
+    if not fresh and hit and hit[1] > time.monotonic() + 60:
         return hit[0]
-    refresh = token_box.open_(link["refresh_token"], user_id)
-    if refresh is None:
-        raise google.Revoked("no refresh token that can be read")
-    tokens = await google.refresh(refresh)
-    if tokens.refresh_token and tokens.refresh_token != refresh:
-        sealed = token_box.seal(tokens.refresh_token, user_id)
-        await asyncio.to_thread(db.youtube_link_update, user_id, link["link_id"], refresh_token=sealed)
-        link["refresh_token"] = sealed
-    _access[user_id] = (tokens.access_token, time.monotonic() + tokens.expires_in, link["link_id"])
-    return tokens.access_token
+    try:
+        token = await asyncio.to_thread(homeauth.google_token, user_id)
+    except homeauth.HomeAuthError as e:
+        _access.pop(user_id, None)
+        if e.reason in _GONE:
+            raise Revoked(f"homeauth: {e.reason}", status=e.status_code, reason=e.reason) from e
+        if e.reason == homeauth.FEATURE_OFF:
+            _forget_app()
+        raise google.GoogleError(f"homeauth: {_describe(e)} ({e.reason})", status=e.status_code,
+                                 reason=e.reason) from e
+    _access[user_id] = (token.access_token, time.monotonic() + token.expires_in)
+    return token.access_token
 
 
 # ── Sync ───────────────────────────────────────────────────────────────────────
@@ -288,21 +369,19 @@ async def _pages(call: Call, resource: str, params: dict, cap: int, parse, key: 
     return out[:cap]
 
 
-async def _caller(user_id: str, link: dict) -> Call:
-    """Data API calls with this user's own token: refreshed when needed, and
-    once more when Google refuses it. Never anyone else's."""
-    token = await _access_token(user_id, link)
+async def _caller(user_id: str) -> Call:
+    """Data API calls with this user's own token, asked of HomeAuth again
+    when Google refuses it. Never anyone else's. Refused twice, it's an
+    error like any other: only HomeAuth says the account is gone."""
+    token = await _access_token(user_id)
 
     async def call(resource: str, params: dict) -> dict:
         nonlocal token
         try:
             return await google.api(token, resource, params)
         except google.Unauthorized:
-            token = await _access_token(user_id, link, fresh=True)
-            try:
-                return await google.api(token, resource, params)
-            except google.Unauthorized as e:
-                raise google.Revoked(str(e)) from e
+            token = await _access_token(user_id, fresh=True)
+            return await google.api(token, resource, params)
 
     return call
 
@@ -310,19 +389,21 @@ async def _caller(user_id: str, link: dict) -> Call:
 async def _mark_revoked(user_id: str, link: dict, why: object) -> None:
     log.info("youtube account of %s revoked: %s", user_id, why)
     _access.pop(user_id, None)
+    # HomeAuth is asked afresh next time, so connecting again shows at once.
+    _link_cache.pop(user_id, None)
     await asyncio.to_thread(db.youtube_link_update, user_id, link["link_id"],
-                            state=db.YOUTUBE_REVOKED, refresh_token=None, error=None)
+                            state=db.YOUTUBE_REVOKED, error=None)
 
 
-async def _read_account(user_id: str, link: dict) -> dict:
-    call = await _caller(user_id, link)
+async def _read_account(user_id: str) -> dict:
+    call = await _caller(user_id)
 
     async def or_nothing(resource: str, params: dict, cap: int, parse, key: str) -> list[dict]:
         # An account with no YouTube channel has nothing to list.
         try:
             return await _pages(call, resource, params, cap, parse, key)
         except google.GoogleError as e:
-            if isinstance(e, google.Revoked) or e.reason not in ("youtubeSignupRequired", "channelNotFound"):
+            if isinstance(e, Revoked) or e.reason not in ("youtubeSignupRequired", "channelNotFound"):
                 raise
             return []
 
@@ -345,17 +426,17 @@ def _next_sync() -> float:
 async def sync(user_id: str, *, warm: bool = True) -> None:
     """Read the user's account again. Never raises: a dead grant leaves the
     link `revoked`, anything else `error`, to be tried again in an hour."""
-    if user_id in _syncing or not available():
+    if user_id in _syncing:
         return
     _syncing.add(user_id)
     stored = False
     try:
         link = await asyncio.to_thread(db.youtube_link, user_id)
-        if link is None:
+        if link is None or not await asyncio.to_thread(available):
             return
         try:
-            account = await _read_account(user_id, link)
-        except google.Revoked as e:
+            account = await _read_account(user_id)
+        except Revoked as e:
             await _mark_revoked(user_id, link, e)
             return
         except Exception as e:
@@ -619,7 +700,7 @@ async def _liked(call: Call, link: dict) -> dict:
     try:
         tracks = await _items(call, LIKED)
     except google.GoogleError as e:
-        if isinstance(e, google.Revoked) or e.status != 404:
+        if isinstance(e, Revoked) or e.status != 404:
             raise
         # An account whose likes don't answer as a playlist: the same videos
         # through the rating they were given.
@@ -631,13 +712,13 @@ async def _liked(call: Call, link: dict) -> dict:
 
 async def _listing(user_id: str, link: dict, list_id: str) -> Listing:
     try:
-        call = await _caller(user_id, link)
+        call = await _caller(user_id)
         if list_id == LIKED:
             return Listing(await _liked(call, link), linked=True)
         try:
             found = await call("playlists", {"part": "snippet,status", "id": list_id, "maxResults": 1})
         except google.GoogleError as e:
-            if isinstance(e, google.Revoked) or e.status not in (403, 404):
+            if isinstance(e, Revoked) or e.status not in (403, 404):
                 raise
             return Listing(linked=True, hidden=True)
         item = next(iter(found.get("items") or ()), None)
@@ -649,12 +730,12 @@ async def _listing(user_id: str, link: dict, list_id: str) -> Listing:
         try:
             tracks = await _items(call, list_id)
         except google.GoogleError as e:
-            if isinstance(e, google.Revoked) or e.status not in (403, 404):
+            if isinstance(e, Revoked) or e.status not in (403, 404):
                 raise
             raise PlaylistUnreadable(NOT_YOURS) from e
         return Listing(_playlist(snippet.get("title"), snippet.get("description"), snippet.get("channelTitle"),
                                  _thumb(snippet), tracks), linked=True)
-    except google.Revoked as e:
+    except Revoked as e:
         await _mark_revoked(user_id, link, e)
         if list_id == LIKED:
             raise PlaylistUnreadable(RELINK) from e
@@ -686,7 +767,7 @@ def playlist_listing(user_id: str, url: str) -> Listing:
 async def tick() -> None:
     """Who is due for their daily sync (a few at a time), then the stalest
     feeds of every followed channel."""
-    if not available():
+    if not await asyncio.to_thread(available):
         return
     for user_id in await asyncio.to_thread(db.youtube_due, time.time(), _SYNCS_PER_TICK):
         await sync(user_id)
