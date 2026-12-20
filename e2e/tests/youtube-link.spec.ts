@@ -50,7 +50,7 @@ test('connecting from Settings comes back to Videos with the subscriptions @mobi
   await youtube(request, apiURL, { available: true, sync_sec: 1.5 })
   await page.goto('/settings')
   const card = account(page)
-  await expect(card.getByText('MUSA only reads your subscriptions and likes.')).toBeVisible()
+  await expect(card.locator('p')).toHaveCount(0)
   await card.getByRole('button', { name: 'Connect with Google' }).click()
 
   // Back from Google: told once, and the mark is off the address.

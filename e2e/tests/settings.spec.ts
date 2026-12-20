@@ -21,7 +21,8 @@ test('shows the account and app info', async ({ page }) => {
   await expect(row(page, 'Version')).not.toBeEmpty()
 
   const playback = section(page, 'Playback')
-  await expect(playback).toContainText('When the queue runs out')
+  // Only what can be changed: no paragraph explaining the queue.
+  await expect(playback.locator('p')).toHaveCount(0)
   await playback.getByRole('button', { name: 'Keyboard shortcuts' }).click()
   const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
   await expect(help).toBeVisible()
@@ -115,7 +116,6 @@ test('the YouTube Music sync downloads what you played, once @mobile', async ({ 
   const played = [track('Calle Ocho'), track('Última Llamada')]
   await page.goto('/settings')
   const ytm = section(page, 'YouTube Music')
-  await expect(ytm).toContainText('when you press “Sync now”')
   const sync = ytm.getByRole('radiogroup', { name: 'Sync with YouTube Music' })
   await expect(sync.getByRole('radio', { name: 'Off' })).toBeChecked()
   await expect(ytm.getByRole('button', { name: 'Sync now' })).toHaveCount(0)
@@ -151,4 +151,13 @@ test('the YouTube Music sync downloads what you played, once @mobile', async ({ 
   await expect(sync.getByRole('radio', { name: 'On' })).toBeChecked()
   await sync.getByRole('radio', { name: 'Off' }).check()
   await expect(ytm.getByRole('button', { name: 'Sync now' })).toHaveCount(0)
+})
+
+test('on a phone there is no card that only explains things @mobile', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone layout')
+  await page.goto('/settings')
+  await expect(page.getByRole('heading', { level: 2, name: 'Language' })).toBeVisible()
+  // The keyboard shortcuts were all that card had left.
+  await expect(page.getByRole('heading', { level: 2, name: 'Playback' })).toHaveCount(0)
+  await expect(page.getByRole('main').getByText('Name, email, photo and password')).toHaveCount(0)
 })
