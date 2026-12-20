@@ -18,11 +18,9 @@ export global Prefs {
     in property <string> version;
     // YouTube Music sync (admins)
     in property <bool> ytm-shown;
-    in property <bool> ytm-available;
     in property <bool> ytm-enabled;
     in property <bool> ytm-busy;
     in property <bool> ytm-running;
-    in property <string> ytm-hint;
     in property <string> ytm-last-run;
     in property <string> ytm-added;
     in property <string> ytm-error;
@@ -139,8 +137,6 @@ component Waiting inherits HorizontalLayout {
 component YouTubeCard inherits Card {
     title: T.tr("settings.youtube");
     if YtLink.state == "off": VerticalLayout {
-        Hint { text: T.tr("settings.youtubeHint"); }
-        Rectangle { height: 16px; }
         FlexboxLayout {
             spacing: 16px;
             cross-axis-alignment: center;
@@ -267,7 +263,6 @@ export component SettingsPage inherits Page {
                     spacing: 16px;
                     cross-axis-alignment: center;
                     Button { text: T.tr("settings.manageAccount"); icon-after: Icons.arrow-up-right; clicked => { Session.open-url(Session.account-url); } }
-                    Hint { text: T.tr("settings.manageAccountHint"); }
                 }
             }
             if YtLink.state != "hidden": YouTubeCard { }
@@ -291,8 +286,6 @@ export component SettingsPage inherits Page {
             }
             Card {
                 title: T.tr("settings.playback");
-                Hint { text: T.tr("settings.playbackHint"); }
-                Rectangle { height: 16px; }
                 HorizontalLayout {
                     alignment: start;
                     Button { text: T.tr("settings.shortcuts"); icon: Icons.keyboard; clicked => { Nav.shortcuts-open = true; } }
@@ -300,13 +293,10 @@ export component SettingsPage inherits Page {
             }
             if Prefs.ytm-shown: Card {
                 title: T.tr("settings.ytm");
-                Hint { text: Prefs.ytm-hint; }
-                Rectangle { height: 16px; }
                 FlexboxLayout {
                     spacing: 8px;
-                    opacity: Prefs.ytm-available ? 1 : 0.4;
-                    Chip { text: T.tr("settings.off"); on: !Prefs.ytm-enabled; clicked => { if Prefs.ytm-available && !Prefs.ytm-busy { Prefs.set-ytm(false); } } }
-                    Chip { text: T.tr("settings.on"); on: Prefs.ytm-enabled; clicked => { if Prefs.ytm-available && !Prefs.ytm-busy { Prefs.set-ytm(true); } } }
+                    Chip { text: T.tr("settings.off"); on: !Prefs.ytm-enabled; clicked => { if !Prefs.ytm-busy { Prefs.set-ytm(false); } } }
+                    Chip { text: T.tr("settings.on"); on: Prefs.ytm-enabled; clicked => { if !Prefs.ytm-busy { Prefs.set-ytm(true); } } }
                 }
                 if Prefs.ytm-enabled: VerticalLayout {
                     padding-top: 16px;

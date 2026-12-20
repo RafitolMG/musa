@@ -114,23 +114,15 @@ impl App {
         g.set_server(self.settings.borrow().server.clone().into());
         g.set_version(env!("CARGO_PKG_VERSION").into());
         let p = self.prefs.borrow();
-        let Some(s) = p.ytm.as_ref() else {
+        // Without the server's cookies there's nothing to switch on.
+        let Some(s) = p.ytm.as_ref().filter(|s| s.available) else {
             g.set_ytm_shown(false);
             return;
         };
         g.set_ytm_shown(true);
-        g.set_ytm_available(s.available);
         g.set_ytm_enabled(p.wanted.unwrap_or(s.enabled));
         g.set_ytm_busy(p.wanted.is_some() || p.running);
         g.set_ytm_running(p.running);
-        let hint = if !s.available {
-            self.t("settings.ytmNoCookies")
-        } else if s.interval_sec > 0 {
-            self.tp("settings.ytmHint", &[("n", &((s.interval_sec as f64 / 60.0).round() as i64).to_string())])
-        } else {
-            self.t("settings.ytmHintManual")
-        };
-        g.set_ytm_hint(hint.into());
         g.set_ytm_last_run(s.last_run_at.as_deref().map(|t| fmt::relative(&lang, t)).filter(|t| !t.is_empty()).unwrap_or_else(|| "—".into()).into());
         g.set_ytm_added(fmt::number(&lang, s.total_added).into());
         g.set_ytm_error(s.last_error.as_deref().filter(|e| !e.is_empty()).map(|e| self.tp("settings.ytmFailed", &[("error", e)])).unwrap_or_default().into());
