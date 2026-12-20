@@ -2,29 +2,14 @@ import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, CardItem, TrackItem, Nav } from "../state.slint";
-import { Button, Variant, IconButton, PlayFab, Chip, Icon, Spinner } from "../widgets/base.slint";
+import { Button, Variant, IconButton, PlayFab, Chip, Icon } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
 import { Section, Notice, RowSkeletons, CardSkeletons, Shelf, CardGrid, CardArt, TileGrid } from "../widgets/cards.slint";
-import { TrackRow, ProgressRing } from "../widgets/tracks.slint";
-import { Cover } from "../widgets/cover.slint";
+import { TrackRow } from "../widgets/tracks.slint";
 import { TrackRows, RowList } from "../widgets/collection.slint";
 import { LinkPanel, Cap } from "../capture.slint";
+import { VideoItem, VideoRow } from "../widgets/video.slint";
 import { CardGridSkeletons } from "library.slint";
-
-// A YouTube video from "videos": opens in the system's video player on
-// click, downloads as a file to the computer, or opens the link panel for
-// formats.
-export struct VideoItem {
-    id: string,
-    title: string,
-    sub: string,
-    thumb: string,
-    duration: string,
-    // the file: 0 idle, 1 working, 2 saved, 3 failed
-    dl: int,
-    pct: int,
-    dl-error: string,
-}
 
 export global Srch {
     in-out property <string> text;
@@ -70,9 +55,12 @@ export global Srch {
     in property <bool> remote-loading;
     in property <bool> remote-failed;
     in property <[string]> suggestions;
+    // a video opens its page (pages/watch.slint)
     in property <[VideoItem]> videos;
-    // the one being looked up to watch
-    in property <string> opening-video;
+    // there's a next page of them
+    in property <bool> videos-more;
+    in property <bool> videos-more-busy;
+    callback more-videos();
     callback edited(string);
     callback submit();
     callback pick-tab(string);
@@ -217,77 +205,6 @@ component TopResult inherits Rectangle {
         playing: Srch.top-playing;
         tip: Srch.top-tag == T.tr("track.preview") ? T.tr("track.preview") : T.tr("common.play");
         clicked => { Srch.top-play(); }
-    }
-}
-
-component VideoRow inherits Rectangle {
-    in property <VideoItem> v;
-    in property <int> index;
-    property <bool> opening: Srch.opening-video == v.id;
-    height: row.preferred-height;
-    border-radius: 6px;
-    // .track-row: violet under the mouse
-    background: touch.has-hover ? Theme.violet.with-alpha(0.1) : Theme.violet.with-alpha(0);
-    animate background { duration: Motion.fast; easing: Motion.ease; }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { Srch.watch-video(root.index); } }
-    row := HorizontalLayout {
-        padding-left: 8px; padding-right: 4px; padding-top: 14px; padding-bottom: 14px;
-        spacing: 12px;
-        Rectangle {
-            width: Theme.sm ? 176px : 144px;
-            height: self.width * 9 / 16;
-            border-radius: 2px;
-            clip: true;
-            Cover { url: root.v.thumb; px: 352; width: parent.width; height: parent.height; }
-            // the play sign on hover; a spinner while the stream is looked up
-            Rectangle {
-                background: Theme.page.with-alpha(root.opening ? 0.6 : touch.has-hover ? 0.45 : 0);
-                animate background { duration: Motion.fast; easing: Motion.ease; }
-                if !root.opening: Icon { source: Icons.play-filled; size: 28px; tint: Theme.ink-hi; opacity: touch.has-hover ? 1 : 0; animate opacity { duration: Motion.fast; easing: Motion.ease; } }
-                if root.opening: Spinner { size: 28px; tint: Theme.ink-hi; }
-            }
-            if root.v.duration != "": Rectangle {
-                x: parent.width - self.width - 4px; y: parent.height - self.height - 4px;
-                width: dur.preferred-width + 8px; height: 18px;
-                border-radius: 1px;
-                background: #0d0420d9;
-                dur := Text { text: root.v.duration; font-family: Theme.pixel; font-size: 14px; color: Theme.ink-hi; }
-            }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: start;
-            padding-top: 2px;
-            spacing: 2px;
-            Text { text: root.v.title; font-size: 15px; font-weight: 550; color: Theme.ink-hi; wrap: word-wrap; overflow: elide; max-height: 40px; }
-            if root.v.dl == 1: Text {
-                text: T.tr("track.downloading") + " " + root.v.pct + (T.lang == "es" ? " %" : "%");
-                font-family: Theme.pixel; font-size: 14px; color: Theme.cool;
-            }
-            if root.v.dl != 1: Text { text: root.v.dl == 3 ? root.v.dl-error : root.v.sub; font-size: 13px; color: root.v.dl == 3 ? Theme.crit : Theme.ink-lo; overflow: elide; }
-        }
-        // side by side from sm up, one over the other below
-        Rectangle {
-            width: Theme.sm ? 80px : 40px;
-            horizontal-stretch: 0;
-            Rectangle {
-                x: 0; y: 0;
-                width: 40px; height: 40px;
-                if root.v.dl == 1: ProgressRing { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; pct: root.v.pct; }
-                if root.v.dl != 1: IconButton {
-                    icon: root.v.dl == 2 ? Icons.check : Icons.cloud-download;
-                    tint: Theme.cool;
-                    enabled: root.v.dl != 2;
-                    label: T.tr(root.v.dl == 2 ? "capture.done" : "search.downloadVideo");
-                    clicked => { Srch.download-video(root.index); }
-                }
-            }
-            IconButton {
-                x: Theme.sm ? 40px : 0px; y: Theme.sm ? 0px : 40px;
-                icon: Icons.sliders-horizontal; icon-size: 18px; label: T.tr("search.moreOptions");
-                clicked => { Srch.video-options(root.index); }
-            }
-        }
     }
 }
 
@@ -458,7 +375,18 @@ export component SearchPage inherits Page {
         vids := VerticalLayout {
             x: -8px; width: parent.width + 16px;
             spacing: 4px;
-            for v[i] in Srch.videos: VideoRow { v: v; index: i; }
+            for v[i] in Srch.videos: VideoRow {
+                v: v;
+                can-options: true;
+                open => { Srch.watch-video(i); }
+                download => { Srch.download-video(i); }
+                options => { Srch.video-options(i); }
+            }
+            if Srch.videos-more: HorizontalLayout {
+                padding-top: 12px;
+                alignment: center;
+                Button { text: T.tr("common.showMore"); busy: Srch.videos-more-busy; clicked => { Srch.more-videos(); } }
+            }
         }
     }
 }

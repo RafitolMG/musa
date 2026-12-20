@@ -1,8 +1,7 @@
 //! Search: your songs and the catalog first, then YouTube Music (songs,
 //! albums, artists) and plain YouTube videos. A pasted link opens the link
-//! panel instead. A video opens in the system's video player
-//! (pages/videos.rs), and downloads as a file to the computer, not into the
-//! library.
+//! panel instead. A video opens its page (pages/watch.rs), and downloads as
+//! a file to the computer, not into the library.
 
 use crate::app::{App, Route};
 use crate::downloads::SOCKET_LOST;
@@ -11,6 +10,7 @@ use crate::menu::split_artists;
 use crate::model::{AlbumCard, Discover, SearchResult, Track};
 use crate::pages::collection::fold;
 use crate::pages::videos::VideoMeta;
+use crate::watching::VideoCard;
 use crate::player::cmd::PlayerCmd;
 use crate::*;
 use serde::Deserialize;
@@ -41,6 +41,7 @@ pub struct SearchState {
     albums: Option<Vec<AlbumCard>>,
     videos: Option<Vec<SearchResult>>,
     videos_failed: bool,
+    videos_next: Option<u32>,
     suggest: Option<Vec<String>>,
     debounce: Option<slint::Timer>,
     /// The songs the rows play, and the videos as tracks.
@@ -112,6 +113,8 @@ struct Albums {
 #[serde(default)]
 struct Videos {
     results: Vec<SearchResult>,
+    /// The next page's offset; none at the end.
+    next_offset: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -188,8 +191,13 @@ impl App {
         on!(on_top_play, |app| app.search_top_play());
         on!(on_watch_video, |app, i| {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
+            // with no length, it's live or a premiere: the server won't play it
+            if t.as_ref().is_some_and(|t| t.duration_sec.is_none()) {
+                return app.toast_info(&app.t("video.live"));
+            }
             if let Some(t) = t {
-                app.watch_video(t.video_id, t.title);
+                let card = VideoCard { video_id: t.video_id, title: t.title, channel: t.artist, duration_sec: t.duration_sec, thumbnail: t.thumbnail_url };
+                app.open_video(card);
             }
         });
         on!(on_download_video, |app, i| {
@@ -198,6 +206,7 @@ impl App {
                 app.download_video(&t);
             }
         });
+        on!(on_more_videos, |app| app.search_more_videos());
         on!(on_video_options, |app, i| {
             let url = app.search.borrow().videos.as_ref().and_then(|v| v.get(i as usize)).map(|v| v.url.clone());
             if let Some(url) = url {
@@ -310,6 +319,7 @@ impl App {
                 s.albums = None;
                 s.videos = None;
                 s.videos_failed = false;
+                s.videos_next = None;
                 s.suggest = None;
                 true
             }
@@ -380,7 +390,10 @@ impl App {
             get!(Videos, format!("/api/search?q={qe}&limit=20"), |app, r| {
                 let mut s = app.search.borrow_mut();
                 match r {
-                    Ok(v) => s.videos = Some(v.results),
+                    Ok(v) => {
+                        s.videos = Some(v.results);
+                        s.videos_next = v.next_offset;
+                    }
                     Err(_) => s.videos_failed = true,
                 }
             });
@@ -392,6 +405,43 @@ impl App {
             });
         }
         let _ = tab;
+    }
+
+    /// The Videos tab's next page, after what's shown.
+    fn search_more_videos(self: &Rc<Self>) {
+        let ui = self.ui();
+        let g = ui.global::<Srch>();
+        let (gen, q, offset) = {
+            let s = self.search.borrow();
+            (s.gen, s.q.clone(), s.videos_next)
+        };
+        let Some(offset) = offset else { return };
+        if g.get_videos_more_busy() {
+            return;
+        }
+        g.set_videos_more_busy(true);
+        let api = self.api();
+        let path = format!("/api/search?q={}&limit=20&offset={offset}", api::enc(&q));
+        self.fetch(async move { api.get::<Videos>(&path).await }, move |app, r| {
+            app.ui().global::<Srch>().set_videos_more_busy(false);
+            if app.search.borrow().gen != gen {
+                return;
+            }
+            match r {
+                Ok(v) => {
+                    let mut s = app.search.borrow_mut();
+                    let list = s.videos.get_or_insert_with(Vec::new);
+                    for r in v.results {
+                        if !list.iter().any(|x| x.id == r.id) {
+                            list.push(r);
+                        }
+                    }
+                    s.videos_next = v.next_offset;
+                }
+                Err(e) => app.api_error(&e),
+            }
+            app.search_render();
+        });
     }
 
     fn search_render(self: &Rc<Self>) {
@@ -534,10 +584,11 @@ impl App {
     fn search_render_videos(self: &Rc<Self>) {
         let ui = self.ui();
         let g = ui.global::<Srch>();
-        let (q, videos, failed) = {
+        let (q, videos, failed, more) = {
             let s = self.search.borrow();
-            (s.q.clone(), s.videos.clone(), s.videos_failed)
+            (s.q.clone(), s.videos.clone(), s.videos_failed, s.videos_next.is_some())
         };
+        g.set_videos_more(more);
         g.set_loading(videos.is_none() && !failed);
         g.set_notice_hint(SharedString::default());
         g.set_notice_error(failed);
@@ -572,12 +623,15 @@ impl App {
                 let views = v.view_count.map(|n| self.tp("search.views", &[("n", &n.to_string()), ("count", &fmt::number(&lang, n))]));
                 let sub = [Some(v.channel.clone()).filter(|c| !c.is_empty()), views].into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 let f = self.search.borrow().files.get(&v.id).cloned().unwrap_or_default();
+                // left halfway: as on the videos zone
+                let progress = self.videos.borrow().entry(&v.id).map_or(0.0, crate::watching::progress);
                 VideoItem {
                     id: v.id.clone().into(),
                     title: v.title.clone().into(),
                     sub: sub.into(),
                     thumb: v.thumbnail.clone().into(),
                     duration: v.duration_seconds.map(fmt::duration).unwrap_or_default().into(),
+                    progress,
                     dl: f.phase,
                     pct: f.pct,
                     dl_error: f.error.into(),
@@ -640,7 +694,7 @@ impl App {
     /// The video as a file on the computer: the server downloads it (its
     /// "video" preset, an MP4) and it's saved where the person picks, as
     /// from the link panel.
-    fn download_video(self: &Rc<Self>, t: &Track) {
+    pub(crate) fn download_video(self: &Rc<Self>, t: &Track) {
         let id = t.video_id.clone();
         let f = self.search.borrow().files.get(&id).cloned().unwrap_or_default();
         if matches!(f.phase, 1 | 2) {
@@ -720,7 +774,7 @@ impl App {
         });
     }
 
-    fn video_progress(&self, id: &str, pct: i32) {
+    fn video_progress(self: &Rc<Self>, id: &str, pct: i32) {
         let f = self.search.borrow().files.get(id).cloned();
         if let Some(f) = f.filter(|f| f.phase == 1 && f.pct != pct) {
             self.set_video_file(id, VideoFile { pct, ..f });
@@ -745,14 +799,14 @@ impl App {
         });
     }
 
-    fn video_failed(&self, id: &str, msg: String) {
+    fn video_failed(self: &Rc<Self>, id: &str, msg: String) {
         let error = if msg.is_empty() { self.t("track.downloadFailed") } else { msg };
         self.set_video_file(id, VideoFile { phase: 3, error, ..Default::default() });
     }
 
     /// Keep how the video's download goes, and show it on its row if the
-    /// row is on screen.
-    fn set_video_file(&self, id: &str, f: VideoFile) {
+    /// row is on screen (here, or on a video's page).
+    fn set_video_file(self: &Rc<Self>, id: &str, f: VideoFile) {
         let (phase, pct, error) = (f.phase, f.pct, SharedString::from(f.error.as_str()));
         self.search.borrow_mut().files.insert(id.to_string(), f);
         let rows = self.ui().global::<Srch>().get_videos();
@@ -764,6 +818,14 @@ impl App {
                 rows.set_row_data(i, v);
             }
         }
+        self.watch_file_changed(id, phase, pct, &error);
+    }
+
+    /// How a video's file goes: its phase (0 idle, 1 working, 2 saved, 3
+    /// failed), percent and error.
+    pub(crate) fn video_file(&self, id: &str) -> (i32, i32, String) {
+        let f = self.search.borrow().files.get(id).cloned().unwrap_or_default();
+        (f.phase, f.pct, f.error)
     }
 }
 
