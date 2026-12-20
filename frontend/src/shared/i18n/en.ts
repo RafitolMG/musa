@@ -466,7 +466,7 @@ export const en: Dict = {
   'youtube.title': 'YouTube account',
   'youtube.connect': 'Connect with Google',
   'youtube.reconnect': 'Connect again',
-  'youtube.revoked': 'Google no longer lets MUSA read your account.',
+  'youtube.revoked': 'MUSA no longer has access to your account.',
   'youtube.syncFailed': 'The last sync failed.',
   'youtube.subscriptions': 'Subscriptions',
   'youtube.likes': 'Liked videos',
