@@ -797,16 +797,18 @@ impl App {
         g.set_for_you(ModelRc::new(VecModel::from(recommended.iter().map(|c| self.video_item(c, c.channel.clone(), 0.0)).collect::<Vec<_>>())));
         let hidden = self.settings.borrow().youtube_invite_hidden;
         g.set_invite(self.link() == Link::NotLinked && !hidden);
-        {
+        let all_dismissed = {
             let s = self.videos.borrow();
             g.set_dismissed(s.for_you.any_dismissed());
             g.set_undismiss_busy(s.undismissing);
-        }
+            s.for_you.all_dismissed()
+        };
+        g.set_all_dismissed(all_dismissed);
         g.set_history(ModelRc::new(VecModel::from(hist.iter().map(|w| item_of(w, true)).collect::<Vec<_>>())));
         g.set_has_more(next.is_some());
         let error = failed && history.is_none();
         g.set_error(if error { self.t("common.loadError") } else { String::new() }.into());
-        g.set_empty(!error && history.is_some() && hist.is_empty() && saved == 0 && subs.is_empty() && recommended.is_empty());
+        g.set_empty(!error && history.is_some() && hist.is_empty() && saved == 0 && subs.is_empty() && recommended.is_empty() && !all_dismissed);
         let mut s = self.videos.borrow_mut();
         s.shown.insert("continue", cont.iter().map(Watched::card).collect());
         s.shown.insert("subscriptions", subs.into_iter().map(|u| u.card).collect());

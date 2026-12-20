@@ -74,6 +74,7 @@
   "videos.notInterested": "No me interesa",
   "videos.dismissFailed": "No se ha podido quitar el vídeo",
   "videos.undismiss": "Restablecer «No me interesa»",
+  "videos.allDismissed": "Lo has descartado todo",
   "videos.undismissed": "Los vídeos que no te interesaban pueden volver a salir",
   "videos.undismissFailed": "No se han podido recuperar"
  },
@@ -152,6 +153,7 @@
   "videos.notInterested": "Not interested",
   "videos.dismissFailed": "Couldn't remove the video",
   "videos.undismiss": "Reset \"Not interested\"",
+  "videos.allDismissed": "You've dismissed it all",
   "videos.undismissed": "Videos you weren't interested in can show up again",
   "videos.undismissFailed": "Couldn't bring them back"
  }

@@ -338,6 +338,11 @@ impl ForYou {
         self.dismissed > 0
     }
 
+    /// Every card turned down: Para ti stays, empty, for the way back.
+    pub fn all_dismissed(&self) -> bool {
+        self.items().is_empty() && self.any_dismissed()
+    }
+
     /// "No me interesa": out now.
     pub fn dismiss(&mut self, id: &str) -> Option<Undo> {
         let list = self.items.as_mut()?;
@@ -358,10 +363,11 @@ impl ForYou {
         list.insert(at, u.card);
     }
 
-    /// Every "No me interesa" was forgotten: they may come back.
+    /// Every "No me interesa" was forgotten: they may come back. The count
+    /// goes with the next answer, which brings them, so an emptied Para ti
+    /// doesn't blink out in between.
     pub fn cleared(&mut self) {
         self.hidden.clear();
-        self.dismissed = 0;
     }
 }
 
@@ -673,11 +679,42 @@ mod tests {
         assert!(f.any_dismissed());
         f.heard_dismissed(0, asked);
         assert!(f.any_dismissed());
+        // forgotten here, it goes with the answer asked for after that
         f.cleared();
-        assert!(!f.any_dismissed());
-        // an answer asked for after that says what there is
+        assert!(f.any_dismissed());
         f.heard_dismissed(0, f.asking());
         assert!(!f.any_dismissed());
+    }
+
+    #[test]
+    fn with_every_card_turned_down_the_way_back_stays() {
+        let mut f = ForYou::default();
+        // nothing to recommend and nothing turned down: no Para ti
+        f.answer(vec![], true);
+        assert!(!f.all_dismissed());
+        f.answer(cards(&["a", "b"]), true);
+        f.dismiss("a");
+        f.took();
+        assert!(!f.all_dismissed());
+        f.dismiss("b");
+        f.took();
+        assert!(f.all_dismissed());
+        // the next answer has nothing either
+        let asked = f.asking();
+        f.heard_dismissed(2, asked);
+        f.answer(vec![], true);
+        assert!(f.all_dismissed());
+        // forgotten: still there until the answer brings them back
+        f.cleared();
+        assert!(f.all_dismissed());
+        f.heard_dismissed(0, f.asking());
+        f.answer(cards(&["a", "b"]), true);
+        assert!(!f.all_dismissed());
+        assert_eq!(ids(&f), ["a", "b"]);
+        // turned down on another device, all of them
+        f.heard_dismissed(2, f.asking());
+        f.answer(vec![], false);
+        assert!(f.all_dismissed());
     }
 
     #[test]

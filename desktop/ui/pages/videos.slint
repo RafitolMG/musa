@@ -29,6 +29,8 @@ export global Vz {
     // the server has some "No me interesa" of this user: the way to undo
     // them all
     in property <bool> dismissed;
+    // every card of Para ti turned down: it stays, for the way back
+    in property <bool> all-dismissed;
     in property <bool> undismiss-busy;
     in property <[VideoItem]> history;
     in property <bool> has-more;
@@ -187,14 +189,15 @@ export component VideosPage inherits Page {
         padding-bottom: 36px;
         YtInvite { }
     }
-    if !Vz.loading && Vz.for-you.length > 0: Section {
+    if !Vz.loading && (Vz.for-you.length > 0 || Vz.all-dismissed): Section {
         title: T.tr("videos.forYou");
+        note: Vz.all-dismissed ? T.tr("videos.allDismissed") : "";
         action: Vz.dismissed;
         action-icon: Icons.rotate-ccw;
         action-label: T.tr("videos.undismiss");
         action-busy: Vz.undismiss-busy;
         act => { Vz.undismiss(); }
-        VideoShelf {
+        if Vz.for-you.length > 0: VideoShelf {
             items: Vz.for-you;
             can-dismiss: true;
             open(i) => { Vz.open("for-you", i); }
