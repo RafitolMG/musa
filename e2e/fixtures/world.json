@@ -1008,6 +1008,50 @@
    "slow": true
   }
  ],
+ "related_videos": [
+  {
+   "id": "Qm4xT2pLw8A",
+   "title": "Truing a Wheel at Home",
+   "channel": "Pedal Garage",
+   "duration": 498,
+   "category": "Howto & Style"
+  },
+  {
+   "id": "Lb7tRmZq3Kd",
+   "title": "Lisbon Trams at Dusk",
+   "channel": "Wandering Wren",
+   "duration": 377,
+   "category": "Travel & Events"
+  },
+  {
+   "id": "Rn9Tq0oF3xE",
+   "title": "Rain on a Tin Roof (3 Hours)",
+   "channel": "Calm Atlas",
+   "duration": 10800,
+   "category": "People & Blogs"
+  },
+  {
+   "id": "Gw2rKs8Hv5Y",
+   "title": "How Bike Gears Really Work",
+   "channel": "Pedal Garage",
+   "duration": 731,
+   "category": "Howto & Style"
+  },
+  {
+   "id": "Pt0o48hRsXc",
+   "title": "Porto in 48 Hours",
+   "channel": "Wandering Wren",
+   "duration": 902,
+   "category": "Travel & Events"
+  },
+  {
+   "id": "Nt7AmbZz1Qw",
+   "title": "Night Train Ambience",
+   "channel": "Calm Atlas",
+   "duration": 5400,
+   "category": "People & Blogs"
+  }
+ ],
  "playlists": [
   {
    "id": "PLQU9dbp72AfvutEskNXkyqb0f31mx5MXA",

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Download, House, Library, Search, WifiOff } from 'lucide-react'
+import { ArrowLeft, Download, Film, House, Library, Search, WifiOff } from 'lucide-react'
 import { countActive, useJobs } from '@/shared/api/useJobs'
 import { useT } from '@/shared/i18n'
 import { useOnlineStatus } from '@/shared/lib/useOnlineStatus'
@@ -8,7 +8,7 @@ import { isOfflineSupported } from '@/features/offline/storage'
 import { Logo } from './Sidebar'
 import { ProfileButton } from './ProfileMenu'
 
-const ROOTS = ['/', '/search', '/library']
+const ROOTS = ['/', '/search', '/library', '/videos']
 
 /** Back that never leaves the app: a deep link opened cold has no history
  *  entry of ours, so it goes to the tab the page belongs to instead. */
@@ -77,6 +77,7 @@ const TABS = [
   { to: '/', icon: House, key: 'nav.home' as const, end: true },
   { to: '/search', icon: Search, key: 'nav.search' as const, end: false },
   { to: '/library', icon: Library, key: 'nav.library' as const, end: false },
+  { to: '/videos', icon: Film, key: 'nav.videos' as const, end: false },
 ]
 
 export function BottomNav() {

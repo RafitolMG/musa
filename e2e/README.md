@@ -49,6 +49,8 @@ e2e/
     fakes.py             yt-dlp / ytmusicapi / httpx stand-ins
     seed.py              writes the seed into SQLite + the library dir
     world.py             loads world.json, search/neighbour helpers
+    video_fakes.py       related videos, watch history and the recommended
+                         list, until the backend has its own
   tests/
     fixtures.ts          `test` with auto DB reset, offline guard, page helpers
     *.spec.ts            one file per area

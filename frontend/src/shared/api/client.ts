@@ -37,7 +37,11 @@ import type {
   SearchResponse,
   SuggestionsResponse,
   SuggestResponse,
+  VideoCard,
+  VideoHistoryEntry,
+  VideoHistoryPage,
   VideoInfo,
+  VideoProgress,
   YtmPlaylist,
   YtmPlaylistDetail,
   YtmSync,
@@ -223,6 +227,13 @@ async function json<T>(
   return data as T
 }
 
+/** A request answered with an empty 204. */
+async function noContent(path: string, init: RequestInit): Promise<void> {
+  const res = await fetch(apiUrl(path), { credentials: 'include', ...init })
+  if (res.status === 401 && onUnauthorized) onUnauthorized()
+  if (!res.ok) throw new ApiError(res.status, `${res.status}`, res.statusText)
+}
+
 export const api = {
   resolutions: (url: string) =>
     json<ResolutionsResponse>('/api/resolutions', {
@@ -331,9 +342,9 @@ export const api = {
       `/api/search/suggest?q=${encodeURIComponent(q)}&hl=${encodeURIComponent(hl)}`,
     ),
 
-  search: (q: string, limit = 20) =>
+  search: (q: string, limit = 20, offset = 0) =>
     json<SearchResponse>(
-      `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+      `/api/search?q=${encodeURIComponent(q)}&limit=${limit}${offset ? `&offset=${offset}` : ''}`,
     ),
 
   history: (limit = 20) => json<HistoryResponse>(`/api/history?limit=${limit}`),
@@ -341,6 +352,45 @@ export const api = {
   /** A YouTube video to watch (not music: nothing is recorded). Resolving one
    *  that isn't cached takes a few seconds. */
   video: (videoId: string) => json<VideoInfo>(`/api/video/${encodeURIComponent(videoId)}`),
+
+  /** What YouTube suggests after a video; empty when it can't say. */
+  videoRelated: (videoId: string, limit = 20) =>
+    json<{ items: VideoCard[] }>(`/api/video/${encodeURIComponent(videoId)}/related?limit=${limit}`),
+
+  videoRecommended: (limit = 24) => json<{ items: VideoCard[] }>(`/api/video/recommended?limit=${limit}`),
+
+  /** The user's watch history, newest first; `before` is the last page's `next`. */
+  videoHistory: (opts: { limit?: number; before?: string | null } = {}) => {
+    const qs = new URLSearchParams({ limit: String(opts.limit ?? 50) })
+    if (opts.before) qs.set('before', opts.before)
+    return json<VideoHistoryPage>(`/api/video/history?${qs}`)
+  },
+
+  /** One video's entry in the history, null when it has none. */
+  videoHistoryEntry: (videoId: string) =>
+    json<VideoHistoryEntry>(`/api/video/history/${encodeURIComponent(videoId)}`).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null
+      throw e
+    }),
+
+  /** Where the user is in a video. A bare fetch like reportClient: nobody
+   *  waits for it, and offline (a saved video) it just fails. `keepalive`
+   *  lets the last one out while the page goes away. */
+  videoProgress: (videoId: string, body: VideoProgress) =>
+    fetch(apiUrl(`/api/video/history/${encodeURIComponent(videoId)}`), {
+      method: 'PUT',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      keepalive: true,
+    }).then(
+      () => undefined,
+      () => undefined,
+    ),
+
+  forgetVideo: (videoId: string) => noContent(`/api/video/history/${encodeURIComponent(videoId)}`, { method: 'DELETE' }),
+
+  clearVideoHistory: () => noContent('/api/video/history', { method: 'DELETE' }),
 
   // ── albums (youtube music) ──
   albumSearch: (q: string, limit = 12) =>

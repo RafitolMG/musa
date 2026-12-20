@@ -12,6 +12,8 @@ const VideoScreen = registerPlugin<VideoScreenPlugin>('VideoScreen')
 
 type WebkitVideo = HTMLVideoElement & {
   webkitEnterFullscreen?: () => void
+  webkitExitFullscreen?: () => void
+  webkitDisplayingFullscreen?: boolean
   webkitSupportsPresentationMode?: (mode: string) => boolean
   webkitSetPresentationMode?: (mode: string) => void
   webkitPresentationMode?: string
@@ -35,6 +37,12 @@ export function fullscreenWay(video: HTMLVideoElement | null): FullscreenWay | n
 
 export function enterVideoFullscreen(video: HTMLVideoElement): void {
   ;(video as WebkitVideo).webkitEnterFullscreen?.()
+}
+
+/** Out of an iPhone's own full-screen player, back to the page. */
+export function exitVideoFullscreen(video: HTMLVideoElement): void {
+  const w = video as WebkitVideo
+  if (w.webkitDisplayingFullscreen) w.webkitExitFullscreen?.()
 }
 
 /** The app's own full screen (Android): bars hidden, sideways for a landscape video. */

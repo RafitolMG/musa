@@ -17,6 +17,8 @@ export const MediaCard = memo(function MediaCard({
   badge,
   round = false,
   inGrid = false,
+  wide = false,
+  linkState,
   corner,
   onContextMenu,
 }: {
@@ -32,6 +34,10 @@ export const MediaCard = memo(function MediaCard({
   round?: boolean
   /** Grids size the card by their column; shelves give it a fixed width. */
   inGrid?: boolean
+  /** A 16:9 picture (a video) instead of a square one: a wider card. */
+  wide?: boolean
+  /** Navigation state for `to`. */
+  linkState?: unknown
   /** A control over the art's top-left corner, outside the link (a button
    *  can't go inside one), that lifts with the card. */
   corner?: ReactNode
@@ -54,9 +60,9 @@ export const MediaCard = memo(function MediaCard({
   // The fixed shelf width goes on the wrapper: on the inner element a width
   // utility would beat it and the card would take the artwork's own size.
   return (
-    <div className={`group/card media-card-wrap relative ${inGrid ? '' : 'media-card-w'}`} onContextMenu={onContextMenu}>
+    <div className={`group/card media-card-wrap relative ${inGrid ? '' : `media-card-w ${wide ? 'is-wide' : ''}`}`} onContextMenu={onContextMenu}>
       {to ? (
-        <Link to={to} className={cls} draggable={false}>
+        <Link to={to} state={linkState} className={cls} draggable={false}>
           {body}
         </Link>
       ) : (

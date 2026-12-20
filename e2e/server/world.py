@@ -14,6 +14,8 @@ with open(_PATH, encoding="utf-8") as _f:
 
 TRACKS: list[dict] = DATA["tracks"]
 VIDEOS: list[dict] = DATA["videos"]
+# What YouTube suggests next to a video: playable, but never a search result.
+RELATED_VIDEOS: list[dict] = DATA["related_videos"]
 ALBUMS: list[dict] = DATA["albums"]
 PLAYLISTS: list[dict] = DATA["playlists"]
 SPOTIFY: list[dict] = DATA["spotify"]
@@ -22,7 +24,7 @@ ARTIST_TAGS: dict[str, list[str]] = {a["name"]: a["tags"] for a in DATA["artists
 GENRE_ORDER: list[str] = [a["genre"] for a in DATA["artists"]]
 
 TRACK_BY_ID = {t["id"]: t for t in TRACKS}
-VIDEO_BY_ID = {v["id"]: v for v in VIDEOS}
+VIDEO_BY_ID = {v["id"]: v for v in VIDEOS + RELATED_VIDEOS}
 ALBUM_BY_ID = {a["id"]: a for a in ALBUMS}
 PLAYLIST_BY_ID = {p["id"]: p for p in PLAYLISTS}
 
@@ -139,6 +141,17 @@ def thumb(video_id: str) -> str:
 
 def watch_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
+
+
+def related_videos(video_id: str) -> list[dict]:
+    """What YouTube suggests next to a video: its channel's first, then the
+    rest of the fake YouTube's videos. Never the video itself."""
+    pool = VIDEOS + RELATED_VIDEOS
+    seed = VIDEO_BY_ID.get(video_id)
+    channel = seed["channel"] if seed else None
+    first = [v for v in pool if channel and v["channel"] == channel]
+    rest = [v for v in pool if v not in first]
+    return [v for v in first + rest if v["id"] != video_id and v["id"] not in UNAVAILABLE]
 
 
 def generic_video(video_id: str) -> dict:

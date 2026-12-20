@@ -5,6 +5,8 @@ import type { Page, Request } from '@playwright/test'
 import { audioState, byId, expect, expectAudible, expectNowPlaying, seedPlaylist, test, video, world } from './fixtures'
 
 const bike = video(/Bike Chain/)
+// What the fake YouTube suggests after it: the same channel first.
+const related = world.related_videos.filter((v) => v.channel === bike.channel)
 const lateNight = seedPlaylist('late_night')
 
 const path = (r: Request) => new URL(r.url()).pathname
@@ -54,7 +56,8 @@ test('a video from Search › Videos plays, pauses the music, and Back closes it
   await page.getByRole('link', { name: `Watch: ${bike.title}`, exact: true }).click()
   await expect(page).toHaveURL(`/video/${bike.id}`)
   await expect(page.getByRole('heading', { name: bike.title })).toBeVisible()
-  await expect(page.getByText(bike.channel, { exact: true })).toBeVisible()
+  // Under the title; the same channel's videos follow in "Up next".
+  await expect(page.getByText(bike.channel, { exact: true }).first()).toBeVisible()
   await expectWatching(page)
   expect((await videoState(page)).src).toMatch(/^blob:/)
   expect((await audioState(page)).paused).toBe(true)
@@ -91,11 +94,12 @@ test('the keys drive the video, not the music', async ({ page }) => {
 test('the quality menu lists what the stream has and remembers the choice', async ({ page }) => {
   await page.goto(`/video/${bike.id}`)
   await expectWatching(page)
-  await page.getByRole('button', { name: 'Quality', exact: true }).click()
-  const menu = page.getByRole('menu', { name: 'Quality' })
-  await expect(menu.getByRole('menuitemradio')).toHaveText([/^Auto/, '480p', '360p'])
-  await expect(menu.getByRole('menuitemradio', { name: /^Auto/ })).toHaveAttribute('aria-checked', 'true')
-  await menu.getByRole('menuitemradio', { name: '480p', exact: true }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const menu = page.getByRole('menu', { name: 'Settings' })
+  const quality = menu.getByRole('group', { name: 'Quality' })
+  await expect(quality.getByRole('menuitemradio')).toHaveText([/^Auto/, '480p', '360p'])
+  await expect(quality.getByRole('menuitemradio', { name: /^Auto/ })).toHaveAttribute('aria-checked', 'true')
+  await quality.getByRole('menuitemradio', { name: '480p', exact: true }).click()
   await expect(menu).toBeHidden()
   await expect.poll(async () => (await videoState(page)).width).toBe(854)
   expect(await page.evaluate(() => localStorage.getItem('ytdl.video.quality'))).toBe('480')
@@ -103,9 +107,29 @@ test('the quality menu lists what the stream has and remembers the choice', asyn
 
   await page.reload()
   await expectWatching(page)
-  await page.getByRole('button', { name: 'Quality', exact: true }).click()
-  await expect(menu.getByRole('menuitemradio', { name: '480p', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(quality.getByRole('menuitemradio', { name: '480p', exact: true })).toHaveAttribute('aria-checked', 'true')
   expect((await videoState(page)).width).toBe(854)
+})
+
+test('the speed is in the same menu, and stays for the next video', async ({ page }) => {
+  await page.goto(`/video/${bike.id}`)
+  await expectWatching(page)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const speed = page.getByRole('menu', { name: 'Settings' }).getByRole('group', { name: 'Speed' })
+  await expect(speed.getByRole('menuitemradio')).toHaveText(['0.5×', '0.75×', '1×', '1.25×', '1.5×', '2×'])
+  await expect(speed.getByRole('menuitemradio', { name: '1×', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await speed.getByRole('menuitemradio', { name: '1.5×', exact: true }).click()
+  await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.playbackRate)).toBe(1.5)
+  // Shift+. and Shift+, step it, as on YouTube.
+  await page.keyboard.press('>')
+  await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.playbackRate)).toBe(2)
+  await page.keyboard.press('<')
+
+  await page.getByRole('link', { name: `Watch: ${related[0].title}` }).click()
+  await expect(page).toHaveURL(`/video/${related[0].id}`)
+  await expectWatching(page)
+  expect(await page.locator('video').evaluate((v: HTMLVideoElement) => v.playbackRate)).toBe(1.5)
 })
 
 test('when HLS fails the video falls back to the MP4', async ({ page }) => {
@@ -136,13 +160,12 @@ test('a video that is gone says so', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0)
 })
 
-test('Library › Videos opens a video file from this computer @mobile', async ({ page, apiURL }) => {
+test('Videos opens a video file from this computer @mobile', async ({ page, apiURL }) => {
   // Any MP4 will do: the one the fake YouTube serves.
   const info = (await (await page.request.get(`${apiURL}/api/video/${bike.id}`)).json()) as { progressive: string }
   const mp4 = await (await page.request.get(`${apiURL}${info.progressive}`)).body()
 
-  await page.goto('/library?tab=videos')
-  await expect(page.getByText('The videos you download go to your downloads folder')).toBeVisible()
+  await page.goto('/videos')
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Open video' }).click()
   await (await chooser).setFiles({ name: 'Holiday clip.mp4', mimeType: 'video/mp4', buffer: mp4 })
@@ -152,5 +175,5 @@ test('Library › Videos opens a video file from this computer @mobile', async (
   await expectWatching(page, 0.3)
 
   await page.getByRole('button', { name: 'Back', exact: true }).click()
-  await expect(page).toHaveURL('/library?tab=videos')
+  await expect(page).toHaveURL('/videos')
 })
