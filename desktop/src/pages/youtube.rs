@@ -1,5 +1,6 @@
-//! Settings → Cuenta de YouTube: Google's page in the system's browser, then
-//! the server asked every 2 s until it's linked (youtube.rs says when).
+//! Settings → Cuenta de YouTube, and connecting it from anywhere (the videos
+//! zone's invitation too): Google's page in the system's browser, then the
+//! server asked every 2 s until it's linked (youtube.rs says when).
 
 use crate::app::App;
 use crate::youtube::{self, AuthUrl, Heard, Link, LinkStatus, LinkWatch};
@@ -98,6 +99,7 @@ impl App {
 
     /// The link as it is now.
     fn yt_set(self: &Rc<Self>, s: LinkStatus) {
+        let before = self.link();
         {
             let mut y = self.youtube.borrow_mut();
             y.status = Some(s);
@@ -105,8 +107,15 @@ impl App {
                 y.sync_looks = 0;
             }
         }
+        let after = self.link();
         self.yt_render();
-        if self.link() == Link::Syncing {
+        match self.current().page.as_str() {
+            // a sync that ends has new uploads and new recommendations
+            "videos" if before == Link::Syncing && after != Link::Syncing => self.zone_feeds(),
+            "videos" => self.zone_render(),
+            _ => {}
+        }
+        if after == Link::Syncing {
             self.yt_follow_sync();
         }
     }
@@ -253,6 +262,10 @@ impl App {
                     app.youtube.borrow_mut().gen += 1;
                     app.toast(&app.t("youtube.linked"));
                     app.yt_set(s);
+                    // its shelves and Para ti are the account's now
+                    if app.current().page == "videos" {
+                        app.zone_feeds();
+                    }
                 }
                 (Heard::Off | Heard::Waiting, Ok(s)) => app.yt_set(s),
                 (_, Err(e)) if e.status == 401 => app.api_error(&e),
@@ -296,7 +309,8 @@ impl App {
         });
     }
 
-    /// «Desconectar»: the token goes, and everything synced with it.
+    /// «Desconectar»: the token goes, and everything synced with it, the
+    /// "No me interesa" too.
     fn yt_disconnect(self: &Rc<Self>) {
         let ui = self.ui();
         let g = ui.global::<YtLink>();
@@ -318,7 +332,11 @@ impl App {
                         y.watch.stop();
                     }
                     app.toast(&app.t("youtube.unlinked"));
+                    app.videos_forgot_dismissals();
                     app.yt_set(LinkStatus::unlinked());
+                    if app.current().page == "videos" {
+                        app.zone_feeds();
+                    }
                 }
                 Err(e) if e.offline() || e.unavailable() || e.status == 401 => app.api_error(&e),
                 Err(e) => {

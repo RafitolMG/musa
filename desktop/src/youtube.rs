@@ -1,11 +1,14 @@
 //! «Conectar con Google»: each user links their own YouTube account, read
 //! only, and MUSA learns from their subscriptions and likes. What the server
-//! says about the link, and when the app asks again while the browser is at
-//! Google's. Nothing here talks to the server, so the tests can give it any
-//! answer and any clock.
+//! says about the link, when the app asks again while the browser is at
+//! Google's, the uploads of the channels they follow and «Para ti» less what
+//! they turned down. Nothing here talks to the server, so the tests can give
+//! it any answer and any clock.
 
 use crate::model::null_default;
+use crate::watching::{is_video_id, VideoCard};
 use serde::Deserialize;
+use std::collections::HashSet;
 
 /// While Google's page is open the app asks every this many seconds...
 pub const WATCH_EVERY: f64 = 2.0;
@@ -228,6 +231,100 @@ impl LinkWatch {
     }
 }
 
+/// An upload of a channel the user follows (`GET /api/video/subscriptions`).
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Upload {
+    #[serde(flatten)]
+    pub card: VideoCard,
+    #[serde(deserialize_with = "null_default")]
+    pub published_at: String,
+}
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(default)]
+pub struct Uploads {
+    pub items: Vec<Upload>,
+}
+
+/// The uploads as the server sent them, each video once.
+pub fn uploads(list: Uploads) -> Vec<Upload> {
+    let mut seen = HashSet::new();
+    list.items.into_iter().filter(|u| is_video_id(&u.card.video_id) && seen.insert(u.card.video_id.clone())).collect()
+}
+
+/// A card taken out of «Para ti», to put back where it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Undo {
+    index: usize,
+    /// The card that came after it then.
+    before: Option<String>,
+    pub card: VideoCard,
+}
+
+/// «Para ti» as shown: what the server last sent, less what was turned down
+/// here. A "No me interesa" takes the card out at once, before the server
+/// has it, and keeps it out of any answer that comes meanwhile; if the
+/// server says no it goes back where it was.
+#[derive(Debug, Default)]
+pub struct ForYou {
+    /// None until the server first answers.
+    items: Option<Vec<VideoCard>>,
+    hidden: HashSet<String>,
+}
+
+impl ForYou {
+    pub fn items(&self) -> &[VideoCard] {
+        self.items.as_deref().unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub fn known(&self) -> bool {
+        self.items.is_some()
+    }
+
+    /// The list as it is now (a cleared history leaves nothing to go by).
+    pub fn set(&mut self, items: Vec<VideoCard>) {
+        self.items = Some(items.into_iter().filter(|c| !self.hidden.contains(&c.video_id)).collect());
+    }
+
+    /// The server's answer. It may come back short while YouTube is slow to
+    /// fill it in: with something watched, what it said before stays until
+    /// it has more.
+    pub fn answer(&mut self, items: Vec<VideoCard>, watched: bool) {
+        let had = self.items.as_ref().is_some_and(|l| !l.is_empty());
+        if items.is_empty() && had && watched {
+            return;
+        }
+        self.set(items);
+    }
+
+    /// "No me interesa": out now.
+    pub fn dismiss(&mut self, id: &str) -> Option<Undo> {
+        let list = self.items.as_mut()?;
+        let index = list.iter().position(|c| c.video_id == id)?;
+        let card = list.remove(index);
+        self.hidden.insert(card.video_id.clone());
+        Some(Undo { index, before: list.get(index).map(|c| c.video_id.clone()), card })
+    }
+
+    /// The server said no: back where it was, as near as what's left allows.
+    pub fn undo(&mut self, u: Undo) {
+        self.hidden.remove(&u.card.video_id);
+        let list = self.items.get_or_insert_with(Vec::new);
+        if list.iter().any(|c| c.video_id == u.card.video_id) {
+            return;
+        }
+        let at = u.before.and_then(|b| list.iter().position(|c| c.video_id == b)).unwrap_or(u.index.min(list.len()));
+        list.insert(at, u.card);
+    }
+
+    /// Every "No me interesa" was forgotten: they may come back.
+    pub fn cleared(&mut self) {
+        self.hidden.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +500,120 @@ mod tests {
         w.start(10.0);
         w.stop();
         assert!(!w.active() && !w.focused(11.0));
+    }
+
+    #[test]
+    fn uploads_are_cards_with_their_date() {
+        let list: Uploads = serde_json::from_str(
+            r#"{"items": [
+                {"video_id": "abcDEF12345", "title": "A", "channel": "Ch", "duration_sec": 754, "thumbnail": "https://i.ytimg.com/vi/abcDEF12345/mqdefault.jpg", "published_at": "2026-12-20T09:00:00Z"},
+                {"video_id": "abcDEF12345", "title": "again", "published_at": "2026-12-19T09:00:00Z"},
+                {"video_id": "short", "title": "no id"},
+                {"video_id": "zzzzzzzzzzz", "title": null, "channel": null, "duration_sec": null, "thumbnail": null, "published_at": null}
+            ]}"#,
+        )
+        .unwrap();
+        let got = uploads(list);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].card, VideoCard { video_id: "abcDEF12345".into(), title: "A".into(), channel: "Ch".into(), duration_sec: Some(754.0), thumbnail: "https://i.ytimg.com/vi/abcDEF12345/mqdefault.jpg".into() });
+        assert_eq!(got[0].published_at, "2026-12-20T09:00:00Z");
+        assert_eq!((got[1].card.title.as_str(), got[1].published_at.as_str(), got[1].card.duration_sec), ("", "", None));
+        // not linked
+        assert!(uploads(serde_json::from_str(r#"{"items": []}"#).unwrap()).is_empty());
+        assert!(uploads(serde_json::from_str("{}").unwrap()).is_empty());
+    }
+
+    fn cards(ids: &[&str]) -> Vec<VideoCard> {
+        ids.iter().map(|id| VideoCard { video_id: id.to_string(), ..Default::default() }).collect()
+    }
+
+    fn ids(f: &ForYou) -> Vec<&str> {
+        f.items().iter().map(|c| c.video_id.as_str()).collect()
+    }
+
+    #[test]
+    fn not_interested_goes_at_once_and_comes_back_if_the_server_says_no() {
+        let mut f = ForYou::default();
+        assert!(f.dismiss("a").is_none() && !f.known());
+        f.set(cards(&["a", "b", "c", "d"]));
+        let b = f.dismiss("b").unwrap();
+        assert_eq!(ids(&f), ["a", "c", "d"]);
+        assert!(f.dismiss("b").is_none());
+        f.undo(b);
+        assert_eq!(ids(&f), ["a", "b", "c", "d"]);
+        // the last one
+        let d = f.dismiss("d").unwrap();
+        f.undo(d);
+        assert_eq!(ids(&f), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn several_at_once_come_back_in_their_order() {
+        for first_back in [true, false] {
+            let mut f = ForYou::default();
+            f.set(cards(&["a", "b", "c"]));
+            let a = f.dismiss("a").unwrap();
+            let b = f.dismiss("b").unwrap();
+            assert_eq!(ids(&f), ["c"]);
+            if first_back {
+                f.undo(a);
+                f.undo(b);
+            } else {
+                f.undo(b);
+                f.undo(a);
+            }
+            assert_eq!(ids(&f), ["a", "b", "c"]);
+        }
+    }
+
+    #[test]
+    fn what_was_turned_down_stays_out_of_answers_meanwhile() {
+        let mut f = ForYou::default();
+        f.set(cards(&["a", "b", "c"]));
+        let b = f.dismiss("b").unwrap();
+        // an answer from before the server had it
+        f.answer(cards(&["a", "b", "c", "e"]), true);
+        assert_eq!(ids(&f), ["a", "c", "e"]);
+        // and a no after it: back where it was
+        f.undo(b);
+        assert_eq!(ids(&f), ["a", "b", "c", "e"]);
+        // once is enough when the answer already had it again
+        let mut f = ForYou::default();
+        f.set(cards(&["a", "b"]));
+        let a = f.dismiss("a").unwrap();
+        f.set(cards(&["b"]));
+        f.undo(a.clone());
+        f.undo(a);
+        assert_eq!(ids(&f), ["a", "b"]);
+    }
+
+    #[test]
+    fn cleared_they_can_come_back() {
+        let mut f = ForYou::default();
+        f.set(cards(&["a", "b"]));
+        f.dismiss("a");
+        f.set(cards(&["a", "b"]));
+        assert_eq!(ids(&f), ["b"]);
+        f.cleared();
+        f.set(cards(&["a", "b"]));
+        assert_eq!(ids(&f), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_short_answer_keeps_what_was_there() {
+        let mut f = ForYou::default();
+        // the first answer is what it is, empty or not
+        f.answer(vec![], true);
+        assert!(f.known() && f.items().is_empty());
+        f.answer(cards(&["a"]), true);
+        f.answer(vec![], true);
+        assert_eq!(ids(&f), ["a"]);
+        // with nothing watched there's nothing to recommend from
+        f.answer(vec![], false);
+        assert!(f.items().is_empty());
+        // a history cleared on purpose
+        f.answer(cards(&["a"]), true);
+        f.set(vec![]);
+        assert!(f.items().is_empty());
     }
 }

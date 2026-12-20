@@ -470,6 +470,11 @@ impl App {
             "ytconfirm" => self.ui().global::<YtLink>().invoke_confirm_disconnect(),
             "focus" => self.yt_focused(),
             "reload" => self.reload_page(),
+            // the videos zone's Para ti: vdismiss:N, vmenu:N its menu, and
+            // vundismiss
+            "vdismiss" => self.ui().global::<Vz>().invoke_dismiss(arg.parse::<i32>().unwrap_or(0)),
+            "vmenu" => self.ui().global::<Vz>().invoke_card_menu(arg.parse::<i32>().unwrap_or(0), 700.0, 400.0),
+            "vundismiss" => self.ui().global::<Vz>().invoke_undismiss(),
             // the big play key of a collection or an artist
             "playall" => self.ui().global::<Coll>().invoke_play(),
             // an artist's page: artkind:N picks a discography tab, artall

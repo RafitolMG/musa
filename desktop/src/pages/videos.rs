@@ -1,7 +1,7 @@
 //! Videos: watching one in the system's video player (and telling the
-//! server how far it got), the videos zone (what's left halfway, what you
-//! might like, what's saved on this computer, what you watched), and the
-//! list of videos saved here.
+//! server how far it got), the videos zone (what's left halfway, the
+//! channels you follow, what you might like, what's saved on this computer,
+//! what you watched), and the list of videos saved here.
 
 use crate::api::ApiError;
 use crate::app::App;
@@ -9,6 +9,7 @@ use crate::player::cmd::PlayerCmd;
 use crate::video::{self, Media, Opts, Player};
 use crate::videos::{self, SavedVideo};
 use crate::watching::{self, HistoryPage, VideoCard, Watched};
+use crate::youtube::{self, ForYou, Link, Upload, Uploads};
 use crate::*;
 use reqwest::Method;
 use serde::Deserialize;
@@ -43,7 +44,10 @@ pub struct VideosState {
     pub(crate) history: Option<Vec<Watched>>,
     next: Option<String>,
     history_failed: bool,
-    recommended: Option<Vec<VideoCard>>,
+    for_you: ForYou,
+    /// The newest uploads of the channels the user follows on YouTube.
+    subscriptions: Vec<Upload>,
+    undismissing: bool,
     zone_gen: u64,
     /// Entries heard of one by one (a video's page), for those past the
     /// history's first page.
@@ -210,6 +214,22 @@ impl App {
         on!(z, on_close_clear, |app| app.ui().global::<Vz>().set_clearing(false));
         on!(z, on_confirm_clear, |app| app.zone_clear());
         on!(z, on_search, |app| app.search_videos());
+        on!(z, on_dismiss, |app, i| {
+            let id = app.videos.borrow().shown.get("for-you").and_then(|l| l.get(usize::try_from(i).ok()?)).map(|c| c.video_id.clone());
+            if let Some(id) = id {
+                app.zone_dismiss(&id);
+            }
+        });
+        on!(z, on_card_menu, |app, i, x, y| app.zone_card_menu(i, x, y));
+        on!(z, on_undismiss, |app| app.zone_undismiss());
+        on!(z, on_hide_invite, |app| {
+            {
+                let mut s = app.settings.borrow_mut();
+                s.youtube_invite_hidden = true;
+                s.save();
+            }
+            app.zone_render();
+        });
         self.wire_watch(ui);
     }
 
@@ -674,21 +694,52 @@ impl App {
             app.ui().global::<Vz>().set_loading(false);
             app.zone_render();
         });
+        self.zone_recommended(gen);
+        self.zone_subscriptions(gen);
+        self.yt_load();
+    }
+
+    /// Para ti and Suscripciones again (the YouTube account changed, or
+    /// finished syncing).
+    pub(crate) fn zone_feeds(self: &Rc<Self>) {
+        let gen = self.videos.borrow().zone_gen;
+        self.zone_recommended(gen);
+        self.zone_subscriptions(gen);
+    }
+
+    fn zone_recommended(self: &Rc<Self>, gen: u64) {
         let api = self.api();
         self.fetch(async move { api.get::<watching::CardList>("/api/video/recommended?limit=24").await }, move |app, r| {
             if app.videos.borrow().zone_gen != gen {
                 return;
             }
             // Nothing to recommend, or no way to: the section stays hidden.
-            // The server may come back short while YouTube is slow to fill
-            // it in: what it said before stays until it has more.
             let new = r.map(watching::cards).unwrap_or_default();
             {
                 let mut s = app.videos.borrow_mut();
-                let had = s.recommended.as_ref().is_some_and(|l| !l.is_empty());
                 let watched = s.history.as_ref().is_some_and(|h| !h.is_empty());
-                if !(new.is_empty() && had && watched) {
-                    s.recommended = Some(new);
+                s.for_you.answer(new, watched);
+            }
+            app.zone_render();
+        });
+    }
+
+    /// Empty when there's no YouTube account linked, or no server that
+    /// knows of them.
+    fn zone_subscriptions(self: &Rc<Self>, gen: u64) {
+        let api = self.api();
+        self.fetch(async move { api.get::<Uploads>("/api/video/subscriptions?limit=30").await }, move |app, r| {
+            if app.videos.borrow().zone_gen != gen {
+                return;
+            }
+            match r {
+                Ok(list) => app.videos.borrow_mut().subscriptions = youtube::uploads(list),
+                Err(e) if e.status == 404 => app.videos.borrow_mut().subscriptions.clear(),
+                // what was there stays
+                Err(e) => {
+                    if !e.offline() {
+                        eprintln!("video subscriptions: {e}");
+                    }
                 }
             }
             app.zone_render();
@@ -710,9 +761,9 @@ impl App {
     pub(crate) fn zone_render(self: &Rc<Self>) {
         let ui = self.ui();
         let g = ui.global::<Vz>();
-        let (history, next, failed, recommended) = {
+        let (history, next, failed, recommended, subs) = {
             let s = self.videos.borrow();
-            (s.history.clone(), s.next.clone(), s.history_failed, s.recommended.clone().unwrap_or_default())
+            (s.history.clone(), s.next.clone(), s.history_failed, s.for_you.items().to_vec(), s.subscriptions.clone())
         };
         let saved = self.with_saved(|l| l.len());
         let lang = self.lang();
@@ -724,14 +775,28 @@ impl App {
             self.video_item(&w.card(), sub, watching::progress(w))
         };
         g.set_continue_items(ModelRc::new(VecModel::from(cont.iter().map(|w| item_of(w, false)).collect::<Vec<_>>())));
+        let upload = |u: &Upload| {
+            let at = Some(fmt::relative(&lang, &u.published_at)).filter(|s| !s.is_empty());
+            let sub = [Some(u.card.channel.clone()).filter(|c| !c.is_empty()), at].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            self.video_item(&u.card, sub, 0.0)
+        };
+        g.set_subscriptions(ModelRc::new(VecModel::from(subs.iter().map(upload).collect::<Vec<_>>())));
         g.set_for_you(ModelRc::new(VecModel::from(recommended.iter().map(|c| self.video_item(c, c.channel.clone(), 0.0)).collect::<Vec<_>>())));
+        let (hidden, dismissed) = {
+            let st = self.settings.borrow();
+            (st.youtube_invite_hidden, st.videos_dismissed)
+        };
+        g.set_invite(self.link() == Link::NotLinked && !hidden);
+        g.set_dismissed(dismissed);
+        g.set_undismiss_busy(self.videos.borrow().undismissing);
         g.set_history(ModelRc::new(VecModel::from(hist.iter().map(|w| item_of(w, true)).collect::<Vec<_>>())));
         g.set_has_more(next.is_some());
         let error = failed && history.is_none();
         g.set_error(if error { self.t("common.loadError") } else { String::new() }.into());
-        g.set_empty(!error && history.is_some() && hist.is_empty() && saved == 0);
+        g.set_empty(!error && history.is_some() && hist.is_empty() && saved == 0 && subs.is_empty() && recommended.is_empty());
         let mut s = self.videos.borrow_mut();
         s.shown.insert("continue", cont.iter().map(Watched::card).collect());
+        s.shown.insert("subscriptions", subs.into_iter().map(|u| u.card).collect());
         s.shown.insert("for-you", recommended);
         s.shown.insert("history", hist.iter().map(Watched::card).collect());
     }
@@ -818,7 +883,7 @@ impl App {
                         let mut s = app.videos.borrow_mut();
                         s.history = Some(vec![]);
                         s.next = None;
-                        s.recommended = Some(vec![]);
+                        s.for_you.set(vec![]);
                     }
                     app.zone_render();
                 }
@@ -828,6 +893,87 @@ impl App {
                 }
             }
         });
+    }
+
+    /// "No me interesa": out of Para ti at once; back, and said, if the
+    /// server says no.
+    pub(crate) fn zone_dismiss(self: &Rc<Self>, id: &str) {
+        let Some(undo) = self.videos.borrow_mut().for_you.dismiss(id) else { return };
+        self.zone_render();
+        let api = self.api();
+        let path = format!("/api/video/recommended/{}/dismiss", api::enc(id));
+        self.fetch(async move { api.call(Method::POST, &path, None).await }, move |app, r| {
+            match r {
+                Ok(_) => {
+                    let mut s = app.settings.borrow_mut();
+                    if !s.videos_dismissed {
+                        s.videos_dismissed = true;
+                        s.save();
+                    }
+                }
+                Err(e) => {
+                    eprintln!("video dismiss: {e}");
+                    app.videos.borrow_mut().for_you.undo(undo);
+                    app.toast_error(&app.t("videos.dismissFailed"));
+                }
+            }
+            if app.current().page == "videos" {
+                app.zone_render();
+            }
+        });
+    }
+
+    /// A right click on a card of Para ti.
+    fn zone_card_menu(self: &Rc<Self>, i: i32, x: f32, y: f32) {
+        let card = self.videos.borrow().shown.get("for-you").and_then(|l| l.get(usize::try_from(i).ok()?).cloned());
+        let Some(card) = card else { return };
+        let entry = MenuEntry { id: format!("vz-dismiss:{}", card.video_id).into(), icon: "eye-off".into(), text: self.t("videos.notInterested").into(), enabled: true, ..Default::default() };
+        self.open_menu_entries(vec![entry], x, y);
+    }
+
+    /// What the menu above picked.
+    pub(crate) fn videos_action(self: &Rc<Self>, id: &str) {
+        if let Some(video) = id.strip_prefix("vz-dismiss:") {
+            self.zone_dismiss(video);
+        }
+    }
+
+    /// Every "No me interesa" forgotten, on every device: they can come back.
+    fn zone_undismiss(self: &Rc<Self>) {
+        if std::mem::replace(&mut self.videos.borrow_mut().undismissing, true) {
+            return;
+        }
+        self.zone_render();
+        let api = self.api();
+        self.fetch(async move { api.call(Method::DELETE, "/api/video/recommended/dismissed", None).await }, |app, r| {
+            app.videos.borrow_mut().undismissing = false;
+            match r {
+                Ok(_) => {
+                    app.videos_forgot_dismissals();
+                    app.toast(&app.t("videos.undismissed"));
+                    if app.current().page == "videos" {
+                        app.zone_feeds();
+                    }
+                }
+                Err(e) => {
+                    eprintln!("video dismissals: {e}");
+                    app.toast_error(&app.t("videos.undismissFailed"));
+                }
+            }
+            if app.current().page == "videos" {
+                app.zone_render();
+            }
+        });
+    }
+
+    /// The server has no "No me interesa" of this user any more.
+    pub(crate) fn videos_forgot_dismissals(&self) {
+        self.videos.borrow_mut().for_you.cleared();
+        let mut s = self.settings.borrow_mut();
+        if s.videos_dismissed {
+            s.videos_dismissed = false;
+            s.save();
+        }
     }
 
     /// Search, on its Videos tab, ready to type.

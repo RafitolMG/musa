@@ -67,7 +67,15 @@
   "youtube.connectFailed": "No se ha podido empezar la conexión con Google",
   "youtube.browserFailed": "No se ha podido abrir el navegador",
   "youtube.syncFailed": "No se ha podido sincronizar",
-  "youtube.disconnectFailed": "No se ha podido desconectar la cuenta"
+  "youtube.disconnectFailed": "No se ha podido desconectar la cuenta",
+  "videos.subscriptions": "Suscripciones",
+  "videos.invite": "Tus suscripciones aquí y un «Para ti» más tuyo: conecta tu cuenta de YouTube.",
+  "videos.inviteHide": "Ocultar",
+  "videos.notInterested": "No me interesa",
+  "videos.dismissFailed": "No se ha podido quitar el vídeo",
+  "videos.undismiss": "Volver a mostrar los «No me interesa»",
+  "videos.undismissed": "Los vídeos que no te interesaban pueden volver a salir",
+  "videos.undismissFailed": "No se han podido recuperar"
  },
  "en": {
   "player.noOutput": "There's no audio output on this computer",
@@ -137,6 +145,14 @@
   "youtube.connectFailed": "Couldn't start connecting to Google",
   "youtube.browserFailed": "Couldn't open the browser",
   "youtube.syncFailed": "Couldn't sync",
-  "youtube.disconnectFailed": "Couldn't disconnect the account"
+  "youtube.disconnectFailed": "Couldn't disconnect the account",
+  "videos.subscriptions": "Subscriptions",
+  "videos.invite": "Your subscriptions here and a For you that fits you: connect your YouTube account.",
+  "videos.inviteHide": "Hide",
+  "videos.notInterested": "Not interested",
+  "videos.dismissFailed": "Couldn't remove the video",
+  "videos.undismiss": "Show “Not interested” videos again",
+  "videos.undismissed": "Videos you weren't interested in can show up again",
+  "videos.undismissFailed": "Couldn't bring them back"
  }
 }

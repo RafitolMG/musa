@@ -1,7 +1,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
-import { Icon, IconButton, Spinner } from "base.slint";
+import { Icon, IconButton, Spinner, TipTouch } from "base.slint";
 import { Cover } from "cover.slint";
 import { Skeleton } from "cards.slint";
 import { ProgressRing } from "tracks.slint";
@@ -150,7 +150,11 @@ export global VideoCardSize {
 
 export component VideoCard inherits Rectangle {
     in property <VideoItem> v;
+    // "No me interesa": a key on the thumbnail on hover, and a right click
+    in property <bool> can-dismiss;
     callback open();
+    callback dismiss();
+    callback menu(/* x */ length, /* y */ length);
     width: VideoCardSize.width;
     // the same for all, whatever the title's lines, so the hover boxes of a
     // shelf line up
@@ -163,6 +167,11 @@ export component VideoCard inherits Rectangle {
         x: -8px; y: -8px - root.lift; width: parent.width + 16px; height: parent.height + 16px;
         mouse-cursor: pointer;
         clicked => { root.open(); }
+        pointer-event(e) => {
+            if root.can-dismiss && e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
         Rectangle {
             border-radius: 6px;
             background: touch.has-hover ? Theme.violet.with-alpha(0.1) : transparent;
@@ -185,6 +194,25 @@ export component VideoCard inherits Rectangle {
                 Text { height: 19.5px; vertical-alignment: center; text: root.v.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide; }
             }
         }
+        // the thumbnail's top right, as the remote cards' download key
+        if root.can-dismiss: Rectangle {
+            x: 8px + root.width - self.width - 8px; y: 16px;
+            width: 32px; height: 32px;
+            opacity: touch.has-hover ? 1 : 0;
+            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            border-radius: Theme.r-sm;
+            background: no.has-hover ? Theme.page : #0d0420cc;
+            border-width: 1px;
+            border-color: no.has-hover ? Theme.cool.with-alpha(0.7) : Theme.border;
+            animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+            Icon { source: Icons.eye-off; size: 16px; tint: no.has-hover ? Theme.cool : Theme.ink-hi; }
+            no := TipTouch {
+                enabled: touch.has-hover;
+                tip: T.tr("videos.notInterested");
+                mouse-cursor: pointer;
+                clicked => { root.dismiss(); }
+            }
+        }
     }
 }
 
@@ -192,7 +220,10 @@ export component VideoCard inherits Rectangle {
 // (as Shelf's).
 export component VideoShelf inherits Rectangle {
     in property <[VideoItem]> items;
+    in property <bool> can-dismiss;
     callback open(int);
+    callback dismiss(int);
+    callback menu(int, length, length);
     property <length> step: VideoCardSize.width + VideoCardSize.gap;
     property <length> content: items.length * step - VideoCardSize.gap;
     property <length> card-h: VideoCardSize.width * 9 / 16 + 8px + 61.5px;
@@ -209,7 +240,13 @@ export component VideoShelf inherits Rectangle {
             spacing: VideoCardSize.gap;
             alignment: start;
             padding-top: 4px;
-            for v[i] in root.items: VideoCard { v: v; open => { root.open(i); } }
+            for v[i] in root.items: VideoCard {
+                v: v;
+                can-dismiss: root.can-dismiss;
+                open => { root.open(i); }
+                dismiss => { root.dismiss(i); }
+                menu(x, y) => { root.menu(i, x, y); }
+            }
         }
     }
     if hover.has-hover && flick.content-x < 0px: Rectangle {
