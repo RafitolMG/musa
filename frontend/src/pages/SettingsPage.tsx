@@ -73,15 +73,14 @@ export default function SettingsPage() {
 
       <VoiceSection />
 
-      <section className="settings-card">
-        <h2 className="settings-heading">{t('settings.playback')}</h2>
-        <p className="text-sm leading-relaxed text-ink-mid">{t('settings.playbackHint')}</p>
-        {desktop && (
-          <Button className="mt-4" icon={<Keyboard className="size-4" />} onClick={openShortcuts}>
+      {desktop && (
+        <section className="settings-card">
+          <h2 className="settings-heading">{t('settings.playback')}</h2>
+          <Button icon={<Keyboard className="size-4" />} onClick={openShortcuts}>
             {t('settings.shortcuts')}
           </Button>
-        )}
-      </section>
+        </section>
+      )}
 
       {Capacitor.getPlatform() === 'android' && <CarSection />}
 
@@ -169,7 +168,6 @@ function AccountDetails() {
           >
             {t('settings.manageAccount')} <ArrowUpRight className="size-4" aria-hidden />
           </a>
-          <p className="text-sm text-ink-lo">{t('settings.manageAccountHint')}</p>
         </div>
       )}
     </div>
@@ -221,10 +219,7 @@ function YoutubeSection() {
         {t('youtube.title')}
       </h2>
       {!link.linked ? (
-        <>
-          <p className="text-sm leading-relaxed text-ink-mid">{t('youtube.readOnly')}</p>
-          <div className="mt-4">{connectButton}</div>
-        </>
+        connectButton
       ) : (
         <>
           {link.channel && (
@@ -300,6 +295,7 @@ function YtmSyncSection() {
   const run = useMutation({ mutationFn: () => api.runYtmSync(), onSuccess: report, onError: failed })
 
   const s = q.data
+  if (s && !s.available) return null
   if (!s) {
     if (!q.isError) return null
     return (
@@ -311,25 +307,18 @@ function YtmSyncSection() {
   }
   const enabled = wanted ?? s.enabled
   const busy = wanted !== null || toggle.isPending || run.isPending
-  const locked = !s.available || busy
-  const hint = !s.available
-    ? t('settings.ytmNoCookies')
-    : s.interval_sec > 0
-      ? t('settings.ytmHint', { n: Math.round(s.interval_sec / 60) })
-      : t('settings.ytmHintManual')
 
   return (
     <section className="settings-card">
       <h2 className="settings-heading">{t('settings.ytm')}</h2>
-      <p className="text-sm leading-relaxed text-ink-mid">{hint}</p>
-      <div role="radiogroup" aria-label={t('settings.ytmSync')} className="mt-4 flex flex-wrap gap-2">
+      <div role="radiogroup" aria-label={t('settings.ytmSync')} className="flex flex-wrap gap-2">
         {[false, true].map((on) => (
-          <label key={String(on)} className={`chip relative ${s.available ? 'cursor-pointer' : 'opacity-40'}`}>
+          <label key={String(on)} className="chip relative cursor-pointer">
             <input
               type="radio"
               name="ytm-sync"
               checked={enabled === on}
-              disabled={locked}
+              disabled={busy}
               onChange={() => {
                 setWanted(on)
                 toggle.mutate(on)
@@ -385,20 +374,16 @@ function CarSection() {
     return () => document.removeEventListener('visibilitychange', onShow)
   }, [])
 
-  if (allowed === null) return null
+  // Once allowed there's nothing left to do here.
+  if (allowed !== false) return null
   return (
     <section className="settings-card">
       <h2 className="settings-heading">{t('settings.car')}</h2>
-      <p className="text-sm leading-relaxed text-ink-mid">{t('settings.carHint')}</p>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <span className={allowed ? 'text-sm text-ink-hi' : 'text-sm text-ink-lo'}>
-          {t(allowed ? 'settings.carAllowed' : 'settings.carBlocked')}
-        </span>
-        {!allowed && (
-          <Button icon={<Car className="size-4" />} onClick={() => void NativeMedia.openCarLaunchSettings()}>
-            {t('settings.carAllow')}
-          </Button>
-        )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="text-sm text-ink-hi">{t('settings.carLaunch')}</span>
+        <Button icon={<Car className="size-4" />} onClick={() => void NativeMedia.openCarLaunchSettings()}>
+          {t('settings.carAllow')}
+        </Button>
       </div>
     </section>
   )
