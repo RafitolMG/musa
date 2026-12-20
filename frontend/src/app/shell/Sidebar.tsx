@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useState } from 'react'
-import { Link, NavLink } from 'react-router-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Download, Heart, House, Library, ListMusic, Plus, RotateCcw, Search, WifiOff } from 'lucide-react'
+import { Download, Film, Heart, House, Library, ListMusic, Plus, RotateCcw, Search, WifiOff } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import { countActive, useJobs } from '@/shared/api/useJobs'
 import { useT } from '@/shared/i18n'
@@ -48,6 +48,7 @@ const MAIN = [
   { to: '/', icon: House, key: 'nav.home' as const, end: true },
   { to: '/search', icon: Search, key: 'nav.search' as const, end: false },
   { to: '/library', icon: Library, key: 'nav.library' as const, end: false },
+  { to: '/videos', icon: Film, key: 'nav.videos' as const, end: false },
 ]
 
 /** Desktop navigation rail: icons only at `md`, full width with your
@@ -67,6 +68,7 @@ export function Sidebar() {
   const likedCount = lists.data?.liked_count
   const lit = useLitPlaylist()
 
+  const watching = useLocation().pathname.startsWith('/video/')
   const item = (isActive: boolean) =>
     `focus-vis side-link ${isActive ? 'is-active' : ''}`
 
@@ -79,7 +81,8 @@ export function Sidebar() {
 
       <nav className="px-2 lg:px-3 flex flex-col gap-0.5">
         {MAIN.map(({ to, icon: Icon, key, end }) => (
-          <NavLink key={to} to={to} end={end} className={({ isActive }) => item(isActive)} title={t(key)}>
+          // The video player belongs to Vídeos, wherever it was opened from.
+          <NavLink key={to} to={to} end={end} className={({ isActive }) => item(isActive || (to === '/videos' && watching))} title={t(key)}>
             <Icon className="size-[22px] shrink-0" />
             <span className="side-label">{t(key)}</span>
           </NavLink>

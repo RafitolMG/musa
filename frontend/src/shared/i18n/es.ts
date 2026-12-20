@@ -267,7 +267,6 @@ export const es = {
   'library.artists': 'Artistas',
   'library.catalog': 'Catálogo',
   'library.offline': 'Sin conexión',
-  'library.videos': 'Vídeos',
   'library.liked': 'Me gusta',
   'library.filter': 'Filtrar',
   'library.filterPlaceholder': 'Buscar en tu biblioteca',

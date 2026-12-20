@@ -260,7 +260,6 @@ export const en: Dict = {
   'library.artists': 'Artists',
   'library.catalog': 'Catalog',
   'library.offline': 'Offline',
-  'library.videos': 'Videos',
   'library.liked': 'Liked Songs',
   'library.filter': 'Filter',
   'library.filterPlaceholder': 'Search your library',

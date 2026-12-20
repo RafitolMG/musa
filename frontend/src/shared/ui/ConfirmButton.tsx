@@ -10,11 +10,14 @@ export function ConfirmButton({
   disabled,
   label,
   confirmLabel,
+  text = false,
 }: {
   onConfirm: () => void
   disabled?: boolean
   label: string
   confirmLabel?: string
+  /** The label itself as the first button, as a section's action. */
+  text?: boolean
 }) {
   const t = useT()
   const [armed, setArmed] = useState(false)
@@ -41,6 +44,19 @@ export function ConfirmButton({
     trash.current?.focus()
   }, [armed])
 
+  if (!armed && text) {
+    return (
+      <button
+        ref={trash}
+        type="button"
+        onClick={() => setArmed(true)}
+        disabled={disabled}
+        className="focus-vis shrink-0 font-pixel text-sm uppercase tracking-widest text-ink-lo transition hover:text-crit disabled:opacity-40"
+      >
+        {label}
+      </button>
+    )
+  }
   if (!armed) {
     return (
       <IconButton ref={trash} label={label} onClick={() => setArmed(true)} disabled={disabled} className="hover:!text-crit">
