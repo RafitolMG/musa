@@ -127,12 +127,18 @@ def _get_conn() -> sqlite3.Connection:
 
 
 @contextmanager
-def _write(event: dict | None = None) -> Iterator[sqlite3.Connection]:
+def _write(event: dict | None = None, *, quiet: bool = False) -> Iterator[sqlite3.Connection]:
     """Serialize writes across threads. SQLite handles concurrent readers.
 
     `event`, filled in by the caller inside the block, describes the write for
     the listeners (the engine applies a play or a listen in place instead of
-    re-reading everything)."""
+    re-reading everything).
+
+    `quiet`: a write to tables nothing in memory follows, done often (the video
+    history, every few seconds while a video plays). It leaves `generation`
+    alone, so what is cached against the snapshot's (Explore's genre tags)
+    stays valid. Should it touch a watched table after all, it is announced
+    like any other."""
     global generation
     conn = _get_conn()
     with _write_lock:
@@ -146,6 +152,8 @@ def _write(event: dict | None = None) -> Iterator[sqlite3.Connection]:
             _take_touched()
             raise
         touched = _take_touched()
+        if quiet and not touched:
+            return
         for fn in _write_listeners:
             try:
                 fn(touched, event or None, generation + 1)
@@ -2404,7 +2412,8 @@ def catalog_items(video_ids: list[str], viewer_id: str) -> dict[str, dict[str, A
 
 # ── Video history ──────────────────────────────────────────────────────────────
 # Where each user left each video (docs/VIDEO.md). Upserted every few seconds
-# while a video plays, so it stays out of the engine: no watched table, no event.
+# while a video plays, so it stays out of the engine: no watched table, no event,
+# and quiet writes.
 
 VIDEO_HISTORY_MAX = 500
 _VIDEO_HISTORY_COLS = "video_id, title, channel, thumbnail, duration_sec, position_sec, finished, watched_at"
@@ -2443,7 +2452,7 @@ def put_video_history(
 ) -> None:
     """Upsert the user's entry for a video, as watched now. What isn't sent is
     kept from the entry before; the position is clamped to the duration."""
-    with _write() as conn:
+    with _write(quiet=True) as conn:
         old = conn.execute(
             "SELECT title, channel, thumbnail, duration_sec FROM video_history"
             " WHERE user_id = ? AND video_id = ?",
@@ -2523,7 +2532,7 @@ def video_title(video_id: str) -> str | None:
 
 def delete_video_history(user_id: str, video_id: str | None = None) -> None:
     """One entry, or all of the user's."""
-    with _write() as conn:
+    with _write(quiet=True) as conn:
         if video_id is None:
             conn.execute("DELETE FROM video_history WHERE user_id = ?", (user_id,))
         else:

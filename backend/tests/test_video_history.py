@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from src import config, db, media_token
+from src import config, db, explore, media_token
 from src import video_stream as vs
 from src.api.routes import app
 from src.engine import model
@@ -248,10 +248,38 @@ def test_history_writes_leave_the_engine_alone(user, monkeypatch):
     put(u, VID, 115)
     client.delete(f"/api/video/history/{VID}", params={"mt": u["mt"]})
     client.delete("/api/video/history", params={"mt": u["mt"]})
-    assert db.generation > gen
+    assert db.generation == gen
     assert not model._dirty
     assert model.snapshot() is snap and not reloads
     assert "video_history" not in db.WATCHED_TABLES
+
+
+def test_history_writes_keep_explores_genre_tags_and_a_catalog_change_does_not(user, monkeypatch):
+    computed = []
+    monkeypatch.setattr(explore, "_tags_cache", None)
+    # Without the time floor, only a newer snapshot can make them go.
+    monkeypatch.setattr(explore, "_TAGS_MIN_INTERVAL", 0.0)
+    monkeypatch.setattr(explore, "_compute_tags", lambda snap, seeds: computed.append(snap.generation) or {})
+    monkeypatch.setattr(explore, "_prime_radio", lambda snap, tags: None)
+    u = user()
+    explore.tags(model.snapshot(), cats=[])
+    for position in (15, 30, 45):
+        assert put(u, VID, position).status_code == 204
+    client.delete(f"/api/video/history/{VID}", params={"mt": u["mt"]})
+    client.delete("/api/video/history", params={"mt": u["mt"]})
+    explore.tags(model.snapshot(), cats=[])
+    assert len(computed) == 1
+
+    db.register_track(
+        video_id="vzExplore01", codec="mp3", bitrate="320", title="Canción", artist="Alguien",
+        duration_sec=200, thumbnail_url=None, source_url="https://www.youtube.com/watch?v=vzExplore01",
+        file_path="/nonexistent/vzExplore01.mp3", file_size=1, sha256=None, album=None,
+    )
+    try:
+        explore.tags(model.snapshot(), cats=[])
+        assert len(computed) == 2
+    finally:
+        db.delete_track_master("vzExplore01", "mp3", "320")
 
 
 def test_migration_creates_the_table_on_an_older_database():
