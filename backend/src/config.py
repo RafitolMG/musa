@@ -120,7 +120,11 @@ PLAYLIST_COVERS_DIR: str = _env(
 
 # yt-dlp cookies. YouTube blocks datacenter IPs (Coolify / VPS) without an
 # authenticated session, so prod deployments must provide a Netscape-format
-# cookies.txt exported from a logged-in browser.
+# cookies.txt exported from a logged-in browser. Use a throwaway account, not
+# your own: downloads and stream extraction go out with it. Searches, mixes and
+# album pages go out without cookies and only retry with them when YouTube asks
+# to sign in (admin /system counts those retries). Swapping the account:
+# docs/youtube-cookies.md.
 #
 # Two ways to supply it (DATA wins over FILE if both are set):
 #   YT_COOKIES_DATA — base64-encoded cookies.txt. The backend decodes and
@@ -137,10 +141,18 @@ YT_COOKIES_FILE: str = _env("YT_COOKIES_FILE", "")
 
 # YouTube Music history sync (ytm_sync.py). The history page only keeps the
 # latest 200 songs, so the poll must come round well inside a heavy day of
-# listening. 0 disables the background loop; "sync now" still works. The
-# history is read with the yt-dlp cookies unless a separate file is given (to
-# keep yt-dlp on a throwaway account while reading your own history).
+# listening. 0 disables the background loop; "sync now" still works.
+#
+# The history (and the playlists offered for import) are read with the cookies
+# of the account whose history it is, which should not be the yt-dlp one:
+#   YTDL_YTM_SYNC_COOKIES_DATA — base64-encoded cookies.txt of your own
+#                                account, same format as YT_COOKIES_DATA,
+#                                decoded to a private tempfile on first use.
+#   YTDL_YTM_SYNC_COOKIES_FILE — path to that cookies.txt on disk.
+# DATA wins over FILE if both are set. With neither, the sync falls back to
+# the yt-dlp cookies above.
 YTM_SYNC_INTERVAL_SEC: int = int(_env("YTDL_YTM_SYNC_INTERVAL_SEC", "1800"))
+YTM_SYNC_COOKIES_DATA: str = _env("YTDL_YTM_SYNC_COOKIES_DATA", "")
 YTM_SYNC_COOKIES_FILE: str = _env("YTDL_YTM_SYNC_COOKIES_FILE", "")
 
 # YouTube Music metadata enrichment. yt-dlp's scraped artist list mixes
