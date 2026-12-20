@@ -51,6 +51,9 @@ e2e/
     world.py             loads world.json, search/neighbour helpers
     video_fakes.py       related videos, watch history and the recommended
                          list, until the backend has its own
+    youtube_fakes.py     the YouTube account link (Google's consent skipped),
+                         subscriptions and "No me interesa", until the
+                         backend has its own; POST /__e2e/youtube sets it up
   tests/
     fixtures.ts          `test` with auto DB reset, offline guard, page helpers
     *.spec.ts            one file per area
