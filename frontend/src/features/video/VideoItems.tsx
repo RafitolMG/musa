@@ -42,14 +42,22 @@ export function VideoThumb({ src, duration, watched, className = '' }: { src: st
   )
 }
 
-/** A video in a shelf. */
-export function VideoShelfCard({ v, watched }: { v: VideoCard & Partial<HintProgress>; watched?: number }) {
+/** A video in a shelf. `meta` takes the channel's place under the title. */
+export function VideoShelfCard({
+  v,
+  watched,
+  meta,
+}: {
+  v: VideoCard & Partial<HintProgress>
+  watched?: number
+  meta?: ReactNode
+}) {
   return (
     <MediaCard
       wide
       art={<VideoThumb src={v.thumbnail} duration={v.duration_sec} watched={watched} />}
       title={v.title}
-      subtitle={v.channel ?? undefined}
+      subtitle={meta ?? v.channel ?? undefined}
       to={videoPath(v.video_id)}
       linkState={hintState(v)}
     />

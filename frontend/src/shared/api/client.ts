@@ -42,6 +42,7 @@ import type {
   VideoHistoryPage,
   VideoInfo,
   VideoProgress,
+  SubscriptionVideo,
   YoutubeLink,
   YtmPlaylist,
   YtmPlaylistDetail,
@@ -392,6 +393,9 @@ export const api = {
   forgetVideo: (videoId: string) => noContent(`/api/video/history/${encodeURIComponent(videoId)}`, { method: 'DELETE' }),
 
   clearVideoHistory: () => noContent('/api/video/history', { method: 'DELETE' }),
+
+  /** New uploads of the channels the user follows; empty when not linked. */
+  videoSubscriptions: (limit = 30) => json<{ items: SubscriptionVideo[] }>(`/api/video/subscriptions?limit=${limit}`),
 
   // ── the user's own YouTube account, read only (Settings) ──
   youtubeLink: () => json<YoutubeLink>('/api/youtube/link'),

@@ -136,6 +136,12 @@ export type VideoHistoryEntry = VideoCard & {
 
 export type VideoHistoryPage = { items: VideoHistoryEntry[]; next: string | null }
 
+/** A new upload of a channel the user follows on YouTube. */
+export type SubscriptionVideo = VideoCard & {
+  /** ISO 8601. */
+  published_at: string
+}
+
 export type YoutubeLinkState = 'ok' | 'syncing' | 'revoked' | 'error'
 
 /** GET /api/youtube/link. With the feature off on the server, only
