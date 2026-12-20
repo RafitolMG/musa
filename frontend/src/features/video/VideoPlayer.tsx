@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type HlsType from 'hls.js'
 import { Capacitor } from '@capacitor/core'
-import { Check, Maximize, Minimize, PictureInPicture2, RotateCcw, Settings, Volume1, Volume2, VolumeX } from 'lucide-react'
+import { Check, ChevronsLeft, ChevronsRight, Maximize, Minimize, PictureInPicture2, Play, RotateCcw, Settings, Volume1, Volume2, VolumeX } from 'lucide-react'
 import { apiUrl } from '@/shared/api/client'
+import type { VideoCard } from '@/shared/api/types'
 import { useAudioPlayer, useLocalPlayerActions } from '@/features/player/AudioPlayerProvider'
 import { msLendWebSession } from '@/features/player/mediaSession'
 import { useBackClose, useModalDismiss } from '@/shared/lib/backStack'
 import { isCoarsePointer } from '@/shared/lib/device'
 import { fmtTime } from '@/shared/lib/format'
-import { useT } from '@/shared/i18n'
+import { getLang, useT } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
+import { Cover } from '@/shared/ui/Cover'
 import { PixelLyre } from '@/shared/ui/Lyre'
+import { REPORT_EVERY_MS } from './history'
 import { bufferedEnd, pickEngine, type Engine, type EngineEnv } from './playback'
 import { levelFor, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level, type Quality } from './quality'
-import { appFullscreen, canPip, enterVideoFullscreen, fullscreenWay, lockLandscape, togglePip, unlockOrientation } from './screen'
+import { appFullscreen, canPip, enterVideoFullscreen, exitVideoFullscreen, fullscreenWay, lockLandscape, togglePip, unlockOrientation } from './screen'
+import { NO_TAPS, tap, tapSide, type TapSide, type TapState } from './taps'
 
 /** What to play: a stream through MUSA (its URLs from GET /api/video/{id};
  *  `rev` changes with every new set of URLs), or a file on the device. */
@@ -29,6 +33,21 @@ const QUALITY_KEY = 'ytdl.video.quality'
 const VOLUME_KEY = 'ytdl.video.volume'
 const SEEK_STEP = 10
 const IDLE_MS = 2600
+// A second tap on the same side within this long seeks; further taps within
+// SEEK_STREAK_MS of the last one add another step each.
+const DOUBLE_TAP_MS = 280
+const SEEK_STREAK_MS = 750
+const NEXT_IN_SEC = 5
+
+export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const
+// Kept for the next video (autoplay, a related one), not past this run.
+let sessionSpeed = 1
+
+/** Where the player is, for the watch history. */
+export type WatchProgress = { position: number; duration: number | null }
+
+/** The video that plays after this one. */
+export type UpNext = { video: VideoCard; onGo: () => void }
 
 function mseH264(): boolean {
   const w = window as { ManagedMediaSource?: typeof MediaSource; MediaSource?: typeof MediaSource }
@@ -99,6 +118,10 @@ export function VideoPlayer({
   onRenew,
   renewAt,
   onFileError,
+  startAt = 0,
+  onProgress,
+  upNext,
+  autoNext = false,
 }: {
   source: VideoSource
   title: string
@@ -111,6 +134,15 @@ export function VideoPlayer({
   renewAt?: number | null
   /** A file that won't play: it may be gone. */
   onFileError?: () => void
+  /** Seconds in to start from (the watch history). */
+  startAt?: number
+  /** Where it is: when it starts, every so often while it plays, on pause,
+   *  at the end and on leaving. */
+  onProgress?: (p: WatchProgress) => void
+  /** What plays next: by itself at the end when `autoplay`, and from the
+   *  media keys and Shift+N. */
+  upNext?: UpNext | null
+  autoNext?: boolean
 }) {
   const t = useT()
   const music = useLocalPlayerActions()
@@ -120,7 +152,7 @@ export function VideoPlayer({
   const hlsRef = useRef<HlsType | null>(null)
   // Where to start the next load from: a fallback, new URLs or another
   // quality go on from the same place, playing or not.
-  const resume = useRef({ at: 0, play: true })
+  const resume = useRef({ at: startAt, play: true })
 
   const srcKey = source.kind === 'file' ? `file|${source.url}` : `${source.rev}|${source.hls}|${source.progressive}`
   const [failed, setFailed] = useState<{ key: string; engines: ReadonlySet<Engine> }>({ key: srcKey, engines: new Set() })
@@ -147,6 +179,10 @@ export function VideoPlayer({
   const [menu, setMenu] = useState(false)
   const [idle, setIdle] = useState(false)
   const idleTimer = useRef(0)
+  const [speed, setSpeed] = useState(sessionSpeed)
+  const speedRef = useRef(speed)
+  speedRef.current = speed
+  const [ended, setEnded] = useState(false)
 
   const renewRef = useRef(onRenew)
   renewRef.current = onRenew
@@ -197,6 +233,7 @@ export function VideoPlayer({
           hls = h
           hlsRef.current = h
           h.on(Hls.Events.MANIFEST_PARSED, (_e, d) => {
+            el.playbackRate = speedRef.current
             const levels = d.levels.map((l) => ({ width: l.width, height: l.height, bitrate: l.bitrate }))
             setHlsLevels(levels)
             const pick = levelFor(levels, qualityRef.current)
@@ -243,6 +280,7 @@ export function VideoPlayer({
           : apiUrl(source.progressive!)
     const onMeta = () => {
       if (start.at > 0) el.currentTime = start.at
+      el.playbackRate = speedRef.current
       autoplay()
     }
     el.addEventListener('loadedmetadata', onMeta, { once: true })
@@ -301,6 +339,82 @@ export function VideoPlayer({
       /* not remembered */
     }
   }, [video, vol])
+
+  // ── Speed ───────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!video) return
+    // A new source starts at the default rate: both, so it stays.
+    video.defaultPlaybackRate = speed
+    video.playbackRate = speed
+  }, [video, speed])
+
+  const pickSpeed = (s: number) => {
+    sessionSpeed = s
+    setSpeed(s)
+  }
+  const stepSpeed = useCallback((dir: 1 | -1) => {
+    const i = SPEEDS.indexOf(speedRef.current as (typeof SPEEDS)[number])
+    const next = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (i === -1 ? 2 : i) + dir))]
+    sessionSpeed = next
+    setSpeed(next)
+  }, [])
+
+  // ── Watch history: where it is, told as it goes ────────────────────────────
+  const progressRef = useRef(onProgress)
+  progressRef.current = onProgress
+  const hintRef = useRef(durationHint)
+  hintRef.current = durationHint
+  useEffect(() => {
+    if (!video) return
+    // The last place known for sure: a reload empties the element, and its
+    // clock reads 0 until the new source is in.
+    let pos = startAt
+    let started = false
+    let sentAt = 0
+    const report = () => {
+      if (!started || !progressRef.current) return
+      sentAt = Date.now()
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : hintRef.current
+      progressRef.current({ position: pos, duration: dur })
+    }
+    const onTime = () => {
+      if (video.readyState === 0) return
+      pos = video.currentTime
+      if (started && !video.paused && Date.now() - sentAt >= REPORT_EVERY_MS) report()
+    }
+    const onPlaying = () => {
+      if (started) return
+      started = true
+      if (video.readyState > 0) pos = video.currentTime
+      report()
+    }
+    const onPause = () => {
+      if (video.readyState > 0 && !video.ended) report()
+    }
+    const onEnd = () => {
+      if (Number.isFinite(video.duration)) pos = video.duration
+      report()
+    }
+    const onHide = () => document.visibilityState === 'hidden' && report()
+    video.addEventListener('timeupdate', onTime)
+    video.addEventListener('playing', onPlaying)
+    video.addEventListener('pause', onPause)
+    video.addEventListener('ended', onEnd)
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', report)
+    return () => {
+      video.removeEventListener('timeupdate', onTime)
+      video.removeEventListener('playing', onPlaying)
+      video.removeEventListener('pause', onPause)
+      video.removeEventListener('ended', onEnd)
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', report)
+      // Leaving the player.
+      report()
+    }
+    // The start is read once: the player is mounted per video.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [video])
 
   // ── Actions ─────────────────────────────────────────────────────────────────
   const togglePlay = useCallback(() => {
@@ -395,7 +509,11 @@ export function VideoPlayer({
     }
   }, [video])
 
-  // ── Keyboard: space/k, j/l and the arrows ±10 s, f, m ──────────────────────
+  const upNextRef = useRef(upNext)
+  upNextRef.current = upNext
+  const hasNext = !!upNext
+
+  // ── Keyboard: space/k, j/l and the arrows ±10 s, f, m, < > speed, Shift+N ──
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
@@ -417,6 +535,8 @@ export function VideoPlayer({
         f: toggleFullscreen,
         m: toggleMute,
       }
+      if (e.shiftKey && k === 'n') act.n = () => upNextRef.current?.onGo()
+      if (k === '<' || k === '>') act[k] = () => stepSpeed(k === '>' ? 1 : -1)
       const fn = act[k]
       if (!fn) return
       e.preventDefault()
@@ -426,7 +546,7 @@ export function VideoPlayer({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [togglePlay, seekBy, toggleFullscreen, toggleMute, poke])
+  }, [togglePlay, seekBy, toggleFullscreen, toggleMute, poke, stepSpeed])
 
   // ── Media session: the lock screen and media keys drive the video ─────────
   useEffect(() => {
@@ -446,8 +566,9 @@ export function VideoPlayer({
     set('seekbackward', (d) => seekBy(-(d.seekOffset || SEEK_STEP)))
     set('seekforward', (d) => seekBy(d.seekOffset || SEEK_STEP))
     set('seekto', (d) => d.seekTime != null && seekTo(d.seekTime))
+    if (hasNext) set('nexttrack', () => upNextRef.current?.onGo())
     return release
-  }, [seekBy, seekTo])
+  }, [seekBy, seekTo, hasNext])
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return
@@ -473,6 +594,7 @@ export function VideoPlayer({
   // ── Element events ──────────────────────────────────────────────────────────
   const onPlay = () => {
     setPlaying(true)
+    setEnded(false)
     // A video takes over from this device's music; another device's goes on.
     music.pause()
     syncSession()
@@ -481,6 +603,12 @@ export function VideoPlayer({
   const onPause = () => {
     setPlaying(false)
     syncSession()
+  }
+  const onEnd = () => {
+    onPause()
+    setEnded(true)
+    // An iPhone's own full-screen player would hide what comes next.
+    if (autoNext && upNextRef.current && videoRef.current) exitVideoFullscreen(videoRef.current)
   }
   const onError = () => {
     // hls.js says what went wrong itself.
@@ -519,6 +647,71 @@ export function VideoPlayer({
 
   const shownError = error ?? (noEngine ? t('video.cantPlay') : null)
   const chrome = !playing || menu || !!shownError || !idle
+  const chromeRef = useRef(chrome)
+  chromeRef.current = chrome
+  const playingRef = useRef(playing)
+  playingRef.current = playing
+
+  // ── Taps: a mouse click plays or pauses; a finger shows or hides the
+  // controls, and a double tap on a side seeks ─────────────────────────────
+  const pointerKind = useRef('')
+  const taps = useRef<TapState>(NO_TAPS)
+  const tapTimer = useRef(0)
+  const fxTimer = useRef(0)
+  const [seekFx, setSeekFx] = useState<{ side: TapSide; total: number; n: number; x: number; y: number } | null>(null)
+  useEffect(
+    () => () => {
+      window.clearTimeout(tapTimer.current)
+      window.clearTimeout(fxTimer.current)
+    },
+    [],
+  )
+
+  const plainTap = () => {
+    if (chromeRef.current && playingRef.current) {
+      window.clearTimeout(idleTimer.current)
+      setIdle(true)
+    } else poke()
+  }
+
+  const onStageClick = (e: React.MouseEvent) => {
+    const kind = pointerKind.current
+    if (kind === 'mouse' || (!kind && !isCoarsePointer)) {
+      togglePlay()
+      poke()
+      return
+    }
+    if (kind !== 'touch') return plainTap()
+    const r = e.currentTarget.getBoundingClientRect()
+    const [next, out] = tap(taps.current, tapSide(e.clientX - r.left, r.width), performance.now(), {
+      step: SEEK_STEP,
+      doubleMs: DOUBLE_TAP_MS,
+      streakMs: SEEK_STREAK_MS,
+    })
+    taps.current = next
+    window.clearTimeout(tapTimer.current)
+    if (out.kind === 'tap') return plainTap()
+    if (out.kind === 'wait') {
+      tapTimer.current = window.setTimeout(plainTap, DOUBLE_TAP_MS)
+      return
+    }
+    seekBy(out.step)
+    if (playingRef.current) {
+      window.clearTimeout(idleTimer.current)
+      setIdle(true)
+    }
+    const x = e.clientX - r.left
+    const y = e.clientY - r.top
+    setSeekFx((f) => ({ side: out.side, total: out.total, n: (f?.n ?? 0) + 1, x, y }))
+    window.clearTimeout(fxTimer.current)
+    fxTimer.current = window.setTimeout(() => setSeekFx(null), SEEK_STREAK_MS)
+  }
+
+  const [nextCancelled, setNextCancelled] = useState(false)
+  useEffect(() => {
+    if (!ended) setNextCancelled(false)
+  }, [ended])
+  const showNext = ended && autoNext && !!upNext && !nextCancelled && !shownError
   const fsWay = fullscreenWay(video)
   const VolIcon = vol.muted || vol.level === 0 ? VolumeX : vol.level < 0.5 ? Volume1 : Volume2
 
@@ -536,32 +729,43 @@ export function VideoPlayer({
         x-webkit-airplay="allow"
         onPlay={onPlay}
         onPause={onPause}
-        onEnded={onPause}
+        onEnded={onEnd}
         onWaiting={() => setWaiting(true)}
         onPlaying={() => setWaiting(false)}
         onCanPlay={() => setWaiting(false)}
         onSeeked={syncSession}
+        onSeeking={() => setEnded(false)}
+        onRateChange={syncSession}
         onLoadedMetadata={syncSession}
         onError={onError}
       />
-      {video && <PauseForMusic video={video} />}
+      {video && <PauseForMusic video={video} onMusic={() => ended && setNextCancelled(true)} />}
 
-      {/* Taps land here: a mouse click plays or pauses, a finger shows or
-          hides the controls. */}
+      {/* Taps land here. */}
       <div
         className="absolute inset-0"
-        onClick={(e) => {
-          if ((e.nativeEvent as PointerEvent).pointerType === 'mouse' || !isCoarsePointer) {
-            togglePlay()
-            poke()
-          } else if (chrome && playing) {
-            window.clearTimeout(idleTimer.current)
-            setIdle(true)
-          } else poke()
+        onPointerDown={(e) => {
+          pointerKind.current = e.pointerType
         }}
-        onDoubleClick={() => !isCoarsePointer && toggleFullscreen()}
+        onClick={onStageClick}
+        onDoubleClick={() => (pointerKind.current === 'mouse' || (!pointerKind.current && !isCoarsePointer)) && toggleFullscreen()}
         aria-hidden
       />
+
+      {seekFx && (
+        <div className="video-seek" aria-hidden>
+          <div className={`video-seek-arc is-${seekFx.side}`}>
+            <span className="flex items-center gap-1 text-ink-hi">
+              {seekFx.side === 'back' && <ChevronsLeft className="size-6 text-cool" />}
+              <span className="font-pixel text-3xl leading-none tabular-nums">
+                {t('video.seconds', { n: `${seekFx.total < 0 ? '−' : '+'}${Math.abs(seekFx.total)}` })}
+              </span>
+              {seekFx.side === 'fwd' && <ChevronsRight className="size-6 text-cool" />}
+            </span>
+          </div>
+          <span key={seekFx.n} className="video-seek-ripple" style={{ left: seekFx.x, top: seekFx.y }} />
+        </div>
+      )}
 
       {fs !== 'off' && (
         <div className="video-top">
@@ -645,19 +849,18 @@ export function VideoPlayer({
           </div>
           <VideoTime video={video} hint={durationHint} />
           <span className="flex-1" />
-          {choices.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setMenu((m) => !m)}
-              aria-haspopup="menu"
-              aria-expanded={menu}
-              aria-label={t('video.quality')}
-              title={t('video.quality')}
-              className={`focus-vis transport-btn ${menu ? 'is-on' : ''}`}
-            >
-              <Settings className="size-5" />
-            </button>
-          )}
+          {speed !== 1 && <span className="mr-1 font-pixel text-base tabular-nums text-cool">{fmtSpeed(speed)}</span>}
+          <button
+            type="button"
+            onClick={() => setMenu((m) => !m)}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            aria-label={t('video.settings')}
+            title={t('video.settings')}
+            className={`focus-vis transport-btn ${menu ? 'is-on' : ''}`}
+          >
+            <Settings className="size-5" />
+          </button>
           {canPip(video) && (
             <button
               type="button"
@@ -685,26 +888,46 @@ export function VideoPlayer({
       </div>
 
       {menu && (
-        <QualityMenu
+        <SettingsMenu
           choices={choices}
           current={quality}
           auto={activeQ}
           onPick={pickQuality}
+          speed={speed}
+          onSpeed={(s) => {
+            pickSpeed(s)
+            setMenu(false)
+          }}
           onClose={() => setMenu(false)}
+        />
+      )}
+
+      {showNext && upNext && (
+        <NextOverlay
+          key={upNext.video.video_id}
+          next={upNext.video}
+          onGo={upNext.onGo}
+          onCancel={() => setNextCancelled(true)}
         />
       )}
     </div>
   )
 }
 
-/** This device's music starting (from the notification, say) pauses the
- *  video; music on another device has nothing to do with it. */
-function PauseForMusic({ video }: { video: HTMLVideoElement }) {
+/** This device's music starting (from the notification, or sent here from
+ *  another device) pauses the video, and stops the next one from starting on
+ *  its own over it; music on another device has nothing to do with it. */
+function PauseForMusic({ video, onMusic }: { video: HTMLVideoElement; onMusic: () => void }) {
   const p = useAudioPlayer()
   const local = !p.remote && p.isPlaying
   const was = useRef(local)
+  const onMusicRef = useRef(onMusic)
+  onMusicRef.current = onMusic
   useEffect(() => {
-    if (local && !was.current && !video.paused) video.pause()
+    if (local && !was.current) {
+      if (!video.paused) video.pause()
+      onMusicRef.current()
+    }
     was.current = local
   }, [local, video])
   return null
@@ -796,12 +1019,20 @@ function VideoScrubber({ video, hint, onSeek }: { video: HTMLVideoElement | null
   )
 }
 
-/** Inside the player, not in a portal: in full screen only the player shows. */
-function QualityMenu({
+/** 1.5 → "1,5×" in Spanish. */
+function fmtSpeed(s: number): string {
+  return `${new Intl.NumberFormat(getLang() === 'es' ? 'es-ES' : 'en-US').format(s)}×`
+}
+
+/** Speed and quality. Inside the player, not in a portal: in full screen
+ *  only the player shows. */
+function SettingsMenu({
   choices,
   current,
   auto,
   onPick,
+  speed,
+  onSpeed,
   onClose,
 }: {
   choices: Quality[]
@@ -809,9 +1040,12 @@ function QualityMenu({
   /** The quality Auto is on now. */
   auto: number | null
   onPick: (q: Quality | null) => void
+  speed: number
+  onSpeed: (s: number) => void
   onClose: () => void
 }) {
   const t = useT()
+  const id = useId()
   useModalDismiss(onClose)
   const item = (q: Quality | null, label: string, extra?: string | null) => (
     <button
@@ -830,10 +1064,93 @@ function QualityMenu({
   return (
     <>
       <div className="absolute inset-0 z-[3]" onPointerDown={onClose} aria-hidden />
-      <div role="menu" aria-label={t('video.quality')} className="video-menu animate-pop-in">
-        {item(null, t('video.qualityAuto'), current === null && auto ? `${auto}p` : null)}
-        {choices.map((q) => item(q, `${q}p`))}
+      <div role="menu" aria-label={t('video.settings')} className="video-menu animate-pop-in">
+        <div role="group" aria-labelledby={`${id}-speed`} className="video-menu-group">
+          <div id={`${id}-speed`} className="video-menu-head">
+            {t('video.speed')}
+          </div>
+          <div className="grid grid-cols-3 gap-1 px-1 pb-1">
+            {SPEEDS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="menuitemradio"
+                aria-checked={speed === s}
+                onClick={() => onSpeed(s)}
+                className={`focus-vis video-speed ${speed === s ? 'is-on' : ''}`}
+              >
+                {fmtSpeed(s)}
+              </button>
+            ))}
+          </div>
+        </div>
+        {choices.length > 1 && (
+          <div role="group" aria-labelledby={`${id}-quality`} className="video-menu-group">
+            <div id={`${id}-quality`} className="video-menu-head">
+              {t('video.quality')}
+            </div>
+            {item(null, t('video.qualityAuto'), current === null && auto ? `${auto}p` : null)}
+            {choices.map((q) => item(q, `${q}p`))}
+          </div>
+        )}
       </div>
     </>
+  )
+}
+
+/** The end of a video, with autoplay on: what comes next, counting down. */
+function NextOverlay({ next, onGo, onCancel }: { next: VideoCard; onGo: () => void; onCancel: () => void }) {
+  const t = useT()
+  const [left, setLeft] = useState(NEXT_IN_SEC)
+  const goRef = useRef(onGo)
+  goRef.current = onGo
+
+  useEffect(() => {
+    const from = Date.now()
+    const id = window.setInterval(() => {
+      const l = NEXT_IN_SEC - Math.floor((Date.now() - from) / 1000)
+      if (l > 0) return setLeft(l)
+      window.clearInterval(id)
+      goRef.current()
+    }, 200)
+    return () => window.clearInterval(id)
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      onCancel()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onCancel])
+
+  return (
+    <div className="video-next" role="group" aria-label={t('video.upNext')}>
+      <div className="video-next-card">
+        <span className="video-next-thumb">
+          <Cover src={next.thumbnail} shape="video" size="md" className="rounded-sm" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-baseline gap-2 text-sm text-ink-mid">
+            {t('video.nextIn')}
+            <span className="font-pixel text-2xl leading-none tabular-nums text-cool">{left}</span>
+          </p>
+          <p className="mt-1 line-clamp-2 font-semibold leading-snug text-ink-hi">{next.title}</p>
+          {next.channel && <p className="video-next-channel truncate text-[13px] text-ink-lo">{next.channel}</p>}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" onClick={onCancel}>
+              {t('common.cancel')}
+            </Button>
+            <Button size="sm" variant="primary" icon={<Play className="size-4 fill-current" />} onClick={onGo}>
+              {t('video.playNow')}
+            </Button>
+          </div>
+        </div>
+      </div>
+      <span className="video-next-bar" style={{ animationDuration: `${NEXT_IN_SEC}s` }} aria-hidden />
+    </div>
   )
 }

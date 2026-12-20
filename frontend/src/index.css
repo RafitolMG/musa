@@ -2527,4 +2527,232 @@ body.video-open::after {
 .video-menu-item:hover {
   background: rgba(181, 55, 242, 0.15);
 }
+/* Speed and quality, as tall as the stage lets them be. A phone upright has
+   a short stage: the two groups sit side by side over the whole of it. */
+.video-menu {
+  max-height: calc(100% - 4.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.video-menu-group + .video-menu-group {
+  margin-top: 0.25rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid rgba(181, 55, 242, 0.2);
+}
+.video-menu-head {
+  padding: 0.375rem 0.75rem 0.25rem;
+  font-family: var(--font-pixel);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-ink-lo);
+}
+.video-speed {
+  height: 2rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-family: var(--font-pixel);
+  font-size: 1.125rem;
+  color: var(--color-ink-mid);
+}
+.video-speed:hover {
+  color: var(--color-ink-hi);
+  background: rgba(181, 55, 242, 0.15);
+}
+.video-speed.is-on {
+  color: var(--color-cool);
+  border-color: --alpha(var(--color-cool) / 60%);
+  background: --alpha(var(--color-cool) / 10%);
+}
+@container (max-width: 520px) {
+  .video-menu {
+    top: 0.5rem;
+    bottom: 0.5rem;
+    max-height: none;
+    display: flex;
+    align-items: flex-start;
+  }
+  .video-menu-group {
+    min-width: 8.5rem;
+  }
+  .video-menu-group + .video-menu-group {
+    margin: 0 0 0 0.25rem;
+    padding: 0 0 0 0.25rem;
+    border-top: 0;
+    border-left: 1px solid rgba(181, 55, 242, 0.2);
+  }
+  .video-menu-item {
+    padding-block: 0.375rem;
+  }
+}
+
+/* Double tap: the side that was tapped lights up with the seconds, and a
+   ring spreads from the finger. */
+.video-seek {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.video-seek-arc {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(13, 4, 32, 0.45);
+  animation: fade-in 0.12s ease-out;
+}
+.video-seek-arc.is-back {
+  left: 0;
+  border-radius: 0 50% 50% 0 / 0 50% 50% 0;
+}
+.video-seek-arc.is-fwd {
+  right: 0;
+  border-radius: 50% 0 0 50% / 50% 0 0 50%;
+}
+.video-seek-ripple {
+  position: absolute;
+  width: 6rem;
+  height: 6rem;
+  margin: -3rem 0 0 -3rem;
+  border-radius: 9999px;
+  border: 2px solid --alpha(var(--color-cool) / 70%);
+  background: rgba(253, 244, 255, 0.12);
+  opacity: 0;
+  animation: video-ripple 0.5s ease-out;
+}
+@keyframes video-ripple {
+  from {
+    transform: scale(0.3);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .video-seek-ripple {
+    display: none;
+  }
+}
+
+/* The end of a video with autoplay on: the next one, counting down. */
+.video-next {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(13, 4, 32, 0.86);
+  animation: fade-in 0.2s ease-out;
+}
+.video-next-card {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  max-width: 34rem;
+}
+.video-next-thumb {
+  width: 42%;
+  flex: none;
+}
+.video-next-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--color-cool);
+  transform-origin: left;
+  animation: video-next-bar linear forwards;
+}
+@keyframes video-next-bar {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@container (max-width: 520px) {
+  .video-next-thumb,
+  .video-next-channel {
+    display: none;
+  }
+}
+
+/* How far a video was watched, along the bottom of its thumbnail. */
+.video-watched {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(253, 244, 255, 0.25);
+}
+.video-watched > span {
+  position: absolute;
+  inset: 0;
+  background: var(--color-hot);
+  transform-origin: left;
+}
+
+/* A shelf card with a 16:9 picture. */
+.media-card-w.is-wide {
+  width: 15rem;
+}
+@media (min-width: 640px) {
+  .media-card-w.is-wide {
+    width: 17rem;
+  }
+}
+@media (min-width: 1280px) {
+  .media-card-w.is-wide {
+    width: 18rem;
+  }
+}
+
+/* On/off (shared/ui/Switch). */
+.switch-track {
+  position: relative;
+  display: inline-block;
+  width: 2.25rem;
+  height: 1.25rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: rgba(13, 4, 32, 0.6);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
+}
+.switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-ink-lo);
+  transition:
+    transform var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
+}
+.switch.is-on .switch-track {
+  border-color: --alpha(var(--color-cool) / 70%);
+  background: --alpha(var(--color-cool) / 12%);
+}
+.switch.is-on .switch-knob {
+  transform: translateX(1rem);
+  background: var(--color-cool);
+  box-shadow: 0 0 6px --alpha(var(--color-cool) / 70%);
+}
 }
