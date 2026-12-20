@@ -262,8 +262,11 @@ resuming a video opened from anywhere but the history.
 `?limit=N` (1 to 48, default 24).
 
 ```json
-{"items": [VideoCard, …]}
+{"items": [VideoCard, …], "dismissed": 3}
 ```
+
+`dismissed` is how many "No me interesa" the user has: the clients offer to
+forget them when it isn't 0.
 
 **Without a linked YouTube account:** the related lists of the user's last 5
 watched videos, taken in turns (the first of each, then the second of each…),

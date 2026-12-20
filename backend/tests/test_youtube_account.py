@@ -914,6 +914,21 @@ def test_without_a_link_recommended_is_as_before_minus_dismissed(user, g):
     assert ids(recommended(u))[0] == "aa000000001"
 
 
+def test_recommended_counts_the_users_dismissals(user, g):
+    a, b = user(), user()
+    count = lambda u: u["c"].get("/api/video/recommended").json()["dismissed"]
+    assert count(a) == 0
+    for vid in ("aa000000001", "bb000000001", "aa000000001"):
+        assert a["c"].post(f"/api/video/recommended/{vid}/dismiss").status_code == 204
+    # Each video once, with nothing to recommend, and nobody else's.
+    assert count(a) == 2 and count(b) == 0
+    g.subs = [sub_item(1, "Seguido")]
+    link(a, g)
+    assert count(a) == 2
+    assert a["c"].delete("/api/video/recommended/dismissed").status_code == 204
+    assert count(a) == 0
+
+
 def test_dismiss_checks_the_id_and_is_each_users_own(user, g):
     a, b = user(), user()
     assert a["c"].post("/api/video/recommended/not-an-id/dismiss").status_code == 400

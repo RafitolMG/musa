@@ -409,7 +409,7 @@ def test_recommended_doesnt_wait_for_a_slow_youtube(user, yt, monkeypatch):
         return first, took, await video_routes.video_recommended(limit=24, user=u["cu"])
 
     first, took, later = asyncio.run(main())
-    assert first == {"items": []} and took < 0.4
+    assert first == {"items": [], "dismissed": 0} and took < 0.4
     assert ids(later["items"]) == ["aaaaaaaaaa1"]
     assert yt.calls() == 1
 
@@ -428,5 +428,5 @@ def test_routes_named_like_ids_are_not_taken_for_videos(user):
     u = user()
     # "recommended" has eleven characters; it must not reach the player route.
     r = client.get("/api/video/recommended", params={"mt": u["mt"]})
-    assert r.status_code == 200 and r.json() == {"items": []}
+    assert r.status_code == 200 and r.json() == {"items": [], "dismissed": 0}
     assert client.get("/api/video/history", params={"mt": u["mt"]}).json() == {"items": [], "next": None}

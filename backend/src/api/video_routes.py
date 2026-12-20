@@ -242,7 +242,7 @@ async def video_recommended(limit: int = 24, user: CurrentUser = Depends(media_u
                     items.append(c)
         items = rec.demote_dismissed_channels(items, dismissed)[:limit]
     rec.remember(user.user_id, items)
-    return {"items": items}
+    return {"items": items, "dismissed": len(dismissed)}
 
 
 @router.post("/api/video/recommended/{video_id}/dismiss", status_code=204)
