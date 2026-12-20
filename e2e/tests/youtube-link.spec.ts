@@ -79,6 +79,8 @@ test('connecting from Settings comes back to Videos with the subscriptions @mobi
   // 1,204 at Google; the server reads the newest 1,000.
   await expect(card).toContainText('1,000')
   await expect(card.getByRole('button', { name: 'Sync' })).toBeVisible()
+  // That one lives by "For you" now.
+  await expect(card.getByRole('button', { name: 'Reset "Not interested"' })).toHaveCount(0)
 })
 
 test('a double tap on Connect goes to Google once', async ({ page, request, apiURL }) => {
@@ -219,6 +221,7 @@ test('Not interested from the ⋮ on a card, and it stays gone', async ({ page, 
   await expect(cards(forYou).filter({ hasText: first })).toHaveCount(0)
   await expect(cards(forYou).first()).toContainText(second)
   await expect.poll(async () => (await fake(request, apiURL)).dismissed).toEqual([id])
+  await expect(forYou.getByRole('button', { name: 'Reset "Not interested"' })).toBeVisible()
 
   await page.reload()
   await expect(cards(forYou).first()).toContainText(second)
@@ -272,16 +275,26 @@ test('on a phone the ⋮ is always there and opens a sheet @mobile', async ({ pa
   await expect(cards(forYou).filter({ hasText: first })).toHaveCount(0)
 })
 
-test('Settings resets every Not interested', async ({ page, request, apiURL }) => {
-  await youtube(request, apiURL, { available: true })
-  const id = world.related_videos[0].id
+test('the reset by For you forgets every Not interested @mobile', async ({ page, request, apiURL }) => {
+  await watched(request, apiURL, [[bike, 60]])
+  await page.goto('/videos')
+  const forYou = section(page, 'For you')
+  await expect(cards(forYou).first()).toBeVisible()
+  const reset = forYou.getByRole('button', { name: 'Reset "Not interested"' })
+  // Nothing dismissed, nothing to reset.
+  await expect(reset).toHaveCount(0)
+  const [first] = await forYou.locator('.media-card .truncate.font-semibold').allInnerTexts()
+
+  // Dismissed on another device: the next visit offers it.
+  const id = world.related_videos.find((v) => v.title === first)!.id
   expect((await request.post(`${apiURL}/api/video/recommended/${id}/dismiss`)).status()).toBe(204)
-  await page.goto('/settings')
-  const reset = account(page).getByRole('button', { name: 'Reset "Not interested"' })
+  await page.reload()
+  await expect(cards(forYou).first()).toBeVisible()
+  await expect(cards(forYou).filter({ hasText: first })).toHaveCount(0)
   await reset.click()
-  expect((await fake(request, apiURL)).dismissed).toEqual([id])
-  await account(page).getByRole('button', { name: 'Reset "Not interested"' }).click()
   await expect(toast(page, 'What you dismissed can show up in "For you" again')).toBeVisible()
+  await expect(cards(forYou).first()).toContainText(first)
+  await expect(reset).toHaveCount(0)
   expect((await fake(request, apiURL)).dismissed).toEqual([])
 })
 

@@ -184,7 +184,7 @@ function YoutubeSection() {
   const headingId = useId()
   const q = useYoutubeLink()
   const { connect, busy: connecting } = useConnectYoutube()
-  const { sync, unlink, clearDismissed } = useYoutubeActions()
+  const { sync, unlink } = useYoutubeActions()
   const link = q.data
   const syncedAt = link?.synced_at ?? null
   const fresh = syncedJustNow(syncedAt)
@@ -270,15 +270,6 @@ function YoutubeSection() {
           </div>
         </>
       )}
-      <div className="mt-4 flex justify-end border-t border-border/40 pt-3">
-        <ConfirmButton
-          text
-          label={t('youtube.clearDismissed')}
-          confirmLabel={t('youtube.clearDismissed')}
-          disabled={clearDismissed.isPending}
-          onConfirm={() => clearDismissed.mutate()}
-        />
-      </div>
     </section>
   )
 }

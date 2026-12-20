@@ -6,7 +6,7 @@ import { api } from '@/shared/api/client'
 import type { SubscriptionVideo, VideoHistoryEntry } from '@/shared/api/types'
 import { continueWatching, watchedRatio } from '@/features/video/history'
 import { OpenVideoButton } from '@/features/video/OpenVideoButton'
-import { ForYouCard, neighbourLink, useNotInterested, VideoMenu, type VideoMenuRequest } from '@/features/video/NotInterested'
+import { ForYouCard, neighbourLink, UndismissButton, useNotInterested, VideoMenu, type VideoMenuRequest } from '@/features/video/NotInterested'
 import { VideoRowSkeletons } from '@/features/video/Related'
 import { SavedVideoList } from '@/features/video/SavedVideoList'
 import { checkSavedVideos, useSavedVideos } from '@/features/video/savedVideos'
@@ -179,7 +179,7 @@ export default function VideosPage() {
       ) : null}
 
       {personal && (recommended.isPending || forYou.length > 0) && (
-        <Section title={t('videos.forYou')}>
+        <Section title={t('videos.forYou')} action={<UndismissButton count={recommended.data?.dismissed ?? 0} />}>
           <Shelf>
             {recommended.isPending ? (
               <WideSkeletons />

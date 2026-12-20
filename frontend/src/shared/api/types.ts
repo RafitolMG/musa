@@ -126,6 +126,13 @@ export type VideoCard = {
   thumbnail: string | null
 }
 
+/** GET /api/video/recommended: the list, and how many "No me interesa" the
+ *  user has. */
+export type RecommendedVideos = {
+  items: VideoCard[]
+  dismissed?: number
+}
+
 export type VideoHistoryEntry = VideoCard & {
   position_sec: number
   /** Watched to the end (the last 5 % or 20 s). */

@@ -4,19 +4,18 @@
  * menu with it. The card goes at once and comes back if the server says no.
  */
 import { useCallback, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { Ban, EllipsisVertical } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Ban, EllipsisVertical, RotateCcw } from 'lucide-react'
 import { api } from '@/shared/api/client'
-import type { VideoCard } from '@/shared/api/types'
+import type { RecommendedVideos, VideoCard } from '@/shared/api/types'
 import { useT } from '@/shared/i18n'
+import { IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { MenuItem, Popover, Sheet, useIsDesktop, type Anchor } from '@/shared/ui/Overlay'
 import { useToast } from '@/shared/ui/ToastProvider'
 import type { HintProgress } from './hint'
 import { VideoShelfCard } from './VideoItems'
 import { RECOMMENDED_KEY } from './watchHistory'
-
-type Recommended = { items: VideoCard[] }
 
 /** Videos dismissed here, hidden while the server is told. */
 export function useNotInterested() {
@@ -31,9 +30,11 @@ export function useNotInterested() {
       api.dismissVideo(v.video_id).then(
         () => {
           // Out of the list kept for next time too, or it would show until
-          // the tab asks again.
-          qc.setQueryData<Recommended>(RECOMMENDED_KEY, (old) =>
-            old ? { ...old, items: old.items.filter((x) => x.video_id !== v.video_id) } : old,
+          // the tab asks again; and one more to forget.
+          qc.setQueryData<RecommendedVideos>(RECOMMENDED_KEY, (old) =>
+            old
+              ? { ...old, items: old.items.filter((x) => x.video_id !== v.video_id), dismissed: (old.dismissed ?? 0) + 1 }
+              : old,
           )
         },
         () => {
@@ -49,6 +50,29 @@ export function useNotInterested() {
     [qc, t, toast],
   )
   return { gone, dismiss }
+}
+
+/** By the «Para ti» heading while there is something to forget: every "No me
+ *  interesa" goes, on every device, and the list is asked for again. */
+export function UndismissButton({ count }: { count: number }) {
+  const qc = useQueryClient()
+  const t = useT()
+  const toast = useToast()
+  const undismiss = useMutation({
+    mutationFn: api.clearDismissedVideos,
+    onSuccess: () => {
+      qc.setQueryData<RecommendedVideos>(RECOMMENDED_KEY, (old) => (old ? { ...old, dismissed: 0 } : old))
+      void qc.invalidateQueries({ queryKey: RECOMMENDED_KEY })
+      toast({ message: t('videos.undismissed'), variant: 'success' })
+    },
+    onError: () => toast({ message: t('videos.undismissFailed'), variant: 'err' }),
+  })
+  if (count <= 0) return null
+  return (
+    <IconButton size="sm" label={t('videos.undismiss')} disabled={undismiss.isPending} onClick={() => undismiss.mutate()}>
+      <RotateCcw className="size-[18px]" aria-hidden />
+    </IconButton>
+  )
 }
 
 export type VideoMenuRequest = { v: VideoCard; anchor: Anchor; card: HTMLElement | null }

@@ -265,8 +265,9 @@ resuming a video opened from anywhere but the history.
 {"items": [VideoCard, …], "dismissed": 3}
 ```
 
-`dismissed` is how many "No me interesa" the user has: the clients offer to
-forget them when it isn't 0.
+`dismissed` is how many "No me interesa" the user has. When it isn't 0, the
+clients put a small reset button by the «Para ti» heading («Restablecer «No me
+interesa»»), which calls the DELETE below and asks for the list again.
 
 **Without a linked YouTube account:** the related lists of the user's last 5
 watched videos, taken in turns (the first of each, then the second of each…),

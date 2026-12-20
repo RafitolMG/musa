@@ -43,6 +43,7 @@ import type {
   VideoInfo,
   VideoProgress,
   SubscriptionVideo,
+  RecommendedVideos,
   YoutubeLink,
   YtmPlaylist,
   YtmPlaylistDetail,
@@ -359,7 +360,7 @@ export const api = {
   videoRelated: (videoId: string, limit = 20) =>
     json<{ items: VideoCard[] }>(`/api/video/${encodeURIComponent(videoId)}/related?limit=${limit}`),
 
-  videoRecommended: (limit = 24) => json<{ items: VideoCard[] }>(`/api/video/recommended?limit=${limit}`),
+  videoRecommended: (limit = 24) => json<RecommendedVideos>(`/api/video/recommended?limit=${limit}`),
 
   /** The user's watch history, newest first; `before` is the last page's `next`. */
   videoHistory: (opts: { limit?: number; before?: string | null } = {}) => {
