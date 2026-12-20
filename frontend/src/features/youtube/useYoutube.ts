@@ -148,7 +148,7 @@ async function openInApp(url: string, check: (closed: boolean) => Promise<boolea
   }
 }
 
-/** Sync and disconnect, with their toasts. */
+/** Sync, disconnect and clear the "No me interesa", with their toasts. */
 export function useYoutubeActions() {
   const qc = useQueryClient()
   const t = useT()
@@ -170,5 +170,13 @@ export function useYoutubeActions() {
     },
     onError: fail,
   })
-  return { sync, unlink }
+  const clearDismissed = useMutation({
+    mutationFn: api.clearDismissedVideos,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: RECOMMENDED_KEY })
+      toast({ message: t('youtube.dismissedCleared'), variant: 'success' })
+    },
+    onError: fail,
+  })
+  return { sync, unlink, clearDismissed }
 }

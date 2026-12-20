@@ -397,6 +397,12 @@ export const api = {
   /** New uploads of the channels the user follows; empty when not linked. */
   videoSubscriptions: (limit = 30) => json<{ items: SubscriptionVideo[] }>(`/api/video/subscriptions?limit=${limit}`),
 
+  /** "No me interesa": never again in the recommended list. */
+  dismissVideo: (videoId: string) =>
+    noContent(`/api/video/recommended/${encodeURIComponent(videoId)}/dismiss`, { method: 'POST' }),
+
+  clearDismissedVideos: () => noContent('/api/video/recommended/dismissed', { method: 'DELETE' }),
+
   // ── the user's own YouTube account, read only (Settings) ──
   youtubeLink: () => json<YoutubeLink>('/api/youtube/link'),
 

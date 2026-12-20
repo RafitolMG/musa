@@ -42,15 +42,20 @@ export function VideoThumb({ src, duration, watched, className = '' }: { src: st
   )
 }
 
-/** A video in a shelf. `meta` takes the channel's place under the title. */
+/** A video in a shelf. `meta` takes the channel's place under the title;
+ *  `corner` and `onContextMenu` as in MediaCard. */
 export function VideoShelfCard({
   v,
   watched,
   meta,
+  corner,
+  onContextMenu,
 }: {
   v: VideoCard & Partial<HintProgress>
   watched?: number
   meta?: ReactNode
+  corner?: ReactNode
+  onContextMenu?: (e: React.MouseEvent) => void
 }) {
   return (
     <MediaCard
@@ -60,6 +65,8 @@ export function VideoShelfCard({
       subtitle={meta ?? v.channel ?? undefined}
       to={videoPath(v.video_id)}
       linkState={hintState(v)}
+      corner={corner}
+      onContextMenu={onContextMenu}
     />
   )
 }

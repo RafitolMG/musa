@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Film, Search, WifiOff, X } from 'lucide-react'
@@ -6,6 +6,7 @@ import { api } from '@/shared/api/client'
 import type { SubscriptionVideo, VideoHistoryEntry } from '@/shared/api/types'
 import { continueWatching, watchedRatio } from '@/features/video/history'
 import { OpenVideoButton } from '@/features/video/OpenVideoButton'
+import { ForYouCard, neighbourLink, useNotInterested, VideoMenu, type VideoMenuRequest } from '@/features/video/NotInterested'
 import { VideoRowSkeletons } from '@/features/video/Related'
 import { SavedVideoList } from '@/features/video/SavedVideoList'
 import { checkSavedVideos, useSavedVideos } from '@/features/video/savedVideos'
@@ -61,6 +62,8 @@ export default function VideosPage() {
       q.state.status === 'success' && q.state.dataUpdateCount < 3 && q.state.data!.items.length < 12 ? 4000 : false,
     networkMode: 'always',
   })
+  const { gone, dismiss } = useNotInterested()
+  const [menu, setMenu] = useState<VideoMenuRequest | null>(null)
 
   const byId = useMemo(() => new Map(items.map((e) => [e.video_id, e])), [items])
   const watched = (id: string) => {
@@ -68,7 +71,7 @@ export default function VideosPage() {
     return e ? watchedRatio(e) || undefined : undefined
   }
   const going = useMemo(() => continueWatching(items), [items])
-  const forYou = recommended.data?.items ?? []
+  const forYou = useMemo(() => (recommended.data?.items ?? []).filter((v) => !gone.has(v.video_id)), [recommended.data, gone])
   const uploads = subscriptions.data?.items ?? []
 
   const refresh = () => {
@@ -85,6 +88,18 @@ export default function VideosPage() {
   const empty = history.isSuccess && items.length === 0 && saved.length === 0 && (!linked || linkedEmpty)
   const showUploads = linked && (subscriptions.isPending || uploads.length > 0 || syncing)
   const showInvite = !!link.data?.available && !linked && !inviteHidden && online
+
+  const notInterested = (req: VideoMenuRequest) => {
+    const next = neighbourLink(req.card)
+    setMenu(null)
+    dismiss(req.v)
+    // The menu hands the focus back to a card that's no longer there: it goes
+    // on to the next one rather than to the top of the page.
+    requestAnimationFrame(() => {
+      const now = document.activeElement
+      if (!now || now === document.body) next?.focus({ preventScroll: true })
+    })
+  }
 
   return (
     <PullToRefresh onRefresh={refresh} busy={history.isFetching || recommended.isFetching || subscriptions.isFetching}>
@@ -166,10 +181,17 @@ export default function VideosPage() {
       {personal && (recommended.isPending || forYou.length > 0) && (
         <Section title={t('videos.forYou')}>
           <Shelf>
-            {recommended.isPending ? <WideSkeletons /> : forYou.map((v) => <VideoShelfCard key={v.video_id} v={v} watched={watched(v.video_id)} />)}
+            {recommended.isPending ? (
+              <WideSkeletons />
+            ) : (
+              forYou.map((v) => (
+                <ForYouCard key={v.video_id} v={v} watched={watched(v.video_id)} open={menu?.v.video_id === v.video_id} onMenu={setMenu} />
+              ))
+            )}
           </Shelf>
         </Section>
       )}
+      {menu && <VideoMenu req={menu} onClose={() => setMenu(null)} onDismiss={() => notInterested(menu)} />}
 
       {native
         ? saved.length > 0 && (

@@ -1161,6 +1161,23 @@ body::after {
     height: 2.5rem;
   }
 }
+/* The ⋮ over a card's picture: under the mouse, with the keyboard on the
+   card or on it, while its menu is open, and always on touch screens. */
+.card-menu {
+  opacity: 0;
+  transition: opacity 0.18s;
+}
+.group\/card:hover .card-menu,
+.media-card-wrap:has(> .media-card:focus-visible) .card-menu,
+.card-menu:focus-visible,
+.card-menu[aria-expanded='true'] {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .card-menu {
+    opacity: 1;
+  }
+}
 /* A card lifts 2px with a cyan edge, under the mouse or with the keyboard on
    it. The lift is on the wrapper so the buttons over the art go along. */
 .media-card-wrap {
