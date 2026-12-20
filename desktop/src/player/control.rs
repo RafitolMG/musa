@@ -462,6 +462,14 @@ impl App {
                 w.dispatch_event(slint::platform::WindowEvent::PointerPressed { position: at, button: slint::platform::PointerEventButton::Left });
                 w.dispatch_event(slint::platform::WindowEvent::PointerReleased { position: at, button: slint::platform::PointerEventButton::Left });
             }
+            // the YouTube account: ytconnect, ytsync, ytdisconnect (its sheet)
+            // and ytconfirm; focus as the window getting it back
+            "ytconnect" => self.ui().global::<YtLink>().invoke_connect(),
+            "ytsync" => self.ui().global::<YtLink>().invoke_sync(),
+            "ytdisconnect" => self.ui().global::<YtLink>().invoke_ask_disconnect(),
+            "ytconfirm" => self.ui().global::<YtLink>().invoke_confirm_disconnect(),
+            "focus" => self.yt_focused(),
+            "reload" => self.reload_page(),
             // the big play key of a collection or an artist
             "playall" => self.ui().global::<Coll>().invoke_play(),
             // an artist's page: artkind:N picks a discography tab, artall
