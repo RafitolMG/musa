@@ -3629,16 +3629,22 @@ async def search_suggest(
 async def search_videos(
     q: str = "",
     limit: int = 20,
+    offset: int = 0,
     user: CurrentUser = Depends(current_user),
     _rl: CurrentUser = Depends(rate_limit_extraction),
 ):
-    """yt-dlp ytsearch:<q> — listing-level metadata only. Cached 5min."""
+    """yt-dlp ytsearch:<q> — listing-level metadata only. Cached 5min.
+    `offset` pages on from where `next_offset` said, up to SEARCH_DEPTH
+    results deep; `next_offset` is null on the last page."""
+    limit = max(1, min(limit, 50))
+    if offset >= search_mod.SEARCH_DEPTH:
+        return {"results": [], "next_offset": None}
     try:
-        results = await run_extraction(
-            lambda: search_mod.search(q, limit=limit),
+        results, next_offset = await run_extraction(
+            lambda: search_mod.search_page(q, max(0, offset), limit),
             timeout=config.EXTRACTION_TIMEOUT_SEC,
         )
-        return {"results": results}
+        return {"results": results, "next_offset": next_offset}
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="search timed out")
     except Exception as e:
