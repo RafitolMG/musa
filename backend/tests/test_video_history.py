@@ -48,6 +48,7 @@ def test_every_endpoint_needs_a_session():
         ("get", f"/api/video/history/{VID}"),
         ("delete", f"/api/video/history/{VID}"),
         ("delete", "/api/video/history"),
+        ("get", "/api/video/recommended"),
     ]:
         kw = {"json": {"position_sec": 1}} if method == "put" else {}
         assert getattr(client, method)(path, **kw).status_code == 401, path

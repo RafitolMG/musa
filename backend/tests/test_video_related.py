@@ -1,4 +1,4 @@
-"""What to watch next (docs/VIDEO.md). YouTube's `next`
+"""What to watch next and what to recommend (docs/VIDEO.md). YouTube's `next`
 answers come from trimmed fixtures of real ones (tests/fixtures/yt_next_*.json),
 served by an httpx MockTransport; nothing here goes to the network."""
 import asyncio
@@ -330,3 +330,103 @@ def test_past_the_users_budget_only_the_cache_answers(user, yt, monkeypatch):
     admin = user(role="ADMIN")
     for vid in ("ddddddddddd", "eeeeeeeeeee", "fffffffffff"):
         assert ids(related(admin, vid)) == FIRST_IDS
+
+
+# ── GET /api/video/recommended ─────────────────────────────────────────────────
+
+
+def _watch(u, *video_ids):
+    for vid in video_ids:
+        db.put_video_history(u["uid"], vid, title=f"t {vid}", channel=None, thumbnail=None,
+                             duration_sec=600, position_sec=100)
+
+
+def _recommended(u, **params) -> list[dict]:
+    r = client.get("/api/video/recommended", params={"mt": u["mt"], **params})
+    assert r.status_code == 200, r.text
+    return r.json()["items"]
+
+
+def _answer(*video_ids) -> dict:
+    """A first page with these videos, made from the fixture's first lockup."""
+    data = copy.deepcopy(LOCKUP)
+    template = results(data)[0]
+    out = []
+    for vid in video_ids:
+        item = copy.deepcopy(template)
+        item["lockupViewModel"]["contentId"] = vid
+        out.append(item)
+    results(data)[:] = out
+    return data
+
+
+def test_recommended_is_empty_without_history(user, yt):
+    assert _recommended(user()) == []
+    assert yt.calls() == 0
+
+
+def test_recommended_takes_turns_skips_repeats_and_what_was_watched(user, yt):
+    u = user()
+    yt.answers["seed0000001"] = _answer("aaaaaaaaaa1", "shared00001", "aaaaaaaaaa2", "seed0000002")
+    yt.answers["seed0000002"] = _answer("shared00001", "bbbbbbbbbb1", "bbbbbbbbbb2", "aaaaaaaaaa1")
+    _watch(u, "seed0000001", "seed0000002")  # seed0000002 is the newest
+    items = _recommended(u)
+    assert ids(items) == ["shared00001", "aaaaaaaaaa1", "bbbbbbbbbb1", "bbbbbbbbbb2", "aaaaaaaaaa2"]
+    assert set(items[0]) == {"video_id", "title", "channel", "duration_sec", "thumbnail"}
+    assert ids(_recommended(u, limit=2)) == ["shared00001", "aaaaaaaaaa1"]
+    assert yt.calls() == 2
+
+
+def test_recommended_uses_the_last_five_and_calls_youtube_three_times_at_most(user, yt):
+    u = user()
+    seeds = [f"seed000000{i}" for i in range(7)]
+    for i, s in enumerate(seeds):
+        yt.answers[s] = _answer(f"rec{i:08d}")
+    _watch(u, *seeds)
+    first = _recommended(u)
+    assert yt.calls() == 3
+    assert {r["body"]["videoId"] for r in yt.requests} == set(seeds[-1:-4:-1])
+    assert len(first) == 3
+    # The cache filled: the next asks for the other two of the last five.
+    assert len(_recommended(u)) == 5
+    assert yt.calls() == 5
+    assert {r["body"]["videoId"] for r in yt.requests} == set(seeds[2:])
+    assert len(_recommended(u)) == 5 and yt.calls() == 5
+
+
+def test_recommended_doesnt_wait_for_a_slow_youtube(user, yt, monkeypatch):
+    monkeypatch.setattr(video_routes, "_RECOMMENDED_WAIT_SEC", 0.1)
+    yt.delay = 0.5
+    u = user()
+    yt.answers["seed0000001"] = _answer("aaaaaaaaaa1")
+    _watch(u, "seed0000001")
+
+    async def main():
+        t = time.monotonic()
+        first = await video_routes.video_recommended(limit=24, user=u["cu"])
+        took = time.monotonic() - t
+        await asyncio.sleep(0.6)  # the fetch goes on and fills the cache
+        return first, took, await video_routes.video_recommended(limit=24, user=u["cu"])
+
+    first, took, later = asyncio.run(main())
+    assert first == {"items": []} and took < 0.4
+    assert ids(later["items"]) == ["aaaaaaaaaa1"]
+    assert yt.calls() == 1
+
+
+def test_recommended_past_the_budget_uses_only_the_cache(user, yt, monkeypatch):
+    monkeypatch.setattr(video_routes, "_related_limiter", SlidingWindowLimiter(1, 60))
+    u = user()
+    yt.answers["seed0000001"] = _answer("aaaaaaaaaa1")
+    yt.answers["seed0000002"] = _answer("bbbbbbbbbb1")
+    _watch(u, "seed0000001", "seed0000002")
+    assert ids(_recommended(u)) == ["bbbbbbbbbb1"]
+    assert yt.calls() == 1
+
+
+def test_routes_named_like_ids_are_not_taken_for_videos(user):
+    u = user()
+    # "recommended" has eleven characters; it must not reach the player route.
+    r = client.get("/api/video/recommended", params={"mt": u["mt"]})
+    assert r.status_code == 200 and r.json() == {"items": []}
+    assert client.get("/api/video/history", params={"mt": u["mt"]}).json() == {"items": [], "next": None}

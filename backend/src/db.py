@@ -2502,6 +2502,16 @@ def get_video_history(user_id: str, video_id: str) -> dict[str, Any] | None:
     return _video_history_row(row) if row else None
 
 
+def video_history_seen(user_id: str) -> list[tuple[str, str | None]]:
+    """Every (video_id, title) in the user's history, newest first."""
+    return [
+        (r[0], r[1]) for r in _get_conn().execute(
+            "SELECT video_id, title FROM video_history WHERE user_id = ? ORDER BY watched_at DESC",
+            (user_id,),
+        )
+    ]
+
+
 def video_title(video_id: str) -> str | None:
     """A title anyone's history has for the video."""
     row = _get_conn().execute(

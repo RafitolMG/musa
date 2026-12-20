@@ -10,6 +10,7 @@ renew anything (mpv, AVPlayer, AirPlay) can follow the playlists on its own.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import re
 import time
 from datetime import datetime, timezone
@@ -63,12 +64,19 @@ def _charge_extraction(user: CurrentUser) -> None:
     _enforce_extraction_budget(user)
 
 
-# ── History and related ────────────────────────────────────────────────────────
-# Declared before /api/video/{video_id}, which would answer "history" as a
-# malformed id.
+# ── History, related and recommended ───────────────────────────────────────────
+# Declared before /api/video/{video_id}: "recommended" has eleven characters,
+# like an id, and "history" would be answered as a malformed one.
 
 _related_limiter = rate_limit.SlidingWindowLimiter(config.VIDEO_RELATED_PER_MIN, 60)
 _HISTORY_PAGE_MAX = 200
+_RECOMMENDED_MAX = 48
+_RECOMMENDED_SEEDS = 5
+# A recommended list with nothing cached calls YouTube for at most this many
+# of its seeds, and waits this long for them; what is late fills the cache for
+# the next time.
+_RECOMMENDED_CALLS = 3
+_RECOMMENDED_WAIT_SEC = 3.0
 _OFFSET_RE = re.compile(r" (\d{2}:?\d{2})$")
 
 
@@ -161,6 +169,34 @@ def history_delete(video_id: str, user: CurrentUser = Depends(media_user)):
     _check_id(video_id, cors=False)
     db.delete_video_history(user.user_id, video_id)
     return Response(status_code=204)
+
+
+@router.get("/api/video/recommended")
+async def video_recommended(limit: int = 24, user: CurrentUser = Depends(media_user)):
+    """The related lists of the last videos watched, taken in turns, without
+    anything already watched. Never slow: what isn't cached in time is left
+    out this once."""
+    limit = _clamp(limit, 1, _RECOMMENDED_MAX)
+    seen = await asyncio.to_thread(db.video_history_seen, user.user_id)
+    calls = 0
+    pending = []
+    for vid, title in seen[:_RECOMMENDED_SEEDS]:
+        if vr.costs_a_call(vid):
+            if calls >= _RECOMMENDED_CALLS or not _may_call_youtube(user):
+                continue
+            calls += 1
+        pending.append(vr.start(vid, title))
+    if pending:
+        await asyncio.wait(pending, timeout=_RECOMMENDED_WAIT_SEC)
+    lists = [f.result().items for f in pending if f.done() and not f.cancelled() and f.exception() is None]
+    taken = {vid for vid, _ in seen}
+    items = []
+    for row in itertools.zip_longest(*lists):
+        for c in row:
+            if c is not None and c["video_id"] not in taken:
+                taken.add(c["video_id"])
+                items.append(c)
+    return {"items": items[:limit]}
 
 
 @router.get("/api/video/{video_id}/related")
