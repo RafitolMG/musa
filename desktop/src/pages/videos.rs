@@ -74,6 +74,13 @@ impl VideosState {
         self.single.insert(w.video_id.clone(), w);
     }
 
+    /// Someone else signs in: nothing of the last one's history, lists or
+    /// answers on their way stays. The videos saved on this computer do.
+    pub(crate) fn forget_account(&mut self) {
+        let (list, rows, viewings, zone_gen) = (self.list.take(), std::mem::take(&mut self.rows), self.viewings, self.zone_gen + 1);
+        *self = VideosState { list, rows, viewings, zone_gen, ..Default::default() };
+    }
+
     /// The history's first page, as the server has it now.
     pub(crate) fn set_history(&mut self, items: Vec<Watched>, next: Option<String>) {
         self.history = Some(items);
@@ -1022,5 +1029,20 @@ mod tests {
         assert_eq!(thumb_of(&own), "https://i.ytimg.com/vi/abcDEF12345/mqdefault.jpg");
         // a file saved with no id has nothing to show
         assert_eq!(thumb_of(&VideoCard::default()), "");
+    }
+
+    #[test]
+    fn another_account_starts_the_zone_over_but_keeps_the_files_here() {
+        let card = VideoCard { video_id: "abcDEF12345".into(), ..Default::default() };
+        let saved = SavedVideo { video_id: card.video_id.clone(), path: "/v.mp4".into(), ..Default::default() };
+        let mut s = VideosState { list: Some(vec![saved.clone()]), rows: vec!["/v.mp4".into()], zone_gen: 3, viewings: 2, ..Default::default() };
+        s.set_history(vec![Watched { video_id: card.video_id.clone(), ..Default::default() }], Some("next".into()));
+        s.for_you.set(vec![card.clone()]);
+        s.known.insert(card.video_id.clone(), card);
+        s.forget_account();
+        assert!(s.history.is_none() && s.next.is_none() && s.known.is_empty() && s.for_you.items().is_empty());
+        // answers to the last account's requests are dropped
+        assert_eq!(s.zone_gen, 4);
+        assert_eq!((s.list.as_deref(), s.rows.as_slice(), s.viewings), (Some(&[saved][..]), &["/v.mp4".to_string()][..], 2));
     }
 }

@@ -713,6 +713,10 @@ impl App {
         *self.stats.borrow_mut() = Default::default();
         *self.admin.borrow_mut() = Default::default();
         *self.search.borrow_mut() = Default::default();
+        // the videos zone is the account's; the videos saved here aren't
+        self.videos.borrow_mut().forget_account();
+        self.settings.borrow_mut().videos_dismissed = false;
+        self.yt_reset();
         let ui = self.ui();
         ui.global::<Srch>().set_text(SharedString::default());
         self.search_edited(String::new());
