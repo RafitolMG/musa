@@ -111,6 +111,10 @@ Without it the user ends on HomeAuth's account page and has to come back to
 MUSA on their own. Without YouTube in `google_scopes`, MUSA keeps the feature
 off.
 
+Each user's grant keeps the scopes it was given with. Adding a scope to
+`google_scopes` later leaves everyone linked as `revoked` until they connect
+again.
+
 ### 3. MUSA
 
 Nothing new: MUSA talks to HomeAuth with the `HOMEAUTH_BASE_URL`,
@@ -143,7 +147,9 @@ it: HomeAuth's page,
   HomeAuth already has the scope, **Permitir** lets MUSA in without going to
   Google.
 - At the end HomeAuth sends the browser back to `return` with
-  `?google=connected`, `denied` (Cancelar) or `error`:
+  `?google=connected`, `denied` (Cancelar) or `error`. A Google account
+  belongs to one HomeAuth user: connecting one that's already someone
+  else's ends in `error`.
   - `web`: `<app_url>/videos?google=…`. The web says how it went and takes the
     mark off the address.
   - `app`: `<app_url>/api/youtube/return?google=…`, a page that says to go
@@ -161,7 +167,7 @@ it: HomeAuth's page,
 |---|---|---|
 | `GET /api/apps/me` | to know whether the feature is on, and MUSA's name and `app_url` | a minute; while HomeAuth doesn't answer, the last answer stands and it's asked again every 15 s at most |
 | `GET /api/apps/me/google/{userId}` | `GET /api/youtube/link` | a minute per user, except for 10 minutes after they press Connect, so the app sees the link at once |
-| `POST /api/apps/me/google/{userId}/token` | the sync and the playlist imports | in memory, until a minute before it expires |
+| `POST /api/apps/me/google/{userId}/token` | the sync and the playlist imports; with `?fresh=true`, past the token HomeAuth keeps, when Google refuses the one it gave | in memory, until a minute before it expires |
 | `DELETE /api/apps/me/google/{userId}` | Disconnect | |
 
 **States.** HomeAuth says whether the account is usable; MUSA says how its
@@ -170,13 +176,14 @@ last sync went.
 - `ok`: the last sync went through.
 - `syncing`: one is running now.
 - `error`: the last sync failed (Google down or over quota, HomeAuth not
-  answering, a token Google refused). What was read before stays; it is tried
-  again in an hour.
+  answering or over its rate limit, a token Google refused even fresh). What
+  was read before stays; it is tried again in an hour.
 - `revoked`: HomeAuth won't give MUSA a token any more, whatever the reason:
 
   | HomeAuth | Why |
   |---|---|
-  | `not_connected` | the user disconnected Google in HomeAuth |
+  | `not_connected` | the user disconnected Google in HomeAuth, or was disabled there |
+  | `unknown_user` | HomeAuth no longer has the user |
   | `not_granted` | they took MUSA off it, in HomeAuth's account page |
   | `missing_scopes` | MUSA's `google_scopes` grew and they didn't give the new ones yet |
   | `revoked` | Google refused the grant: removed at https://myaccount.google.com/permissions, or expired |
