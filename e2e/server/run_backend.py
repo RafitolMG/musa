@@ -131,8 +131,10 @@ def main() -> None:
     from src.api import routes  # after the patches: routes imports yt_dlp/httpx at load
     from src.auth import media_user
     import video_fakes
+    import youtube_fakes
 
     video_fakes.install(routes.app, media_user)
+    youtube_fakes.install(routes.app, media_user)
 
     if os.environ.get("YTDL_E2E") == "1":
         def _reset() -> None:
@@ -152,6 +154,7 @@ def main() -> None:
             seed.seed(db, config.LIBRARY_DIR, fakes.MEDIA)
             _clear_process_caches()
             video_fakes.reset()
+            youtube_fakes.reset()
 
         async def e2e_reset():
             await asyncio.to_thread(_reset)

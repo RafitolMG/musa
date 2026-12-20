@@ -1052,6 +1052,64 @@
    "category": "People & Blogs"
   }
  ],
+ "subscription_videos": [
+  {
+   "id": "Dr3lCln8Xq0",
+   "title": "Cleaning a Derailleur Without Taking It Apart",
+   "channel": "Pedal Garage",
+   "duration": 486,
+   "age_min": 95
+  },
+  {
+   "id": "SnTr4D1yWw2",
+   "title": "Sintra in One Day",
+   "channel": "Wandering Wren",
+   "duration": 734,
+   "age_min": 300
+  },
+  {
+   "id": "ThB4yStm8hR",
+   "title": "Thunderstorm Over the Bay (8 Hours)",
+   "channel": "Calm Atlas",
+   "duration": 28800,
+   "age_min": 1560
+  },
+  {
+   "id": "TbLs3xPlnD4",
+   "title": "Tubeless Tyres, Honestly Explained",
+   "channel": "Pedal Garage",
+   "duration": 1104,
+   "age_min": 4320
+  },
+  {
+   "id": "NfAz0rE5kq9",
+   "title": "Night Ferry to the Azores",
+   "channel": "Wandering Wren",
+   "duration": 1322,
+   "age_min": 12960
+  },
+  {
+   "id": "FrCk7Dwn2Hs",
+   "title": "Forest Creek at Dawn (2 Hours)",
+   "channel": "Calm Atlas",
+   "duration": 7200,
+   "age_min": 30240
+  },
+  {
+   "id": "SyKt9BldQ1z",
+   "title": "Building a Synth from a Kit",
+   "channel": "Patch Bay",
+   "duration": 1530,
+   "age_min": 86400
+  },
+  {
+   "id": "OfCm4WbYv7e",
+   "title": "Old Film Cameras Worth Buying",
+   "channel": "Grain & Light",
+   "duration": 845,
+   "age_min": 604800
+  }
+ ],
  "playlists": [
   {
    "id": "PLQU9dbp72AfvutEskNXkyqb0f31mx5MXA",
