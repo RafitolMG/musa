@@ -202,6 +202,9 @@ VIDEO_TOKEN_TTL_MAX_SEC: int = int(_env("YTDL_VIDEO_TOKEN_TTL_MAX_SEC", str(24 *
 VIDEO_CACHE_MAX: int = int(_env("YTDL_VIDEO_CACHE_MAX", "64"))
 VIDEO_STREAMS_PER_USER: int = int(_env("YTDL_VIDEO_STREAMS_PER_USER", "6"))
 VIDEO_STREAMS_MAX: int = int(_env("YTDL_VIDEO_STREAMS_MAX", "48"))
+# Calls to YouTube a user's related and recommended lists may cause in a minute
+# (admins exempt). Past it they get what is cached, or nothing.
+VIDEO_RELATED_PER_MIN: int = int(_env("YTDL_VIDEO_RELATED_PER_MIN", "30"))
 
 # Max background download jobs (single video / playlist / tracklist import) that
 # run concurrently. Each is a long-running yt-dlp + ffmpeg pipeline that eats
