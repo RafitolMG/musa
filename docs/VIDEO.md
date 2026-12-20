@@ -15,11 +15,15 @@ What the server does:
   1080p and their AAC audio, with every URI pointing back at MUSA;
 - relays media playlists and segments as they arrive (no buffering of whole
   segments, no transcoding, no remuxing);
-- relays format 18 (360p, H.264 + AAC in one MP4) as a progressive fallback.
+- relays format 18 (360p, H.264 + AAC in one MP4) as a progressive fallback;
+- lists what to watch next (YouTube's own related videos) and, from each
+  user's watch history, what to recommend them.
 
-A video is not music: nothing is written to the database for it (no track, no
-play, no listen). The client gets video ids from search
-(`GET /api/search`, the "Videos" tab).
+A video is not music: it never becomes a track, a play or a listen, and the
+music engine never sees it. What each user has watched, and where they left
+it, goes in a watch history of their own, the same on all their devices. The
+client gets video ids from search (`GET /api/search`, the "Videos" tab), from
+the related list of the video playing and from the recommended list.
 
 Only on-demand videos. Live streams, premieres and streams that have just
 ended are refused.
@@ -33,9 +37,17 @@ ended are refused.
 | `GET /api/video/{video_id}/p/{vt}/{itag}.m3u8` | `vt` | HLS media playlist |
 | `GET /api/video/{video_id}/p/{vt}/{itag}/{n}.{ext}` | `vt` | one segment |
 | `GET /api/video/{video_id}/p/{vt}/progressive.mp4` | `vt` | format 18, with Range |
+| `GET /api/video/{video_id}/related` | cookie or `mt` | videos to watch next |
+| `GET /api/video/recommended` | cookie or `mt` | videos for this user |
+| `GET /api/video/history` | cookie or `mt` | the user's history, newest first |
+| `GET /api/video/history/{video_id}` | cookie or `mt` | one entry of it |
+| `PUT /api/video/history/{video_id}` | cookie or `mt` | where the user is in a video (204) |
+| `DELETE /api/video/history/{video_id}` | cookie or `mt` | removes one entry (204) |
+| `DELETE /api/video/history` | cookie or `mt` | removes them all (204) |
 
-Clients only ever build the first one. The master and progressive URLs come in
-its answer, and everything else is named by the playlists themselves.
+Of the playback routes, clients only ever build the first one. The master and
+progressive URLs come in its answer, and everything else is named by the
+playlists themselves.
 
 `video_id` is the 11-character YouTube id (`[A-Za-z0-9_-]{11}`); anything else
 is a 400.
@@ -142,7 +154,122 @@ AAC audio, relayed with `Range` (206 with `Content-Range`, as YouTube answers).
 For clients with no HLS at all, and for the desktop app when it finds no
 external player and opens it in the browser.
 
+### Video cards
+
+Related, recommended and history items share one shape:
+
+```json
+{"video_id": "nb-ex_m8C4I",
+ "title": "I 100%'d Spectrobes, It Was Crazy.",
+ "channel": "Adrian",
+ "duration_sec": 3881,
+ "thumbnail": "https://i.ytimg.com/vi/nb-ex_m8C4I/mqdefault.jpg"}
+```
+
+- `title` and `channel` may be `null`; so may `duration_sec`, but only in the
+  history (no client sent the video's length).
+- `thumbnail` is never `null`. In related and recommended lists it is always
+  the `mqdefault.jpg` (320x180, 16:9, no black bars); in the history it is
+  what the client sent, or that one.
+
+### GET /api/video/{video_id}/related
+
+`?limit=N` (1 to 40, default 20; out of range is clamped).
+
+```json
+{"items": [VideoCard, …]}
+```
+
+- YouTube's own "watch next" for the video, in its order: InnerTube's `next`
+  endpoint, what youtube.com calls to fill the column beside its player (WEB
+  client, no cookies). yt-dlp no longer lists related videos.
+- Left out: the video itself, repeats, live streams, premieres, Shorts, mixes
+  and playlists, anything without a valid id or a length.
+- When YouTube fails, or answers with nothing that can be played here, the list
+  is a search (yt-dlp's `ytsearch`) for the video's title, taken from the
+  player's resolution or from anyone's history. With no title known, it's
+  empty.
+- One call to YouTube brings about 20, fewer once the above is left out. Only a
+  `limit` above 20 follows the list onto its second page (one more call, once
+  per video and hour); there is no third.
+- Never an error for a problem with YouTube: `{"items": []}`, and the client
+  hides the section. 400 only for a bad id.
+
+### Watch history
+
+One entry per user and video, synced across their devices.
+
+`PUT /api/video/history/{video_id}` → 204, with:
+
+```json
+{"title": "…", "channel": "…", "thumbnail": "https://…",
+ "duration_sec": 3802, "position_sec": 125.4}
+```
+
+- An upsert: the entry goes to the top (`watched_at` = now).
+- Only `position_sec` is required. A field left out or `null` comes from the
+  player's resolution of the video, if the server has one, or else keeps the
+  entry's previous value.
+- `thumbnail` is kept only if it is an `https://` URL: a saved video's local
+  file means nothing to the user's other devices.
+- `position_sec` is clamped to [0, `duration_sec`] (only to 0 and up while
+  the length isn't known) and stored in whole seconds.
+- `finished` is true when the position is within the last 5 % or the last 20 s,
+  whichever is wider. Every PUT works it out again, so going back unfinishes it.
+- 422 for a body that isn't that (`position_sec` missing or not a number,
+  absurd sizes).
+- At most 500 entries a user. A new one past that drops the oldest.
+
+Clients send a PUT when playback starts, every ~15 s while playing, on pause, at
+the end and when leaving the player. Fire-and-forget: failures are silent
+(offline playback of a saved video must not complain).
+
+`GET /api/video/history?limit=50&before=<watched_at>`:
+
+```json
+{"items": [{"video_id": "TTrGxtm72bk", "title": "…", "channel": "Adrian",
+            "duration_sec": 3802, "thumbnail": "https://…",
+            "position_sec": 125, "finished": false,
+            "watched_at": "2026-12-20T10:53:00.123456Z"}, …],
+ "next": "2026-12-20T09:12:44.000815Z"}
+```
+
+- Newest first. `limit` is 1 to 200 (clamped), 50 by default.
+- `next` is the `before` of the following page, `null` on the last one. Pass it
+  back as it came; `watched_at` is unique per user, so no entry is skipped or
+  repeated between pages.
+- `before` is any ISO 8601 time (an offset or `Z`; without either, UTC); 400
+  when it isn't one.
+
+`GET /api/video/history/{video_id}`: that entry, in the same shape, or 404. For
+resuming a video opened from anywhere but the history.
+
+`DELETE /api/video/history/{video_id}` → 204, even when it wasn't there.
+`DELETE /api/video/history` → 204, the user's whole history.
+
+**Resume and "Seguir viendo"** are the client's: an entry with `!finished` and
+`position_sec >= 30` starts there, and those entries make the shelf.
+
+### GET /api/video/recommended
+
+`?limit=N` (1 to 48, default 24).
+
+```json
+{"items": [VideoCard, …]}
+```
+
+The related lists of the user's last 5 watched videos, taken in turns (the
+first of each, then the second of each…), without repeats and without anything
+already in their history. Empty with no history: the client then offers a
+search instead.
+
+It never waits long. Lists already cached cost nothing; of the rest it fetches
+3 at most, and gives them 3 s. What isn't back by then is left out this time
+and is cached for the next request, so a first answer may be short.
+
 ## Caching and expiry
+
+Playback:
 
 - One resolution per video, shared by every user: metadata, YouTube's master
   playlist (fetched as part of the resolution) and format 18's URL.
@@ -159,6 +286,13 @@ external player and opens it in the browser.
   the same itag the same way each time. A video is resolved again at most once
   a minute.
 
+Related lists:
+
+- One per video, shared by every user, for an hour. An empty one (nothing
+  from YouTube nor from the search) for 2 minutes.
+- At most 512 videos, least recently used dropped first; about 10 KB each.
+- Concurrent requests for a video being fetched wait for that one fetch.
+
 ## Limits
 
 - **Extraction budget.** The JSON endpoint takes one unit of the user's yt-dlp
@@ -166,6 +300,12 @@ external player and opens it in the browser.
   video isn't already cached or being resolved: 429 with `Retry-After` past it.
   Admins are exempt. Re-resolving under `/p/` is not charged: the token proves
   the JSON request was.
+- **Related calls.** Related and recommended lists don't spend that budget,
+  and never answer 429. A user may cause `YTDL_VIDEO_RELATED_PER_MIN` (30)
+  calls to YouTube a minute through them (admins exempt); past that they get
+  what is cached, or an empty list. A call to `next` takes about a second and
+  brings ~60 KB gzipped (~600 KB of JSON, parsed off the event loop); the
+  fallback search is one yt-dlp search on the extraction pool (1 to 3 s).
 - **Concurrent transfers.** A user may have `YTDL_VIDEO_STREAMS_PER_USER` (6)
   segment or progressive transfers open at once (429, `Retry-After: 1`); the
   server, `YTDL_VIDEO_STREAMS_MAX` (48) (503, `Retry-After: 2`). A player has
@@ -181,10 +321,10 @@ Error bodies are FastAPI's `{"detail": "…"}`.
 
 | Code | When |
 |---|---|
-| 400 | malformed `video_id`, segment name, `max_height` or `single` |
+| 400 | malformed `video_id`, segment name, `max_height`, `single` or `before` |
 | 401 | JSON: no cookie or `mt`, or an invalid one. `/p/`: `vt` invalid, expired, for another video, or its session is gone |
-| 404 | the video is unavailable (removed, private, age- or region-restricted); an itag not in the master; a segment index out of range; no progressive format |
-| 422 | a live stream, an upcoming premiere or a stream that just ended |
+| 404 | the video is unavailable (removed, private, age- or region-restricted); an itag not in the master; a segment index out of range; no progressive format; no such history entry |
+| 422 | a live stream, an upcoming premiere or a stream that just ended; a history PUT whose body isn't valid |
 | 429 | extraction budget or per-user transfers (`Retry-After`) |
 | 502 | yt-dlp failed for another reason, YouTube refused the media after re-resolving, or the video has no H.264 HLS and no format 18 |
 | 503 | server-wide transfer cap (`Retry-After`) |
@@ -221,6 +361,18 @@ quality):
 With neither installed, open `origin + progressive` in the browser. Seeking
 works in all three.
 
+**All of them** send the history PUTs above, and resume from
+`GET /api/video/history/{video_id}` when the video wasn't opened from the
+history itself.
+
+**Search → Vídeos** pages with `GET /api/search?q=…&limit=20&offset=N`: the
+answer's `next_offset` is the next page's `offset`, `null` at the end. A search
+goes at most 100 results deep. ytsearch can't start part-way down a list, so a
+page n deep makes n calls to YouTube (about 1 s each) unless it is cached
+(5 minutes); every page spends one unit of the extraction budget, as the
+first one always has. In the results, a `duration_seconds` of `null` is a live
+stream or a premiere, which the player refuses.
+
 ## Security
 
 - `video_id` is checked against the YouTube id pattern before it reaches
@@ -232,3 +384,8 @@ works in all three.
   anything else in a manifest is refused.
 - The `vt` token is signed (HMAC-SHA256, the media-token secret) and checked
   for scope, `video_id`, expiry and a live session on every request.
+- Related lists only ever call `https://www.youtube.com/youtubei/v1/next`, with
+  no cookies and no redirects followed, and take nothing from the request but
+  the checked `video_id`. Answers over 8 MB are dropped.
+- A user's history is only ever read and written under their own user id;
+  nothing in the requests names another user.
