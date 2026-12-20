@@ -23,7 +23,7 @@ import { SearchPage, Srch } from "pages/search.slint";
 import { Cap, FormatChip, PeekTrack } from "capture.slint";
 import { DownloadsPage, Dls, JobItem } from "pages/downloads.slint";
 import { ImportPage, Imp, ImportSkip, YtmRow } from "pages/import.slint";
-import { SettingsPage, Prefs } from "pages/settings.slint";
+import { SettingsPage, Prefs, YtLink, YtDisconnectSheet } from "pages/settings.slint";
 import { StatsPage, St, BarItem, GenreItem, Reading } from "pages/stats.slint";
 import { AdminPage, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard } from "pages/admin.slint";
 import { ShortcutsSheet } from "shortcuts.slint";
@@ -32,7 +32,7 @@ import { MenuAnchor } from "widgets/menu.slint";
 import { PlEdit, PlaylistEditSheet, PlaylistDeleteSheet } from "playlist.slint";
 import { Upd, UpdateNotice } from "update.slint";
 
-export { Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Vids, Vz, Watch, SavedVideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
+export { YtLink, Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Vids, Vz, Watch, SavedVideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
 
 // `.toast`: what kind it is, the text, its action and an ✕. It pops in, and
 // its clock stops while the pointer is over it.
@@ -136,6 +136,7 @@ export component AppWindow inherits Window {
             if PlEdit.deleting { PlEdit.close-delete(); self.focus(); return accept; }
             if Vids.removing { Vids.close-remove(); self.focus(); return accept; }
             if Vz.clearing { Vz.close-clear(); self.focus(); return accept; }
+            if YtLink.disconnecting { YtLink.close-disconnect(); self.focus(); return accept; }
             if PlEdit.open { PlEdit.close(); self.focus(); return accept; }
             if AddTo.open { AddTo.close(); self.focus(); return accept; }
             if Nav.shortcuts-open { Nav.shortcuts-open = false; self.focus(); return accept; }
@@ -274,6 +275,7 @@ export component AppWindow inherits Window {
         shortcuts := Stay { open: Nav.shortcuts-open; }
         video-remove := Stay { open: Vids.removing; }
         history-clear := Stay { open: Vz.clearing; }
+        yt-disconnect := Stay { open: YtLink.disconnecting; }
         if add-to.up: AddToSheet { closing: !AddTo.open; }
         if edit.up: PlaylistEditSheet { closing: !PlEdit.open; }
         if deleting.up: PlaylistDeleteSheet { closing: !PlEdit.deleting; }
@@ -281,6 +283,7 @@ export component AppWindow inherits Window {
         if shortcuts.up: ShortcutsSheet { closing: !Nav.shortcuts-open; }
         if video-remove.up: VideoRemoveSheet { closing: !Vids.removing; }
         if history-clear.up: HistoryClearSheet { closing: !Vz.clearing; }
+        if yt-disconnect.up: YtDisconnectSheet { closing: !YtLink.disconnecting; }
     }
 
     // Toasts sit above the player and the tabs (the web's .toast-stack):
@@ -310,7 +313,7 @@ export component AppWindow inherits Window {
     property <string> route: Nav.page + Nav.arg;
     // the search box takes them itself
     changed route => { Tip.clear(); if Nav.page != "search" { keys.focus(); } }
-    property <bool> covered: Menu.open || AddTo.open || PlEdit.open || PlEdit.deleting || Vids.removing || Vz.clearing || Nav.shortcuts-open || Player.now-open;
+    property <bool> covered: Menu.open || AddTo.open || PlEdit.open || PlEdit.deleting || Vids.removing || Vz.clearing || YtLink.disconnecting || Nav.shortcuts-open || Player.now-open;
     changed covered => { Tip.clear(); if !self.covered { keys.focus(); } }
     TipLayer { }
 

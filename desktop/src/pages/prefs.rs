@@ -1,5 +1,6 @@
-//! The Settings page: account, language, voice, playback, the YouTube Music
-//! sync (admins) and what the app talks to.
+//! The Settings page: account, the YouTube account (pages/youtube.rs),
+//! language, voice, playback, the YouTube Music sync (admins) and what the
+//! app talks to.
 
 use crate::app::App;
 use crate::*;
@@ -91,6 +92,7 @@ impl App {
 
     pub fn load_settings(self: &Rc<Self>) {
         self.prefs_render();
+        self.yt_load();
         if !self.ui().global::<Session>().get_admin() {
             return;
         }
@@ -104,6 +106,7 @@ impl App {
     }
 
     pub fn prefs_render(self: &Rc<Self>) {
+        self.yt_render();
         let ui = self.ui();
         let g = ui.global::<Prefs>();
         let lang = self.lang();

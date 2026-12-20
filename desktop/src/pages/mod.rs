@@ -15,4 +15,5 @@ pub mod stats;
 pub mod admin;
 pub mod videos;
 pub mod watch;
+pub mod youtube;
 pub mod scroll;

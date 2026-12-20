@@ -1,8 +1,8 @@
 # End-to-end tests
 
 Playwright drives the real React app (Vite dev server) against the real FastAPI
-backend. Only the upstream services are fake: YouTube, YouTube Music, Spotify
-and HomeAuth. The suite needs no network and no accounts, and every test starts
+backend. Only the upstream services are fake: YouTube, YouTube Music, Spotify,
+HomeAuth and Google's sign-in and YouTube Data API. The suite needs no network and no accounts, and every test starts
 from the same seeded library.
 
 ## Running
@@ -49,8 +49,9 @@ e2e/
     fakes.py             yt-dlp / ytmusicapi / httpx stand-ins
     seed.py              writes the seed into SQLite + the library dir
     world.py             loads world.json, search/neighbour helpers
-    video_fakes.py       related videos, watch history and the recommended
-                         list, until the backend has its own
+    google_fakes.py      Google for «Conectar con Google»: consent page, OAuth,
+                         Data API and channel feeds; POST /__e2e/youtube
+                         turns it on and sets the account up
   tests/
     fixtures.ts          `test` with auto DB reset, offline guard, page helpers
     *.spec.ts            one file per area
@@ -82,8 +83,9 @@ that backend's database.
    `routes.app` with uvicorn.
 
 Patches go in at the third-party boundary only. Nothing in `backend/src` is
-monkeypatched, so the app's own search, discovery, radio and import code runs
-for real:
+monkeypatched (only the Google client's transport and consent URL are pointed
+at fakes, below), so the app's own search, discovery, radio, import
+and YouTube account code runs for real:
 
 - **`yt_dlp.YoutubeDL`** → `FakeYoutubeDL`. It resolves `ytsearchN:`, watch and
   `youtu.be` URLs, `RD…` mixes, `PL…` playlists, and music.youtube.com
@@ -97,8 +99,16 @@ for real:
   playlists, songs, albums, playlists. Any method it doesn't implement logs a
   warning and raises, so a new upstream call fails loudly.
 - **`httpx` transports** route by host: Google suggestqueries, the Spotify
-  embed page, HomeAuth (`homeauth.e2e.test`), and googlevideo media for the
-  preview proxy. Loopback passes through; anything else raises `ConnectError`.
+  embed page, HomeAuth (`homeauth.e2e.test`), googlevideo media for the
+  preview proxy, and InnerTube's `next` for related videos. Loopback passes
+  through; anything else raises `ConnectError`.
+- **Google** (`google_fakes.py`) sits behind the backend's own Google client,
+  `src/google_youtube.py`: its `_transport` is a `MockTransport` over the
+  OAuth token and revoke endpoints, the Data API and the RSS feeds, and its
+  consent URL points at `/__e2e/google/auth` on the test backend. That page
+  sends the browser back to the app (`--public-origin`, the stack's Vite) as
+  if the user said yes, or no, or shows Allow and Cancel links. The feature
+  is off until a spec calls `POST /__e2e/youtube`.
 - **`socket`** connect/DNS is restricted to loopback as a backstop.
 
 The browser is fenced in too: `tests/fixtures.ts` answers image requests to

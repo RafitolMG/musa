@@ -42,6 +42,9 @@ import type {
   VideoHistoryPage,
   VideoInfo,
   VideoProgress,
+  SubscriptionVideo,
+  RecommendedVideos,
+  YoutubeLink,
   YtmPlaylist,
   YtmPlaylistDetail,
   YtmSync,
@@ -357,7 +360,7 @@ export const api = {
   videoRelated: (videoId: string, limit = 20) =>
     json<{ items: VideoCard[] }>(`/api/video/${encodeURIComponent(videoId)}/related?limit=${limit}`),
 
-  videoRecommended: (limit = 24) => json<{ items: VideoCard[] }>(`/api/video/recommended?limit=${limit}`),
+  videoRecommended: (limit = 24) => json<RecommendedVideos>(`/api/video/recommended?limit=${limit}`),
 
   /** The user's watch history, newest first; `before` is the last page's `next`. */
   videoHistory: (opts: { limit?: number; before?: string | null } = {}) => {
@@ -391,6 +394,28 @@ export const api = {
   forgetVideo: (videoId: string) => noContent(`/api/video/history/${encodeURIComponent(videoId)}`, { method: 'DELETE' }),
 
   clearVideoHistory: () => noContent('/api/video/history', { method: 'DELETE' }),
+
+  /** New uploads of the channels the user follows; empty when not linked. */
+  videoSubscriptions: (limit = 30) => json<{ items: SubscriptionVideo[] }>(`/api/video/subscriptions?limit=${limit}`),
+
+  /** "No me interesa": never again in the recommended list. */
+  dismissVideo: (videoId: string) =>
+    noContent(`/api/video/recommended/${encodeURIComponent(videoId)}/dismiss`, { method: 'POST' }),
+
+  clearDismissedVideos: () => noContent('/api/video/recommended/dismissed', { method: 'DELETE' }),
+
+  // ── the user's own YouTube account, read only (Settings) ──
+  youtubeLink: () => json<YoutubeLink>('/api/youtube/link'),
+
+  /** Google's consent page to send the user to. `web` comes back to
+   *  /videos in this tab; `app` ends on a page that says to go back. */
+  youtubeLinkStart: (back: 'web' | 'app') =>
+    json<{ url: string }>('/api/youtube/link', { method: 'POST', body: JSON.stringify({ return: back }) }),
+
+  youtubeUnlink: () => noContent('/api/youtube/link', { method: 'DELETE' }),
+
+  /** Sync now; the server does nothing if it synced under a minute ago. */
+  youtubeSync: () => noContent('/api/youtube/sync', { method: 'POST' }),
 
   // ── albums (youtube music) ──
   albumSearch: (q: string, limit = 12) =>

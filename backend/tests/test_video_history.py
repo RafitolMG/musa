@@ -290,7 +290,7 @@ def test_migration_creates_the_table_on_an_older_database():
     conn.execute("UPDATE schema_meta SET version = 14")
     conn.execute("DROP TABLE video_history")
     db._run_migrations(conn)
-    assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == 15
+    assert conn.execute("SELECT version FROM schema_meta").fetchone()[0] == db._MIGRATIONS[-1][0]
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(video_history)")}
     assert cols == {"user_id", "video_id", "title", "channel", "thumbnail", "duration_sec",
                     "position_sec", "finished", "watched_at"}

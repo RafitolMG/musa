@@ -2,9 +2,11 @@ import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Nav, Session } from "../state.slint";
-import { Button, Variant, Chip } from "../widgets/base.slint";
+import { Button, Variant, Chip, Spinner } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
+import { Cover } from "../widgets/cover.slint";
 import { Avatar } from "../shell.slint";
+import { Sheet } from "../overlays.slint";
 import { Upd } from "../update.slint";
 
 export global Prefs {
@@ -26,6 +28,31 @@ export global Prefs {
     in property <string> ytm-error;
     callback set-ytm(bool);
     callback run-ytm();
+}
+
+// The user's own YouTube account, linked read-only («Conectar con Google»).
+export global YtLink {
+    // hidden, off, syncing, on or revoked (src/youtube.rs)
+    in property <string> state: "hidden";
+    in property <string> channel;
+    in property <string> avatar;
+    in property <string> subscriptions;
+    in property <string> likes;
+    in property <string> synced;
+    // the link is fine, its last sync wasn't
+    in property <bool> failed;
+    // Google's page is open in the browser: the app asks until it's linked
+    in property <bool> waiting;
+    in property <bool> connect-busy;
+    in property <bool> sync-busy;
+    // the disconnect sheet
+    in property <bool> disconnecting;
+    in property <bool> disconnect-busy;
+    callback connect();
+    callback sync();
+    callback ask-disconnect();
+    callback close-disconnect();
+    callback confirm-disconnect();
 }
 
 // .settings-card with its .settings-heading
@@ -99,6 +126,91 @@ component Row inherits Rectangle {
     if !root.last: Rectangle { y: parent.height - 1px; height: 1px; background: #b537f224; }
 }
 
+// "Termina en el navegador", while the app waits for Google.
+component Waiting inherits HorizontalLayout {
+    spacing: 8px;
+    alignment: start;
+    Spinner { size: 16px; tint: Theme.ink-lo; y: (parent.height - self.height) / 2; }
+    Hint { text: T.tr("settings.youtubeWaiting"); color: Theme.ink-lo; vertical-alignment: center; }
+}
+
+// Settings' YouTube card: the key to connect, or the account and what's
+// known of it.
+component YouTubeCard inherits Card {
+    title: T.tr("settings.youtube");
+    if YtLink.state == "off": VerticalLayout {
+        Hint { text: T.tr("settings.youtubeHint"); }
+        Rectangle { height: 16px; }
+        FlexboxLayout {
+            spacing: 16px;
+            cross-axis-alignment: center;
+            Button { text: T.tr("settings.youtubeConnect"); icon-after: Icons.arrow-up-right; variant: Variant.primary; busy: YtLink.connect-busy; clicked => { YtLink.connect(); } }
+            if YtLink.waiting: Waiting { }
+        }
+    }
+    if YtLink.state != "off": VerticalLayout {
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            Cover { width: 56px; height: 56px; url: YtLink.avatar; px: 56; round: true; opacity: YtLink.state == "revoked" ? 0.5 : 1; }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: YtLink.channel; font-size: 16px; font-weight: 600; color: YtLink.state == "revoked" ? Theme.ink-lo : Theme.ink-hi; overflow: elide;
+                }
+            }
+        }
+        // revoked, what was read stays and still counts
+        VerticalLayout {
+            padding-top: 16px;
+            Row { label: T.tr("settings.youtubeSubscriptions"); value: YtLink.subscriptions; }
+            Row { label: T.tr("settings.youtubeLikes"); value: YtLink.likes; }
+            Row { label: T.tr("settings.youtubeSynced"); value: YtLink.synced; last: true; }
+            if YtLink.failed || YtLink.state == "revoked": VerticalLayout {
+                padding-top: 8px;
+                Hint {
+                    text: T.tr(YtLink.state == "revoked" ? "settings.youtubeRevoked" : "settings.youtubeFailed");
+                    color: Theme.crit; line-height-factor: 20 / (1.21 * 14);
+                }
+            }
+        }
+        FlexboxLayout {
+            padding-top: 16px;
+            spacing: 8px;
+            cross-axis-alignment: center;
+            if YtLink.state == "revoked": Button {
+                text: T.tr("settings.youtubeReconnect"); icon-after: Icons.arrow-up-right; variant: Variant.primary;
+                busy: YtLink.connect-busy;
+                clicked => { YtLink.connect(); }
+            }
+            Button {
+                text: T.tr("settings.youtubeSync"); icon: Icons.refresh-cw;
+                busy: YtLink.sync-busy || YtLink.state == "syncing";
+                clicked => { YtLink.sync(); }
+            }
+            Button { text: T.tr("settings.youtubeDisconnect"); icon: Icons.unlink; clicked => { YtLink.ask-disconnect(); } }
+        }
+        if YtLink.state == "revoked" && YtLink.waiting: VerticalLayout { padding-top: 12px; Waiting { } }
+    }
+}
+
+// Disconnecting: what goes with it.
+export component YtDisconnectSheet inherits Sheet {
+    title: T.tr("settings.youtubeDisconnectTitle");
+    close => { YtLink.close-disconnect(); }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 16px;
+        Text { text: T.tr("settings.youtubeDisconnectConfirm"); font-size: 16px; color: Theme.ink-mid; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button { text: T.tr("common.cancel"); clicked => { YtLink.close-disconnect(); } }
+            Button { variant: Variant.danger; icon: Icons.unlink; text: T.tr("settings.youtubeDisconnect"); busy: YtLink.disconnect-busy; clicked => { YtLink.confirm-disconnect(); } }
+        }
+    }
+}
+
 export component SettingsPage inherits Page {
     HorizontalLayout {
         alignment: start;
@@ -158,6 +270,7 @@ export component SettingsPage inherits Page {
                     Hint { text: T.tr("settings.manageAccountHint"); }
                 }
             }
+            if YtLink.state != "hidden": YouTubeCard { }
             Card {
                 title: T.tr("settings.language");
                 FlexboxLayout {

@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCX6OQ3DkcsbYNE6H8uQQuVA"/>
+ <id>yt:channel:X6OQ3DkcsbYNE6H8uQQuVA</id>
+ <yt:channelId>X6OQ3DkcsbYNE6H8uQQuVA</yt:channelId>
+ <title>MrBeast</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA"/>
+ <author>
+  <name>MrBeast</name>
+  <uri>https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA</uri>
+ </author>
+ <published>2012-02-20T00:43:50+00:00</published>
+ <entry>
+  <id>yt:video:_ZUqEla8nko</id>
+  <yt:videoId>_ZUqEla8nko</yt:videoId>
+  <yt:channelId>UCX6OQ3DkcsbYNE6H8uQQuVA</yt:channelId>
+  <title>Guess The Flag</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/_ZUqEla8nko"/>
+  <author>
+   <name>MrBeast</name>
+   <uri>https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA</uri>
+  </author>
+  <published>2026-12-19T17:00:17+00:00</published>
+  <updated>2026-12-19T17:06:19+00:00</updated>
+  <media:group>
+   <media:title>Guess The Flag</media:title>
+   <media:content url="https://www.youtube.com/v/_ZUqEla8nko?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i4.ytimg.com/vi/_ZUqEla8nko/hqdefault.jpg" width="480" height="360"/>
+   <media:description></media:description>
+   <media:community>
+    <media:starRating count="1327559" average="5.00" min="1" max="5"/>
+    <media:statistics views="67795564"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:hUYP14z7zOQ</id>
+  <yt:videoId>hUYP14z7zOQ</yt:videoId>
+  <yt:channelId>UCX6OQ3DkcsbYNE6H8uQQuVA</yt:channelId>
+  <title>I Recreated Video Games in Real Life</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=hUYP14z7zOQ"/>
+  <author>
+   <name>MrBeast</name>
+   <uri>https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA</uri>
+  </author>
+  <published>2026-12-16T17:00:07+00:00</published>
+  <updated>2026-12-20T11:53:54+00:00</updated>
+  <media:group>
+   <media:title>I Recreated Video Games in Real Life</media:title>
+   <media:content url="https://www.youtube.com/v/hUYP14z7zOQ?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/hUYP14z7zOQ/hqdefault.jpg" width="480" height="360"/>
+   <media:description></media:description>
+   <media:community>
+    <media:starRating count="766337" average="5.00" min="1" max="5"/>
+    <media:statistics views="56605296"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:pFWvGjPg9Us</id>
+  <yt:videoId>pFWvGjPg9Us</yt:videoId>
+  <yt:channelId>UCX6OQ3DkcsbYNE6H8uQQuVA</yt:channelId>
+  <title>Can You Cut It Perfectly in Half?</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/pFWvGjPg9Us"/>
+  <author>
+   <name>MrBeast</name>
+   <uri>https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA</uri>
+  </author>
+  <published>2026-12-12T17:00:04+00:00</published>
+  <updated>2026-12-19T16:36:33+00:00</updated>
+  <media:group>
+   <media:title>Can You Cut It Perfectly in Half?</media:title>
+   <media:content url="https://www.youtube.com/v/pFWvGjPg9Us?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/pFWvGjPg9Us/hqdefault.jpg" width="480" height="360"/>
+   <media:description></media:description>
+   <media:community>
+    <media:starRating count="650671" average="5.00" min="1" max="5"/>
+    <media:statistics views="43982096"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:6C-xmYnZ_Rc</id>
+  <yt:videoId>6C-xmYnZ_Rc</yt:videoId>
+  <yt:channelId>UCX6OQ3DkcsbYNE6H8uQQuVA</yt:channelId>
+  <title>Drive Around Earth In Lamborghini, Keep It!</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=6C-xmYnZ_Rc"/>
+  <author>
+   <name>MrBeast</name>
+   <uri>https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA</uri>
+  </author>
+  <published>2026-11-28T17:00:01+00:00</published>
+  <updated>2026-12-20T11:52:44+00:00</updated>
+  <media:group>
+   <media:title>Drive Around Earth In Lamborghini, Keep It!</media:title>
+   <media:content url="https://www.youtube.com/v/6C-xmYnZ_Rc?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/6C-xmYnZ_Rc/hqdefault.jpg" width="480" height="360"/>
+   <media:description></media:description>
+   <media:community>
+    <media:starRating count="1807329" average="5.00" min="1" max="5"/>
+    <media:statistics views="147930690"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:q6fgVVmdpgY</id>
+  <yt:videoId>q6fgVVmdpgY</yt:videoId>
+  <yt:channelId>UCX6OQ3DkcsbYNE6H8uQQuVA</yt:channelId>
+  <title>$250,000 Hunger Games In Real Life</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=q6fgVVmdpgY"/>
+  <author>
+   <name>MrBeast</name>
+   <uri>https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA</uri>
+  </author>
+  <published>2026-11-14T17:00:05+00:00</published>
+  <updated>2026-12-16T13:11:27+00:00</updated>
+  <media:group>
+   <media:title>$250,000 Hunger Games In Real Life</media:title>
+   <media:content url="https://www.youtube.com/v/q6fgVVmdpgY?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/q6fgVVmdpgY/hqdefault.jpg" width="480" height="360"/>
+   <media:description></media:description>
+   <media:community>
+    <media:starRating count="1589597" average="5.00" min="1" max="5"/>
+    <media:statistics views="124815063"/>
+   </media:community>
+  </media:group>
+ </entry>
+</feed>
