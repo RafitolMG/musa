@@ -22,9 +22,8 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-import yt_dlp
 
-from src.ytDownloaderFunctions import _get_cookie_opts
+from src.ytDownloaderFunctions import extract_listing
 
 log = logging.getLogger(__name__)
 
@@ -183,12 +182,10 @@ def search(q: str, limit: int = 20) -> list[dict]:
         "extract_flat": "in_playlist",
         "skip_download": True,
         "ignore_no_formats_error": True,
-        **_get_cookie_opts(),
     }
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(f"ytsearch{limit}:{q}", download=False)
+        info = extract_listing(f"ytsearch{limit}:{q}", ydl_opts)
     except Exception as e:
         log.warning("search failed for q=%r: %s", q, e)
         raise
@@ -245,12 +242,10 @@ def related(video_id: str, limit: int = 20) -> list[dict]:
         "ignore_no_formats_error": True,
         # +1 leaves room to drop the seed without coming up short.
         "playlist_items": f"1-{limit + 1}",
-        **_get_cookie_opts(),
     }
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(mix_url, download=False)
+        info = extract_listing(mix_url, ydl_opts)
     except Exception as e:
         log.warning("related failed for video_id=%r: %s", video_id, e)
         return []
@@ -345,11 +340,9 @@ def _extract_album_raw(album_id: str) -> dict | None:
         "extract_flat": "in_playlist",
         "skip_download": True,
         "ignore_no_formats_error": True,
-        **_get_cookie_opts(),
     }
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            return ydl.extract_info(album_browse_url(album_id), download=False)
+        return extract_listing(album_browse_url(album_id), ydl_opts)
     except Exception as e:
         log.warning("album extract failed for %r: %s", album_id, e)
         raise UpstreamUnavailable(str(e)) from e
@@ -460,15 +453,13 @@ def _search_album_ids(q: str, limit: int) -> list[str]:
         "extract_flat": "in_playlist",
         "skip_download": True,
         "ignore_no_formats_error": True,
-        **_get_cookie_opts(),
     }
     ids = _ytm_album_ids(q, limit)
     if ids is not None:
         return ids
     url = f"https://music.youtube.com/search?q={quote(q)}#albums"
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = extract_listing(url, ydl_opts)
     except Exception as e:
         log.warning("album search failed for q=%r: %s", q, e)
         raise UpstreamUnavailable(str(e)) from e

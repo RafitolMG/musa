@@ -321,6 +321,9 @@ def system(user: CurrentUser = Depends(require_admin)) -> dict:
         # Expiry summary so admins get an advance warning before cookies lapse
         # (the worst silent prod failure). None when no cookies file is set.
         "expiry": ytDownloaderFunctions.get_cookies_expiry(),
+        # Searches and other listings go out without cookies; this counts the
+        # ones YouTube turned away until they were asked again with them.
+        "listing_fallbacks": ytDownloaderFunctions.anon_fallback_stats(),
     }
 
     # Extraction probe — lazy import to avoid an import-time cycle (routes
