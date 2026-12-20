@@ -3,13 +3,15 @@
 Each MUSA user can link their own Google account, read-only. MUSA then reads
 their YouTube subscriptions and liked videos once a day, shows the new uploads
 of those channels in the Vídeos zone (the «Suscripciones» shelf) and uses all
-of it to rank "Para ti" (docs/VIDEO.md).
+of it to rank "Para ti" (docs/VIDEO.md). It also lets them import their own
+private playlists and their liked videos, which the server's account can't
+see.
 
 - **Scope:** `https://www.googleapis.com/auth/youtube.readonly`, nothing else.
 - **What the token is for:** a user's token only reads that user's channel,
-  subscriptions and likes. It is never used for yt-dlp, downloads, search or
-  anyone else. Those keep running on the server's own account
-  (`YT_COOKIES_DATA`).
+  subscriptions and likes, and lists the playlists that user imports. It is
+  never used for yt-dlp, downloads, search or anyone else. Those keep running
+  on the server's own account (`YT_COOKIES_DATA`).
 - **Off until configured:** with no OAuth client set up, the endpoints say
   `available: false` and the clients show nothing for it.
 
@@ -37,7 +39,9 @@ account; it doesn't have to be the one the server uses for yt-dlp.
 The free quota is 10,000 units a day per project. A sync costs 1 unit plus 1
 per page of 50 subscriptions or likes: 61 at most (2,000 subscriptions and
 1,000 likes), usually far less. New uploads come from public RSS feeds, which
-cost nothing.
+cost nothing. Importing a playlist costs 1 unit to see whether it's private,
+and for a private one or the liked videos 2 more per 50 tracks (the items and
+their lengths): 21 at most, since an import stops at 500 tracks.
 
 ### 3. The OAuth consent screen
 
@@ -178,6 +182,38 @@ channels nobody follows any more are dropped.
 subscriptions, the likes, the sign-ins in progress and every "No me interesa"
 of the user, then revokes the grant at Google. A failure at Google is ignored:
 nothing is left on the server either way.
+
+**Importing playlists.** yt-dlp lists a playlist with the server's YouTube
+account (`YT_COOKIES_DATA`), which can't see a user's private playlists or
+their likes. For a user whose account is linked (and not revoked), the import
+routes (`POST /api/resolutions` for the preview, `POST /api/download-playlist`
+for the import itself, in the library and as a zip) list it as follows:
+
+- **Liked videos** (`list=LL`): always through the API with the user's token
+  (`playlistItems.list?playlistId=LL`, or their `myRating=like` videos when
+  that doesn't answer), titled "Liked videos". Never through yt-dlp, which
+  would list the server account's likes instead. Without a linked account a
+  user who isn't an admin gets a 400 telling them to link one.
+- **Any other playlist**: `playlists.list` with the user's token says whether
+  their account can see it, its title and its owner.
+  - Private (so theirs): listed through `playlistItems.list`, 50 a page, up to
+    `YTDL_MAX_IMPORT_TRACKS`, with the lengths from `videos.list`. Deleted and
+    private videos in it are left out.
+  - Public or unlisted: yt-dlp, as before.
+  - Not visible to them: yt-dlp, which reads it if it's a public list the API
+    doesn't know. If yt-dlp can't either, the error says that the playlist is
+    private and isn't on the account they linked.
+- Mixes (`RD…`), albums (`OLAK5uy_…`), YouTube Music's liked songs (`LM`) and
+  Watch later (`WL`): yt-dlp, as before, with no call to Google.
+
+If Google doesn't answer, an ordinary playlist goes to yt-dlp; the liked videos
+fail with a message to try later. A grant found dead while listing leaves the
+link revoked and says to connect again.
+
+Only the listing changes: every track downloads with the server's account, as
+always. A private video inside the playlist can't, and is skipped like any
+other unavailable track. A user without a linked account who tries a private
+playlist is told to link theirs.
 
 ## Endpoints
 
