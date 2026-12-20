@@ -120,7 +120,11 @@ PLAYLIST_COVERS_DIR: str = _env(
 
 # yt-dlp cookies. YouTube blocks datacenter IPs (Coolify / VPS) without an
 # authenticated session, so prod deployments must provide a Netscape-format
-# cookies.txt exported from a logged-in browser.
+# cookies.txt exported from a logged-in browser. Use a throwaway account, not
+# your own: downloads and stream extraction go out with it. Searches, mixes and
+# album pages go out without cookies and only retry with them when YouTube asks
+# to sign in (admin /system counts those retries). Swapping the account:
+# docs/youtube-cookies.md.
 #
 # Two ways to supply it (DATA wins over FILE if both are set):
 #   YT_COOKIES_DATA — base64-encoded cookies.txt. The backend decodes and
