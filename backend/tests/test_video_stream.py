@@ -2,6 +2,7 @@
 rewriting, the playback token, SSRF, Range, re-resolving and the limits. yt-dlp
 and googlevideo are faked; the relay runs for real on an httpx MockTransport."""
 import asyncio
+import base64
 import time
 
 import httpx
@@ -188,6 +189,30 @@ def test_master_lower_cap_and_single_variant():
     assert one.count("#EXT-X-STREAM-INF") == 1 and "311.m3u8" in one
     assert 'URI="234.m3u8"' in one and 'URI="233.m3u8"' not in one
     assert vs.parse_master(master_text(1), "x", 100) is None
+
+
+def _xtags(acont: str) -> str:
+    # What YouTube writes: a protobuf with acont and lang, in base64.
+    raw = b"\n" + bytes([7 + len(acont)]) + b"\n\x05acont\x12" + bytes([len(acont)]) + acont.encode()
+    return base64.b64encode(raw).decode()
+
+
+def test_master_keeps_one_variant_per_itag_with_the_original_audio():
+    inf = '#EXT-X-STREAM-INF:BANDWIDTH={bw},CODECS="mp4a.40.2,avc1.64002A",RESOLUTION=1920x1080{tags}'
+    url = f"{MANIFEST}/hls_playlist/itag/301/{{track}}/index.m3u8"
+    text = "\n".join([
+        "#EXTM3U",
+        inf.format(bw=7205989, tags=""), url.format(track="default"),
+        inf.format(bw=7205819, tags=f',YT-EXT-XTAGS="{_xtags("dubbed-auto")}"'), url.format(track="dubbed"),
+        inf.format(bw=7205989, tags=f',YT-EXT-XTAGS="{_xtags("original")}"'), url.format(track="original"),
+    ]) + "\n"
+    m = vs.parse_master(text, f"{MANIFEST}/hls_variant/x", 1080)
+    assert [v.itag for v in m.variants] == ["301"]
+    assert m.render().count("#EXT-X-STREAM-INF") == 1
+    assert m.renditions["301"].endswith("/original/index.m3u8")
+    # With only the default and a dub, the default.
+    no_original = "\n".join(text.splitlines()[:5]) + "\n"
+    assert vs.parse_master(no_original, f"{MANIFEST}/hls_variant/x", 1080).renditions["301"].endswith("/default/index.m3u8")
 
 
 def test_master_drops_what_points_off_googlevideo():
