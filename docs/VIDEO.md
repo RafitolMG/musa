@@ -267,7 +267,10 @@ resuming a video opened from anywhere but the history.
 
 `dismissed` is how many "No me interesa" the user has. When it isn't 0, the
 clients put a small reset button by the «Para ti» heading («Restablecer «No me
-interesa»»), which calls the DELETE below and asks for the list again.
+interesa»»), which calls the DELETE below and asks for the list again. With
+every card turned down the heading stays, over «Lo has descartado todo», so the
+way back is still there; with nothing to show and nothing turned down there's
+no «Para ti».
 
 **Without a linked YouTube account:** the related lists of the user's last 5
 watched videos, taken in turns (the first of each, then the second of each…),

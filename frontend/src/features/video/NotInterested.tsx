@@ -49,20 +49,26 @@ export function useNotInterested() {
     },
     [qc, t, toast],
   )
-  return { gone, dismiss }
+  // Every "No me interesa" was forgotten: they can show again.
+  const forget = useCallback(() => setGone(new Set()), [])
+  return { gone, dismiss, forget }
 }
 
 /** By the «Para ti» heading while there is something to forget: every "No me
- *  interesa" goes, on every device, and the list is asked for again. */
-export function UndismissButton({ count }: { count: number }) {
+ *  interesa" goes, on every device, and the list is asked for again. It stays
+ *  busy until the list is back, so an emptied «Para ti» doesn't blink out in
+ *  between. */
+export function UndismissButton({ count, onCleared }: { count: number; onCleared: () => void }) {
   const qc = useQueryClient()
   const t = useT()
   const toast = useToast()
   const undismiss = useMutation({
     mutationFn: api.clearDismissedVideos,
-    onSuccess: () => {
+    onSuccess: async () => {
+      onCleared()
+      await qc.invalidateQueries({ queryKey: RECOMMENDED_KEY })
+      // Gone already if the list came back; not if it didn't.
       qc.setQueryData<RecommendedVideos>(RECOMMENDED_KEY, (old) => (old ? { ...old, dismissed: 0 } : old))
-      void qc.invalidateQueries({ queryKey: RECOMMENDED_KEY })
       toast({ message: t('videos.undismissed'), variant: 'success' })
     },
     onError: () => toast({ message: t('videos.undismissFailed'), variant: 'err' }),

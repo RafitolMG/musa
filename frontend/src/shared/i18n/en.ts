@@ -207,6 +207,7 @@ export const en: Dict = {
   'videos.notInterested': 'Not interested',
   'videos.dismissFailed': "Couldn't dismiss it",
   'videos.undismiss': 'Reset "Not interested"',
+  'videos.allDismissed': "You've dismissed it all",
   'videos.undismissed': 'What you dismissed can show up in "For you" again',
   'videos.undismissFailed': "Couldn't bring them back",
   'age.now': 'just now',

@@ -62,7 +62,7 @@ export default function VideosPage() {
       q.state.status === 'success' && q.state.dataUpdateCount < 3 && q.state.data!.items.length < 12 ? 4000 : false,
     networkMode: 'always',
   })
-  const { gone, dismiss } = useNotInterested()
+  const { gone, dismiss, forget } = useNotInterested()
   const [menu, setMenu] = useState<VideoMenuRequest | null>(null)
 
   const byId = useMemo(() => new Map(items.map((e) => [e.video_id, e])), [items])
@@ -72,6 +72,7 @@ export default function VideosPage() {
   }
   const going = useMemo(() => continueWatching(items), [items])
   const forYou = useMemo(() => (recommended.data?.items ?? []).filter((v) => !gone.has(v.video_id)), [recommended.data, gone])
+  const dismissed = recommended.data?.dismissed ?? 0
   const uploads = subscriptions.data?.items ?? []
 
   const refresh = () => {
@@ -84,7 +85,7 @@ export default function VideosPage() {
 
   const failed = history.isError && !history.data
   // Linked, synced, and still nothing anywhere.
-  const linkedEmpty = linked && !syncing && subscriptions.isSuccess && recommended.isSuccess && uploads.length === 0 && forYou.length === 0
+  const linkedEmpty = linked && !syncing && subscriptions.isSuccess && recommended.isSuccess && uploads.length === 0 && forYou.length === 0 && dismissed === 0
   const empty = history.isSuccess && items.length === 0 && saved.length === 0 && (!linked || linkedEmpty)
   const showUploads = linked && (subscriptions.isPending || uploads.length > 0 || syncing)
   const showInvite = !!link.data?.available && !linked && !inviteHidden && online
@@ -178,17 +179,26 @@ export default function VideosPage() {
         </Section>
       ) : null}
 
-      {personal && (recommended.isPending || forYou.length > 0) && (
-        <Section title={t('videos.forYou')} action={<UndismissButton count={recommended.data?.dismissed ?? 0} />}>
-          <Shelf>
-            {recommended.isPending ? (
+      {/* With every card turned down it stays, for the way back. */}
+      {personal && (recommended.isPending || forYou.length > 0 || dismissed > 0) && (
+        <Section
+          title={t('videos.forYou')}
+          note={!recommended.isPending && forYou.length === 0 ? t('videos.allDismissed') : undefined}
+          action={<UndismissButton count={dismissed} onCleared={forget} />}
+        >
+          {recommended.isPending ? (
+            <Shelf>
               <WideSkeletons />
-            ) : (
-              forYou.map((v) => (
-                <ForYouCard key={v.video_id} v={v} watched={watched(v.video_id)} open={menu?.v.video_id === v.video_id} onMenu={setMenu} />
-              ))
-            )}
-          </Shelf>
+            </Shelf>
+          ) : (
+            forYou.length > 0 && (
+              <Shelf>
+                {forYou.map((v) => (
+                  <ForYouCard key={v.video_id} v={v} watched={watched(v.video_id)} open={menu?.v.video_id === v.video_id} onMenu={setMenu} />
+                ))}
+              </Shelf>
+            )
+          )}
         </Section>
       )}
       {menu && <VideoMenu req={menu} onClose={() => setMenu(null)} onDismiss={() => notInterested(menu)} />}

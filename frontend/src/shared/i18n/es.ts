@@ -212,6 +212,7 @@ export const es = {
   'videos.notInterested': 'No me interesa',
   'videos.dismissFailed': 'No se ha podido descartar',
   'videos.undismiss': 'Restablecer «No me interesa»',
+  'videos.allDismissed': 'Lo has descartado todo',
   'videos.undismissed': 'Lo descartado puede volver a salir en «Para ti»',
   'videos.undismissFailed': 'No se han podido recuperar',
   'age.now': 'ahora',

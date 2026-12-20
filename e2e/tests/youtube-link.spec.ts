@@ -298,6 +298,45 @@ test('the reset by For you forgets every Not interested @mobile', async ({ page,
   expect((await fake(request, apiURL)).dismissed).toEqual([])
 })
 
+test('with every card dismissed, For you stays with the way back @mobile', async ({ page, request, apiURL, isMobile }) => {
+  await watched(request, apiURL, [[bike, 60]])
+  const recommended = async () =>
+    ((await (await request.get(`${apiURL}/api/video/recommended?limit=24`)).json()) as { items: { video_id: string; title: string }[] }).items
+  // All but one dismissed on another device: what's left after each round
+  // comes up from behind.
+  await expect.poll(async () => (await recommended()).length).toBeGreaterThan(1)
+  for (let items = await recommended(); items.length > 1; items = await recommended()) {
+    for (const v of items.slice(1)) expect((await request.post(`${apiURL}/api/video/recommended/${v.video_id}/dismiss`)).status()).toBe(204)
+  }
+  const [last] = await recommended()
+  const all = (await fake(request, apiURL)).dismissed.length + 1
+
+  await page.goto('/videos')
+  const forYou = section(page, 'For you')
+  const reset = forYou.getByRole('button', { name: 'Reset "Not interested"' })
+  const note = forYou.getByText("You've dismissed it all")
+  await expect(cards(forYou)).toHaveCount(1)
+  await expect(note).toHaveCount(0)
+  if (!isMobile) await cards(forYou).first().hover()
+  const more = forYou.getByRole('button', { name: `Options for "${last.title}"` })
+  await expect(more).toHaveCSS('opacity', '1')
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Not interested' }).click()
+  await expect(cards(forYou)).toHaveCount(0)
+  await expect(note).toBeVisible()
+  await expect(reset).toBeVisible()
+  await expect.poll(async () => (await fake(request, apiURL)).dismissed.length).toBe(all)
+
+  await reset.click()
+  await expect(toast(page, 'What you dismissed can show up in "For you" again')).toBeVisible()
+  // The one dismissed here too.
+  await expect(cards(forYou).filter({ hasText: last.title })).toHaveCount(1)
+  expect(await cards(forYou).count()).toBeGreaterThan(1)
+  await expect(note).toHaveCount(0)
+  await expect(reset).toHaveCount(0)
+  expect((await fake(request, apiURL)).dismissed).toEqual([])
+})
+
 test("the phone app's return page says to go back to MUSA", async ({ page, request, apiURL }) => {
   await youtube(request, apiURL, { available: true })
   const { url } = (await (await request.post(`${apiURL}/api/youtube/link`, { data: { return: 'app' } })).json()) as { url: string }
