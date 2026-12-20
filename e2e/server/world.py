@@ -143,6 +143,17 @@ def watch_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
+def related_videos(video_id: str) -> list[dict]:
+    """What YouTube suggests next to a video: its channel's first, then the
+    rest of the fake YouTube's videos. Never the video itself."""
+    pool = VIDEOS + RELATED_VIDEOS
+    seed = VIDEO_BY_ID.get(video_id)
+    channel = seed["channel"] if seed else None
+    first = [v for v in pool if channel and v["channel"] == channel]
+    rest = [v for v in pool if v not in first]
+    return [v for v in first + rest if v["id"] != video_id and v["id"] not in UNAVAILABLE]
+
+
 def generic_video(video_id: str) -> dict:
     """Unknown-but-valid ids (e.g. the health probe) resolve to a bland video so
     nothing in the app depends on the fixture list being exhaustive."""

@@ -1,16 +1,19 @@
 """Stand-ins for the video endpoints of the second round (related videos, the
 watch history and the recommended list), so the client can be tested before
-the backend has them. They follow the shared contract:
+the backend has them. They follow docs/VIDEO.md:
 
   GET    /api/video/{id}/related?limit=20
+  GET    /api/video/recommended?limit=24
+  GET    /api/video/history?limit=50&before=<watched_at>
+  GET    /api/video/history/{id}
   PUT    /api/video/history/{id}
-  GET    /api/video/history?limit=50&before=<ISO>
   DELETE /api/video/history/{id}
   DELETE /api/video/history
-  GET    /api/video/recommended?limit=24
 
 `install` adds only what the app doesn't define itself: once the real routes
-land, they win. The history lives in memory, per user, and `reset` empties it.
+land, they win (and their related lists come from the fake InnerTube in
+fakes.py, in the same order). The history lives in memory, per user, and
+`reset` empties it.
 """
 from __future__ import annotations
 
@@ -37,24 +40,20 @@ def _check(video_id: str) -> None:
         raise HTTPException(400, "invalid video id")
 
 
+def _thumb(video_id: str) -> str:
+    return f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+
+
 def _card(item: dict) -> dict:
-    vid = item["id"]
-    return {"video_id": vid, "title": item["title"], "channel": item.get("channel"),
-            "duration_sec": item.get("duration"),
-            "thumbnail": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"}
+    return {"video_id": item["id"], "title": item["title"], "channel": item.get("channel"),
+            "duration_sec": item["duration"], "thumbnail": _thumb(item["id"])}
 
 
 def related(video_id: str) -> list[dict]:
-    """Same channel first, then the rest of the fake YouTube's videos."""
-    pool = W.VIDEOS + W.RELATED_VIDEOS
-    seed = W.VIDEO_BY_ID.get(video_id)
-    channel = seed["channel"] if seed else None
-    first = [v for v in pool if channel and v["channel"] == channel]
-    rest = [v for v in pool if v not in first]
-    return [_card(v) for v in first + rest if v["id"] != video_id and v["id"] not in W.UNAVAILABLE]
+    return [_card(v) for v in W.related_videos(video_id)]
 
 
-def _finished(position: float, duration: float | None) -> bool:
+def _finished(position: int, duration: int | None) -> bool:
     if not duration:
         return False
     return duration - position <= max(duration * 0.05, 20)
@@ -68,6 +67,26 @@ def _str(v) -> str | None:
     return v if isinstance(v, str) and v else None
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _parse_before(raw: str) -> datetime:
+    try:
+        t = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(400, "before must be an ISO 8601 time")
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _at(entry: dict) -> datetime:
+    return datetime.fromisoformat(entry["watched_at"].replace("Z", "+00:00"))
+
+
+def _clamp(n: int, lo: int, hi: int) -> int:
+    return max(lo, min(n, hi))
+
+
 def install(app, media_user) -> None:
     have = {getattr(r, "path", None) for r in app.router.routes}
     if "/api/video/history" in have:
@@ -76,34 +95,55 @@ def install(app, media_user) -> None:
 
     @r.get("/api/video/history")
     def history(limit: int = Query(50), before: str | None = Query(None), user=Depends(media_user)):
-        limit = max(1, min(limit, 200))
-        items = sorted(_history.get(user.user_id, {}).values(), key=lambda e: e["watched_at"], reverse=True)
+        limit = _clamp(limit, 1, 200)
+        items = sorted(_history.get(user.user_id, {}).values(), key=_at, reverse=True)
         if before:
-            items = [e for e in items if e["watched_at"] < before]
+            cut = _parse_before(before)
+            items = [e for e in items if _at(e) < cut]
         page = items[:limit]
         nxt = page[-1]["watched_at"] if len(items) > limit else None
         return {"items": [dict(e) for e in page], "next": nxt}
 
+    @r.get("/api/video/history/{video_id}")
+    def one(video_id: str, user=Depends(media_user)):
+        _check(video_id)
+        e = _history.get(user.user_id, {}).get(video_id)
+        if e is None:
+            raise HTTPException(404, "not in the history")
+        return dict(e)
+
     @r.put("/api/video/history/{video_id}", status_code=204)
     def put_history(video_id: str, body: dict = Body(...), user=Depends(media_user)):
         _check(video_id)
-        duration = _num(body.get("duration_sec"))
-        position = max(0.0, _num(body.get("position_sec")) or 0.0)
-        if duration:
-            position = min(position, duration)
+        position = _num(body.get("position_sec"))
+        if position is None:
+            raise HTTPException(422, "position_sec must be a number")
         mine = _history.setdefault(user.user_id, {})
+        before = mine.get(video_id, {})
+        # What the server's own resolution would know.
+        known = W.VIDEO_BY_ID.get(video_id) or {}
+
+        def field(name: str, value, fallback):
+            return value if value is not None else before.get(name, fallback)
+
+        duration = _num(body.get("duration_sec"))
+        duration = int(round(duration)) if duration else field("duration_sec", None, known.get("duration"))
+        thumb = _str(body.get("thumbnail"))
+        pos = int(max(0.0, position))
+        if duration:
+            pos = min(pos, duration)
         mine[video_id] = {
             "video_id": video_id,
-            "title": _str(body.get("title")) or video_id,
-            "channel": _str(body.get("channel")),
-            "duration_sec": int(duration) if duration else None,
-            "thumbnail": _str(body.get("thumbnail")),
-            "position_sec": int(position),
-            "finished": _finished(position, duration),
-            "watched_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+            "title": field("title", _str(body.get("title")), known.get("title")),
+            "channel": field("channel", _str(body.get("channel")), known.get("channel")),
+            "duration_sec": duration,
+            "thumbnail": field("thumbnail", thumb if thumb and thumb.startswith("https://") else None, _thumb(video_id)),
+            "position_sec": pos,
+            "finished": _finished(pos, duration),
+            "watched_at": _now(),
         }
         while len(mine) > _MAX:
-            del mine[min(mine.values(), key=lambda e: e["watched_at"])["video_id"]]
+            del mine[min(mine.values(), key=_at)["video_id"]]
         return Response(status_code=204)
 
     @r.delete("/api/video/history/{video_id}", status_code=204)
@@ -119,8 +159,8 @@ def install(app, media_user) -> None:
 
     @r.get("/api/video/recommended")
     def recommended(limit: int = Query(24), user=Depends(media_user)):
-        limit = max(1, min(limit, 60))
-        watched = sorted(_history.get(user.user_id, {}).values(), key=lambda e: e["watched_at"], reverse=True)
+        limit = _clamp(limit, 1, 48)
+        watched = sorted(_history.get(user.user_id, {}).values(), key=_at, reverse=True)
         seen = {e["video_id"] for e in watched}
         lists = [related(e["video_id"]) for e in watched[:5]]
         out: list[dict] = []
@@ -134,9 +174,7 @@ def install(app, media_user) -> None:
     @r.get("/api/video/{video_id}/related")
     def get_related(video_id: str, limit: int = Query(20), user=Depends(media_user)):
         _check(video_id)
-        if not 1 <= limit <= 40:
-            raise HTTPException(400, "limit must be between 1 and 40")
-        return {"items": related(video_id)[:limit]}
+        return {"items": related(video_id)[:_clamp(limit, 1, 40)]}
 
     # Ahead of GET /api/video/{video_id}, which would take "recommended" (11
     # characters) for an id.
