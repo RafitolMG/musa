@@ -150,6 +150,7 @@ pub struct App {
     pub jobs: RefCell<crate::pages::jobs::JobsState>,
     pub import: RefCell<crate::pages::import::ImportState>,
     pub prefs: RefCell<crate::pages::prefs::PrefsState>,
+    pub youtube: RefCell<crate::pages::youtube::YtState>,
     pub stats: RefCell<crate::pages::stats::StatsState>,
     pub admin: RefCell<crate::pages::admin::AdminState>,
     pub update: RefCell<crate::update::UpdateState>,
@@ -221,6 +222,7 @@ impl App {
             jobs: RefCell::default(),
             import: RefCell::default(),
             prefs: RefCell::default(),
+            youtube: RefCell::default(),
             stats: RefCell::default(),
             admin: RefCell::default(),
             update: RefCell::default(),
@@ -256,6 +258,7 @@ impl App {
         app.wire_jobs(ui);
         app.wire_import(ui);
         app.wire_prefs(ui);
+        app.wire_youtube(ui);
         app.wire_stats(ui);
         app.wire_admin(ui);
         app.wire_update(ui);
@@ -613,6 +616,7 @@ impl App {
         g.set_mfa(false);
         self.signed_in_blind.set(false);
         self.set_offline(false);
+        self.yt_reset();
         // Nothing to ask the server for until someone signs in. The queue
         // stays, paused where it was, for when the session comes back.
         self.downloads.borrow_mut().stop_polling();
@@ -709,6 +713,10 @@ impl App {
         *self.stats.borrow_mut() = Default::default();
         *self.admin.borrow_mut() = Default::default();
         *self.search.borrow_mut() = Default::default();
+        // the videos zone is the account's; the videos saved here aren't
+        self.videos.borrow_mut().forget_account();
+        self.settings.borrow_mut().videos_dismissed = false;
+        self.yt_reset();
         let ui = self.ui();
         ui.global::<Srch>().set_text(SharedString::default());
         self.search_edited(String::new());
@@ -817,6 +825,17 @@ impl App {
         // window. Both press and release are kept from Slint.
         let app = Rc::downgrade(self);
         ui.window().on_winit_window_event(move |_, ev| {
+            // back in the window: from the browser, maybe, with a YouTube
+            // account just linked (asked after this event is through)
+            if let WindowEvent::Focused(true) = ev {
+                let app = app.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    if let Some(app) = app.upgrade() {
+                        app.yt_focused();
+                    }
+                });
+                return EventResult::Propagate;
+            }
             let WindowEvent::MouseInput { state, button, .. } = ev else { return EventResult::Propagate };
             let forward = match button {
                 MouseButton::Back => false,
@@ -940,6 +959,7 @@ impl App {
             "playlist" if self.playlist_shown(&route.arg) => self.playlist_refresh(&route.arg),
             "liked" | "playlist" | "album" | "artist" | "mix" | "library" | "videos" | "video" => self.load_page(&route),
             "home" => self.load_home(false, false),
+            "settings" => self.load_settings(),
             _ => {}
         }
     }

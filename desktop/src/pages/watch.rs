@@ -4,7 +4,7 @@
 
 use crate::app::{App, Route};
 use crate::model::Track;
-use crate::pages::videos::{thumb_of, VideoInfo};
+use crate::pages::videos::{length, thumb_of, VideoInfo};
 use crate::watching::{self, CardList, VideoCard};
 use crate::*;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -156,7 +156,7 @@ impl App {
                     title: c.title.clone().into(),
                     sub: c.channel.clone().into(),
                     thumb: thumb_of(c).into(),
-                    duration: fmt::opt_duration(c.duration_sec).into(),
+                    duration: length(c.duration_sec).into(),
                     dl,
                     pct,
                     dl_error: dl_error.into(),
@@ -190,7 +190,7 @@ impl App {
         g.set_title(card.title.clone().into());
         g.set_channel(card.channel.clone().into());
         g.set_thumb(thumb_of(&card).into());
-        g.set_duration(fmt::opt_duration(card.duration_sec.or(entry.as_ref().and_then(|w| w.duration_sec))).into());
+        g.set_duration(length(card.duration_sec.filter(|d| *d > 0.0).or(entry.as_ref().and_then(|w| w.duration_sec))).into());
         g.set_progress(entry.as_ref().map_or(0.0, watching::progress));
         g.set_saved(self.saved_video(&id).is_some());
         g.set_dl(dl);
