@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Capacitor } from '@capacitor/core'
-import { ArrowUpRight, Car, Keyboard, LogOut, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowUpRight, Car, Keyboard, Link2, LogOut, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { updatesSupported } from '@/features/appUpdate/appUpdate'
 import { UpdateSection, useAppVersion } from '@/features/appUpdate/UpdateSection'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -13,11 +13,15 @@ import type { YtmSync } from '@/shared/api/types'
 import { fmtNumber, fmtRelative, setLangPref, useLang, useLangPref, useT, type LangPref, type MsgKey } from '@/shared/i18n'
 import { setVoice, useVoice, VOICES, type Voice } from '@/shared/lib/voice'
 import { openShortcuts } from '@/app/shell/Shortcuts'
-import { Identity } from '@/app/shell/ProfileMenu'
+import { Avatar, Identity } from '@/app/shell/ProfileMenu'
 import { Button, buttonClass } from '@/shared/ui/Button'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useIsDesktop } from '@/shared/ui/Overlay'
 import { LoadError } from '@/shared/ui/LoadError'
+import { ConfirmButton } from '@/shared/ui/ConfirmButton'
+import { PixelLyre } from '@/shared/ui/Lyre'
+import { syncedJustNow, SYNC_EVERY_MS } from '@/features/youtube/logic'
+import { useConnectYoutube, useYoutubeActions, useYoutubeLink } from '@/features/youtube/useYoutube'
 
 export default function SettingsPage() {
   const t = useT()
@@ -46,6 +50,8 @@ export default function SettingsPage() {
         </div>
         <AccountDetails />
       </section>
+
+      <YoutubeSection />
 
       <section className="settings-card">
         <h2 className="settings-heading">{t('settings.language')}</h2>
@@ -167,6 +173,104 @@ function AccountDetails() {
         </div>
       )}
     </div>
+  )
+}
+
+/** The user's own YouTube account, linked read-only: what MUSA learns
+ *  "Para ti" and the subscriptions from. Hidden while the server has no
+ *  Google client configured. */
+function YoutubeSection() {
+  const t = useT()
+  const headingId = useId()
+  const q = useYoutubeLink()
+  const { connect, busy: connecting } = useConnectYoutube()
+  const { sync, unlink } = useYoutubeActions()
+  const link = q.data
+  const syncedAt = link?.synced_at ?? null
+  const fresh = syncedJustNow(syncedAt)
+  // The sync button comes back on its own once the minute is up.
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!fresh || !syncedAt) return
+    const id = window.setTimeout(() => setTick((n) => n + 1), Math.max(0, Date.parse(syncedAt) + SYNC_EVERY_MS - Date.now()) + 50)
+    return () => window.clearTimeout(id)
+  }, [fresh, syncedAt])
+
+  if (!link?.available) return null
+  const revoked = link.linked && link.state === 'revoked'
+  const syncing = link.linked && link.state === 'syncing'
+
+  const connectButton = (
+    <Button variant={revoked ? 'cool' : 'secondary'} icon={<Link2 className="size-4" />} busy={connecting} onClick={() => void connect()}>
+      {t(revoked ? 'youtube.reconnect' : 'youtube.connect')}
+    </Button>
+  )
+  const disconnect = (
+    <ConfirmButton
+      icon={<Unlink className="size-4" />}
+      label={t('youtube.disconnect')}
+      confirmLabel={t('youtube.disconnect')}
+      busy={unlink.isPending}
+      onConfirm={() => unlink.mutate()}
+    />
+  )
+
+  return (
+    <section className="settings-card" aria-labelledby={headingId}>
+      <h2 id={headingId} className="settings-heading">
+        {t('youtube.title')}
+      </h2>
+      {!link.linked ? (
+        <>
+          <p className="text-sm leading-relaxed text-ink-mid">{t('youtube.readOnly')}</p>
+          <div className="mt-4">{connectButton}</div>
+        </>
+      ) : (
+        <>
+          {link.channel && (
+            <div className={`flex min-w-0 items-center gap-3 ${revoked ? 'opacity-60' : ''}`}>
+              <Avatar name={link.channel.title} src={link.channel.thumbnail} className="size-11" />
+              <span className="min-w-0 truncate font-sans text-base font-semibold text-ink-hi">{link.channel.title}</span>
+            </div>
+          )}
+          {revoked && <p className={`text-sm leading-relaxed text-ink-mid ${link.channel ? 'mt-3' : ''}`}>{t('youtube.revoked')}</p>}
+          {/* What was read stays, revoked or not. */}
+          <div className={link.channel || revoked ? 'mt-3' : ''}>
+            {/* Nothing known before the first sync: a dash, not a zero. */}
+            <Row label={t('youtube.subscriptions')} value={syncedAt ? fmtNumber(link.subscriptions ?? 0) : '—'} />
+            <Row label={t('youtube.likes')} value={syncedAt ? fmtNumber(link.likes ?? 0) : '—'} />
+            <Row
+              label={t('youtube.lastSync')}
+              value={
+                syncing ? (
+                  <span className="inline-flex items-center gap-2">
+                    <PixelLyre className="pp-wait size-4" />
+                    {t('youtube.syncing')}
+                  </span>
+                ) : syncedAt ? (
+                  fmtRelative(syncedAt)
+                ) : (
+                  '—'
+                )
+              }
+            />
+          </div>
+          {link.state === 'error' && <p className="mt-2 text-sm text-crit">{t('youtube.syncFailed')}</p>}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {revoked && connectButton}
+            <Button
+              icon={<RefreshCw className="size-4" />}
+              busy={sync.isPending}
+              disabled={syncing || fresh || unlink.isPending}
+              onClick={() => sync.mutate()}
+            >
+              {t('youtube.sync')}
+            </Button>
+            {disconnect}
+          </div>
+        </>
+      )}
+    </section>
   )
 }
 
@@ -349,7 +453,7 @@ function StorageSection() {
   )
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-border/40 py-2 last:border-0">
       <span className="text-sm text-ink-lo">{label}</span>

@@ -136,6 +136,21 @@ export type VideoHistoryEntry = VideoCard & {
 
 export type VideoHistoryPage = { items: VideoHistoryEntry[]; next: string | null }
 
+export type YoutubeLinkState = 'ok' | 'syncing' | 'revoked' | 'error'
+
+/** GET /api/youtube/link. With the feature off on the server, only
+ *  `available: false` and `linked: false` come. */
+export type YoutubeLink = {
+  available: boolean
+  linked: boolean
+  channel?: { title: string; thumbnail: string | null } | null
+  subscriptions?: number
+  likes?: number
+  /** ISO 8601. */
+  synced_at?: string | null
+  state?: YoutubeLinkState
+}
+
 /** What the player tells the history: PUT /api/video/history/{id}. */
 export type VideoProgress = {
   title: string

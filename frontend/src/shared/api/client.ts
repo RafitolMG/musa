@@ -42,6 +42,7 @@ import type {
   VideoHistoryPage,
   VideoInfo,
   VideoProgress,
+  YoutubeLink,
   YtmPlaylist,
   YtmPlaylistDetail,
   YtmSync,
@@ -391,6 +392,19 @@ export const api = {
   forgetVideo: (videoId: string) => noContent(`/api/video/history/${encodeURIComponent(videoId)}`, { method: 'DELETE' }),
 
   clearVideoHistory: () => noContent('/api/video/history', { method: 'DELETE' }),
+
+  // ── the user's own YouTube account, read only (Settings) ──
+  youtubeLink: () => json<YoutubeLink>('/api/youtube/link'),
+
+  /** Google's consent page to send the user to. `web` comes back to
+   *  /videos in this tab; `app` ends on a page that says to go back. */
+  youtubeLinkStart: (back: 'web' | 'app') =>
+    json<{ url: string }>('/api/youtube/link', { method: 'POST', body: JSON.stringify({ return: back }) }),
+
+  youtubeUnlink: () => noContent('/api/youtube/link', { method: 'DELETE' }),
+
+  /** Sync now; the server does nothing if it synced under a minute ago. */
+  youtubeSync: () => noContent('/api/youtube/sync', { method: 'POST' }),
 
   // ── albums (youtube music) ──
   albumSearch: (q: string, limit = 12) =>
