@@ -39,7 +39,7 @@ export global YtLink {
     in property <string> synced;
     // the link is fine, its last sync wasn't
     in property <bool> failed;
-    // Google's page is open in the browser: the app asks until it's linked
+    // HomeAuth's page is open in the browser: the app asks until it's linked
     in property <bool> waiting;
     in property <bool> connect-busy;
     in property <bool> sync-busy;
@@ -124,7 +124,7 @@ component Row inherits Rectangle {
     if !root.last: Rectangle { y: parent.height - 1px; height: 1px; background: #b537f224; }
 }
 
-// "Termina en el navegador", while the app waits for Google.
+// "Termina en el navegador", while the app waits for HomeAuth and Google.
 component Waiting inherits HorizontalLayout {
     spacing: 8px;
     alignment: start;

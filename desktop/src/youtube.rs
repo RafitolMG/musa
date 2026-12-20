@@ -1,16 +1,17 @@
 //! «Conectar con Google»: each user links their own YouTube account, read
-//! only, and MUSA learns from their subscriptions and likes. What the server
-//! says about the link, when the app asks again while the browser is at
-//! Google's, the uploads of the channels they follow and «Para ti» less what
-//! they turned down. Nothing here talks to the server, so the tests can give
-//! it any answer and any clock.
+//! only, through HomeAuth, and MUSA learns from their subscriptions and
+//! likes. What the server says about the link, when the app asks again while
+//! the browser is at HomeAuth's page (and Google's), the uploads of the
+//! channels they follow and «Para ti» less what they turned down. Nothing
+//! here talks to the server, so the tests can give it any answer and any
+//! clock.
 
 use crate::model::null_default;
 use crate::watching::{is_video_id, VideoCard};
 use serde::Deserialize;
 use std::collections::HashSet;
 
-/// While Google's page is open the app asks every this many seconds...
+/// While HomeAuth's page is open the app asks every this many seconds...
 pub const WATCH_EVERY: f64 = 2.0;
 /// ...for this long.
 pub const WATCH_FOR: f64 = 300.0;
@@ -61,7 +62,8 @@ pub enum Link {
     NotLinked,
     Syncing,
     Linked,
-    /// Google took the access back, or the token died: connect again.
+    /// HomeAuth no longer gives MUSA access (taken away there or at
+    /// Google): connect again.
     Revoked,
 }
 
@@ -90,7 +92,7 @@ pub fn link(s: Option<&LinkStatus>) -> Link {
 }
 
 impl LinkStatus {
-    /// Linked, and usable: what the browser was sent to Google for.
+    /// Linked, and usable: what the browser was sent to HomeAuth for.
     pub fn usable(&self) -> bool {
         self.available && self.linked && self.state != "revoked"
     }
@@ -106,7 +108,7 @@ impl LinkStatus {
     }
 }
 
-/// Google's page, and nothing else, goes to the browser: a server that
+/// HomeAuth's page, and nothing else, goes to the browser: a server that
 /// answered with another scheme (`file:`, a custom handler) would have the
 /// system open it as whatever it is.
 pub fn auth_url_ok(url: &str) -> bool {
@@ -117,7 +119,7 @@ pub fn auth_url_ok(url: &str) -> bool {
 enum Phase {
     #[default]
     Idle,
-    /// Google's page is open: asking every `WATCH_EVERY`.
+    /// HomeAuth's page is open: asking every `WATCH_EVERY`.
     Waiting { since: f64, last: f64 },
     /// `WATCH_FOR` went by: asked again only when the window comes back.
     Lapsed { since: f64 },
@@ -136,7 +138,7 @@ pub enum Heard {
     Off,
 }
 
-/// After the browser goes to Google's page: when the app asks the server
+/// After the browser goes to HomeAuth's page: when the app asks the server
 /// whether it's linked. Every `WATCH_EVERY` for `WATCH_FOR`, and whenever
 /// the window gets the focus back (that's when the user comes back from the
 /// browser), one question at a time. `now` is in seconds, on any clock that
@@ -148,7 +150,7 @@ pub struct LinkWatch {
 }
 
 impl LinkWatch {
-    /// The browser went to Google's page (again: the wait starts over).
+    /// The browser went to HomeAuth's page (again: the wait starts over).
     pub fn start(&mut self, now: f64) {
         self.phase = Phase::Waiting { since: now, last: now };
     }
@@ -402,7 +404,7 @@ mod tests {
         // configured, not linked: that and nothing else
         let s = status(r#"{"available": true, "linked": false}"#);
         assert_eq!(link(Some(&s)), Link::NotLinked);
-        // linked stays true when Google takes the access back
+        // linked stays true when the access is taken back
         let s = status(r#"{"available": true, "linked": true, "channel": null, "subscriptions": 12, "likes": 3, "synced_at": null, "state": "revoked"}"#);
         assert_eq!(link(Some(&s)), Link::Revoked);
         assert_eq!((s.subscriptions, s.likes), (12, 3));
@@ -432,12 +434,12 @@ mod tests {
 
     #[test]
     fn only_a_web_page_goes_to_the_browser() {
-        assert!(auth_url_ok("https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y"));
-        assert!(!auth_url_ok("http://accounts.google.com/o/oauth2/v2/auth"));
+        assert!(auth_url_ok("https://auth.rafitolmg.dev/connect/google?app=musa&return=https%3A%2F%2Fmusa.rafitolmg.dev%2Fapi%2Fyoutube%2Freturn"));
+        assert!(!auth_url_ok("http://auth.rafitolmg.dev/connect/google"));
         assert!(!auth_url_ok("file:///etc/passwd"));
         assert!(!auth_url_ok("javascript:alert(1)"));
         assert!(!auth_url_ok(""));
-        assert!(!auth_url_ok("/api/youtube/oauth"));
+        assert!(!auth_url_ok("/connect/google?app=musa"));
     }
 
     fn linked() -> LinkStatus {
