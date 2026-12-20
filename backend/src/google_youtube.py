@@ -9,8 +9,10 @@ httpx.MockTransport in `_transport`, so nothing here reaches the network then.
 from __future__ import annotations
 
 import asyncio
+import contextvars
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlencode
 
 import httpx
@@ -56,19 +58,45 @@ class Tokens:
 
 _transport: httpx.AsyncBaseTransport | None = None
 _client_state: dict = {}
+# A client of its own for calls made from a worker thread (see `run`).
+_scoped: contextvars.ContextVar[httpx.AsyncClient | None] = contextvars.ContextVar("google_client", default=None)
+T = TypeVar("T")
+
+
+def _new_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=_transport,
+        timeout=httpx.Timeout(10.0, connect=5.0),
+        follow_redirects=False,
+        headers={"User-Agent": "MUSA (self-hosted)"},
+    )
 
 
 def _client() -> httpx.AsyncClient:
+    scoped = _scoped.get()
+    if scoped is not None:
+        return scoped
     loop = asyncio.get_running_loop()
     if _client_state.get("loop") is not loop:
         _client_state["loop"] = loop
-        _client_state["client"] = httpx.AsyncClient(
-            transport=_transport,
-            timeout=httpx.Timeout(10.0, connect=5.0),
-            follow_redirects=False,
-            headers={"User-Agent": "MUSA (self-hosted)"},
-        )
+        _client_state["client"] = _new_client()
     return _client_state["client"]
+
+
+def run(work: Callable[[], Awaitable[T]]) -> T:
+    """Run Google calls from a thread with no event loop (an import job, the
+    extraction pool): on a loop and a client of their own, closed afterwards,
+    so the app's shared client is left alone."""
+    async def main() -> T:
+        client = _new_client()
+        token = _scoped.set(client)
+        try:
+            return await work()
+        finally:
+            _scoped.reset(token)
+            await client.aclose()
+
+    return asyncio.run(main())
 
 
 def _reason(body: Any) -> str | None:

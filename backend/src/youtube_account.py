@@ -27,8 +27,10 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from src import config, db, token_box
 from src import google_youtube as google
@@ -250,7 +252,7 @@ def _subscription(item: dict) -> dict | None:
     return {"channel_id": cid, "title": snippet.get("title"), "thumbnail": _thumb(snippet)}
 
 
-def _liked(item: dict) -> dict | None:
+def _liked_video(item: dict) -> dict | None:
     vid = item.get("id")
     if not isinstance(vid, str) or not vs.VIDEO_ID_RE.match(vid):
         return None
@@ -286,7 +288,9 @@ async def _pages(call: Call, resource: str, params: dict, cap: int, parse, key: 
     return out[:cap]
 
 
-async def _read_account(user_id: str, link: dict) -> dict:
+async def _caller(user_id: str, link: dict) -> Call:
+    """Data API calls with this user's own token: refreshed when needed, and
+    once more when Google refuses it. Never anyone else's."""
     token = await _access_token(user_id, link)
 
     async def call(resource: str, params: dict) -> dict:
@@ -299,6 +303,19 @@ async def _read_account(user_id: str, link: dict) -> dict:
                 return await google.api(token, resource, params)
             except google.Unauthorized as e:
                 raise google.Revoked(str(e)) from e
+
+    return call
+
+
+async def _mark_revoked(user_id: str, link: dict, why: object) -> None:
+    log.info("youtube account of %s revoked: %s", user_id, why)
+    _access.pop(user_id, None)
+    await asyncio.to_thread(db.youtube_link_update, user_id, link["link_id"],
+                            state=db.YOUTUBE_REVOKED, refresh_token=None, error=None)
+
+
+async def _read_account(user_id: str, link: dict) -> dict:
+    call = await _caller(user_id, link)
 
     async def or_nothing(resource: str, params: dict, cap: int, parse, key: str) -> list[dict]:
         # An account with no YouTube channel has nothing to list.
@@ -317,7 +334,7 @@ async def _read_account(user_id: str, link: dict) -> dict:
         "subscriptions": await or_nothing(
             "subscriptions", {"part": "snippet", "mine": "true"}, SUBSCRIPTIONS_MAX, _subscription, "channel_id"),
         "likes": await or_nothing(
-            "videos", {"part": "snippet,contentDetails", "myRating": "like"}, LIKES_MAX, _liked, "video_id"),
+            "videos", {"part": "snippet,contentDetails", "myRating": "like"}, LIKES_MAX, _liked_video, "video_id"),
     }
 
 
@@ -339,10 +356,7 @@ async def sync(user_id: str, *, warm: bool = True) -> None:
         try:
             account = await _read_account(user_id, link)
         except google.Revoked as e:
-            log.info("youtube account of %s revoked: %s", user_id, e)
-            _access.pop(user_id, None)
-            await asyncio.to_thread(db.youtube_link_update, user_id, link["link_id"],
-                                    state=db.YOUTUBE_REVOKED, refresh_token=None, error=None)
+            await _mark_revoked(user_id, link, e)
             return
         except Exception as e:
             log.warning("youtube sync of %s failed: %s", user_id, _describe(e))
@@ -492,6 +506,178 @@ async def subscription_uploads(user_id: str, limit: int) -> list[dict]:
         }
         for r in rows
     ]
+
+
+# ── Playlists ──────────────────────────────────────────────────────────────────
+# yt-dlp lists a playlist to import with the server's own YouTube account,
+# which can't see a user's private playlists or their likes. For a user who
+# linked their account, those are listed with their token instead; every
+# track still downloads with the server's account. Public and unlisted
+# playlists, mixes and albums keep going through yt-dlp.
+
+LIKED = "LL"
+_YTDLP_ONLY = ("LM", "WL")  # YouTube Music likes and Watch later: the API has neither
+_ALWAYS_PUBLIC = ("RD", "OLAK5uy_")  # mixes and albums
+_LIKED_TITLE = "Liked videos"
+
+NOT_YOURS = ("That playlist is private and isn't on the YouTube account you linked, "
+             "so MUSA can't read it.")
+RELINK = ("Your YouTube account needs connecting again (Settings, YouTube account) "
+          "before MUSA can read that list.")
+LINK_TO_IMPORT = ("That playlist is private. Link your YouTube account in Settings "
+                  "to import your own private playlists.")
+GOOGLE_DOWN = "YouTube didn't answer while reading that list. Try again in a while."
+
+
+class PlaylistUnreadable(Exception):
+    """The list can't be read, for a reason the user should be told."""
+
+
+@dataclass
+class Listing:
+    info: dict | None = None  # the playlist, read with the user's account
+    linked: bool = False  # the user has an account that can read lists
+    hidden: bool = False  # that account can't see it: private and not theirs, or gone
+
+
+def list_id_of(url: str | None) -> str | None:
+    try:
+        values = parse_qs(urlparse(url or "").query).get("list")
+    except ValueError:
+        return None
+    return values[0].strip() if values and values[0].strip() else None
+
+
+def can_read(user_id: str) -> bool:
+    """Whether lists can be read with the user's own account now."""
+    if not available():
+        return False
+    link = db.youtube_link(user_id)
+    return link is not None and link["state"] != db.YOUTUBE_REVOKED
+
+
+def _track(video_id: str, title: str | None, owner: str | None, duration: int | None) -> dict:
+    """A track in the shape of ytDownloaderFunctions.get_playlist_tracks."""
+    owner = (owner or "").removesuffix(" - Topic").strip() or None
+    return {
+        "id": video_id,
+        "title": title or video_id,
+        "uploader": owner,
+        "artists": [],
+        "album": None,
+        "album_artist": None,
+        "release_year": None,
+        "url": f"https://www.youtube.com/watch?v={video_id}",
+        "duration_sec": duration,
+        "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+    }
+
+
+def _playlist_item(item: dict) -> dict | None:
+    snippet = item.get("snippet") or {}
+    vid = (item.get("contentDetails") or {}).get("videoId") or (snippet.get("resourceId") or {}).get("videoId")
+    if not isinstance(vid, str) or not vs.VIDEO_ID_RE.match(vid):
+        return None
+    owner = snippet.get("videoOwnerChannelTitle")
+    if not owner:
+        return None  # a deleted or private video: nobody can download it
+    return _track(vid, snippet.get("title"), owner, None)
+
+
+async def _with_durations(call: Call, tracks: list[dict]) -> list[dict]:
+    """Playlist items carry no length: one videos.list per 50."""
+    for i in range(0, len(tracks), _PAGE):
+        chunk = tracks[i:i + _PAGE]
+        answer = await call("videos", {"part": "contentDetails", "id": ",".join(t["id"] for t in chunk),
+                                       "maxResults": _PAGE})
+        lengths = {v.get("id"): _duration((v.get("contentDetails") or {}).get("duration"))
+                   for v in answer.get("items") or () if isinstance(v, dict)}
+        for t in chunk:
+            t["duration_sec"] = lengths.get(t["id"])
+    return tracks
+
+
+async def _items(call: Call, playlist_id: str) -> list[dict]:
+    tracks = await _pages(call, "playlistItems", {"part": "snippet,contentDetails", "playlistId": playlist_id},
+                          config.MAX_IMPORT_TRACKS, _playlist_item, "id")
+    return await _with_durations(call, tracks)
+
+
+def _playlist(title: str | None, description: str | None, owner: str | None,
+              thumbnail: str | None, tracks: list[dict]) -> dict:
+    return {
+        "title": title or "Unknown Playlist",
+        "description": description or None,
+        "owner": owner,
+        "count": len(tracks),
+        "thumbnail_url": thumbnail or (tracks[0]["thumbnail"] if tracks else None),
+        "tracks": tracks,
+    }
+
+
+async def _liked(call: Call, link: dict) -> dict:
+    try:
+        tracks = await _items(call, LIKED)
+    except google.GoogleError as e:
+        if isinstance(e, google.Revoked) or e.status != 404:
+            raise
+        # An account whose likes don't answer as a playlist: the same videos
+        # through the rating they were given.
+        liked = await _pages(call, "videos", {"part": "snippet,contentDetails", "myRating": "like"},
+                             config.MAX_IMPORT_TRACKS, _liked_video, "video_id")
+        tracks = [_track(v["video_id"], v["title"], v["channel"], v["duration_sec"]) for v in liked]
+    return _playlist(_LIKED_TITLE, None, link["channel_title"], None, tracks)
+
+
+async def _listing(user_id: str, link: dict, list_id: str) -> Listing:
+    try:
+        call = await _caller(user_id, link)
+        if list_id == LIKED:
+            return Listing(await _liked(call, link), linked=True)
+        try:
+            found = await call("playlists", {"part": "snippet,status", "id": list_id, "maxResults": 1})
+        except google.GoogleError as e:
+            if isinstance(e, google.Revoked) or e.status not in (403, 404):
+                raise
+            return Listing(linked=True, hidden=True)
+        item = next(iter(found.get("items") or ()), None)
+        if not isinstance(item, dict):
+            return Listing(linked=True, hidden=True)
+        if (item.get("status") or {}).get("privacyStatus") != "private":
+            return Listing(linked=True)  # public or unlisted: yt-dlp, as always
+        snippet = item.get("snippet") or {}
+        try:
+            tracks = await _items(call, list_id)
+        except google.GoogleError as e:
+            if isinstance(e, google.Revoked) or e.status not in (403, 404):
+                raise
+            raise PlaylistUnreadable(NOT_YOURS) from e
+        return Listing(_playlist(snippet.get("title"), snippet.get("description"), snippet.get("channelTitle"),
+                                 _thumb(snippet), tracks), linked=True)
+    except google.Revoked as e:
+        await _mark_revoked(user_id, link, e)
+        if list_id == LIKED:
+            raise PlaylistUnreadable(RELINK) from e
+        return Listing()
+    except google.GoogleError as e:
+        log.warning("listing %s for %s: %s", list_id, user_id, _describe(e))
+        if list_id == LIKED:
+            raise PlaylistUnreadable(GOOGLE_DOWN) from e
+        return Listing(linked=True)  # yt-dlp may still read it
+
+
+def playlist_listing(user_id: str, url: str) -> Listing:
+    """For a worker thread: the playlist at `url` read with the user's own
+    account when it is one of their private playlists or their likes
+    (`info`), or what yt-dlp should know when it isn't. Raises
+    PlaylistUnreadable for what only the user can fix."""
+    list_id = list_id_of(url)
+    if not list_id or list_id in _YTDLP_ONLY or list_id.startswith(_ALWAYS_PUBLIC) or not available():
+        return Listing()
+    link = db.youtube_link(user_id)
+    if link is None or link["state"] == db.YOUTUBE_REVOKED:
+        return Listing()
+    return google.run(lambda: _listing(user_id, link, list_id))
 
 
 # ── Background ─────────────────────────────────────────────────────────────────

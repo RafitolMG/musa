@@ -92,6 +92,16 @@ class Google:
         self.feed_delay = 0.0
         self.in_feed = 0
         self.max_in_feed = 0
+        # Whose Google account signs in at the consent page, and whose each
+        # token is: playlists are visible by owner.
+        self.account = "main"
+        self.owner: dict[str, str] = {}
+        self.bearers: list[tuple[str, str | None]] = []  # (resource, account of the token)
+        self.playlists: dict[str, dict] = {}
+        self.liked_items: dict[str, list[tuple[str, str, str | None]]] = {}
+        self.durations: dict[str, str] = {}
+        self.items_status: int | None = None
+        self.ll_status: int | None = None
 
     def authorize(self, url: str) -> tuple[str, str]:
         """The user says yes on the consent page: (state, code)."""
@@ -109,14 +119,16 @@ class Google:
     def calls(self, path: str) -> int:
         return sum(1 for _, p, _ in self.requests if p == path)
 
-    def _tokens(self, *, with_refresh: bool) -> dict:
+    def _tokens(self, *, with_refresh: bool, account: str) -> dict:
         self.n += 1
         access = f"at-{self.n}"
         self.access.add(access)
+        self.owner[access] = account
         body = {"access_token": access, "expires_in": 3599, "scope": self.scope, "token_type": "Bearer"}
         if with_refresh:
             body["refresh_token"] = f"1//rt-{self.n}-secret"
             self.refresh_alive[body["refresh_token"]] = True
+            self.owner[body["refresh_token"]] = account
         return body
 
     def _page(self, items: list[dict], params: dict) -> httpx.Response:
@@ -126,6 +138,45 @@ class Google:
         if start + size < len(items):
             body["nextPageToken"] = str(start + size)
         return httpx.Response(200, json=body)
+
+    def _visible(self, playlist_id: str, who: str | None) -> dict | None:
+        pl = self.playlists.get(playlist_id)
+        return pl if pl and (pl["privacy"] != "private" or pl["owner"] == who) else None
+
+    def _playlists(self, params: dict, who: str | None) -> httpx.Response:
+        assert params["part"] == "snippet,status"
+        pl = self._visible(params["id"], who)
+        if pl is None:
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(200, json={"items": [{
+            "id": params["id"],
+            "snippet": {"title": pl["title"], "description": pl.get("description", ""),
+                        "channelTitle": pl["owner"].title(),
+                        "thumbnails": {"high": {"url": f"https://i.ytimg.com/vi/{params['id']}/hq.jpg"}}},
+            "status": {"privacyStatus": pl["privacy"]},
+        }]})
+
+    def _playlist_items(self, params: dict, who: str | None) -> httpx.Response:
+        assert params["part"] == "snippet,contentDetails" and params["maxResults"] == "50"
+        not_found = httpx.Response(404, json={"error": {"errors": [{"reason": "playlistNotFound"}]}})
+        if params["playlistId"] == "LL":
+            if self.ll_status:
+                return not_found
+            entries = self.liked_items.get(who or "", [])
+        else:
+            pl = self._visible(params["playlistId"], who)
+            if pl is None:
+                return not_found
+            if self.items_status:
+                return httpx.Response(self.items_status, json={"error": {"errors": [{"reason": "playlistItemsNotAccessible"}]}})
+            entries = pl["items"]
+        items = []
+        for vid, title, channel in entries:
+            snippet = {"title": title, "resourceId": {"kind": "youtube#video", "videoId": vid}}
+            if channel:
+                snippet["videoOwnerChannelTitle"] = channel
+            items.append({"snippet": snippet, "contentDetails": {"videoId": vid}})
+        return self._page(items, params)
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
         url = request.url
@@ -141,10 +192,10 @@ class Google:
                 proof = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
                 if challenge is None or proof != challenge or redirect != form["redirect_uri"]:
                     return httpx.Response(400, json={"error": "invalid_grant"})
-                return httpx.Response(200, json=self._tokens(with_refresh=self.give_refresh))
+                return httpx.Response(200, json=self._tokens(with_refresh=self.give_refresh, account=self.account))
             if not self.refresh_alive.get(form["refresh_token"]):
                 return httpx.Response(400, json={"error": "invalid_grant", "error_description": "Token has been expired or revoked."})
-            return httpx.Response(200, json=self._tokens(with_refresh=False))
+            return httpx.Response(200, json=self._tokens(with_refresh=False, account=self.owner[form["refresh_token"]]))
         if path == "oauth2.googleapis.com/revoke":
             token = parse_qs(request.content.decode())["token"][0]
             self.revoked.append(token)
@@ -156,6 +207,18 @@ class Google:
             if self.api_status:
                 return httpx.Response(self.api_status, json={"error": {"errors": [{"reason": self.api_reason}]}})
             resource = url.path.rsplit("/", 1)[-1]
+            who = self.owner.get(request.headers["authorization"].removeprefix("Bearer "))
+            self.bearers.append((resource, who))
+            if resource == "playlists":
+                return self._playlists(params, who)
+            if resource == "playlistItems":
+                return self._playlist_items(params, who)
+            if resource == "videos" and "id" in params:
+                assert params["part"] == "contentDetails" and len(params["id"].split(",")) <= 50
+                return httpx.Response(200, json={"items": [
+                    {"id": v, "contentDetails": {"duration": self.durations.get(v, "PT3M")}}
+                    for v in params["id"].split(",")
+                ]})
             if resource == "channels":
                 assert params == {"part": "snippet", "mine": "true"}
                 return httpx.Response(200, json={"items": [self.channel] if self.channel else []})

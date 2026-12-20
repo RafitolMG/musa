@@ -591,7 +591,7 @@ def _validate_youtube_url(url: str) -> None:
 
 
 # Lists YouTube builds from whoever is signed in. Read with the server's cookies
-# they are the admin's account, not the caller's.
+# they are the server account's, not the caller's.
 _ACCOUNT_LISTS = frozenset({"LM", "LL", "WL"})
 
 
@@ -603,6 +603,51 @@ def _list_id(url: str | None) -> str | None:
     except ValueError:
         return None
     return values[0] if values else None
+
+
+def _check_account_list(user: CurrentUser, url: str) -> None:
+    """400 for a list YouTube builds from the signed-in account (likes, Watch
+    later), unless the caller can read their own: an admin (the server's
+    account is theirs), or for liked videos a user whose linked YouTube
+    account reads them (docs/YOUTUBE-ACCOUNT.md)."""
+    lid = _list_id(url)
+    if lid not in _ACCOUNT_LISTS or user.is_admin:
+        return
+    if lid == youtube_account.LIKED and youtube_account.can_read(user.user_id):
+        return
+    if lid == youtube_account.LIKED and youtube_account.available():
+        detail = "link your YouTube account in Settings to import your liked videos"
+    else:
+        detail = "that list belongs to the account signed in on the server; share a playlist link instead"
+    raise HTTPException(status_code=400, detail=detail)
+
+
+# What yt-dlp says about a playlist it can't see (private, gone).
+_UNREADABLE_LIST_RE = re.compile(r"private|does ?n[o']t exist|unavailable|not available|sign in", re.IGNORECASE)
+
+
+def _playlist_tracks(user: CurrentUser, url: str) -> dict:
+    """A playlist's tracks, for a preview or an import. yt-dlp lists it with
+    the server's YouTube account, as always; a private playlist of the user's
+    own, or their liked videos, is listed with the account they linked
+    instead. Only the listing: every track still downloads with the server's
+    account. Runs on a worker thread."""
+    listing = youtube_account.playlist_listing(user.user_id, url)
+    if listing.info is not None:
+        return listing.info
+    try:
+        info = ytDownloaderFunctions.get_playlist_tracks(url)
+    except Exception as e:
+        if not _UNREADABLE_LIST_RE.search(str(e)):
+            raise
+        if listing.hidden:
+            raise RuntimeError(youtube_account.NOT_YOURS) from e
+        if not listing.linked and youtube_account.available():
+            raise RuntimeError(youtube_account.LINK_TO_IMPORT) from e
+        raise
+    if listing.hidden and not info.get("tracks"):
+        raise RuntimeError(youtube_account.NOT_YOURS)
+    return info
 
 
 def _mirrors_by_list(owner_id: str) -> dict[str, str]:
@@ -679,10 +724,12 @@ async def get_resolutions(
 ):
     """Fetch available MP4 formats for a single video, or detect a playlist URL."""
     _validate_youtube_url(body.url)
+    if ytDownloaderFunctions.is_playlist(body.url):
+        await asyncio.to_thread(_check_account_list, user, body.url)
 
     def work():
         if ytDownloaderFunctions.is_playlist(body.url):
-            return {"is_playlist": True, **ytDownloaderFunctions.get_playlist_tracks(body.url)}
+            return {"is_playlist": True, **_playlist_tracks(user, body.url)}
         return ytDownloaderFunctions.get_available_resolutions(body.url)
 
     try:
@@ -1073,11 +1120,7 @@ def start_playlist_download(
     Returns a job_id to track progress via WebSocket.
     """
     _validate_youtube_url(body.url)
-    if _list_id(body.url) in _ACCOUNT_LISTS and not user.is_admin:
-        raise HTTPException(
-            status_code=400,
-            detail="that list belongs to the account signed in on the server; share a playlist link instead",
-        )
+    _check_account_list(user, body.url)
     # The in-app catalog standardises on mp3-320; ignore whatever the client
     # sent. Only the zip-to-device flow honours `body.quality`.
     effective_quality = body.quality if body.as_file else 'mp3-320'
@@ -1105,7 +1148,7 @@ def start_playlist_download(
     def run():
         try:
             try:
-                info = ytDownloaderFunctions.get_playlist_tracks(body.url)
+                info = _playlist_tracks(user, body.url)
                 if (body.name or "").strip():
                     info['title'] = body.name.strip()
                 db.set_metadata(
@@ -1282,7 +1325,7 @@ def start_playlist_download(
         # zip — they're surfaced as `track_skipped` and the rest still ship.
         try:
             try:
-                info = ytDownloaderFunctions.get_playlist_tracks(body.url)
+                info = _playlist_tracks(user, body.url)
                 db.set_metadata(
                     job_id,
                     playlist_title=info.get('title'),
