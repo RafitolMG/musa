@@ -41,16 +41,18 @@ def prepare_media(golden_dir: str) -> dict[str, str]:
 
 
 # What the fake YouTube master offers: two H.264 variants and their AAC audio,
-# each cut into two 4 s segments (fakes._media serves them).
+# 40 s cut into 4 s segments (fakes._media serves them). Long enough to resume
+# a video past its first 30 s and to see one end.
 HLS_VIDEO = {"230": (640, 360), "231": (854, 480)}
 HLS_AUDIO = "234"
+HLS_SECONDS = 40
 
 
 def _prepare_hls(out_dir: str) -> str:
     os.makedirs(out_dir, exist_ok=True)
 
     def cut(itag: str, *args: str) -> None:
-        _ff(*args, "-t", "8", "-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
+        _ff(*args, "-t", str(HLS_SECONDS), "-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
             "-hls_segment_filename", os.path.join(out_dir, f"{itag}_%d.ts"),
             os.path.join(out_dir, f"{itag}.m3u8"))
 
