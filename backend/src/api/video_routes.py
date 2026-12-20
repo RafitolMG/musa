@@ -19,7 +19,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from src import auth, config, db, media_token
+from src import auth, config, db, media_token, rate_limit
+from src import video_related as vr
 from src import video_stream as vs
 from src.auth import CurrentUser, media_user
 
@@ -62,12 +63,17 @@ def _charge_extraction(user: CurrentUser) -> None:
     _enforce_extraction_budget(user)
 
 
-# ── Watch history ──────────────────────────────────────────────────────────────
+# ── History and related ────────────────────────────────────────────────────────
 # Declared before /api/video/{video_id}, which would answer "history" as a
 # malformed id.
 
+_related_limiter = rate_limit.SlidingWindowLimiter(config.VIDEO_RELATED_PER_MIN, 60)
 _HISTORY_PAGE_MAX = 200
 _OFFSET_RE = re.compile(r" (\d{2}:?\d{2})$")
+
+
+def _may_call_youtube(user: CurrentUser) -> bool:
+    return user.is_admin or _related_limiter.check(user.user_id)[0]
 
 
 def _clamp(n: int, lo: int, hi: int) -> int:
@@ -88,7 +94,7 @@ def _history_item(row: dict) -> dict:
         "title": row["title"],
         "channel": row["channel"],
         "duration_sec": row["duration_sec"],
-        "thumbnail": row["thumbnail"] or f"https://i.ytimg.com/vi/{row['video_id']}/mqdefault.jpg",
+        "thumbnail": row["thumbnail"] or vr.thumbnail(row["video_id"]),
         "position_sec": row["position_sec"],
         "finished": row["finished"],
         "watched_at": row["watched_at"],
@@ -155,6 +161,17 @@ def history_delete(video_id: str, user: CurrentUser = Depends(media_user)):
     _check_id(video_id, cors=False)
     db.delete_video_history(user.user_id, video_id)
     return Response(status_code=204)
+
+
+@router.get("/api/video/{video_id}/related")
+async def video_related(video_id: str, limit: int = vr.PAGE, user: CurrentUser = Depends(media_user)):
+    """What to watch after this video. A problem with YouTube is an empty list,
+    never an error."""
+    _check_id(video_id, cors=False)
+    limit = _clamp(limit, 1, vr.LIMIT_MAX)
+    if vr.costs_a_call(video_id, limit) and not _may_call_youtube(user):
+        return {"items": vr.peek(video_id, limit)}
+    return {"items": await vr.related(video_id, limit)}
 
 
 @router.get("/api/video/{video_id}")

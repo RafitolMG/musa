@@ -2502,6 +2502,15 @@ def get_video_history(user_id: str, video_id: str) -> dict[str, Any] | None:
     return _video_history_row(row) if row else None
 
 
+def video_title(video_id: str) -> str | None:
+    """A title anyone's history has for the video."""
+    row = _get_conn().execute(
+        "SELECT title FROM video_history WHERE video_id = ? AND title IS NOT NULL LIMIT 1",
+        (video_id,),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def delete_video_history(user_id: str, video_id: str | None = None) -> None:
     """One entry, or all of the user's."""
     with _write() as conn:

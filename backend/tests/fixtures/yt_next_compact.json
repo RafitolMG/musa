@@ -1,0 +1,732 @@
+{
+ "_note": "The older compactVideoRenderer shape. The WEB client no longer returned it on 2026-12-20, so this is rebuilt by hand from the fields youtube.com and yt-dlp used to read (results wrapped in an itemSectionRenderer next to the chip cloud, as they came when the column had chips). The videos and the live stream are real ones; the premiere and the Short are made up.",
+ "contents": {
+  "twoColumnWatchNextResults": {
+   "secondaryResults": {
+    "secondaryResults": {
+     "results": [
+      {
+       "relatedChipCloudRenderer": {
+        "content": {
+         "chipCloudRenderer": {
+          "chips": [
+           {
+            "chipCloudChipRenderer": {
+             "text": {
+              "simpleText": "Todos"
+             }
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "itemSectionRenderer": {
+        "contents": [
+         {
+          "compactVideoRenderer": {
+           "videoId": "nb-ex_m8C4I",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://i.ytimg.com/vi/nb-ex_m8C4I/hqdefault.jpg?sqp=-oaymwEbCKgBEF5IVfKriqkDDggBFQAAiEIYAXABwAEG&rs=AOn4CLB",
+              "width": 168,
+              "height": 94
+             },
+             {
+              "url": "https://i.ytimg.com/vi/nb-ex_m8C4I/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLC",
+              "width": 336,
+              "height": 188
+             }
+            ]
+           },
+           "title": {
+            "simpleText": "I 100%'d Spectrobes, It Was Crazy."
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Adrian",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Adrian",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Adrian"
+               }
+              }
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Adrian",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Adrian",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Adrian"
+               }
+              }
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=nb-ex_m8C4I",
+              "webPageType": "WEB_PAGE_TYPE_WATCH"
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "nb-ex_m8C4I"
+            }
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "1:04:41"
+             }
+            },
+            "simpleText": "1:04:41"
+           },
+           "publishedTimeText": {
+            "simpleText": "hace 1 año"
+           },
+           "viewCountText": {
+            "simpleText": "455.123 visualizaciones"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "simpleText": "1:04:41"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "compactVideoRenderer": {
+           "videoId": "ZtExgWIBMc4",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://i.ytimg.com/vi/ZtExgWIBMc4/hqdefault.jpg?sqp=-oaymwEbCKgBEF5IVfKriqkDDggBFQAAiEIYAXABwAEG&rs=AOn4CLB",
+              "width": 168,
+              "height": 94
+             },
+             {
+              "url": "https://i.ytimg.com/vi/ZtExgWIBMc4/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLC",
+              "width": 336,
+              "height": 188
+             }
+            ]
+           },
+           "title": {
+            "runs": [
+             {
+              "text": "I 100%'d Digimon Story Time Stranger, It Was Insane."
+             }
+            ]
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Adrian",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Adrian",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Adrian"
+               }
+              }
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Adrian",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Adrian",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Adrian"
+               }
+              }
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=ZtExgWIBMc4",
+              "webPageType": "WEB_PAGE_TYPE_WATCH"
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "ZtExgWIBMc4"
+            }
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "2:20:02"
+             }
+            },
+            "simpleText": "2:20:02"
+           },
+           "publishedTimeText": {
+            "simpleText": "hace 1 año"
+           },
+           "viewCountText": {
+            "simpleText": "455.123 visualizaciones"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "simpleText": "2:20:02"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "compactRadioRenderer": {
+           "playlistId": "RDTTrGxtm72bk",
+           "title": {
+            "simpleText": "Mix: Adrian"
+           },
+           "navigationEndpoint": {
+            "watchEndpoint": {
+             "videoId": "nb-ex_m8C4I",
+             "playlistId": "RDTTrGxtm72bk"
+            }
+           }
+          }
+         },
+         {
+          "compactVideoRenderer": {
+           "videoId": "rFZHOHl-L8A",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://i.ytimg.com/vi/rFZHOHl-L8A/hqdefault.jpg?sqp=-oaymwEbCKgBEF5IVfKriqkDDggBFQAAiEIYAXABwAEG&rs=AOn4CLB",
+              "width": 168,
+              "height": 94
+             },
+             {
+              "url": "https://i.ytimg.com/vi/rFZHOHl-L8A/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLC",
+              "width": 336,
+              "height": 188
+             }
+            ]
+           },
+           "title": {
+            "simpleText": "lofi hip hop radio - beats to relax/study to"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Lofi Girl",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@LofiGirl",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@LofiGirl"
+               }
+              }
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Lofi Girl",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@LofiGirl",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@LofiGirl"
+               }
+              }
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=rFZHOHl-L8A",
+              "webPageType": "WEB_PAGE_TYPE_WATCH"
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "rFZHOHl-L8A"
+            }
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "simpleText": "LIVE"
+              },
+              "style": "LIVE"
+             }
+            }
+           ],
+           "badges": [
+            {
+             "metadataBadgeRenderer": {
+              "style": "BADGE_STYLE_TYPE_LIVE_NOW",
+              "label": "EN DIRECTO"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "compactVideoRenderer": {
+           "videoId": "aaaaaaaaaa1",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://i.ytimg.com/vi/aaaaaaaaaa1/hqdefault.jpg?sqp=-oaymwEbCKgBEF5IVfKriqkDDggBFQAAiEIYAXABwAEG&rs=AOn4CLB",
+              "width": 168,
+              "height": 94
+             },
+             {
+              "url": "https://i.ytimg.com/vi/aaaaaaaaaa1/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLC",
+              "width": 336,
+              "height": 188
+             }
+            ]
+           },
+           "title": {
+            "simpleText": "Premiere next week"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Someone",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Someone",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Someone"
+               }
+              }
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Someone",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Someone",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Someone"
+               }
+              }
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=aaaaaaaaaa1",
+              "webPageType": "WEB_PAGE_TYPE_WATCH"
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "aaaaaaaaaa1"
+            }
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "simpleText": "UPCOMING"
+              },
+              "style": "UPCOMING"
+             }
+            }
+           ],
+           "upcomingEventData": {
+            "startTime": "1798000000",
+            "isReminderSet": false
+           }
+          }
+         },
+         {
+          "compactVideoRenderer": {
+           "videoId": "bbbbbbbbbb2",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://i.ytimg.com/vi/bbbbbbbbbb2/hqdefault.jpg?sqp=-oaymwEbCKgBEF5IVfKriqkDDggBFQAAiEIYAXABwAEG&rs=AOn4CLB",
+              "width": 168,
+              "height": 94
+             },
+             {
+              "url": "https://i.ytimg.com/vi/bbbbbbbbbb2/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLC",
+              "width": 336,
+              "height": 188
+             }
+            ]
+           },
+           "title": {
+            "simpleText": "a short"
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Someone",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Someone",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Someone"
+               }
+              }
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Someone",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Someone",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Someone"
+               }
+              }
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/shorts/bbbbbbbbbb2",
+              "webPageType": "WEB_PAGE_TYPE_SHORTS"
+             }
+            },
+            "reelWatchEndpoint": {
+             "videoId": "bbbbbbbbbb2"
+            }
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "0:41"
+             }
+            },
+            "simpleText": "0:41"
+           },
+           "publishedTimeText": {
+            "simpleText": "hace 1 año"
+           },
+           "viewCountText": {
+            "simpleText": "455.123 visualizaciones"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "simpleText": "0:41"
+              },
+              "style": "SHORTS"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "compactVideoRenderer": {
+           "videoId": "TTrGxtm72bk",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://i.ytimg.com/vi/TTrGxtm72bk/hqdefault.jpg?sqp=-oaymwEbCKgBEF5IVfKriqkDDggBFQAAiEIYAXABwAEG&rs=AOn4CLB",
+              "width": 168,
+              "height": 94
+             },
+             {
+              "url": "https://i.ytimg.com/vi/TTrGxtm72bk/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLC",
+              "width": 336,
+              "height": 188
+             }
+            ]
+           },
+           "title": {
+            "simpleText": "I 100%'d Spectrobes Origins, 17 Years Later."
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Adrian",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Adrian",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Adrian"
+               }
+              }
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Adrian",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Adrian",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Adrian"
+               }
+              }
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=TTrGxtm72bk",
+              "webPageType": "WEB_PAGE_TYPE_WATCH"
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "TTrGxtm72bk"
+            }
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "1:03:22"
+             }
+            },
+            "simpleText": "1:03:22"
+           },
+           "publishedTimeText": {
+            "simpleText": "hace 1 año"
+           },
+           "viewCountText": {
+            "simpleText": "455.123 visualizaciones"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "simpleText": "1:03:22"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "compactVideoRenderer": {
+           "videoId": "nb-ex_m8C4I",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://i.ytimg.com/vi/nb-ex_m8C4I/hqdefault.jpg?sqp=-oaymwEbCKgBEF5IVfKriqkDDggBFQAAiEIYAXABwAEG&rs=AOn4CLB",
+              "width": 168,
+              "height": 94
+             },
+             {
+              "url": "https://i.ytimg.com/vi/nb-ex_m8C4I/hqdefault.jpg?sqp=-oaymwEcCNACELwBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLC",
+              "width": 336,
+              "height": 188
+             }
+            ]
+           },
+           "title": {
+            "simpleText": "I 100%'d Spectrobes, It Was Crazy."
+           },
+           "longBylineText": {
+            "runs": [
+             {
+              "text": "Adrian",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Adrian",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Adrian"
+               }
+              }
+             }
+            ]
+           },
+           "shortBylineText": {
+            "runs": [
+             {
+              "text": "Adrian",
+              "navigationEndpoint": {
+               "commandMetadata": {
+                "webCommandMetadata": {
+                 "url": "/@Adrian",
+                 "webPageType": "WEB_PAGE_TYPE_CHANNEL"
+                }
+               },
+               "browseEndpoint": {
+                "browseId": "UCLcQm-Awn023GpPT8bXb5Bw",
+                "canonicalBaseUrl": "/@Adrian"
+               }
+              }
+             }
+            ]
+           },
+           "navigationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "url": "/watch?v=nb-ex_m8C4I",
+              "webPageType": "WEB_PAGE_TYPE_WATCH"
+             }
+            },
+            "watchEndpoint": {
+             "videoId": "nb-ex_m8C4I"
+            }
+           },
+           "lengthText": {
+            "accessibility": {
+             "accessibilityData": {
+              "label": "1:04:41"
+             }
+            },
+            "simpleText": "1:04:41"
+           },
+           "publishedTimeText": {
+            "simpleText": "hace 1 año"
+           },
+           "viewCountText": {
+            "simpleText": "455.123 visualizaciones"
+           },
+           "thumbnailOverlays": [
+            {
+             "thumbnailOverlayTimeStatusRenderer": {
+              "text": {
+               "simpleText": "1:04:41"
+              },
+              "style": "DEFAULT"
+             }
+            }
+           ]
+          }
+         },
+         {
+          "compactVideoRenderer": {
+           "title": {
+            "simpleText": "no id"
+           },
+           "lengthText": {
+            "simpleText": "3:00"
+           }
+          }
+         },
+         {
+          "continuationItemRenderer": {
+           "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+           "continuationEndpoint": {
+            "commandMetadata": {
+             "webCommandMetadata": {
+              "sendPost": true,
+              "apiUrl": "/youtubei/v1/next"
+             }
+            },
+            "continuationCommand": {
+             "token": "CBQSDRILVFRyR3h0bTcyYmsYACqLAU1n-compact",
+             "request": "CONTINUATION_REQUEST_TYPE_WATCH_NEXT"
+            }
+           }
+          }
+         }
+        ],
+        "sectionIdentifier": "watch-next-feed",
+        "targetId": "watch-next-feed"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}
