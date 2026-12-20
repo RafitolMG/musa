@@ -12,7 +12,7 @@ const webServer = selectedStacks().flatMap((name) => {
   return [
     {
       name: `api:${name}`,
-      command: `"${python}" server/run_backend.py --port ${s.apiPort} --mode ${s.mode}`,
+      command: `"${python}" server/run_backend.py --port ${s.apiPort} --mode ${s.mode} --public-origin ${s.webURL}`,
       url: `http://127.0.0.1:${s.apiPort}/api/health`,
       timeout: 90_000,
       reuseExistingServer: false,

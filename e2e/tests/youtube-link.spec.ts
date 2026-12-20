@@ -1,7 +1,8 @@
 // «Conectar con Google»: each user links their own YouTube account, read
-// only, from Settings or the Videos tab. The fake backend (youtube_fakes.py)
-// skips Google's consent; POST /__e2e/youtube turns the feature on and sets
-// the link up.
+// only, from Settings or the Videos tab. The server's own routes answer; only
+// Google is fake (server/google_fakes.py), and its consent page says yes, says
+// no or waits for a click. POST /__e2e/youtube turns the feature on and sets
+// the account up.
 import type { APIRequestContext, Locator, Page } from '@playwright/test'
 import { expect, test, toast, video, world } from './fixtures'
 
@@ -75,7 +76,8 @@ test('connecting from Settings comes back to Videos with the subscriptions @mobi
   await page.goto('/settings')
   await expect(card.getByText('Dev en YouTube')).toBeVisible()
   await expect(card).toContainText('48')
-  await expect(card).toContainText('1,204')
+  // 1,204 at Google; the server reads the newest 1,000.
+  await expect(card).toContainText('1,000')
   await expect(card.getByRole('button', { name: 'Sync' })).toBeVisible()
 })
 
@@ -161,7 +163,7 @@ test('a revoked link asks to connect again, a failed sync says so', async ({ pag
   await expect(card.getByText('Google no longer lets MUSA read your account.')).toBeVisible()
   await expect(card.getByRole('button', { name: 'Connect again' })).toBeVisible()
   // What was read stays, and can still be synced or dropped.
-  await expect(card).toContainText('1,204')
+  await expect(card).toContainText('1,000')
   await expect(card.getByRole('button', { name: 'Sync' })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Disconnect' })).toBeVisible()
 
@@ -208,7 +210,11 @@ test('Not interested from the ⋮ on a card, and it stays gone', async ({ page, 
   const id = world.related_videos.find((v) => v.title === first)!.id
 
   await cards(forYou).first().hover()
-  await forYou.getByRole('button', { name: `Options for "${first}"` }).click()
+  const more = forYou.getByRole('button', { name: `Options for "${first}"` })
+  // Once the card has lifted: while it moves, Playwright scrolls the shelf
+  // to try again, and that scroll closes the menu as it opens.
+  await expect(more).toHaveCSS('opacity', '1')
+  await more.click()
   await page.getByRole('menu').getByRole('menuitem', { name: 'Not interested' }).click()
   await expect(cards(forYou).filter({ hasText: first })).toHaveCount(0)
   await expect(cards(forYou).first()).toContainText(second)
