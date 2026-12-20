@@ -9,6 +9,8 @@ from yt_dlp.utils import DownloadError
 
 from src import config, explore, search, video_stream, ytmusic
 from src import ytDownloaderFunctions as ytf
+from src.api import admin_routes, routes
+from src.auth import CurrentUser
 
 BOT_CHECK = (
     "ERROR: [youtube:search] anon: Sign in to confirm you’re not a bot. Use "
@@ -187,4 +189,12 @@ def test_youtube_music_listing_clients_carry_no_account(monkeypatch):
     assert len(built) == 2
     for args, kwargs in built:
         assert not args and "auth" not in kwargs and "oauth_credentials" not in kwargs
+
+
+def test_admin_system_shows_the_fallback_count(monkeypatch):
+    monkeypatch.setattr(routes, "_run_extraction_probe", lambda: {"ok": True, "error": None, "checked_at": 0})
+    admin = CurrentUser(session_id="s", user_id="u-anon-admin", username="u-anon-admin", role="ADMIN")
+    got = admin_routes.system(user=admin)["cookies"]["listing_fallbacks"]
+    assert got == ytf.anon_fallback_stats()
+    assert set(got) == {"count", "last_at"}
 
