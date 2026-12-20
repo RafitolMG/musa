@@ -844,6 +844,7 @@ def get_playlist_tracks(url):
       {
         'title': str,
         'description': str | None,
+        'owner': str | None,   # the channel the playlist belongs to
         'count': int,
         'thumbnail_url': str | None,
         'tracks': [
@@ -907,6 +908,7 @@ def get_playlist_tracks(url):
     return {
         'title': info.get('title', 'Unknown Playlist'),
         'description': info.get('description') or None,
+        'owner': info.get('uploader') or info.get('channel') or None,
         'count': len(tracks),
         'thumbnail_url': thumbnail,
         'tracks': tracks,

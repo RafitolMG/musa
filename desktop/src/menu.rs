@@ -200,6 +200,9 @@ impl App {
         if id.starts_with("lib-") {
             return self.library_action(id);
         }
+        if id.starts_with("vz-") {
+            return self.videos_action(id);
+        }
         let (t, action) = {
             let m = self.menu.borrow();
             let a = m.actions.iter().find(|(k, _)| k == id).map(|(_, a)| a.clone());

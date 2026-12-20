@@ -2,12 +2,16 @@
 """Test backend launcher for the Playwright suite.
 
 Runs the real FastAPI app against a throwaway data dir, with YouTube / YouTube
-Music / HomeAuth / Spotify faked at the library boundary (see fakes.py), a
-seeded library, and — only inside this launcher — a POST /__e2e/reset route
-that restores the seed between tests.
+Music / HomeAuth / Spotify faked at the library boundary (see fakes.py) and
+Google's sign-in, Data API and feeds behind the server's Google client (see
+google_fakes.py), a seeded library, and — only inside this launcher — a
+POST /__e2e/reset route that restores the seed between tests.
 
   python run_backend.py --port 8701 --mode bypass   # DEV_AUTH_BYPASS, user "dev"
   python run_backend.py --port 8703 --mode auth     # real sessions vs fake HomeAuth
+
+`--public-origin` is where the browser loads the app (the Vite dev server,
+which passes /api on): Google's fake consent sends it back there.
 """
 from __future__ import annotations
 
@@ -25,8 +29,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.normpath(os.path.join(HERE, "..", "..", "backend"))
 
 
-def _configure_env(mode: str, run_dir: str) -> None:
-    for var in ("YT_COOKIES_FILE", "YT_COOKIES_DATA", "YTDL_FRONTEND_DIST", "FRONTEND_ORIGIN"):
+def _configure_env(mode: str, run_dir: str, public_origin: str) -> None:
+    for var in ("YT_COOKIES_FILE", "YT_COOKIES_DATA", "YTDL_FRONTEND_DIST", "FRONTEND_ORIGIN",
+                "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"):
         os.environ.pop(var, None)
     os.environ.update({
         "YTDL_E2E": "1",
@@ -41,6 +46,10 @@ def _configure_env(mode: str, run_dir: str) -> None:
         "YTDL_LOGIN_RATELIMIT_MAX": "100000",
         "YTDL_LOGIN_RATELIMIT_GLOBAL_MAX": "100000",
         "YTDL_LOGIN_FAIL_DELAY_SEC": "0",
+        # Where Google sends the browser back to: the page's own origin, whose
+        # dev server passes /api on to this backend.
+        "YTDL_PUBLIC_ORIGIN": public_origin,
+        "GOOGLE_OAUTH_TOKEN_KEY": "e2e-google-token-key",
     })
     if mode == "bypass":
         os.environ["DEV_AUTH_BYPASS"] = "1"
@@ -108,6 +117,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--mode", choices=("bypass", "auth"), default="bypass")
+    ap.add_argument("--public-origin", help="where the browser loads the app (default: this backend)")
     args = ap.parse_args()
 
     run_dir = tempfile.mkdtemp(prefix=f"ytdl-e2e-{args.mode}-")
@@ -115,7 +125,7 @@ def main() -> None:
 
     sys.path.insert(0, HERE)
     sys.path.insert(0, BACKEND)
-    _configure_env(args.mode, run_dir)
+    _configure_env(args.mode, run_dir, args.public_origin or f"http://127.0.0.1:{args.port}")
 
     import fakes
     import seed
@@ -130,9 +140,9 @@ def main() -> None:
 
     from src.api import routes  # after the patches: routes imports yt_dlp/httpx at load
     from src.auth import media_user
-    import video_fakes
+    import google_fakes
 
-    video_fakes.install(routes.app, media_user)
+    google_fakes.install(routes.app, media_user, f"http://127.0.0.1:{args.port}")
 
     if os.environ.get("YTDL_E2E") == "1":
         def _reset() -> None:
@@ -151,7 +161,7 @@ def main() -> None:
             routes._cancelled.clear()
             seed.seed(db, config.LIBRARY_DIR, fakes.MEDIA)
             _clear_process_caches()
-            video_fakes.reset()
+            google_fakes.reset()
 
         async def e2e_reset():
             await asyncio.to_thread(_reset)

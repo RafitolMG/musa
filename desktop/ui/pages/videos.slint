@@ -1,11 +1,12 @@
 import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
-import { Button, Variant, IconButton } from "../widgets/base.slint";
+import { Button, Variant, IconButton, Icon } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
 import { Section, Notice } from "../widgets/cards.slint";
 import { Sheet } from "../overlays.slint";
 import { VideoItem, VideoThumb, VideoRow, VideoRowSkeletons, VideoShelf, VideoCardSkeletons } from "../widgets/video.slint";
+import { YtLink } from "settings.slint";
 
 // A video this app saved on this computer (the zone's Descargados).
 export struct SavedVideoItem {
@@ -15,13 +16,22 @@ export struct SavedVideoItem {
     duration: string,
 }
 
-// The videos zone: what you left halfway, what you might like, what's on
-// this computer and what you watched.
+// The videos zone: what you left halfway, the channels you follow, what you
+// might like, what's on this computer and what you watched.
 export global Vz {
     in property <bool> loading;
     in property <string> error;
     in property <[VideoItem]> continue-items;
+    in property <[VideoItem]> subscriptions;
     in property <[VideoItem]> for-you;
+    // the invitation to connect a YouTube account
+    in property <bool> invite;
+    // the server has some "No me interesa" of this user: the way to undo
+    // them all
+    in property <bool> dismissed;
+    // every card of Para ti turned down: it stays, for the way back
+    in property <bool> all-dismissed;
+    in property <bool> undismiss-busy;
     in property <[VideoItem]> history;
     in property <bool> has-more;
     in property <bool> more-busy;
@@ -30,7 +40,12 @@ export global Vz {
     // the "clear history" sheet
     in property <bool> clearing;
     in property <bool> clear-busy;
-    callback open(/* list: continue, for-you, history */ string, int);
+    callback open(/* list: continue, subscriptions, for-you, history */ string, int);
+    // "No me interesa" on a card of Para ti, from its key or its menu
+    callback dismiss(int);
+    callback card-menu(int, length, length);
+    callback undismiss();
+    callback hide-invite();
     callback forget(int);
     callback more();
     callback ask-clear();
@@ -77,6 +92,41 @@ component SavedVideoRow inherits Rectangle {
             VerticalLayout { alignment: center; IconButton { icon: Icons.folder-open; label: T.tr("videos.showInFolder"); clicked => { Vids.reveal(root.index); } } }
             VerticalLayout { alignment: center; IconButton { icon: Icons.trash-2; icon-size: 18px; label: T.tr("videos.remove"); clicked => { Vids.remove(root.index); } } }
         }
+    }
+}
+
+component InviteKey inherits Button {
+    size: "sm";
+    variant: Variant.cool;
+    text: T.tr("settings.youtubeConnect");
+    icon-after: Icons.arrow-up-right;
+    busy: YtLink.connect-busy;
+    clicked => { YtLink.connect(); }
+}
+
+// «Conectar con Google», quietly: one card, which can be hidden. The key
+// goes under the line on a phone-wide window.
+component YtInvite inherits Rectangle {
+    border-radius: Theme.r-md;
+    background: #24124099;
+    border-width: 1px;
+    border-color: Theme.violet.with-alpha(0.15);
+    height: col.preferred-height;
+    col := VerticalLayout {
+        padding: 12px; padding-left: 16px; padding-right: 8px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout { alignment: center; Icon { source: Icons.film; size: 20px; tint: Theme.cool; } }
+            Text {
+                horizontal-stretch: 1;
+                text: YtLink.waiting ? T.tr("settings.youtubeWaiting") : T.tr("videos.invite");
+                font-size: 14px; color: Theme.ink-mid; wrap: word-wrap; vertical-alignment: center;
+            }
+            if Theme.sm: VerticalLayout { alignment: center; InviteKey { } }
+            VerticalLayout { alignment: center; IconButton { size: "sm"; icon: Icons.x; label: T.tr("videos.inviteHide"); clicked => { Vz.hide-invite(); } } }
+        }
+        if !Theme.sm: HorizontalLayout { padding-left: 32px; alignment: start; InviteKey { } }
     }
 }
 
@@ -131,9 +181,29 @@ export component VideosPage inherits Page {
         title: T.tr("videos.continue");
         VideoShelf { items: Vz.continue-items; open(i) => { Vz.open("continue", i); } }
     }
-    if !Vz.loading && Vz.for-you.length > 0: Section {
+    if !Vz.loading && Vz.subscriptions.length > 0: Section {
+        title: T.tr("videos.subscriptions");
+        VideoShelf { items: Vz.subscriptions; open(i) => { Vz.open("subscriptions", i); } }
+    }
+    if !Vz.loading && Vz.invite: VerticalLayout {
+        padding-bottom: 36px;
+        YtInvite { }
+    }
+    if !Vz.loading && (Vz.for-you.length > 0 || Vz.all-dismissed): Section {
         title: T.tr("videos.forYou");
-        VideoShelf { items: Vz.for-you; open(i) => { Vz.open("for-you", i); } }
+        note: Vz.all-dismissed ? T.tr("videos.allDismissed") : "";
+        action: Vz.dismissed;
+        action-icon: Icons.rotate-ccw;
+        action-label: T.tr("videos.undismiss");
+        action-busy: Vz.undismiss-busy;
+        act => { Vz.undismiss(); }
+        if Vz.for-you.length > 0: VideoShelf {
+            items: Vz.for-you;
+            can-dismiss: true;
+            open(i) => { Vz.open("for-you", i); }
+            dismiss(i) => { Vz.dismiss(i); }
+            menu(i, x, y) => { Vz.card-menu(i, x, y); }
+        }
     }
     if Vids.items.length > 0: Section {
         title: T.tr("videos.saved");

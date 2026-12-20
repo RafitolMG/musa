@@ -584,6 +584,78 @@ def _migrate_video_history(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_youtube_account(conn: sqlite3.Connection) -> None:
+    # «Conectar con Google» (docs/YOUTUBE-ACCOUNT.md): each user's link to their
+    # Google account, what was read from it, the uploads of the channels they
+    # follow (shared, one feed per channel) and the videos they dismissed from
+    # "Para ti". None of it is music, and none is one of WATCHED_TABLES.
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS youtube_links (
+            user_id           TEXT PRIMARY KEY,
+            link_id           TEXT NOT NULL,
+            refresh_token     TEXT,
+            channel_title     TEXT,
+            channel_thumbnail TEXT,
+            state             TEXT NOT NULL,
+            error             TEXT,
+            subscriptions     INTEGER NOT NULL DEFAULT 0,
+            likes             INTEGER NOT NULL DEFAULT 0,
+            linked_at         TEXT NOT NULL,
+            synced_at         TEXT,
+            next_sync_at      REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS youtube_oauth_states (
+            state       TEXT PRIMARY KEY,
+            user_id     TEXT NOT NULL,
+            return_mode TEXT NOT NULL,
+            verifier    TEXT NOT NULL,
+            expires_at  REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS youtube_subscriptions (
+            user_id    TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            title      TEXT,
+            thumbnail  TEXT,
+            PRIMARY KEY (user_id, channel_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_youtube_subscriptions_channel ON youtube_subscriptions(channel_id);
+        CREATE TABLE IF NOT EXISTS youtube_likes (
+            user_id      TEXT NOT NULL,
+            video_id     TEXT NOT NULL,
+            rank         INTEGER NOT NULL,
+            title        TEXT,
+            channel_id   TEXT,
+            channel      TEXT,
+            duration_sec INTEGER,
+            PRIMARY KEY (user_id, video_id)
+        );
+        CREATE TABLE IF NOT EXISTS youtube_feeds (
+            channel_id TEXT PRIMARY KEY,
+            fetched_at REAL NOT NULL,
+            ok         INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS youtube_uploads (
+            channel_id   TEXT NOT NULL,
+            video_id     TEXT NOT NULL,
+            title        TEXT,
+            channel      TEXT,
+            published_at TEXT NOT NULL,
+            short        INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (channel_id, video_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_youtube_uploads_time ON youtube_uploads(channel_id, published_at DESC);
+        CREATE TABLE IF NOT EXISTS video_dismissed (
+            user_id      TEXT NOT NULL,
+            video_id     TEXT NOT NULL,
+            channel      TEXT,
+            dismissed_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, video_id)
+        );
+        """
+    )
+
+
 # (version, migration_fn) in apply order. Bump past `current` runs only the new ones.
 _MIGRATIONS: list[tuple[int, Any]] = [
     (1, _migrate_jobs_owner_id),
@@ -601,6 +673,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (13, _migrate_jobs_retry_links),
     (14, _migrate_legacy_host_hits),
     (15, _migrate_video_history),
+    (16, _migrate_youtube_account),
 ]
 
 
@@ -2537,3 +2610,288 @@ def delete_video_history(user_id: str, video_id: str | None = None) -> None:
             conn.execute("DELETE FROM video_history WHERE user_id = ?", (user_id,))
         else:
             conn.execute("DELETE FROM video_history WHERE user_id = ? AND video_id = ?", (user_id, video_id))
+
+
+# ── YouTube account ────────────────────────────────────────────────────────────
+# «Conectar con Google» (docs/YOUTUBE-ACCOUNT.md). Synced once a day per user
+# and read by the Vídeos zone; nothing in memory follows these tables, so every
+# write is quiet. The refresh token arrives sealed (src/token_box.py): this layer
+# never sees it in the clear.
+
+YOUTUBE_OK, YOUTUBE_REVOKED, YOUTUBE_ERROR = "ok", "revoked", "error"
+_YOUTUBE_LINK_COLS = (
+    "user_id, link_id, refresh_token, channel_title, channel_thumbnail, state, error,"
+    " subscriptions, likes, linked_at, synced_at, next_sync_at"
+)
+VIDEO_DISMISSED_MAX = 1000
+
+
+def youtube_link(user_id: str) -> dict[str, Any] | None:
+    row = _get_conn().execute(
+        f"SELECT {_YOUTUBE_LINK_COLS} FROM youtube_links WHERE user_id = ?", (user_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def youtube_link_save(user_id: str, *, link_id: str, refresh_token: str, next_sync_at: float) -> dict[str, Any] | None:
+    """Link (or link again) the user's account with a new sealed refresh token.
+    Returns the link it replaced, if any."""
+    with _write(quiet=True) as conn:
+        old = conn.execute(
+            f"SELECT {_YOUTUBE_LINK_COLS} FROM youtube_links WHERE user_id = ?", (user_id,),
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO youtube_links (user_id, link_id, refresh_token, state, linked_at, next_sync_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET
+                link_id = excluded.link_id, refresh_token = excluded.refresh_token,
+                state = excluded.state, error = NULL, linked_at = excluded.linked_at,
+                next_sync_at = excluded.next_sync_at
+            """,
+            (user_id, link_id, refresh_token, YOUTUBE_OK, _now(), next_sync_at),
+        )
+        return dict(old) if old else None
+
+
+def youtube_link_update(user_id: str, link_id: str, **fields: Any) -> bool:
+    """Set some columns of the link, unless it was undone or replaced since
+    `link_id` was read. False then."""
+    allowed = {"refresh_token", "state", "error", "next_sync_at"}
+    if not fields or not set(fields) <= allowed:
+        raise ValueError(f"unknown youtube_links fields: {sorted(set(fields) - allowed)}")
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with _write(quiet=True) as conn:
+        cur = conn.execute(
+            f"UPDATE youtube_links SET {sets} WHERE user_id = ? AND link_id = ?",
+            (*fields.values(), user_id, link_id),
+        )
+        return cur.rowcount > 0
+
+
+def youtube_store_sync(
+    user_id: str, link_id: str, *, channel_title: str | None, channel_thumbnail: str | None,
+    subscriptions: list[dict[str, Any]], likes: list[dict[str, Any]], next_sync_at: float,
+) -> bool:
+    """Replace what was read from the user's account, in one go. Nothing is
+    written when the link was undone or replaced while the sync ran."""
+    with _write(quiet=True) as conn:
+        cur = conn.execute(
+            """
+            UPDATE youtube_links SET channel_title = ?, channel_thumbnail = ?, state = ?, error = NULL,
+                   subscriptions = ?, likes = ?, synced_at = ?, next_sync_at = ?
+             WHERE user_id = ? AND link_id = ?
+            """,
+            (channel_title, channel_thumbnail, YOUTUBE_OK, len(subscriptions), len(likes),
+             _now(), next_sync_at, user_id, link_id),
+        )
+        if cur.rowcount == 0:
+            return False
+        conn.execute("DELETE FROM youtube_subscriptions WHERE user_id = ?", (user_id,))
+        conn.executemany(
+            "INSERT OR IGNORE INTO youtube_subscriptions (user_id, channel_id, title, thumbnail) VALUES (?, ?, ?, ?)",
+            [(user_id, s["channel_id"], s.get("title"), s.get("thumbnail")) for s in subscriptions],
+        )
+        conn.execute("DELETE FROM youtube_likes WHERE user_id = ?", (user_id,))
+        conn.executemany(
+            "INSERT OR IGNORE INTO youtube_likes (user_id, video_id, rank, title, channel_id, channel, duration_sec)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(user_id, v["video_id"], i, v.get("title"), v.get("channel_id"), v.get("channel"), v.get("duration_sec"))
+             for i, v in enumerate(likes)],
+        )
+        return True
+
+
+def youtube_unlink(user_id: str) -> dict[str, Any] | None:
+    """Forget the user's account: the link, what was read from it, their
+    pending sign-ins and their "No me interesa". Returns the link that was."""
+    with _write(quiet=True) as conn:
+        old = conn.execute(
+            f"SELECT {_YOUTUBE_LINK_COLS} FROM youtube_links WHERE user_id = ?", (user_id,),
+        ).fetchone()
+        for table in ("youtube_links", "youtube_subscriptions", "youtube_likes",
+                      "youtube_oauth_states", "video_dismissed"):
+            conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+        return dict(old) if old else None
+
+
+def youtube_due(now: float, limit: int) -> list[str]:
+    """Users whose daily sync is due, the longest overdue first. A revoked
+    link waits for its owner to connect again."""
+    return [
+        r[0] for r in _get_conn().execute(
+            "SELECT user_id FROM youtube_links WHERE state != ? AND next_sync_at <= ?"
+            " ORDER BY next_sync_at LIMIT ?",
+            (YOUTUBE_REVOKED, now, limit),
+        )
+    ]
+
+
+def youtube_state_put(
+    state: str, *, user_id: str, return_mode: str, verifier: str, expires_at: float, now: float, keep: int,
+) -> None:
+    """A sign-in in progress. Expired ones go, and a user keeps `keep` at most."""
+    with _write(quiet=True) as conn:
+        conn.execute("DELETE FROM youtube_oauth_states WHERE expires_at <= ?", (now,))
+        conn.execute(
+            "DELETE FROM youtube_oauth_states WHERE user_id = ? AND state NOT IN ("
+            " SELECT state FROM youtube_oauth_states WHERE user_id = ? ORDER BY expires_at DESC LIMIT ?)",
+            (user_id, user_id, keep - 1),
+        )
+        conn.execute(
+            "INSERT INTO youtube_oauth_states (state, user_id, return_mode, verifier, expires_at) VALUES (?, ?, ?, ?, ?)",
+            (state, user_id, return_mode, verifier, expires_at),
+        )
+
+
+def youtube_state_take(state: str, now: float) -> dict[str, Any] | None:
+    """The sign-in `state` names, used up whether or not it is still valid."""
+    with _write(quiet=True) as conn:
+        row = conn.execute(
+            "DELETE FROM youtube_oauth_states WHERE state = ? RETURNING user_id, return_mode, verifier, expires_at",
+            (state,),
+        ).fetchone()
+    if row is None or row["expires_at"] <= now:
+        return None
+    return dict(row)
+
+
+def youtube_subscriptions(user_id: str) -> list[dict[str, Any]]:
+    return [dict(r) for r in _get_conn().execute(
+        "SELECT channel_id, title, thumbnail FROM youtube_subscriptions WHERE user_id = ?", (user_id,),
+    )]
+
+
+def youtube_likes(user_id: str) -> list[dict[str, Any]]:
+    """The user's liked videos, the latest like first."""
+    return [dict(r) for r in _get_conn().execute(
+        "SELECT video_id, title, channel_id, channel, duration_sec FROM youtube_likes"
+        " WHERE user_id = ? ORDER BY rank",
+        (user_id,),
+    )]
+
+
+def youtube_stale_feeds(older_than: float, limit: int, user_id: str | None = None) -> list[str]:
+    """Channels someone follows (or this user, when given) whose feed is older
+    than `older_than` or was never read. Never read first; then those that
+    uploaded most recently, which are the likeliest to have uploaded again."""
+    who = "s.user_id = ?" if user_id else "1"
+    params: list[Any] = [user_id] if user_id else []
+    return [
+        r[0] for r in _get_conn().execute(
+            f"""
+            SELECT s.channel_id FROM (SELECT DISTINCT channel_id FROM youtube_subscriptions s WHERE {who}) s
+              LEFT JOIN youtube_feeds f ON f.channel_id = s.channel_id
+             WHERE f.fetched_at IS NULL OR f.fetched_at < ?
+             ORDER BY f.fetched_at IS NOT NULL,
+                      (SELECT MAX(published_at) FROM youtube_uploads u WHERE u.channel_id = s.channel_id) DESC,
+                      f.fetched_at
+             LIMIT ?
+            """,
+            (*params, older_than, limit),
+        )
+    ]
+
+
+def youtube_store_feed(channel_id: str, fetched_at: float, uploads: list[dict[str, Any]] | None) -> None:
+    """A channel's latest uploads as its feed lists them. `None` is a feed that
+    couldn't be read: what was there stays, and it isn't asked again for a while."""
+    with _write(quiet=True) as conn:
+        conn.execute(
+            "INSERT INTO youtube_feeds (channel_id, fetched_at, ok) VALUES (?, ?, ?)"
+            " ON CONFLICT (channel_id) DO UPDATE SET fetched_at = excluded.fetched_at, ok = excluded.ok",
+            (channel_id, fetched_at, int(uploads is not None)),
+        )
+        if uploads is None:
+            return
+        conn.execute("DELETE FROM youtube_uploads WHERE channel_id = ?", (channel_id,))
+        conn.executemany(
+            "INSERT OR IGNORE INTO youtube_uploads (channel_id, video_id, title, channel, published_at, short)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            [(channel_id, u["video_id"], u.get("title"), u.get("channel"), u["published_at"], int(bool(u.get("short"))))
+             for u in uploads],
+        )
+
+
+def youtube_prune_feeds() -> None:
+    """Drop the feeds of channels nobody follows any more."""
+    with _write(quiet=True) as conn:
+        for table in ("youtube_uploads", "youtube_feeds"):
+            conn.execute(
+                f"DELETE FROM {table} WHERE channel_id NOT IN (SELECT channel_id FROM youtube_subscriptions)"
+            )
+
+
+def youtube_feed_uploads(user_id: str, *, limit: int, since: str | None = None) -> list[dict[str, Any]]:
+    """The newest uploads of the channels the user follows, newest first:
+    no Shorts, nothing they finished watching."""
+    sql = """
+        SELECT u.video_id, u.title, COALESCE(u.channel, s.title) AS channel, u.channel_id, u.published_at,
+               COALESCE(h.duration_sec, l.duration_sec) AS duration_sec
+          FROM youtube_subscriptions s
+          JOIN youtube_uploads u ON u.channel_id = s.channel_id
+          LEFT JOIN video_history h ON h.user_id = s.user_id AND h.video_id = u.video_id
+          LEFT JOIN youtube_likes l ON l.user_id = s.user_id AND l.video_id = u.video_id
+         WHERE s.user_id = ? AND u.short = 0 AND COALESCE(h.finished, 0) = 0
+    """
+    params: list[Any] = [user_id]
+    if since:
+        sql += " AND u.published_at >= ?"
+        params.append(since)
+    rows = _get_conn().execute(sql + " ORDER BY u.published_at DESC, u.video_id LIMIT ?", (*params, limit))
+    return [dict(r) for r in rows]
+
+
+def video_history_signals(user_id: str) -> list[dict[str, Any]]:
+    """Every history entry's channel, position and whether it was finished."""
+    return [dict(r) for r in _get_conn().execute(
+        "SELECT video_id, channel, position_sec, finished FROM video_history WHERE user_id = ?", (user_id,),
+    )]
+
+
+def video_channel_of(user_id: str, video_id: str) -> str | None:
+    """A video's channel, from what the server keeps for this user: the uploads
+    of the channels they follow, their likes, their history."""
+    row = _get_conn().execute(
+        """
+        SELECT channel FROM (
+            SELECT u.channel, 1 AS o FROM youtube_uploads u
+              JOIN youtube_subscriptions s ON s.channel_id = u.channel_id AND s.user_id = ?
+             WHERE u.video_id = ?
+            UNION ALL SELECT channel, 2 FROM youtube_likes WHERE user_id = ? AND video_id = ?
+            UNION ALL SELECT channel, 3 FROM video_history WHERE user_id = ? AND video_id = ?
+        ) WHERE channel IS NOT NULL ORDER BY o LIMIT 1
+        """,
+        (user_id, video_id, user_id, video_id, user_id, video_id),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def video_dismiss(user_id: str, video_id: str, channel: str | None) -> None:
+    """"No me interesa": the video, and the channel it came from. Past the cap
+    the oldest go."""
+    with _write(quiet=True) as conn:
+        conn.execute(
+            "INSERT INTO video_dismissed (user_id, video_id, channel, dismissed_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (user_id, video_id) DO UPDATE SET"
+            " channel = COALESCE(excluded.channel, video_dismissed.channel), dismissed_at = excluded.dismissed_at",
+            (user_id, video_id, channel, _watched_now()),
+        )
+        conn.execute(
+            "DELETE FROM video_dismissed WHERE user_id = ? AND dismissed_at < ("
+            " SELECT dismissed_at FROM video_dismissed WHERE user_id = ?"
+            " ORDER BY dismissed_at DESC LIMIT 1 OFFSET ?)",
+            (user_id, user_id, VIDEO_DISMISSED_MAX - 1),
+        )
+
+
+def video_dismissed(user_id: str) -> dict[str, str | None]:
+    """{video_id: channel} of everything the user dismissed."""
+    return {r[0]: r[1] for r in _get_conn().execute(
+        "SELECT video_id, channel FROM video_dismissed WHERE user_id = ?", (user_id,),
+    )}
+
+
+def video_dismissed_clear(user_id: str) -> None:
+    with _write(quiet=True) as conn:
+        conn.execute("DELETE FROM video_dismissed WHERE user_id = ?", (user_id,))

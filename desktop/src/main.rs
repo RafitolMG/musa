@@ -23,6 +23,7 @@ mod video;
 mod videos;
 mod warm;
 mod watching;
+mod youtube;
 
 slint::include_modules!();
 

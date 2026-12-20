@@ -16,6 +16,8 @@ TRACKS: list[dict] = DATA["tracks"]
 VIDEOS: list[dict] = DATA["videos"]
 # What YouTube suggests next to a video: playable, but never a search result.
 RELATED_VIDEOS: list[dict] = DATA["related_videos"]
+# New uploads of the channels a linked YouTube account follows.
+SUBSCRIPTION_VIDEOS: list[dict] = DATA["subscription_videos"]
 ALBUMS: list[dict] = DATA["albums"]
 PLAYLISTS: list[dict] = DATA["playlists"]
 SPOTIFY: list[dict] = DATA["spotify"]
@@ -24,7 +26,7 @@ ARTIST_TAGS: dict[str, list[str]] = {a["name"]: a["tags"] for a in DATA["artists
 GENRE_ORDER: list[str] = [a["genre"] for a in DATA["artists"]]
 
 TRACK_BY_ID = {t["id"]: t for t in TRACKS}
-VIDEO_BY_ID = {v["id"]: v for v in VIDEOS + RELATED_VIDEOS}
+VIDEO_BY_ID = {v["id"]: v for v in VIDEOS + RELATED_VIDEOS + SUBSCRIPTION_VIDEOS}
 ALBUM_BY_ID = {a["id"]: a for a in ALBUMS}
 PLAYLIST_BY_ID = {p["id"]: p for p in PLAYLISTS}
 

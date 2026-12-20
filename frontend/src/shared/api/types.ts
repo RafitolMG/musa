@@ -126,6 +126,13 @@ export type VideoCard = {
   thumbnail: string | null
 }
 
+/** GET /api/video/recommended: the list, and how many "No me interesa" the
+ *  user has. */
+export type RecommendedVideos = {
+  items: VideoCard[]
+  dismissed?: number
+}
+
 export type VideoHistoryEntry = VideoCard & {
   position_sec: number
   /** Watched to the end (the last 5 % or 20 s). */
@@ -135,6 +142,27 @@ export type VideoHistoryEntry = VideoCard & {
 }
 
 export type VideoHistoryPage = { items: VideoHistoryEntry[]; next: string | null }
+
+/** A new upload of a channel the user follows on YouTube. */
+export type SubscriptionVideo = VideoCard & {
+  /** ISO 8601. */
+  published_at: string
+}
+
+export type YoutubeLinkState = 'ok' | 'syncing' | 'revoked' | 'error'
+
+/** GET /api/youtube/link. With the feature off on the server, only
+ *  `available: false` and `linked: false` come. */
+export type YoutubeLink = {
+  available: boolean
+  linked: boolean
+  channel?: { title: string; thumbnail: string | null } | null
+  subscriptions?: number
+  likes?: number
+  /** ISO 8601. */
+  synced_at?: string | null
+  state?: YoutubeLinkState
+}
 
 /** What the player tells the history: PUT /api/video/history/{id}. */
 export type VideoProgress = {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Trash2, X } from 'lucide-react'
 import { useT } from '@/shared/i18n'
 import { Button, IconButton } from './Button'
@@ -11,6 +11,8 @@ export function ConfirmButton({
   label,
   confirmLabel,
   text = false,
+  icon,
+  busy,
 }: {
   onConfirm: () => void
   disabled?: boolean
@@ -18,6 +20,9 @@ export function ConfirmButton({
   confirmLabel?: string
   /** The label itself as the first button, as a section's action. */
   text?: boolean
+  /** A whole button with this icon and the label as the first step. */
+  icon?: ReactNode
+  busy?: boolean
 }) {
   const t = useT()
   const [armed, setArmed] = useState(false)
@@ -57,6 +62,13 @@ export function ConfirmButton({
       </button>
     )
   }
+  if (!armed && icon) {
+    return (
+      <Button ref={trash} icon={icon} onClick={() => setArmed(true)} disabled={disabled} busy={busy}>
+        {label}
+      </Button>
+    )
+  }
   if (!armed) {
     return (
       <IconButton ref={trash} label={label} onClick={() => setArmed(true)} disabled={disabled} className="hover:!text-crit">
@@ -67,7 +79,7 @@ export function ConfirmButton({
   return (
     <span ref={wrap} className="flex items-center gap-1 animate-[pop-in_.15s_ease-out]">
       <Button
-        size="sm"
+        size={icon ? 'md' : 'sm'}
         variant="danger"
         disabled={disabled}
         autoFocus
@@ -78,7 +90,7 @@ export function ConfirmButton({
       >
         {confirmLabel ?? t('common.delete')}
       </Button>
-      <IconButton label={t('common.cancel')} size="sm" onClick={disarm}>
+      <IconButton label={t('common.cancel')} size={icon ? 'md' : 'sm'} onClick={disarm}>
         <X className="size-4" />
       </IconButton>
     </span>
