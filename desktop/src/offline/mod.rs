@@ -34,6 +34,8 @@ struct Index {
     by_key: HashMap<String, (String, Option<String>)>,
     /// video → a cover saved for it (the same for each of its copies)
     covers: HashMap<String, String>,
+    /// The same songs by the key the rows go by (`lists::key`).
+    rows: HashSet<String>,
 }
 
 static INDEX: RwLock<Option<Index>> = RwLock::new(None);
@@ -57,14 +59,16 @@ pub fn index_reset(dir: &Path, m: &Manifest) {
 
 fn index_entry(ix: &mut Index, e: &Entry) {
     ix.by_key.insert(e.key(), (e.audio_file.clone(), e.cover_file.clone()));
+    ix.rows.insert(crate::lists::key(&e.track()));
     if let Some(c) = &e.cover_file {
         ix.covers.insert(e.video_id.clone(), c.clone());
     }
 }
 
-/// One more song in.
-pub fn index_add(e: &Entry) {
-    if let Some(ix) = index_mut().as_mut() {
+/// One more song in, when its directory is the one indexed (a save for an
+/// account that just left adds nothing to the next one's).
+pub fn index_add(dir: &Path, e: &Entry) {
+    if let Some(ix) = index_mut().as_mut().filter(|ix| ix.dir == dir) {
         index_entry(ix, e);
     }
 }
@@ -93,9 +97,14 @@ pub fn cover_url(video_id: &str) -> Option<String> {
     file_url(&ix.dir.join(name))
 }
 
-/// The keys of every song saved.
-pub fn saved_keys() -> HashSet<String> {
-    index().as_ref().map(|ix| ix.by_key.keys().cloned().collect()).unwrap_or_default()
+/// The cover a row shows: the saved one, else the song's own.
+pub fn cover_for(t: &Track) -> String {
+    t.playable().then(|| cover_url(&t.video_id)).flatten().unwrap_or_else(|| t.thumbnail_url.clone())
+}
+
+/// Every song saved, by the key the rows go by.
+pub fn saved_row_keys() -> HashSet<String> {
+    index().as_ref().map(|ix| ix.rows.clone()).unwrap_or_default()
 }
 
 pub fn file_url(path: &Path) -> Option<String> {
@@ -170,6 +179,8 @@ pub struct Store {
     state: Mutex<State>,
     /// The version last on disk; held while writing.
     written: Mutex<u64>,
+    pending_asked: std::sync::atomic::AtomicU64,
+    pending_written: Mutex<u64>,
     /// When this run began: files written since may be on their way into the
     /// manifest (see `manifest::unused_files`).
     pub started_at: i64,
@@ -212,9 +223,20 @@ impl Store {
             }
             _ => 0,
         };
-        index_reset(&dir, &m);
-        let store = Store { dir, state: Mutex::new(State { m, version: 1 }), written: Mutex::new(1), started_at };
+        let store = Store {
+            dir,
+            state: Mutex::new(State { m, version: 1 }),
+            written: Mutex::new(1),
+            pending_asked: Default::default(),
+            pending_written: Mutex::new(0),
+            started_at,
+        };
         Opened { store: std::sync::Arc::new(store), unused, unreadable: read.unreadable }
+    }
+
+    /// What the player and the rows go by is this directory's songs.
+    pub fn index(&self) {
+        index_reset(&self.dir, &self.lock().m);
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -236,16 +258,36 @@ impl Store {
     /// under the lock: a save can't write one of those names meanwhile and
     /// lose it. The files go before the manifest is saved: a stop in between
     /// leaves entries without a file, which the next start drops, and never
-    /// files nothing points at. Blocking.
-    pub fn change_and_delete(&self, f: impl FnOnce(&mut Manifest) -> Vec<String>) -> io::Result<()> {
+    /// files nothing points at. `f` gives None when it changed nothing (then
+    /// nothing is written). Blocking.
+    pub fn change_and_delete(&self, f: impl FnOnce(&mut Manifest) -> Option<Vec<String>>) -> io::Result<bool> {
         {
             let mut s = self.lock();
+            let Some(files) = f(&mut s.m) else { return Ok(false) };
             s.version += 1;
-            let files = f(&mut s.m);
             store::delete(&self.dir, &files);
-            index_reset(&self.dir, &s.m);
+            if index().as_ref().is_some_and(|ix| ix.dir == self.dir) {
+                index_reset(&self.dir, &s.m);
+            }
         }
-        self.persist()
+        self.persist().map(|_| true)
+    }
+
+    /// A number for the next pending.json, so writes that finish out of
+    /// order don't put an older one back.
+    pub fn pending_ticket(&self) -> u64 {
+        self.pending_asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+
+    /// The saves still to finish, for the next start. Blocking.
+    pub fn write_pending(&self, ticket: u64, p: &manifest::Pending) -> io::Result<()> {
+        let mut written = self.pending_written.lock().unwrap_or_else(|e| e.into_inner());
+        if ticket <= *written {
+            return Ok(());
+        }
+        store::write_pending(&self.dir, p)?;
+        *written = ticket;
+        Ok(())
     }
 
     /// The manifest on disk as it is now in memory, unless a newer one is
@@ -329,6 +371,7 @@ mod tests {
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
         std::fs::File::options().write(true).open(dir.join("b.jpg")).unwrap().set_modified(old).unwrap();
         let opened = Store::open(dir.clone());
+        opened.store.index();
         let names: HashSet<String> = store::list(&dir).unwrap().into_iter().map(|f| f.name).collect();
         assert!(!names.contains("c__mp3__320.mp3.part"));
         assert!(!names.contains("d__mp3__320.mp3"));
@@ -361,7 +404,8 @@ mod tests {
         assert_eq!(std::fs::metadata(dir.join("manifest.json")).unwrap().modified().unwrap(), before);
         std::fs::write(dir.join("x__mp3__320.mp3"), b"1").unwrap();
         s.change(|m| m.tracks.push(Entry::new(&track("x"), audio_name("x", "mp3", "320"), None, 1, "p1")));
-        s.change_and_delete(|m| manifest::drop_collections(m, &["p1".to_string()]).1).unwrap();
+        assert!(s.change_and_delete(|m| Some(manifest::drop_collections(m, &["p1".to_string()]).1)).unwrap());
+        assert!(!s.change_and_delete(|_| None).unwrap());
         assert!(!dir.join("x__mp3__320.mp3").exists());
         assert_eq!(store::read(&dir, 0).manifest, Manifest::default());
         index_clear();

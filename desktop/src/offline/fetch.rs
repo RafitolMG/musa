@@ -206,7 +206,7 @@ async fn one(ctx: &Ctx, t: &Track) -> Result<(), Fail> {
     });
     match existing {
         Some(Ok(e)) => {
-            index_add(&e);
+            index_add(&ctx.store.dir, &e);
             return Ok(());
         }
         Some(Err(f)) => return Err(f),
@@ -220,7 +220,7 @@ async fn one(ctx: &Ctx, t: &Track) -> Result<(), Fail> {
             return false;
         }
         let e = Entry::new(t, name.clone(), cover.clone(), bytes, &ctx.id);
-        index_add(&e);
+        index_add(&ctx.store.dir, &e);
         m.tracks.push(e);
         true
     });
@@ -436,7 +436,9 @@ mod tests {
     }
 
     fn open(dir: &Path) -> Arc<Store> {
-        Store::open(dir.to_path_buf()).store
+        let s = Store::open(dir.to_path_buf()).store;
+        s.index();
+        s
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

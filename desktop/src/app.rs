@@ -446,9 +446,11 @@ impl App {
         let was = self.ui().global::<Lists>().get_offline();
         self.ui().global::<Lists>().set_offline(offline);
         if !offline {
-            // what failed meanwhile, the player's cover too, loads now
+            // what failed meanwhile, the player's cover too, loads now; the
+            // queue asks the engine for more again
             if was {
                 self.covers.retry_failed();
+                self.player.borrow_mut().dry_at = None;
             }
             self.reconnect.borrow_mut().take();
             self.reconnect_tries.set(0);

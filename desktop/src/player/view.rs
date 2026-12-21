@@ -75,7 +75,7 @@ impl App {
             pos: op as i32,
             title: if t.title.is_empty() { t.video_id.clone() } else { t.title.clone() }.into(),
             artist: if t.artist.is_empty() { self.t("common.unknownArtist") } else { t.artist.clone() }.into(),
-            cover: t.thumbnail_url.clone().into(),
+            cover: crate::offline::cover_for(t).into(),
         };
         let cur = p.queue.pos;
         let mut upcoming = vec![];
