@@ -24,6 +24,10 @@ export type ManifestEntry = {
   bitrate: string
   title: string | null
   artist: string | null
+  /** Missing on the downloads made before they were kept. */
+  album?: string | null
+  album_artist?: string | null
+  release_year?: number | null
   duration_sec: number | null
   thumbnail_url: string | null
   source_url: string

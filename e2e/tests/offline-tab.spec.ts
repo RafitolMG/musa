@@ -118,3 +118,12 @@ test('the now-playing cover survives the saved cover being swapped for a bigger 
   await expect(art).toHaveAttribute('src', /__[a-z0-9]+\.jpg$/)
   await expect.poll(() => art.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1280)
 })
+
+test('a song saved on the phone keeps its album', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  await fake.goOffline()
+  await openOfflineTab(page)
+  const song = byId(seedPlaylist('gym').track_ids[0])
+  await expect(trackRow(page, song.title)).toContainText(`· ${song.album}`)
+})
