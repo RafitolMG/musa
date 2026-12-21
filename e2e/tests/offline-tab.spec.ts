@@ -2,7 +2,7 @@
 // nativeFake): what the tab lists, and what it shows and plays once the
 // connection is gone.
 import type { Page } from '@playwright/test'
-import { byId, expect, openTrackMenu, seedPlaylist, test, trackMenu, trackRow } from './fixtures'
+import { byId, expect, liked, openTrackMenu, seedPlaylist, test, trackMenu, trackRow } from './fixtures'
 import { fakeNative } from './nativeFake'
 
 const main = (page: Page) => page.getByRole('main')
@@ -55,6 +55,26 @@ test('a saved playlist keeps its order on the phone', async ({ page }) => {
   await main(page).getByRole('link', { name: /Gym Rotation/ }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Gym Rotation' })).toBeVisible()
   await expect(rowTitles(page)).toHaveText(gym)
+})
+
+test('Liked Songs saved on the phone open with no connection', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/liked')
+  // A song that isn't a liked one is on the phone too.
+  await saveOffline(page, '/playlists/pl-gym')
+  const notLiked = seedPlaylist('gym').track_ids.filter((id) => !liked.some((t) => t.id === id)).map((id) => byId(id).title)
+  expect(notLiked.length).toBeGreaterThan(0)
+  // The app opened with no connection at all.
+  await fake.goOffline()
+  await restart(page)
+  await openOfflineTab(page)
+  await main(page).getByRole('link', { name: /Liked Songs/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Liked Songs' })).toBeVisible()
+  await expect(main(page).getByText(`${liked.length} songs`, { exact: true })).toBeVisible()
+  await expect(main(page).getByText("Couldn't load")).toHaveCount(0)
+  await expect(rows(page).first()).toBeVisible()
+  await main(page).getByRole('textbox', { name: 'Search in playlist' }).fill(notLiked[0])
+  await expect(rows(page)).toHaveCount(0)
 })
 
 test('a song taken out of a saved playlist leaves the copy on the phone', async ({ page }) => {
