@@ -1,6 +1,6 @@
 [package]
 name = "ytdl-desktop"
-version = "1.0.22"
+version = "1.0.23"
 edition = "2021"
 rust-version = "1.85"
 description = "MUSA for Windows, macOS and Linux, native"
