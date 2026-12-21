@@ -5,7 +5,8 @@ import { ArrowDownToLine, FileUp, Heart, ListMusic, Lock, Plus } from 'lucide-re
 import { api } from '@/shared/api/client'
 import type { CatalogSort, PlaylistSummary } from '@/shared/api/types'
 import { groupLibraryAlbums, groupLibraryArtists } from '@/features/albums/libraryAlbums'
-import { useOffline } from '@/features/offline/OfflineProvider'
+import { offlineIndex } from '@/features/offline/offlineIndex'
+import { useOffline, type DownloadedCollection } from '@/features/offline/OfflineProvider'
 import { CreatePlaylistSheet } from '@/features/playlists/CreatePlaylistSheet'
 import { PLAYLIST_DESCRIPTION_MAX, PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { ArtistCard } from '@/features/tracks/cards'
@@ -19,7 +20,7 @@ import { useT } from '@/shared/i18n'
 import { FilterField } from '@/shared/ui/FilterField'
 import { Button, IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
-import { PlaylistArt } from '@/features/playlists/PlaylistArt'
+import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
 import { CardGrid, MediaCard } from '@/shared/ui/MediaCard'
 import { CardSkeletons, Chips, Notice, RowSkeletons, Section } from '@/shared/ui/Section'
 import { useToast } from '@/shared/ui/ToastProvider'
@@ -372,24 +373,25 @@ function OfflineTab() {
   if (!off.ready) return <RowSkeletons />
   if (collections.length === 0 && tracks.length === 0)
     return <Notice icon={<ArrowDownToLine className="size-6" />} title={t('library.emptyOffline')} hint={t('library.emptyOfflineHint')} />
+  // Liked Songs first, as in Playlists.
+  const lists = collections.filter((c) => !c.isAlbum).sort((a, b) => Number(b.id === 'liked') - Number(a.id === 'liked'))
+  const albums = collections.filter((c) => c.isAlbum)
   return (
     <>
-      {collections.length > 0 && (
+      {lists.length > 0 && (
         <Section title={t('library.playlists')}>
           <CardGrid>
-            {collections.map((c) => (
-              <MediaCard
-                key={c.id}
-                inGrid
-                art={
-                  <div className="aspect-square rounded-sm cover-placeholder flex items-center justify-center text-ink-hi/85">
-                    <ArrowDownToLine className="size-10" />
-                  </div>
-                }
-                title={c.name}
-                subtitle={`${c.isAlbum ? t('entity.album') : t('entity.playlist')} · ${t('common.tracks', { n: c.trackCount })}`}
-                to={`/playlists/${encodeURIComponent(c.id)}`}
-              />
+            {lists.map((c) => (
+              <OfflineCard key={c.id} c={c} />
+            ))}
+          </CardGrid>
+        </Section>
+      )}
+      {albums.length > 0 && (
+        <Section title={t('library.albums')}>
+          <CardGrid>
+            {albums.map((c) => (
+              <OfflineCard key={c.id} c={c} />
             ))}
           </CardGrid>
         </Section>
@@ -400,6 +402,42 @@ function OfflineTab() {
         </Section>
       )}
     </>
+  )
+}
+
+/** A playlist or album saved on the phone, with the covers saved with it:
+ *  they show with no connection. */
+function OfflineCard({ c }: { c: DownloadedCollection }) {
+  const t = useT()
+  const off = useOffline()
+  const liked = c.id === 'liked'
+  const covers = liked ? [] : collageCovers(off.offlineTracksFor(c.id), (x) => offlineIndex.getCover(x.video_id) ?? x.thumbnail_url)
+  const art = liked ? (
+    <div className="liked-tile aspect-square rounded-sm flex flex-col justify-end p-3">
+      <Heart className="size-8 fill-current mb-auto mt-1" />
+    </div>
+  ) : c.isAlbum ? (
+    <Cover src={covers[0]} size="md" />
+  ) : (
+    <PlaylistArt
+      cover={null}
+      covers={covers}
+      size="md"
+      fallback={
+        <div className="aspect-square rounded-sm cover-placeholder flex items-center justify-center text-ink-hi/80">
+          <ListMusic className="size-10" />
+        </div>
+      }
+    />
+  )
+  return (
+    <MediaCard
+      inGrid
+      art={art}
+      title={liked ? t('playlist.liked') : c.name}
+      subtitle={t('common.tracks', { n: c.trackCount })}
+      to={`/playlists/${encodeURIComponent(c.id)}`}
+    />
   )
 }
 

@@ -2,7 +2,7 @@
 // nativeFake): what the tab lists, and what it shows and plays once the
 // connection is gone.
 import type { Page } from '@playwright/test'
-import { byId, expect, liked, nowPlaying, openTrackMenu, playerBar, seedPlaylist, test, trackMenu, trackRow } from './fixtures'
+import { byId, expect, liked, nowPlaying, openTrackMenu, playerBar, seedPlaylist, test, trackMenu, trackRow, world } from './fixtures'
 import { fakeNative } from './nativeFake'
 
 const main = (page: Page) => page.getByRole('main')
@@ -126,4 +126,24 @@ test('a song saved on the phone keeps its album', async ({ page }) => {
   await openOfflineTab(page)
   const song = byId(seedPlaylist('gym').track_ids[0])
   await expect(trackRow(page, song.title)).toContainText(`· ${song.album}`)
+})
+
+test('the Offline tab sorts saved playlists and albums apart, with their saved covers', async ({ page }) => {
+  const fake = await fakeNative(page)
+  const album = world.albums.find((a) => a.title === 'Midnight Interstate')!
+  const albumSongs = world.tracks.filter((t) => t.album === album.title && t.in_library).length
+  await saveOffline(page, '/playlists/pl-gym')
+  await saveOffline(page, `/albums/${album.id}`)
+  await fake.goOffline()
+  await openOfflineTab(page)
+  const section = (name: string) => main(page).getByRole('region', { name })
+  const card = (name: string, title: string) => section(name).getByRole('link', { name: new RegExp(title) })
+  await expect(card('Playlists', 'Gym Rotation')).toContainText(`Gym Rotation${gym.length} songs`)
+  await expect(card('Albums', album.title)).toContainText(`${album.title}${albumSongs} songs`)
+  await expect(section('Playlists').getByRole('link', { name: new RegExp(album.title) })).toHaveCount(0)
+  for (const img of await main(page).locator('section a img').all()) {
+    await expect(img).toHaveAttribute('src', /\/_capacitor_file_\/offline\//)
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(1)
+  }
+  expect(await main(page).locator('section a img').count()).toBeGreaterThan(1)
 })
