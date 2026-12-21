@@ -55,13 +55,13 @@ export function syncedJustNow(syncedAt: string | null | undefined, now = Date.no
 
 export type LinkReturn = 'linked' | 'error'
 
-/** `?youtube=linked` or `?youtube=error`, where Google's consent sends the
- *  web app back, and the query without it. */
+/** `?google=connected`, `=denied` or `=error`, where HomeAuth sends the web
+ *  app back once Google is done, and the query without it. */
 export function readReturn(search: string): { result: LinkReturn; rest: string } | null {
   const q = new URLSearchParams(search)
-  const v = q.get('youtube')
+  const v = q.get('google')
   if (v === null) return null
-  q.delete('youtube')
+  q.delete('google')
   const rest = q.toString()
-  return { result: v === 'linked' ? 'linked' : 'error', rest: rest ? `?${rest}` : '' }
+  return { result: v === 'connected' ? 'linked' : 'error', rest: rest ? `?${rest}` : '' }
 }

@@ -1,41 +1,50 @@
-"""Google, as far as «Conectar con Google» uses it (backend/src/google_youtube.py),
-so the server's own /api/youtube/* and /api/video/* routes run for real:
+"""HomeAuth's Google accounts and Google's YouTube, as far as «Conectar con
+Google» uses them (backend/src/youtube_account.py), so the server's own
+/api/youtube/* and /api/video/* routes run for real:
 
-  consent page      served here at /__e2e/google/auth, where google_youtube.AUTH_URL
-                    points: it says yes, it says no (Cancel), or it shows a page
-                    with both, as the test asks
-  OAuth token       code exchange (PKCE checked) and refresh; revoke
-  Data API          channels, subscriptions and liked videos, 50 a page
-  RSS               each channel's uploads feed
+  HomeAuth, for apps   /api/apps/me and /api/apps/me/google/{user}[/token],
+                       on the fake HomeAuth host of fakes.py, beside its
+                       sign-in: what MUSA may use, each person's account, the
+                       tokens it hands out and MUSA's grant
+  HomeAuth, its pages  /__e2e/homeauth/connect/google (and /account), served
+                       here, where HOMEAUTH_PUBLIC_URL points the browser: it
+                       says yes, says no (Cancelar) or shows both, as the test
+                       asks, and sends the browser back with ?google=…
+  Data API             channels, subscriptions and liked videos, 50 a page,
+                       behind google_youtube._transport
+  RSS                  each channel's uploads feed, the same way
 
-Everything but the consent page goes through google_youtube._transport.
+Google's sign-in is HomeAuth's business, so there's no fake of it: connecting
+on the fake page is what HomeAuth's page, Google's consent and HomeAuth's
+callback leave behind together.
 
 The account, "Dev en YouTube", follows the channels of world.json's
 subscription_videos and some more with nothing new (48 in all), and has liked
 1,204 videos (the server reads the newest 1,000).
 
-The feature starts off, as on a server with no OAuth client.
+The feature starts off, as when HomeAuth has no Google client.
 `POST /__e2e/youtube` turns it on and sets the caller's account up:
 
   {"available": true, "consent": "allow" | "cancel" | "page", "sync_sec": 1.5,
-   "link": {"state": "ok" | "revoked" | "error", "synced_ago_sec": 3600} | null}
+   "link": {"state": "ok" | "revoked" | "error", "synced_ago_sec": 3600} | null,
+   "homeauth": {"connected": true, "granted": true, "state": "ok" | "revoked"}}
 
 `sync_sec` is how long Google takes to answer a sync's first call, so that
-"Syncing" can be seen. `link` signs in and syncs through the server's own code,
-dates that sync back, and for "revoked" or "error" syncs again with Google
-refusing the grant or failing. `GET /__e2e/youtube` says how many sign-ins the
-user has started, what they dismissed and what GET /api/youtube/link answers.
-`reset` puts it all back.
+"Syncing" can be seen. `link` connects in HomeAuth and syncs through the
+server's own code, dates that sync back, and for "revoked" or "error" syncs
+again with HomeAuth refusing the token or Google failing. `homeauth` changes
+the account on HomeAuth's side only, as the person would on its account page.
+`GET /__e2e/youtube` says how many times the server was asked where to
+connect, what the user dismissed, what GET /api/youtube/link answers and what
+HomeAuth has. `reset` puts it all back.
 """
 from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
 import html
 import itertools
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import urlencode
 from xml.sax.saxutils import escape, quoteattr
 
 import httpx
@@ -44,8 +53,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 import world as W
 
-CLIENT_ID = "e2e-musa.apps.googleusercontent.com"
-CLIENT_SECRET = "GOCSPX-e2e-musa"
+APP_NAME = "musa"
 SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 CHANNEL = {"title": "Dev en YouTube", "thumbnail": "https://yt3.ggpht.com/e2e-dev-channel=s88"}
 SUBSCRIPTIONS = 48
@@ -87,19 +95,12 @@ _LIKES = _like_items()
 
 _DEFAULTS = {"available": False, "consent": "allow", "sync_sec": 1.5}
 _cfg: dict = dict(_DEFAULTS)
-_codes: dict[str, tuple[str, str]] = {}  # code -> (PKCE challenge, redirect_uri)
-_refresh: dict[str, bool] = {}  # refresh token -> still valid
+_app = {"url": ""}  # the app's origin in HomeAuth: where the browser loads it
+_accounts: dict[str, dict] = {}  # user id -> the Google account HomeAuth has for them
 _access: set[str] = set()
 _mode = {"failing": False, "quick": False}
+_starts = {"n": 0}
 _n = itertools.count(1)
-
-
-def _apply() -> None:
-    from src import config
-
-    on = bool(_cfg["available"])
-    config.GOOGLE_OAUTH_CLIENT_ID = CLIENT_ID if on else ""
-    config.GOOGLE_OAUTH_CLIENT_SECRET = CLIENT_SECRET if on else ""
 
 
 def reset() -> None:
@@ -108,30 +109,93 @@ def reset() -> None:
 
     _cfg.clear()
     _cfg.update(_DEFAULTS)
-    _apply()
-    _codes.clear()
-    _refresh.clear()
+    _accounts.clear()
     _access.clear()
     _mode.update(failing=False, quick=False)
-    # The server's memory of the last test: tokens, the once-a-minute sync,
-    # the cards it served.
-    ya._access.clear()
-    ya._syncing.clear()
-    ya._last_manual.clear()
+    _starts["n"] = 0
+    _forget_server()
+    # The cards the server served the last test.
     rec._served.clear()
+    ya._last_manual.clear()
 
 
-# ── Google's side ──────────────────────────────────────────────────────────────
+def _forget_server() -> None:
+    """What the server remembers of HomeAuth and of its tokens: asked again."""
+    from src import youtube_account as ya
+
+    for memory in (ya._app_cache, ya._link_cache, ya._pending, ya._access):
+        memory.clear()
+    ya._syncing.clear()
 
 
-def _b64(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+# ── HomeAuth, for apps ─────────────────────────────────────────────────────────
 
 
-def _issue_code(challenge: str, redirect_uri: str) -> str:
-    code = f"4/e2e-code-{next(_n)}"
-    _codes[code] = (challenge, redirect_uri)
-    return code
+def _ha(request: httpx.Request, status: int, body: dict | None = None) -> httpx.Response:
+    return httpx.Response(status, json=body, request=request) if body is not None \
+        else httpx.Response(status, request=request)
+
+
+def _refused(request: httpx.Request, status: int, code: str) -> httpx.Response:
+    return _ha(request, status, {"status": status, "error": "Refused", "code": code,
+                                 "message": code, "path": request.url.path})
+
+
+def _token(request: httpx.Request, account: dict | None) -> httpx.Response:
+    if not _cfg["available"]:
+        return _refused(request, 404, "feature_off")
+    if not account or not account["connected"]:
+        return _refused(request, 404, "not_connected")
+    if not account["granted"]:
+        return _refused(request, 403, "not_granted")
+    if account["state"] == "revoked":
+        return _refused(request, 410, "revoked")
+    token = f"ya29.e2e-{next(_n)}"
+    _access.add(token)
+    return _ha(request, 200, {"accessToken": token, "expiresIn": 3599, "scopes": [SCOPE],
+                              "email": "dev@gmail.example"})
+
+
+def homeauth_apps(request: httpx.Request) -> httpx.Response:
+    """HomeAuth's API for apps (X-Api-Key), as far as MUSA uses it."""
+    import os
+
+    if request.headers.get("x-api-key") != os.environ.get("HOMEAUTH_APP_API_KEY"):
+        return _ha(request, 401, {"status": 401, "error": "Unauthorized"})
+    parts = request.url.path.strip("/").split("/")  # api apps me [google user [token]]
+    if parts == ["api", "apps", "me"]:
+        on = bool(_cfg["available"])
+        return _ha(request, 200, {"name": APP_NAME, "appUrl": _app["url"] or None,
+                                  "googleScopes": [SCOPE] if on else [], "googleAvailable": on})
+    if len(parts) not in (5, 6) or parts[3] != "google":
+        return _ha(request, 404, {"status": 404})
+    uid = parts[4]
+    account = _accounts.get(uid)
+    if len(parts) == 6:
+        return _token(request, account) if request.method == "POST" and parts[5] == "token" \
+            else _ha(request, 404, {"status": 404})
+    if request.method == "GET":
+        return _ha(request, 200, {
+            "connected": bool(account and account["connected"]),
+            "granted": bool(account and account["granted"]),
+            "email": "dev@gmail.example" if account else None,
+            "state": account["state"] if account else None,
+            "missingScopes": [],
+        })
+    if request.method == "DELETE":
+        if account:
+            account["granted"] = False
+        return _ha(request, 204)
+    return _ha(request, 405, {"status": 405})
+
+
+def _connect(user_id: str) -> None:
+    """What HomeAuth's page, Google's consent and HomeAuth's callback leave
+    behind: connected, and MUSA let use it."""
+    _accounts[user_id] = {"connected": True, "granted": True, "state": "ok"}
+
+
+# ── Google ─────────────────────────────────────────────────────────────────────
 
 
 def _json(status: int, body: dict) -> httpx.Response:
@@ -140,49 +204,6 @@ def _json(status: int, body: dict) -> httpx.Response:
 
 def _api_error(status: int, reason: str) -> httpx.Response:
     return _json(status, {"error": {"code": status, "errors": [{"reason": reason}]}})
-
-
-def _form(request: httpx.Request) -> dict[str, str]:
-    return {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
-
-
-def _tokens(*, with_refresh: bool) -> dict:
-    n = next(_n)
-    body = {"access_token": f"ya29.e2e-{n}", "expires_in": 3599, "scope": SCOPE, "token_type": "Bearer"}
-    _access.add(body["access_token"])
-    if with_refresh:
-        body["refresh_token"] = f"1//e2e-refresh-{n}"
-        _refresh[body["refresh_token"]] = True
-    return body
-
-
-def _token(request: httpx.Request) -> httpx.Response:
-    form = _form(request)
-    if form.get("client_id") != CLIENT_ID or form.get("client_secret") != CLIENT_SECRET:
-        return _json(401, {"error": "invalid_client"})
-    grant = form.get("grant_type")
-    if grant == "authorization_code":
-        challenge, redirect = _codes.pop(form.get("code", ""), (None, None))
-        proof = _b64(hashlib.sha256(form.get("code_verifier", "").encode()).digest())
-        if challenge is None or proof != challenge or redirect != form.get("redirect_uri"):
-            return _json(400, {"error": "invalid_grant", "error_description": "Bad Request"})
-        return _json(200, _tokens(with_refresh=True))
-    if grant == "refresh_token":
-        if not _refresh.get(form.get("refresh_token", "")):
-            return _json(400, {"error": "invalid_grant", "error_description": "Token has been expired or revoked."})
-        return _json(200, _tokens(with_refresh=False))
-    return _json(400, {"error": "unsupported_grant_type"})
-
-
-def _revoke(request: httpx.Request) -> httpx.Response:
-    token = _form(request).get("token", "")
-    if token in _refresh:
-        _refresh[token] = False
-    elif token in _access:
-        _access.discard(token)
-    else:
-        return _json(400, {"error": "invalid_token"})
-    return _json(200, {})
 
 
 def _page_of(items: list[dict], params: dict) -> httpx.Response:
@@ -243,10 +264,6 @@ def _feed(request: httpx.Request) -> httpx.Response:
 
 async def _google(request: httpx.Request) -> httpx.Response:
     host, path = request.url.host, request.url.path
-    if host == "oauth2.googleapis.com" and path == "/token":
-        return _token(request)
-    if host == "oauth2.googleapis.com" and path == "/revoke":
-        return _revoke(request)
     if host == "www.googleapis.com" and path.startswith("/youtube/v3/"):
         return await _api(request, path.rsplit("/", 1)[1])
     if host == "www.youtube.com" and path == "/feeds/videos.xml":
@@ -254,11 +271,20 @@ async def _google(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404, text=f"e2e: no fake Google at {host}{path}")
 
 
-def _consent_page(allow: str, cancel: str) -> HTMLResponse:
+# ── HomeAuth, its pages ────────────────────────────────────────────────────────
+
+
+def _back(return_to: str | None, result: str) -> str:
+    if not return_to:
+        return f"/__e2e/homeauth/account?google={result}"
+    return f"{return_to}{'&' if '?' in return_to else '?'}google={result}"
+
+
+def _connect_page(allow: str, cancel: str) -> HTMLResponse:
     return HTMLResponse(
-        "<!DOCTYPE html><html><head><title>Fake Google</title></head><body>"
-        "<h1>Fake Google consent</h1><p>MUSA wants to view your YouTube account.</p>"
-        f'<a href="{html.escape(allow)}">Allow</a> <a href="{html.escape(cancel)}">Cancel</a>'
+        "<!DOCTYPE html><html><head><title>Fake HomeAuth</title></head><body>"
+        "<h1>Fake HomeAuth</h1><p>MUSA quiere leer tus suscripciones y tus «me gusta» de YouTube.</p>"
+        f'<a href="{html.escape(allow)}">Continuar con Google</a> <a href="{html.escape(cancel)}">Cancelar</a>'
         "</body></html>"
     )
 
@@ -266,52 +292,70 @@ def _consent_page(allow: str, cancel: str) -> HTMLResponse:
 # ── The launcher's routes ──────────────────────────────────────────────────────
 
 
-def install(app, media_user, origin: str) -> None:
-    """Point the server's Google client at the fakes above, and mount the
-    consent page and the test controls. `origin` is where the browser reaches
-    this backend directly, as it would reach accounts.google.com."""
+def install(app, media_user, origin: str, app_url: str) -> None:
+    """Answer HomeAuth's API for apps beside its sign-in, point the server's
+    Google client at the fakes above, and mount HomeAuth's connect page and
+    the test controls. `origin` is where the browser reaches this backend
+    directly, as it would reach HomeAuth; `app_url` is where it loads the app,
+    MUSA's origin as HomeAuth knows it."""
+    import fakes
     from src import db
     from src import google_youtube as google
     from src import youtube_account as ya
 
+    signin = fakes.HTTP_ROUTES[fakes.FAKE_HOMEAUTH_HOST]
+
+    def homeauth(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/api/apps/me"):
+            return homeauth_apps(request)
+        return signin(request)
+
+    fakes.HTTP_ROUTES[fakes.FAKE_HOMEAUTH_HOST] = homeauth
     google._transport = httpx.MockTransport(_google)
-    google.AUTH_URL = f"{origin}/__e2e/google/auth"
-    _apply()
+    _app["url"] = app_url.rstrip("/")
     r = APIRouter()
 
-    @r.get("/__e2e/google/auth")
-    def consent(request: Request):
+    @app.middleware("http")
+    async def count_starts(request: Request, call_next):
+        response = await call_next(request)
+        if request.method == "POST" and request.url.path == "/api/youtube/link" and response.status_code == 200:
+            _starts["n"] += 1
+        return response
+
+    @r.get("/__e2e/homeauth/connect/google")
+    def connect_page(request: Request, user=Depends(media_user)):
         q = request.query_params
-        ok = (
-            q.get("client_id") == CLIENT_ID and q.get("response_type") == "code" and q.get("scope") == SCOPE
-            and q.get("access_type") == "offline" and q.get("prompt") == "consent"
-            and q.get("code_challenge_method") == "S256" and q.get("code_challenge") and q.get("redirect_uri")
-        )
-        if not ok:
-            return HTMLResponse("<h1>Error 400: invalid_request</h1>", status_code=400)
-        redirect, state = q["redirect_uri"], q.get("state", "")
-
-        def back(**params: str) -> str:
-            return f"{redirect}?{urlencode({**params, 'state': state})}"
-
-        cancel = back(error="access_denied")
+        return_to = q.get("return")
+        if q.get("app") != APP_NAME or (return_to and not return_to.startswith(_app["url"] + "/")):
+            return HTMLResponse("<h1>400: not an app HomeAuth knows, or not its address</h1>", status_code=400)
+        cancel = _back(return_to, "denied")
         if _cfg["consent"] == "cancel":
             return RedirectResponse(cancel, status_code=302)
-        allow = back(code=_issue_code(q["code_challenge"], redirect), scope=SCOPE)
         if _cfg["consent"] == "allow":
-            return RedirectResponse(allow, status_code=302)
-        return _consent_page(allow, cancel)
+            _connect(user.user_id)
+            return RedirectResponse(_back(return_to, "connected"), status_code=302)
+        allow = "/__e2e/homeauth/connect/google/allow?" + urlencode({"return": return_to or ""})
+        return _connect_page(allow, cancel)
+
+    @r.get("/__e2e/homeauth/connect/google/allow")
+    def connect_allow(request: Request, user=Depends(media_user)):
+        _connect(user.user_id)
+        return RedirectResponse(_back(request.query_params.get("return"), "connected"), status_code=302)
+
+    @r.get("/__e2e/homeauth/account")
+    def account_page():
+        return HTMLResponse("<!DOCTYPE html><html><body><h1>Fake HomeAuth account</h1></body></html>")
 
     async def link(user_id: str, spec: dict) -> None:
         state = spec.get("state", "ok")
         if state not in ("ok", "revoked", "error"):
             raise HTTPException(422, "link.state must be ok, revoked or error")
-        url = ya.start_link(user_id, "web")
-        q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
-        code = _issue_code(q["code_challenge"], q["redirect_uri"])
+        _connect(user_id)
+        ya._link_cache.pop(user_id, None)
         _mode["quick"] = True
         try:
-            if not (await ya.finish_link(q["state"], code, None))[2]:
+            out, _ = await ya.status(user_id)
+            if not out.get("linked"):
                 raise HTTPException(500, "linking failed")
             await ya.sync(user_id)
             ago = float(spec.get("synced_ago_sec", 3600))
@@ -319,10 +363,11 @@ def install(app, media_user, origin: str) -> None:
             with db._write() as c:
                 c.execute("UPDATE youtube_links SET synced_at = ? WHERE user_id = ?", (at, user_id))
             if state == "revoked":
-                # The user removed MUSA at Google.
-                for token in _refresh:
-                    _refresh[token] = False
+                # The user removed the access at Google: HomeAuth's next
+                # refresh was refused, and it marked the connection revoked.
+                _accounts[user_id]["state"] = "revoked"
                 _access.clear()
+                ya._access.clear()
                 await ya.sync(user_id)
             elif state == "error":
                 _mode["failing"] = True
@@ -340,22 +385,24 @@ def install(app, media_user, origin: str) -> None:
                 _cfg[k] = body[k]
         if _cfg["consent"] not in ("allow", "cancel", "page"):
             raise HTTPException(422, "consent must be allow, cancel or page")
-        _apply()
+        # What MUSA may use changed: the server asks HomeAuth again.
+        ya._app_cache.clear()
         if "link" in body:
             if body["link"] is None:
                 await ya.unlink(user.user_id)
             else:
                 await link(user.user_id, body["link"])
+        if "homeauth" in body:
+            account = _accounts.setdefault(user.user_id, {"connected": False, "granted": False, "state": None})
+            account.update({k: v for k, v in body["homeauth"].items() if k in ("connected", "granted", "state")})
+            ya._link_cache.pop(user.user_id, None)
         return await asyncio.to_thread(control_get, user)
 
     @r.get("/__e2e/youtube")
     def control_get(user=Depends(media_user)):
-        conn = db._get_conn()
-        starts = conn.execute("SELECT COUNT(*) FROM youtube_oauth_states WHERE user_id = ?",
-                              (user.user_id,)).fetchone()[0]
-        dismissed = [row[0] for row in conn.execute(
+        dismissed = [row[0] for row in db._get_conn().execute(
             "SELECT video_id FROM video_dismissed WHERE user_id = ? ORDER BY dismissed_at", (user.user_id,))]
-        return {"starts": starts, "dismissed": dismissed, "link": ya.view(user.user_id)}
+        return {"starts": _starts["n"], "dismissed": dismissed, "link": ya.view(user.user_id),
+                "homeauth": _accounts.get(user.user_id)}
 
     app.include_router(r)
-

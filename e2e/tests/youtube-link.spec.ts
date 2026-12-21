@@ -1,14 +1,19 @@
 // «Conectar con Google»: each user links their own YouTube account, read
-// only, from Settings or the Videos tab. The server's own routes answer; only
-// Google is fake (server/google_fakes.py), and its consent page says yes, says
-// no or waits for a click. POST /__e2e/youtube turns the feature on and sets
-// the account up.
+// only, from Settings or the Videos tab, through HomeAuth. The server's own
+// routes answer; HomeAuth and Google are fakes (server/google_fakes.py), and
+// HomeAuth's connect page says yes, says no or waits for a click.
+// POST /__e2e/youtube turns the feature on and sets the account up.
 import type { APIRequestContext, Locator, Page } from '@playwright/test'
 import { expect, test, toast, video, world } from './fixtures'
 
 const bike = video(/Bike Chain/)
 const lisbon = video(/Lisbon \(Travel/)
-type Fake = { starts: number; dismissed: string[]; link: { linked: boolean; state?: string } }
+type Fake = {
+  starts: number
+  dismissed: string[]
+  link: { linked: boolean; state?: string }
+  homeauth: { connected: boolean; granted: boolean; state: string | null } | null
+}
 const uploads = world.subscription_videos
 
 async function youtube(request: APIRequestContext, apiURL: string, body: Record<string, unknown> = {}): Promise<Fake> {
@@ -34,7 +39,7 @@ const section = (page: Page, name: string) => page.getByRole('main').getByRole('
 const account = (page: Page) => page.getByRole('region', { name: 'YouTube account' })
 const cards = (shelf: Locator) => shelf.locator('.media-card-wrap')
 
-test('nothing about YouTube shows while the server has no Google client', async ({ page, request, apiURL }) => {
+test('nothing about YouTube shows while HomeAuth has no Google for MUSA', async ({ page, request, apiURL }) => {
   await watched(request, apiURL, [[bike, 60]])
   await page.goto('/settings')
   await expect(page.getByRole('heading', { name: 'App', exact: true })).toBeVisible()
@@ -83,7 +88,7 @@ test('connecting from Settings comes back to Videos with the subscriptions @mobi
   await expect(card.getByRole('button', { name: 'Reset "Not interested"' })).toHaveCount(0)
 })
 
-test('a double tap on Connect goes to Google once', async ({ page, request, apiURL }) => {
+test('a double tap on Connect goes to HomeAuth once', async ({ page, request, apiURL }) => {
   await youtube(request, apiURL, { available: true, consent: 'page' })
   // A slow server: the second tap lands while the first is still asking.
   await page.route('**/api/youtube/link', async (route) => {
@@ -97,15 +102,16 @@ test('a double tap on Connect goes to Google once', async ({ page, request, apiU
     b.click()
     b.click()
   })
-  await expect(page.getByRole('heading', { name: 'Fake Google consent' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Fake HomeAuth' })).toBeVisible()
   expect((await fake(request, apiURL)).starts).toBe(1)
 })
 
-test('turning back at Google leaves the button ready, and Cancel says so', async ({ page, request, apiURL }) => {
+test('turning back at HomeAuth leaves the button ready, and Cancel says so', async ({ page, request, apiURL }) => {
   await youtube(request, apiURL, { available: true, consent: 'page' })
   await page.goto('/settings')
   await account(page).getByRole('button', { name: 'Connect with Google' }).click()
-  await expect(page.getByRole('heading', { name: 'Fake Google consent' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Fake HomeAuth' })).toBeVisible()
+  await expect(page.getByText('MUSA quiere leer tus suscripciones')).toBeVisible()
 
   await page.goBack()
   await expect(page).toHaveURL('/settings')
@@ -114,10 +120,21 @@ test('turning back at Google leaves the button ready, and Cancel says so', async
   await expect(connect).not.toHaveAttribute('aria-busy', 'true')
 
   await connect.click()
-  await page.getByRole('link', { name: 'Cancel' }).click()
+  await page.getByRole('link', { name: 'Cancelar' }).click()
   await expect(page).toHaveURL('/videos')
   await expect(toast(page, "Your YouTube account wasn't connected")).toBeVisible()
   expect((await fake(request, apiURL)).link.linked).toBe(false)
+})
+
+test('on the page HomeAuth shows, going on connects it', async ({ page, request, apiURL }) => {
+  await youtube(request, apiURL, { available: true, consent: 'page', sync_sec: 0.5 })
+  await page.goto('/settings')
+  await account(page).getByRole('button', { name: 'Connect with Google' }).click()
+  await page.getByRole('link', { name: 'Continuar con Google' }).click()
+  await expect(page).toHaveURL('/videos')
+  await expect(toast(page, 'YouTube account connected')).toBeVisible()
+  await expect(cards(section(page, 'Subscriptions'))).toHaveCount(uploads.length)
+  expect((await fake(request, apiURL)).homeauth).toEqual({ connected: true, granted: true, state: 'ok' })
 })
 
 test('offline, Connect says so and stays ready', async ({ page, context, request, apiURL }) => {
@@ -162,7 +179,7 @@ test('a revoked link asks to connect again, a failed sync says so', async ({ pag
   await youtube(request, apiURL, { available: true, link: { state: 'revoked' } })
   await page.goto('/settings')
   const card = account(page)
-  await expect(card.getByText('Google no longer lets MUSA read your account.')).toBeVisible()
+  await expect(card.getByText('MUSA no longer has access to your account.')).toBeVisible()
   await expect(card.getByRole('button', { name: 'Connect again' })).toBeVisible()
   // What was read stays, and can still be synced or dropped.
   await expect(card).toContainText('1,000')
@@ -337,20 +354,56 @@ test('with every card dismissed, For you stays with the way back @mobile', async
   expect((await fake(request, apiURL)).dismissed).toEqual([])
 })
 
+test('taken away in HomeAuth, it asks to connect again, and that brings it back', async ({ page, request, apiURL }) => {
+  await youtube(request, apiURL, { available: true, sync_sec: 0.5, link: { state: 'ok' } })
+  // The person took MUSA off their Google account on HomeAuth's page.
+  await youtube(request, apiURL, { homeauth: { granted: false } })
+  await page.goto('/settings')
+  const card = account(page)
+  await expect(card.getByText('MUSA no longer has access to your account.')).toBeVisible()
+  await expect(card).toContainText('1,000')
+
+  await card.getByRole('button', { name: 'Connect again' }).click()
+  await expect(page).toHaveURL('/videos')
+  await expect(toast(page, 'YouTube account connected')).toBeVisible()
+  await page.goto('/settings')
+  await expect(card.getByText('Dev en YouTube')).toBeVisible()
+  await expect(card.getByText('MUSA no longer has access to your account.')).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Connect again' })).toHaveCount(0)
+  expect((await fake(request, apiURL)).link.state).not.toBe('revoked')
+})
+
+test('disconnecting leaves the Google account in HomeAuth for other apps', async ({ page, request, apiURL }) => {
+  await youtube(request, apiURL, { available: true, link: { state: 'ok' } })
+  await page.goto('/settings')
+  const card = account(page)
+  await card.getByRole('button', { name: 'Disconnect' }).click()
+  await card.getByRole('button', { name: 'Disconnect' }).click()
+  await expect(card.getByRole('button', { name: 'Connect with Google' })).toBeVisible()
+  expect((await fake(request, apiURL)).homeauth).toEqual({ connected: true, granted: false, state: 'ok' })
+})
+
 test("the phone app's return page says to go back to MUSA", async ({ page, request, apiURL }) => {
   await youtube(request, apiURL, { available: true })
-  const { url } = (await (await request.post(`${apiURL}/api/youtube/link`, { data: { return: 'app' } })).json()) as { url: string }
-  await page.goto(url)
+  const start = async () =>
+    ((await (await request.post(`${apiURL}/api/youtube/link`, { data: { return: 'app' } })).json()) as { url: string }).url
+  await page.goto(await start())
+  await expect(page).toHaveURL(/\/api\/youtube\/return\?google=connected$/)
   await expect(page.getByText('Cuenta conectada. Ya puedes volver a MUSA.')).toBeVisible()
-  expect((await fake(request, apiURL)).link.linked).toBe(true)
+  // The page says nothing to the server: the app asks it once it's back.
+  expect((await fake(request, apiURL)).link.linked).toBe(false)
+  expect(((await (await request.get(`${apiURL}/api/youtube/link`)).json()) as { linked: boolean }).linked).toBe(true)
 
-  // The same link twice: it was single use.
-  await page.goto(url)
+  await youtube(request, apiURL, { consent: 'cancel' })
+  await page.goto(await start())
+  await expect(page.getByText('No se ha conectado la cuenta. Ya puedes volver a MUSA.')).toBeVisible()
+
+  await page.goto('/api/youtube/return?google=error')
   await expect(page.getByText('No se ha podido conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo.')).toBeVisible()
 })
 
 // The phone apps, as far as a desktop browser can play them: Capacitor told
-// it runs on Android, so Google opens through @capacitor/browser (here a new
+// it runs on Android, so HomeAuth opens through @capacitor/browser (here a new
 // window) and the app hears when that closes.
 test.describe('in the phone app', () => {
   test.beforeEach(async ({ page }) => {
@@ -365,7 +418,7 @@ test.describe('in the phone app', () => {
       return cap.Plugins.Browser.notifyListeners('browserFinished', {})
     })
 
-  test('Google opens over the app and the account shows when it closes', async ({ page, request, apiURL }) => {
+  test('HomeAuth opens over the app and the account shows when it closes', async ({ page, request, apiURL }) => {
     await youtube(request, apiURL, { available: true })
     await page.goto('/settings')
     const card = account(page)
@@ -381,14 +434,14 @@ test.describe('in the phone app', () => {
     await expect(page).toHaveURL('/settings')
   })
 
-  test('closing Google without finishing leaves it as it was', async ({ page, request, apiURL }) => {
+  test('closing HomeAuth without finishing leaves it as it was', async ({ page, request, apiURL }) => {
     await youtube(request, apiURL, { available: true, consent: 'page' })
     await page.goto('/settings')
     const card = account(page)
     const opened = page.waitForEvent('popup')
     await card.getByRole('button', { name: 'Connect with Google' }).click()
     const tab = await opened
-    await expect(tab.getByRole('heading', { name: 'Fake Google consent' })).toBeVisible()
+    await expect(tab.getByRole('heading', { name: 'Fake HomeAuth' })).toBeVisible()
     await tab.close()
     await browserClosed(page)
 
