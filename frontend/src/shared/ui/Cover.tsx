@@ -1,22 +1,40 @@
-import { memo, type SyntheticEvent } from 'react'
+import { memo, useState, type SyntheticEvent } from 'react'
+import {
+  collageTileSource,
+  coverSource,
+  frameMissing,
+  sharpCards,
+  shownCover,
+  type CoverSize,
+} from '@/shared/lib/coverSource'
 import { listThumbnail } from '@/shared/lib/thumbnail'
-
-const YT = /i\.ytimg\.com\/vi\/([^/]+)\//
+import { onMeteredConnection } from '@/shared/lib/network'
 
 // A dead thumbnail leaves the cover's own background instead of a broken-image icon.
 const hideBroken = (e: SyntheticEvent<HTMLImageElement>) => {
   e.currentTarget.style.visibility = 'hidden'
 }
 
-/** Square artwork from whatever thumbnail a track carries. YouTube frames are
- *  16:9: small slots take the bar-free 320×180 frame, big ones the 480×360 one
- *  zoomed past its letterbox bars (`.cover-zoom`). YT Music art is square already. */
-function pick(url: string | null | undefined, big: boolean): { src?: string; zoom: boolean } {
-  if (!url) return { zoom: false }
-  const m = url.match(YT)
-  if (!m) return { src: url, zoom: false }
-  if (!big) return { src: listThumbnail(url), zoom: false }
-  return { src: `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg`, zoom: true }
+const cardsSharp = () => sharpCards(window.devicePixelRatio || 1, onMeteredConnection())
+
+/** The picture for a square cover slot (see coverSource), and the way back to
+ *  hqdefault when its maxres frame is missing: a 404 (`fallBack` on error) or
+ *  the 120×90 grey placeholder YouTube sends as a 200 (`onLoad`). The zoom
+ *  comes with whichever picture is showing. */
+export function useCoverSource(url: string | null | undefined, size: CoverSize) {
+  const picked = coverSource(url, size, size === 'md' && cardsSharp())
+  const [missing, setMissing] = useState<string>()
+  const shown = shownCover(picked, missing)
+  // false when there's nothing left to go back to.
+  const fallBack = () => {
+    if (shown !== picked || !picked.fallback) return false
+    setMissing(picked.src)
+    return true
+  }
+  const onLoad = (e: SyntheticEvent<HTMLImageElement>) => {
+    if (frameMissing(e.currentTarget)) fallBack()
+  }
+  return { src: shown.src, zoom: shown.zoom, onLoad, fallBack }
 }
 
 export const Cover = memo(function Cover({
@@ -29,13 +47,14 @@ export const Cover = memo(function Cover({
 }: {
   src: string | null | undefined
   /** sm ≤ 56px rows · md cards · lg headers */
-  size?: 'sm' | 'md' | 'lg'
+  size?: CoverSize
   shape?: 'square' | 'round' | 'video'
   className?: string
   alt?: string
   eager?: boolean
 }) {
-  const { src: url, zoom } = shape === 'video' ? { src: listThumbnail(src), zoom: false } : pick(src, size !== 'sm')
+  const square = useCoverSource(shape === 'video' ? null : src, size)
+  const { src: url, zoom } = shape === 'video' ? { src: listThumbnail(src), zoom: false } : square
   const radius = shape === 'round' ? 'rounded-full' : size === 'sm' ? 'rounded-xs' : 'rounded-sm'
   const aspect = shape === 'video' ? 'aspect-video' : 'aspect-square'
   return (
@@ -50,7 +69,10 @@ export const Cover = memo(function Cover({
           decoding="async"
           referrerPolicy="no-referrer"
           draggable={false}
-          onError={hideBroken}
+          onLoad={square.onLoad}
+          onError={(e) => {
+            if (!square.fallBack()) hideBroken(e)
+          }}
         />
       ) : (
         <div className="absolute inset-0 cover-placeholder" />
@@ -67,25 +89,31 @@ export function CoverCollage({
 }: {
   urls: (string | null | undefined)[]
   className?: string
-  size?: 'sm' | 'md' | 'lg'
+  size?: CoverSize
 }) {
   const list = urls.filter(Boolean)
   if (list.length < 4) return <Cover src={list[0]} size={size} className={className} />
+  const sharp = size === 'md' && cardsSharp()
   return (
     <div className={`relative aspect-square overflow-hidden rounded-sm grid grid-cols-2 grid-rows-2 bg-page-mid ${className}`}>
-      {list.slice(0, 4).map((u, i) => (
-        <img
-          key={`${i}-${u}`}
-          src={listThumbnail(u)}
-          alt=""
-          className="size-full object-cover"
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          draggable={false}
-          onError={hideBroken}
-        />
-      ))}
+      {list.slice(0, 4).map((u, i) => {
+        const tile = collageTileSource(u, size, sharp)
+        // Each tile clips its own zoom, or it would spill over its neighbours.
+        return (
+          <div key={`${i}-${u}`} className="relative overflow-hidden">
+            <img
+              src={tile.src}
+              alt=""
+              className={`absolute inset-0 size-full object-cover ${tile.zoom ? 'cover-zoom' : ''}`}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              draggable={false}
+              onError={hideBroken}
+            />
+          </div>
+        )
+      })}
     </div>
   )
 }

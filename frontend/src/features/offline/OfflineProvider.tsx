@@ -23,6 +23,7 @@ import {
 import { useAuth } from '@/features/auth/AuthProvider'
 import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
+import { onMeteredConnection } from '@/shared/lib/network'
 import { refreshCovers } from './coverRefresh'
 import { offlineIndex } from './offlineIndex'
 import {
@@ -122,12 +123,9 @@ function deferred() {
 const COVER_REFRESH_DELAY_MS = 20_000
 
 /** A connection a background download may use: there is one, and it isn't
- *  mobile data or one the user asked to go easy on. Only Android's WebView
- *  tells; iOS's says nothing either way. */
+ *  mobile data or one the user asked to go easy on. */
 function unmetered(): boolean {
-  if (navigator.onLine === false) return false
-  const c = (navigator as Navigator & { connection?: { type?: string; saveData?: boolean } }).connection
-  return !c?.saveData && c?.type !== 'cellular'
+  return navigator.onLine !== false && !onMeteredConnection()
 }
 
 const toRow = (e: ManifestEntry, i: number): PlaylistTrackRow => ({
