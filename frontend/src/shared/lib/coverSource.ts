@@ -49,6 +49,19 @@ export function coverSource(url: string | null | undefined, size: CoverSize, sha
   return { src: frameUrl(id, 'maxresdefault'), zoom: false, fallback: hq(id) }
 }
 
+/** A file saved on the device (what Capacitor's convertFileSrc gives), not a
+ *  remote picture. */
+export function isSavedFile(url: string | null | undefined): boolean {
+  return !!url && url.includes('/_capacitor_file_/')
+}
+
+/** 4:3 with the 16:9 picture between black bars, as hqdefault and sddefault
+ *  are. A saved cover can be one, and its name doesn't say so: what decides
+ *  is the image once loaded. */
+export function letterboxed(width: number, height: number): boolean {
+  return width > 0 && Math.abs(width * 3 - height * 4) <= width / 40
+}
+
 /** What shows once `missing`, a src that didn't come, is known: its fallback,
  *  zoom and all, in its place. */
 export function shownCover(picked: CoverSource, missing: string | undefined): CoverSource {

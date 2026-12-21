@@ -24,6 +24,10 @@ export type ManifestEntry = {
   bitrate: string
   title: string | null
   artist: string | null
+  /** Missing on the downloads made before they were kept. */
+  album?: string | null
+  album_artist?: string | null
+  release_year?: number | null
   duration_sec: number | null
   thumbnail_url: string | null
   source_url: string
@@ -40,8 +44,10 @@ export type ManifestEntry = {
 }
 
 /** A downloaded playlist or album. `user` and `id` are missing on the ones
- *  saved before downloads belonged to an account. */
-export type CollectionMeta = { name: string; user?: string; id?: string }
+ *  saved before downloads belonged to an account. `order`: its songs (see
+ *  trackKey) in the order of the list, missing on the ones saved before it was
+ *  kept. */
+export type CollectionMeta = { name: string; user?: string; id?: string; order?: string[] }
 
 export type Manifest = {
   tracks: ManifestEntry[]
@@ -146,7 +152,7 @@ export function claimUnowned(m: Manifest, user: string): boolean {
     const next = collectionKey(user, key)
     renamed.set(key, next)
     delete m.playlists[key]
-    m.playlists[next] = { name: meta.name, user, id: key }
+    m.playlists[next] = { ...meta, user, id: key }
   }
   if (renamed.size === 0) return false
   for (const e of m.tracks) {
@@ -165,8 +171,37 @@ export function userTracks(m: Manifest, user: string): ManifestEntry[] {
   return m.tracks.filter((e) => e.playlistIds.some((p) => mine.has(p)))
 }
 
+/** A collection's tracks in the order of its list. On disk they are in the
+ *  order their transfers ended, and one saved earlier for another list is
+ *  wherever it was then. */
 export function collectionTracks(m: Manifest, key: string): ManifestEntry[] {
-  return m.tracks.filter((e) => e.playlistIds.includes(key))
+  const tracks = m.tracks.filter((e) => e.playlistIds.includes(key))
+  const order = m.playlists[key]?.order
+  if (!order) return tracks
+  const at = new Map(order.map((k, i) => [k, i]))
+  const place = (e: ManifestEntry) => at.get(trackKey(e.video_id, e.codec, e.bitrate)) ?? order.length
+  return tracks.sort((a, b) => place(a) - place(b))
+}
+
+/** Put the tracks one save added (from `from` on) in the order of its list,
+ *  which is the order the downloads show in. */
+export function listOrder(m: Manifest, from: number, order: string[]): void {
+  const at = new Map(order.map((k, i) => [k, i]))
+  const place = (e: ManifestEntry) => at.get(trackKey(e.video_id, e.codec, e.bitrate)) ?? order.length
+  m.tracks.push(...m.tracks.splice(from).sort((a, b) => place(a) - place(b)))
+}
+
+/** What of a list can be saved: no previews, which aren't in the catalog, and
+ *  each song once. An album can list one twice (two of its tracks matched to
+ *  the same song by title), and two transfers would write the same file. */
+export function saveable<T extends { video_id: string; codec: string; bitrate: string }>(tracks: readonly T[]): T[] {
+  const seen = new Set<string>()
+  return tracks.filter((t) => {
+    const k = trackKey(t.video_id, t.codec, t.bitrate)
+    if (t.codec === 'preview' || seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
 }
 
 export type UserCollection = { key: string; id: string; name: string; trackCount: number }
@@ -218,11 +253,45 @@ export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: Ma
   }
   for (const k of drop) delete m.playlists[k]
   m.tracks = kept
-  const used = new Set(kept.flatMap((e) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])))
-  const files = new Set(
-    gone.flatMap((e) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])).filter((f) => !used.has(f)),
-  )
-  return { gone, files: [...files] }
+  return { gone, files: onlyTheirs(gone, kept) }
+}
+
+const filesOf = (e: ManifestEntry) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])
+
+/** The files of `gone` none of `kept` uses. */
+function onlyTheirs(gone: ManifestEntry[], kept: ManifestEntry[]): string[] {
+  const used = new Set(kept.flatMap(filesOf))
+  return [...new Set(gone.flatMap(filesOf).filter((f) => !used.has(f)))]
+}
+
+/** Bring a saved collection in line with its list as it is now: its name, its
+ *  order, and without the songs taken out of the list since (unliked, removed
+ *  from the playlist). Returns whether anything changed and the files only
+ *  those songs used. Songs added to the list aren't fetched here: that is
+ *  saving it again. A collection that was never saved is left alone. */
+export function mirrorCollection(m: Manifest, key: string, name: string, keys: string[]): { changed: boolean; files: string[] } {
+  const meta = m.playlists[key]
+  if (!meta) return { changed: false, files: [] }
+  let changed = false
+  if (meta.name !== name) {
+    meta.name = name
+    changed = true
+  }
+  if (meta.order?.join('\n') !== keys.join('\n')) {
+    meta.order = [...keys]
+    changed = true
+  }
+  const want = new Set(keys)
+  const out = collectionTracks(m, key).filter((e) => !want.has(trackKey(e.video_id, e.codec, e.bitrate)))
+  if (out.length === 0) return { changed, files: [] }
+  const gone: ManifestEntry[] = []
+  for (const e of out) {
+    e.playlistIds = e.playlistIds.filter((p) => p !== key)
+    if (e.playlistIds.length === 0) gone.push(e)
+  }
+  m.tracks = m.tracks.filter((e) => !gone.includes(e))
+  if (collectionTracks(m, key).length === 0) delete m.playlists[key]
+  return { changed: true, files: onlyTheirs(gone, m.tracks) }
 }
 
 // ── Reconciling with the disk ────────────────────────────────────────────────
@@ -304,10 +373,14 @@ function referenced(m: Manifest): Set<string> {
 
 /** Our files no download refers to, however old, and the copies of the
  *  manifest that couldn't be read back: what a lost manifest listed. Only
- *  removed when the user asks, since nothing tells them from a download. */
-export function unusedFiles(files: FileStat[], m: Manifest): { paths: string[]; bytes: number } {
+ *  removed when the user asks, since nothing tells them from a download.
+ *  With `since`, not the files written from then on: a cover being swapped
+ *  for a bigger one is on disk before the manifest names it (see
+ *  coverRefresh), and the next start cleans up any that never make it. */
+export function unusedFiles(files: FileStat[], m: Manifest, since?: number): { paths: string[]; bytes: number } {
   const keep = referenced(m)
-  const unused = files.filter((f) => (OWN_FILE.test(f.name) && !keep.has(f.name)) || isBrokenCopy(f.name))
+  const fresh = (f: FileStat) => since !== undefined && f.mtime !== null && f.mtime >= since
+  const unused = files.filter((f) => !fresh(f) && ((OWN_FILE.test(f.name) && !keep.has(f.name)) || isBrokenCopy(f.name)))
   return { paths: unused.map((f) => `${ROOT}/${f.name}`), bytes: unused.reduce((n, f) => n + (f.size ?? 0), 0) }
 }
 

@@ -1,7 +1,7 @@
 {
   "name": "musa-frontend",
   "private": true,
-  "version": "1.0.18",
+  "version": "1.0.19",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -20,6 +20,7 @@
     "@capacitor/file-transfer": "^2.0.7",
     "@capacitor/filesystem": "^8.1.6",
     "@capacitor/ios": "^8.6.3",
+    "@capacitor/network": "^8.0.1",
     "@tanstack/react-query": "^5.108.4",
     "@tanstack/react-virtual": "~3.14.3",
     "hls.js": "1.7.5",

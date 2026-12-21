@@ -28,6 +28,7 @@ import { knownTrackArt, trackArt, type TrackArt } from './trackArt'
 import { cancelCarRequest, withTimeout } from './carLogic'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useOffline } from '@/features/offline/OfflineProvider'
+import { useLocalCover } from '@/features/offline/useLocalCover'
 import { getPlaybackTime, setPlaybackTime, setRemoteTime } from './playbackStore'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { toPreviewItem } from '@/features/catalog/lib'
@@ -1918,14 +1919,24 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // ── MediaSession: lock-screen / notification / headphone controls + native
   // background playback (the plugin's foreground service keeps audio alive and
   // auto-advancing when the screen is off). See ./mediaSession. ───────────────
+  // The cover saved with the song's download can change while it plays:
+  // swapped for a bigger one (see coverRefresh), the old file deleted right
+  // after, or gone with the download. Then the cover is looked up again.
+  const savedCover = useLocalCover(current?.video_id ?? '')
+  const artOfRef = useRef<string | null>(null)
   useEffect(() => {
     if (!current) {
+      artOfRef.current = null
       msSetMetadata(null)
       setCoverUrl(null)
       return
     }
     let cancelled = false
     const vid = current.video_id
+    // The same song: its title is up already, and the old cover stays until
+    // the new one is read.
+    const again = artOfRef.current === trackKey(current)
+    artOfRef.current = trackKey(current)
     const base = {
       title: current.title ?? current.video_id,
       artist: current.artist ?? '',
@@ -1945,7 +1956,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }
     // A cover kept on disk takes a moment to read; past that the title goes up
     // alone, it can't wait for the network. A smaller copy may come first.
-    let shown = false
+    let shown = again
     const alone = window.setTimeout(() => {
       if (!shown) msSetMetadata({ ...base, artworkUrl: null })
     }, 150)
@@ -1959,7 +1970,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       cancelled = true
       window.clearTimeout(alone)
     }
-  }, [current && trackKey(current)])
+  }, [current && trackKey(current), savedCover])
 
   // The covers around this song (the next two and the previous one) once its
   // own is up, so skipping either way finds them ready. Not right away, so they

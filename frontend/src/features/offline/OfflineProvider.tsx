@@ -37,10 +37,13 @@ import {
   failureOf,
   isMisnamed,
   leftovers,
+  listOrder,
+  mirrorCollection,
   misnamed,
   otherBytes as othersSize,
   otherKeys,
   pruneMissing,
+  saveable,
   serverRefused,
   trackKey,
   unusedFiles,
@@ -84,6 +87,10 @@ type OfflineCtx = {
     tracks: PlaylistTrackRow[],
   ) => Promise<DownloadResult>
   removePlaylist: (playlistId: string) => Promise<void>
+  /** Keep a saved playlist as its list is now (see mirrorCollection): name,
+   *  order, and without the songs taken out of it. Nothing when it isn't
+   *  saved. */
+  mirror: (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[]) => Promise<void>
   /** Remove every download of the signed-in account. */
   removeAll: () => Promise<void>
   /** The tracks (see trackKey) saved for this playlist or album, or null when
@@ -122,6 +129,10 @@ function deferred() {
  *  coverRefresh): the start has more urgent things to load. */
 const COVER_REFRESH_DELAY_MS = 20_000
 
+/** When this run of the app began: files written since may be on their way
+ *  into the manifest (see unusedFiles). */
+const startedAt = Date.now()
+
 /** A connection a background download may use: there is one, and it isn't
  *  mobile data or one the user asked to go easy on. */
 function unmetered(): boolean {
@@ -134,6 +145,9 @@ const toRow = (e: ManifestEntry, i: number): PlaylistTrackRow => ({
   bitrate: e.bitrate,
   title: e.title,
   artist: e.artist,
+  album: e.album ?? null,
+  album_artist: e.album_artist ?? null,
+  release_year: e.release_year ?? null,
   duration_sec: e.duration_sec,
   thumbnail_url: e.thumbnail_url,
   source_url: e.source_url,
@@ -343,9 +357,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       // Rejects if the session/connection is gone. Nothing is registered yet, so
       // the caller is responsible for surfacing it — see OfflineDownloadButton.
       await ensureMediaToken() // so trackStreamUrl carries the media token
-      manifestRef.current.playlists[key] = { name: playlistName, user, id: playlistId }
-      // Previews aren't real DB tracks — they can't be streamed offline.
-      const real = tracks.filter((t) => t.codec !== 'preview')
+      const real = saveable(tracks)
+      const order = real.map((t) => trackKey(t.video_id, t.codec, t.bitrate))
+      manifestRef.current.playlists[key] = { name: playlistName, user, id: playlistId, order }
+      const added = manifestRef.current.tracks.length
       setActive((a) => ({ ...a, [key]: { done: 0, total: real.length } }))
 
       try {
@@ -397,6 +412,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
             bitrate: t.bitrate,
             title: t.title,
             artist: t.artist,
+            album: t.album ?? null,
+            album_artist: t.album_artist ?? null,
+            release_year: t.release_year ?? null,
             duration_sec: t.duration_sec,
             thumbnail_url: t.thumbnail_url,
             source_url: t.source_url,
@@ -442,6 +460,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         }
         await Promise.all(Array.from({ length: Math.min(3, real.length) }, worker))
         await saving
+        listOrder(manifestRef.current, added, order)
 
         if (collectionTracks(manifestRef.current, key).length === 0) delete manifestRef.current.playlists[key]
         await storage.writeManifest(manifestRef.current)
@@ -481,6 +500,21 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [supported, removeKeys, runExclusive],
   )
 
+  const mirror = useCallback(
+    (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[]) => runExclusive(async () => {
+      const user = uidRef.current
+      if (!supported || !user) return
+      const keys = saveable(tracks).map((t) => trackKey(t.video_id, t.codec, t.bitrate))
+      const { changed, files } = mirrorCollection(manifestRef.current, collectionKey(user, playlistId), playlistName, keys)
+      if (!changed) return
+      publish()
+      // Files first, as when removing a playlist.
+      await storage.deleteFiles(files)
+      await storage.writeManifest(manifestRef.current).catch(() => undefined)
+    }),
+    [supported, publish, runExclusive],
+  )
+
   const removeAll = useCallback(
     () => runExclusive(async () => {
       const user = uidRef.current
@@ -504,7 +538,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       if (!supported || unreadableRef.current) return
       const files = await storage.listFiles()
       if (!files) return
-      const { paths } = unusedFiles(files, manifestRef.current)
+      const { paths } = unusedFiles(files, manifestRef.current, startedAt)
       // What was read back from a set-aside copy has to be saved before the
       // copy goes.
       if (paths.length > 0) {
@@ -570,6 +604,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       progressFor,
       downloadPlaylist,
       removePlaylist,
+      mirror,
       removeAll,
       savedTracks,
       offlineTracksFor,
@@ -591,6 +626,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       progressFor,
       downloadPlaylist,
       removePlaylist,
+      mirror,
       removeAll,
       savedTracks,
       offlineTracksFor,

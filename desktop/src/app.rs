@@ -443,8 +443,13 @@ impl App {
     /// The offline notice, and while it's up, a look for the server now and
     /// then (10 s, 30 s, then every minute).
     pub fn set_offline(self: &Rc<Self>, offline: bool) {
+        let was = self.ui().global::<Lists>().get_offline();
         self.ui().global::<Lists>().set_offline(offline);
         if !offline {
+            // what failed meanwhile, the player's cover too, loads now
+            if was {
+                self.covers.retry_failed();
+            }
             self.reconnect.borrow_mut().take();
             self.reconnect_tries.set(0);
             return;

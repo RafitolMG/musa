@@ -6,12 +6,15 @@ import {
   brokenCopy,
   claimUnowned,
   collectionKey,
+  collectionTracks,
   dropCollections,
   failureOf,
   hasUnowned,
   isBrokenCopy,
   leftovers,
+  listOrder,
   mergeManifest,
+  mirrorCollection,
   notFound,
   otherBytes,
   otherKeys,
@@ -19,7 +22,9 @@ import {
   parseManifest,
   pruneMissing,
   refreshedCoverRel,
+  saveable,
   serverRefused,
+  trackKey,
   unusedFiles,
   userCollections,
   userKeys,
@@ -269,4 +274,84 @@ test('a replaced cover is cleaned up like any cover of ours', () => {
   // Written but never saved in the manifest: the next start deletes it.
   const unsaved: Manifest = { tracks: [entry('kept', ['k'])], playlists: {} }
   assert.deepEqual(leftovers(files, unsaved, saved), [rel])
+})
+
+const keyOf = (e: ManifestEntry) => trackKey(e.video_id, e.codec, e.bitrate)
+
+test('a saved list comes back in its own order, not the order its songs landed in', () => {
+  const k = collectionKey('u', 'gym')
+  // b was on the phone already for another list; d's transfer ended before c's.
+  const m: Manifest = {
+    tracks: [entry('b', ['other', k]), entry('a', [k]), entry('d', [k]), entry('c', [k])],
+    playlists: { [k]: { name: 'Gym', user: 'u', id: 'gym', order: ['a', 'b', 'c', 'd'].map((v) => trackKey(v, 'mp3', '320')) } },
+  }
+  assert.deepEqual(collectionTracks(m, k).map((e) => e.video_id), ['a', 'b', 'c', 'd'])
+  // Saved before the order was kept: as they are on disk.
+  delete m.playlists[k].order
+  assert.deepEqual(collectionTracks(m, k).map((e) => e.video_id), ['b', 'a', 'd', 'c'])
+})
+
+test('what one save adds goes in the list order, after what was there', () => {
+  const m: Manifest = { tracks: [entry('old', ['x']), entry('c', ['k']), entry('a', ['k']), entry('b', ['k'])], playlists: {} }
+  listOrder(m, 1, ['a', 'b', 'c'].map((v) => trackKey(v, 'mp3', '320')))
+  assert.deepEqual(m.tracks.map((e) => e.video_id), ['old', 'a', 'b', 'c'])
+})
+
+test('a list with the same song twice, or a preview, saves each song once', () => {
+  const row = (video_id: string, codec = 'mp3') => ({ video_id, codec, bitrate: codec === 'preview' ? '' : '320' })
+  assert.deepEqual(saveable([row('a'), row('b'), row('a'), row('c', 'preview'), row('a', 'm4a')]), [row('a'), row('b'), row('a', 'm4a')])
+})
+
+test('a saved list follows its list: songs taken out leave it, and the files only they used go', () => {
+  const k = collectionKey('u', 'gym')
+  const liked = collectionKey('u', 'liked')
+  const m: Manifest = {
+    tracks: [entry('a', [k]), entry('b', [k, liked]), entry('c', [k]), entry('d', [liked])],
+    playlists: {
+      [k]: { name: 'Gym', user: 'u', id: 'gym', order: ['a', 'b', 'c'].map((v) => trackKey(v, 'mp3', '320')) },
+      [liked]: { name: 'Liked', user: 'u', id: 'liked' },
+    },
+  }
+  const wanted = ['c', 'a', 'new'].map((v) => trackKey(v, 'mp3', '320'))
+  const { changed, files } = mirrorCollection(m, k, 'Gym (2026)', wanted)
+  assert.equal(changed, true)
+  assert.equal(m.playlists[k].name, 'Gym (2026)')
+  assert.deepEqual(collectionTracks(m, k).map((e) => e.video_id), ['c', 'a'])
+  // b stays for the other list; nothing of it goes.
+  assert.deepEqual(m.tracks.find((e) => e.video_id === 'b')?.playlistIds, [liked])
+  assert.deepEqual(files, [])
+  // Nothing new: nothing to save.
+  assert.deepEqual(mirrorCollection(m, k, 'Gym (2026)', wanted), { changed: false, files: [] })
+
+  const out = mirrorCollection(m, k, 'Gym (2026)', [trackKey('c', 'mp3', '320')])
+  assert.equal(out.changed, true)
+  assert.deepEqual(out.files.sort(), ['offline/a.jpg', audioRel('a', 'mp3', '320')])
+  assert.deepEqual(m.tracks.map(keyOf), ['b', 'c', 'd'].map((v) => trackKey(v, 'mp3', '320')))
+})
+
+test('a list never saved, or another account\'s, is not touched by following one', () => {
+  const mine = collectionKey('u', 'gym')
+  const m: Manifest = { tracks: [entry('a', [collectionKey('v', 'gym')])], playlists: { [collectionKey('v', 'gym')]: { name: 'Gym', user: 'v', id: 'gym' } } }
+  assert.deepEqual(mirrorCollection(m, mine, 'Gym', []), { changed: false, files: [] })
+  assert.equal(m.tracks.length, 1)
+})
+
+test('a list left with none of what was saved goes from the device', () => {
+  const k = collectionKey('u', 'gym')
+  const m: Manifest = { tracks: [entry('a', [k])], playlists: { [k]: { name: 'Gym', user: 'u', id: 'gym' } } }
+  const { changed, files } = mirrorCollection(m, k, 'Gym', [trackKey('z', 'mp3', '320')])
+  assert.equal(changed, true)
+  assert.equal(m.playlists[k], undefined)
+  assert.deepEqual(files.sort(), ['offline/a.jpg', audioRel('a', 'mp3', '320')])
+})
+
+test('a file written since this start is not unused: it can be a cover on its way in', () => {
+  const m: Manifest = { tracks: [], playlists: {} }
+  const files = [
+    { name: 'old.jpg', mtime: 1_000, size: 10 },
+    { name: 'new__k1.jpg', mtime: 5_000, size: 20 },
+    { name: 'unknown.jpg', mtime: null, size: 30 },
+  ]
+  assert.deepEqual(unusedFiles(files, m, 5_000), { paths: ['offline/old.jpg', 'offline/unknown.jpg'], bytes: 40 })
+  assert.deepEqual(unusedFiles(files, m).bytes, 60)
 })

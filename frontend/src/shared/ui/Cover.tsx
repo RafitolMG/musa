@@ -3,6 +3,8 @@ import {
   collageTileSource,
   coverSource,
   frameMissing,
+  isSavedFile,
+  letterboxed,
   sharpCards,
   shownCover,
   type CoverSize,
@@ -20,10 +22,12 @@ const cardsSharp = () => sharpCards(window.devicePixelRatio || 1, onMeteredConne
 /** The picture for a square cover slot (see coverSource), and the way back to
  *  hqdefault when its maxres frame is missing: a 404 (`fallBack` on error) or
  *  the 120×90 grey placeholder YouTube sends as a 200 (`onLoad`). The zoom
- *  comes with whichever picture is showing. */
+ *  comes with whichever picture is showing, and with a saved cover that turns
+ *  out to be a letterboxed frame. */
 export function useCoverSource(url: string | null | undefined, size: CoverSize) {
   const picked = coverSource(url, size, size === 'md' && cardsSharp())
   const [missing, setMissing] = useState<string>()
+  const [boxed, setBoxed] = useState<string>()
   const shown = shownCover(picked, missing)
   // false when there's nothing left to go back to.
   const fallBack = () => {
@@ -32,9 +36,11 @@ export function useCoverSource(url: string | null | undefined, size: CoverSize) 
     return true
   }
   const onLoad = (e: SyntheticEvent<HTMLImageElement>) => {
-    if (frameMissing(e.currentTarget)) fallBack()
+    const img = e.currentTarget
+    if (frameMissing(img)) fallBack()
+    else if (isSavedFile(shown.src) && letterboxed(img.naturalWidth, img.naturalHeight)) setBoxed(shown.src)
   }
-  return { src: shown.src, zoom: shown.zoom, onLoad, fallBack }
+  return { src: shown.src, zoom: shown.zoom || (!!shown.src && boxed === shown.src), onLoad, fallBack }
 }
 
 export const Cover = memo(function Cover({

@@ -1392,12 +1392,22 @@ impl App {
                             p.playing = false;
                             p.loading = false;
                         }
-                        app.toast_info(&app.t("player.queueEnd"));
+                        match tail_word(&r) {
+                            Tail::End => app.toast_info(&app.t("player.queueEnd")),
+                            Tail::Failed => app.toast_error(&app.t("player.radioFailed")),
+                        }
                         app.player_changed();
                         app.tick();
                     }
                 } else if next.is_some() {
                     app.player_changed();
+                }
+                // the engine couldn't be reached: the shell says so, and
+                // looks for the server until it's back
+                if let Err(e) = &r {
+                    if e.offline() || e.unavailable() {
+                        app.set_offline(true);
+                    }
                 }
             },
         );
@@ -1722,9 +1732,31 @@ impl App {
     }
 }
 
+/// What the end of the queue says when nothing came to play after it.
+#[derive(PartialEq, Debug)]
+enum Tail {
+    /// The engine answered with nothing new: there's nothing like it left.
+    End,
+    /// It didn't answer: that's not the end of anything.
+    Failed,
+}
+
+fn tail_word<T>(r: &Result<T, ApiError>) -> Tail {
+    if r.is_ok() { Tail::End } else { Tail::Failed }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queue_that_couldnt_go_on_doesnt_say_it_ended() {
+        let offline = ApiError { status: 0, message: "connection refused".into() };
+        assert_eq!(tail_word::<model::QueueNext>(&Err(offline)), Tail::Failed);
+        let broken = ApiError { status: 500, message: "500: boom".into() };
+        assert_eq!(tail_word::<model::QueueNext>(&Err(broken)), Tail::Failed);
+        assert_eq!(tail_word(&Ok(model::QueueNext::default())), Tail::End);
+    }
 
     #[test]
     fn each_artist_knows_what_comes_before_it() {
