@@ -249,11 +249,45 @@ export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: Ma
   }
   for (const k of drop) delete m.playlists[k]
   m.tracks = kept
-  const used = new Set(kept.flatMap((e) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])))
-  const files = new Set(
-    gone.flatMap((e) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])).filter((f) => !used.has(f)),
-  )
-  return { gone, files: [...files] }
+  return { gone, files: onlyTheirs(gone, kept) }
+}
+
+const filesOf = (e: ManifestEntry) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])
+
+/** The files of `gone` none of `kept` uses. */
+function onlyTheirs(gone: ManifestEntry[], kept: ManifestEntry[]): string[] {
+  const used = new Set(kept.flatMap(filesOf))
+  return [...new Set(gone.flatMap(filesOf).filter((f) => !used.has(f)))]
+}
+
+/** Bring a saved collection in line with its list as it is now: its name, its
+ *  order, and without the songs taken out of the list since (unliked, removed
+ *  from the playlist). Returns whether anything changed and the files only
+ *  those songs used. Songs added to the list aren't fetched here: that is
+ *  saving it again. A collection that was never saved is left alone. */
+export function mirrorCollection(m: Manifest, key: string, name: string, keys: string[]): { changed: boolean; files: string[] } {
+  const meta = m.playlists[key]
+  if (!meta) return { changed: false, files: [] }
+  let changed = false
+  if (meta.name !== name) {
+    meta.name = name
+    changed = true
+  }
+  if (meta.order?.join('\n') !== keys.join('\n')) {
+    meta.order = [...keys]
+    changed = true
+  }
+  const want = new Set(keys)
+  const out = collectionTracks(m, key).filter((e) => !want.has(trackKey(e.video_id, e.codec, e.bitrate)))
+  if (out.length === 0) return { changed, files: [] }
+  const gone: ManifestEntry[] = []
+  for (const e of out) {
+    e.playlistIds = e.playlistIds.filter((p) => p !== key)
+    if (e.playlistIds.length === 0) gone.push(e)
+  }
+  m.tracks = m.tracks.filter((e) => !gone.includes(e))
+  if (collectionTracks(m, key).length === 0) delete m.playlists[key]
+  return { changed: true, files: onlyTheirs(gone, m.tracks) }
 }
 
 // ── Reconciling with the disk ────────────────────────────────────────────────

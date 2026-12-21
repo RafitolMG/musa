@@ -62,7 +62,7 @@ export default function LikedSongsPage() {
         meta={[t('common.tracks', { n: items.length }), duration(items.map((x) => x.duration_sec))]}
         actions={
           items.length > 0 ? (
-            <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id="liked" name={t('playlist.liked')} tracks={offlineRows} />} />
+            <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id="liked" name={t('playlist.liked')} tracks={offlineRows} mirror={!!lib.data} />} />
           ) : undefined
         }
       />

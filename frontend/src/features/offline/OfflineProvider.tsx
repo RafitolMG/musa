@@ -38,6 +38,7 @@ import {
   isMisnamed,
   leftovers,
   listOrder,
+  mirrorCollection,
   misnamed,
   otherBytes as othersSize,
   otherKeys,
@@ -86,6 +87,10 @@ type OfflineCtx = {
     tracks: PlaylistTrackRow[],
   ) => Promise<DownloadResult>
   removePlaylist: (playlistId: string) => Promise<void>
+  /** Keep a saved playlist as its list is now (see mirrorCollection): name,
+   *  order, and without the songs taken out of it. Nothing when it isn't
+   *  saved. */
+  mirror: (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[]) => Promise<void>
   /** Remove every download of the signed-in account. */
   removeAll: () => Promise<void>
   /** The tracks (see trackKey) saved for this playlist or album, or null when
@@ -485,6 +490,21 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [supported, removeKeys, runExclusive],
   )
 
+  const mirror = useCallback(
+    (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[]) => runExclusive(async () => {
+      const user = uidRef.current
+      if (!supported || !user) return
+      const keys = saveable(tracks).map((t) => trackKey(t.video_id, t.codec, t.bitrate))
+      const { changed, files } = mirrorCollection(manifestRef.current, collectionKey(user, playlistId), playlistName, keys)
+      if (!changed) return
+      publish()
+      // Files first, as when removing a playlist.
+      await storage.deleteFiles(files)
+      await storage.writeManifest(manifestRef.current).catch(() => undefined)
+    }),
+    [supported, publish, runExclusive],
+  )
+
   const removeAll = useCallback(
     () => runExclusive(async () => {
       const user = uidRef.current
@@ -574,6 +594,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       progressFor,
       downloadPlaylist,
       removePlaylist,
+      mirror,
       removeAll,
       savedTracks,
       offlineTracksFor,
@@ -595,6 +616,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       progressFor,
       downloadPlaylist,
       removePlaylist,
+      mirror,
       removeAll,
       savedTracks,
       offlineTracksFor,

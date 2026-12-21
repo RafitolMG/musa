@@ -2,7 +2,7 @@
 // nativeFake): what the tab lists, and what it shows and plays once the
 // connection is gone.
 import type { Page } from '@playwright/test'
-import { byId, expect, seedPlaylist, test } from './fixtures'
+import { byId, expect, openTrackMenu, seedPlaylist, test, trackMenu, trackRow } from './fixtures'
 import { fakeNative } from './nativeFake'
 
 const main = (page: Page) => page.getByRole('main')
@@ -43,4 +43,20 @@ test('a saved playlist keeps its order on the phone', async ({ page }) => {
   await main(page).getByRole('link', { name: /Gym Rotation/ }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Gym Rotation' })).toBeVisible()
   await expect(rowTitles(page)).toHaveText(gym)
+})
+
+test('a song taken out of a saved playlist leaves the copy on the phone', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  const gone = gym[1]
+  await openTrackMenu(trackRow(page, gone))
+  await trackMenu(page).getByRole('menuitem', { name: 'Remove from this playlist' }).click()
+  await expect(trackRow(page, gone)).toHaveCount(0)
+  await expect(main(page).getByRole('button', { name: 'Remove offline copy' })).toBeVisible()
+  await expect
+    .poll(() => [...fake.files.keys()].filter((f) => f.includes(seedPlaylist('gym').track_ids[1]) && f.endsWith('.mp3')), { timeout: 10_000 })
+    .toEqual([])
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(rowTitles(page)).toHaveText(gym.filter((t) => t !== gone))
 })

@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { useIsMutating } from '@tanstack/react-query'
 import { ArrowDownToLine, CircleCheck, LoaderCircle } from 'lucide-react'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { useT, type TFn } from '@/shared/i18n'
@@ -13,6 +15,10 @@ const WHY: Record<SaveFailure, 'offline.noSpace' | 'offline.noConnection'> = {
 
 const withReason = (t: TFn, message: string, reason: SaveFailure | null) => (reason ? `${message} — ${t(WHY[reason])}` : message)
 
+// A saved copy follows its list after this long without changes, so a quick
+// undo, or a reorder made in steps, isn't followed half-way.
+const MIRROR_DELAY_MS = 2_000
+
 /** Save a playlist or album on the device (phone apps only). Removing asks
  *  through an undo-style toast rather than a second button. Done means saved
  *  for this one: the same songs saved for another playlist don't count. */
@@ -21,15 +27,31 @@ export function OfflineDownloadButton({
   name,
   tracks,
   onRemoved,
+  mirror = false,
 }: {
   id: string
   name: string
   tracks: PlaylistTrackRow[]
   onRemoved?: () => void
+  /** `tracks` is the list as the server has it: a saved copy follows it, and
+   *  a song taken out of the list leaves the device. Not for an album, whose
+   *  songs depend on what YouTube Music matched this time. */
+  mirror?: boolean
 }) {
   const t = useT()
   const off = useOffline()
   const toast = useToast()
+  const list = mirror && off.supported ? tracks.map((x) => trackKey(x.video_id, x.codec, x.bitrate)).join() : ''
+  // A like or a removal shows before the server takes it, and goes back if it
+  // fails: the copy waits for the list to settle.
+  const settling = useIsMutating() > 0
+  useEffect(() => {
+    if (!list || settling) return
+    const timer = setTimeout(() => void off.mirror(id, name, tracks).catch(() => undefined), MIRROR_DELAY_MS)
+    return () => clearTimeout(timer)
+    // The list's songs, not each new array of them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, id, name, settling])
   if (!off.supported) return null
 
   const real = tracks.filter((x) => x.codec !== 'preview')
