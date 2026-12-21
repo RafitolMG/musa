@@ -37,10 +37,12 @@ import {
   failureOf,
   isMisnamed,
   leftovers,
+  listOrder,
   misnamed,
   otherBytes as othersSize,
   otherKeys,
   pruneMissing,
+  saveable,
   serverRefused,
   trackKey,
   unusedFiles,
@@ -343,9 +345,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       // Rejects if the session/connection is gone. Nothing is registered yet, so
       // the caller is responsible for surfacing it — see OfflineDownloadButton.
       await ensureMediaToken() // so trackStreamUrl carries the media token
-      manifestRef.current.playlists[key] = { name: playlistName, user, id: playlistId }
-      // Previews aren't real DB tracks — they can't be streamed offline.
-      const real = tracks.filter((t) => t.codec !== 'preview')
+      const real = saveable(tracks)
+      const order = real.map((t) => trackKey(t.video_id, t.codec, t.bitrate))
+      manifestRef.current.playlists[key] = { name: playlistName, user, id: playlistId, order }
+      const added = manifestRef.current.tracks.length
       setActive((a) => ({ ...a, [key]: { done: 0, total: real.length } }))
 
       try {
@@ -442,6 +445,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         }
         await Promise.all(Array.from({ length: Math.min(3, real.length) }, worker))
         await saving
+        listOrder(manifestRef.current, added, order)
 
         if (collectionTracks(manifestRef.current, key).length === 0) delete manifestRef.current.playlists[key]
         await storage.writeManifest(manifestRef.current)

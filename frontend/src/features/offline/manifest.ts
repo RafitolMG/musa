@@ -40,8 +40,10 @@ export type ManifestEntry = {
 }
 
 /** A downloaded playlist or album. `user` and `id` are missing on the ones
- *  saved before downloads belonged to an account. */
-export type CollectionMeta = { name: string; user?: string; id?: string }
+ *  saved before downloads belonged to an account. `order`: its songs (see
+ *  trackKey) in the order of the list, missing on the ones saved before it was
+ *  kept. */
+export type CollectionMeta = { name: string; user?: string; id?: string; order?: string[] }
 
 export type Manifest = {
   tracks: ManifestEntry[]
@@ -146,7 +148,7 @@ export function claimUnowned(m: Manifest, user: string): boolean {
     const next = collectionKey(user, key)
     renamed.set(key, next)
     delete m.playlists[key]
-    m.playlists[next] = { name: meta.name, user, id: key }
+    m.playlists[next] = { ...meta, user, id: key }
   }
   if (renamed.size === 0) return false
   for (const e of m.tracks) {
@@ -165,8 +167,37 @@ export function userTracks(m: Manifest, user: string): ManifestEntry[] {
   return m.tracks.filter((e) => e.playlistIds.some((p) => mine.has(p)))
 }
 
+/** A collection's tracks in the order of its list. On disk they are in the
+ *  order their transfers ended, and one saved earlier for another list is
+ *  wherever it was then. */
 export function collectionTracks(m: Manifest, key: string): ManifestEntry[] {
-  return m.tracks.filter((e) => e.playlistIds.includes(key))
+  const tracks = m.tracks.filter((e) => e.playlistIds.includes(key))
+  const order = m.playlists[key]?.order
+  if (!order) return tracks
+  const at = new Map(order.map((k, i) => [k, i]))
+  const place = (e: ManifestEntry) => at.get(trackKey(e.video_id, e.codec, e.bitrate)) ?? order.length
+  return tracks.sort((a, b) => place(a) - place(b))
+}
+
+/** Put the tracks one save added (from `from` on) in the order of its list,
+ *  which is the order the downloads show in. */
+export function listOrder(m: Manifest, from: number, order: string[]): void {
+  const at = new Map(order.map((k, i) => [k, i]))
+  const place = (e: ManifestEntry) => at.get(trackKey(e.video_id, e.codec, e.bitrate)) ?? order.length
+  m.tracks.push(...m.tracks.splice(from).sort((a, b) => place(a) - place(b)))
+}
+
+/** What of a list can be saved: no previews, which aren't in the catalog, and
+ *  each song once. An album can list one twice (two of its tracks matched to
+ *  the same song by title), and two transfers would write the same file. */
+export function saveable<T extends { video_id: string; codec: string; bitrate: string }>(tracks: readonly T[]): T[] {
+  const seen = new Set<string>()
+  return tracks.filter((t) => {
+    const k = trackKey(t.video_id, t.codec, t.bitrate)
+    if (t.codec === 'preview' || seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
 }
 
 export type UserCollection = { key: string; id: string; name: string; trackCount: number }

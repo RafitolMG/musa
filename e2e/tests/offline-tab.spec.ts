@@ -1,0 +1,46 @@
+// Library → Offline, the phone app's downloads, with the plugins faked (see
+// nativeFake): what the tab lists, and what it shows and plays once the
+// connection is gone.
+import type { Page } from '@playwright/test'
+import { byId, expect, seedPlaylist, test } from './fixtures'
+import { fakeNative } from './nativeFake'
+
+const main = (page: Page) => page.getByRole('main')
+const gym = seedPlaylist('gym').track_ids.map((id) => byId(id).title)
+
+async function saveOffline(page: Page, path: string) {
+  await page.goto(path)
+  await main(page).getByRole('button', { name: /^Save offline/ }).click()
+  await expect(main(page).getByRole('button', { name: 'Remove offline copy' })).toBeVisible({ timeout: 20_000 })
+}
+
+/** Library → Offline, the way there in the app (no reload: the page is the
+ *  app's, and with no connection there is nothing to reload it from). */
+async function openOfflineTab(page: Page) {
+  await page.getByRole('link', { name: 'Library' }).first().click()
+  await page.getByRole('tab', { name: 'Offline' }).click()
+}
+
+const rows = (page: Page) => main(page).locator('li.track-row')
+const rowTitles = (page: Page) => rows(page).locator('.track-title')
+
+/** A new start of the app, which hasn't asked the server for anything the
+ *  library shows yet. */
+async function restart(page: Page) {
+  await page.goto('/settings')
+  await expect(page.getByRole('heading', { name: 'Offline storage' })).toBeVisible()
+}
+
+test('a saved playlist keeps its order on the phone', async ({ page }) => {
+  const fake = await fakeNative(page)
+  // The first song lands last, as a slow transfer does.
+  fake.delay(`/track/${seedPlaylist('gym').track_ids[0]}/stream`, 1500)
+  await saveOffline(page, '/playlists/pl-gym')
+  await restart(page)
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(rowTitles(page)).toHaveText(gym)
+  await main(page).getByRole('link', { name: /Gym Rotation/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Gym Rotation' })).toBeVisible()
+  await expect(rowTitles(page)).toHaveText(gym)
+})
