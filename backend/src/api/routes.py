@@ -1265,7 +1265,7 @@ def start_playlist_download(
                         album_artist=meta.get('album_artist') or entry.get('album_artist'),
                         release_year=meta.get('release_year') or entry.get('release_year'),
                         duration_sec=entry.get('duration_sec'),
-                        thumbnail_url=entry.get('thumbnail'),
+                        thumbnail_url=meta.get('thumbnail') or entry.get('thumbnail'),
                         source_url=entry.get('url') or f"https://www.youtube.com/watch?v={video_id}",
                         file_path=dest_path,
                         file_size=file_size,
@@ -1595,7 +1595,7 @@ def start_tracklist_import(
                         album_artist=meta.get('album_artist'),
                         release_year=meta.get('release_year'),
                         duration_sec=match.duration or w.duration_sec,
-                        thumbnail_url=f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+                        thumbnail_url=meta.get('thumbnail') or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
                         source_url=f"https://www.youtube.com/watch?v={video_id}",
                         file_path=dest_path, file_size=file_size, sha256=None,
                     )
