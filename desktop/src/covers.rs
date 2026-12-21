@@ -30,6 +30,7 @@ const FRAME: Duration = Duration::from_millis(200);
 const STALE: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// A cover that failed is tried again after this, if it's still on screen.
+/// Coming back online tries them all at once (`retry_failed`).
 const RETRY: Duration = Duration::from_secs(60);
 /// Downloaded images kept to make other sizes from.
 const ORIGINALS: usize = 24;
@@ -70,7 +71,29 @@ struct Inner {
     clock: Cell<u64>,
     start: Instant,
     rev_pending: Cell<bool>,
+    /// A failure is waiting for its RETRY to ask the screen again.
+    retry_pending: Cell<bool>,
     on_rev: RefCell<Option<Box<dyn Fn()>>>,
+}
+
+/// What a cover's download brought.
+enum Fetched {
+    Image(Arc<Vec<u8>>),
+    /// An answer, but no picture: its status (the grey still is a 404).
+    Refused(u16),
+    /// No answer at all: no network, or too slow to give one.
+    Unreachable,
+}
+
+/// After a download that brought no picture (`status`, None without an
+/// answer): whether the big YT Music art rests, Google having said no to
+/// it, and whether the video has no big frame, which only a 404 says.
+/// Offline or on a timeout nothing is known about the image, and it's asked
+/// for the same way next time.
+fn after_miss(src: &str, asked: &str, status: Option<u16>) -> (bool, bool) {
+    let Some(status) = status else { return (false, false) };
+    let big = sized(asked, 544).is_some_and(|s| s != src);
+    (big, src.ends_with("/maxresdefault.jpg") && matches!(status, 404 | 410))
 }
 
 /// The same YT Music art at `size` px (`=w1080-h1080` in its URL).
@@ -198,6 +221,7 @@ impl Covers {
             clock: Cell::new(0),
             start: Instant::now(),
             rev_pending: Cell::new(false),
+            retry_pending: Cell::new(false),
             on_rev: RefCell::new(None),
         }))
     }
@@ -279,19 +303,23 @@ impl Covers {
         let api = self.0.api.borrow().clone();
         let url = src.clone();
         let job = crate::rt().spawn(async move {
-            let res = api.http.get(api.url(&url)).timeout(TIMEOUT).send().await.ok()?;
+            let Ok(res) = api.http.get(api.url(&url)).timeout(TIMEOUT).send().await else { return Fetched::Unreachable };
             if !res.status().is_success() {
-                return None;
+                return Fetched::Refused(res.status().as_u16());
             }
-            let bytes = res.bytes().await.ok()?.to_vec();
-            (!no_frame(&url, &bytes)).then(|| Arc::new(bytes))
+            match res.bytes().await {
+                Ok(bytes) if no_frame(&url, &bytes) => Fetched::Refused(404),
+                Ok(bytes) => Fetched::Image(Arc::new(bytes.to_vec())),
+                // cut off halfway: the network, not the image
+                Err(_) => Fetched::Unreachable,
+            }
         });
         let this = self.clone();
         let _ = slint::spawn_local(async move {
-            let bytes = job.await.ok().flatten();
+            let got = job.await.unwrap_or(Fetched::Unreachable);
             let waiting = this.0.fetching.borrow_mut().remove(&src).unwrap_or_default();
-            match bytes {
-                Some(bytes) => {
+            match got {
+                Fetched::Image(bytes) => {
                     {
                         let mut kept = this.0.originals.borrow_mut();
                         kept.push_back((src, bytes.clone()));
@@ -303,30 +331,70 @@ impl Covers {
                         this.make(key, bytes.clone(), letterboxed);
                     }
                 }
-                None => {
-                    // the big YT Music art refused: the 544 at once, and for a while
-                    let big = waiting.first().is_some_and(|(k, _)| sized(&k.0, 544).is_some_and(|s| s != src));
-                    if big {
-                        this.0.big_rest.set(Some(Instant::now()));
-                    }
-                    // a video with no big frame: the 480 one, at once and
-                    // for every slot and URL of that video
-                    let no_maxres = src.ends_with("/maxresdefault.jpg");
-                    if no_maxres {
-                        this.0.no_maxres.borrow_mut().insert(src);
-                    }
-                    for (key, _) in waiting {
-                        let tick = this.0.running.borrow_mut().remove(&key).unwrap_or_default();
-                        if big || no_maxres {
-                            this.0.queue.borrow_mut().insert(key, (Instant::now(), tick));
-                        } else {
-                            this.0.failed.borrow_mut().insert(key, Instant::now());
-                        }
-                    }
-                    this.pump();
-                }
+                Fetched::Refused(status) => this.missed(src, waiting, Some(status)),
+                Fetched::Unreachable => this.missed(src, waiting, None),
             }
         });
+    }
+
+    /// The sizes waiting for `src` got no picture.
+    fn missed(&self, src: String, waiting: Vec<(Key, bool)>, status: Option<u16>) {
+        let asked = waiting.first().map(|(k, _)| k.0.clone()).unwrap_or_default();
+        let (big, no_maxres) = after_miss(&src, &asked, status);
+        // the big YT Music art refused: the 544 at once, and for a while
+        if big {
+            self.0.big_rest.set(Some(Instant::now()));
+        }
+        // a video with no big frame: the 480 one, at once and for every
+        // slot and URL of that video
+        if no_maxres {
+            self.0.no_maxres.borrow_mut().insert(src);
+        }
+        let mut failed = false;
+        for (key, _) in waiting {
+            let tick = self.0.running.borrow_mut().remove(&key).unwrap_or_default();
+            if big || no_maxres {
+                self.0.queue.borrow_mut().insert(key, (Instant::now(), tick));
+            } else {
+                self.0.failed.borrow_mut().insert(key, Instant::now());
+                failed = true;
+            }
+        }
+        if failed {
+            self.retry_later();
+        }
+        self.pump();
+    }
+
+    /// Covers only ask again when `Covers.rev` moves, and a failure doesn't
+    /// move it: once RETRY is up, it's moved for them (and again later for
+    /// the ones that failed meanwhile).
+    fn retry_later(&self) {
+        if self.0.retry_pending.replace(true) {
+            return;
+        }
+        let this = self.clone();
+        slint::Timer::single_shot(RETRY, move || {
+            this.0.retry_pending.set(false);
+            this.bump();
+            if this.0.failed.borrow().values().any(|at| at.elapsed() < RETRY) {
+                this.retry_later();
+            }
+        });
+    }
+
+    /// The server is back: what failed while it wasn't loads now, not a
+    /// minute from when it failed.
+    pub fn retry_failed(&self) {
+        let any = {
+            let mut failed = self.0.failed.borrow_mut();
+            let any = !failed.is_empty();
+            failed.clear();
+            any
+        };
+        if any {
+            self.bump();
+        }
     }
 
     /// One size of an image that's here.
@@ -407,7 +475,7 @@ impl Covers {
 
 #[cfg(test)]
 mod tests {
-    use super::{bucket, decode, no_frame, small, source};
+    use super::{after_miss, bucket, decode, no_frame, small, source, Covers, Key, PARALLEL};
 
     fn png(w: u32, h: u32) -> Vec<u8> {
         let mut out = std::io::Cursor::new(vec![]);
@@ -528,5 +596,90 @@ mod tests {
         // the media controls keep the big frame the server has
         let frame = "https://i.ytimg.com/vi/vashJEQx5fE/maxresdefault.jpg";
         assert_eq!(small(frame), frame);
+    }
+
+    fn cache() -> Covers {
+        Covers::new(crate::api::Api::new("http://127.0.0.1:9", None))
+    }
+
+    /// Every download slot taken: what's asked for waits in the queue.
+    fn busy(c: &Covers) {
+        for i in 0..PARALLEL {
+            c.0.running.borrow_mut().insert((format!("busy{i}"), 64), 0);
+        }
+    }
+
+    fn missed(c: &Covers, src: &str, key: &Key, status: Option<u16>) {
+        c.0.running.borrow_mut().insert(key.clone(), 1);
+        c.missed(src.to_string(), vec![(key.clone(), false)], status);
+    }
+
+    #[test]
+    fn only_an_answer_says_a_video_has_no_big_frame() {
+        let max = "https://i.ytimg.com/vi/abc/maxresdefault.jpg";
+        assert_eq!(after_miss(max, max, Some(404)), (false, true));
+        assert_eq!(after_miss(max, max, None), (false, false));
+        // a hiccup of theirs says nothing about the video
+        assert_eq!(after_miss(max, max, Some(503)), (false, false));
+        assert_eq!(after_miss(max, max, Some(429)), (false, false));
+        let big = "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj";
+        assert_eq!(after_miss(big, big, Some(429)), (true, false));
+        assert_eq!(after_miss(big, big, None), (false, false));
+        // the 544 itself refused: nothing smaller to rest on
+        let at544 = "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj";
+        assert_eq!(after_miss(at544, big, Some(429)), (false, false));
+    }
+
+    #[test]
+    fn a_big_frame_that_failed_offline_is_still_the_big_frame() {
+        let c = cache();
+        busy(&c);
+        let max = "https://i.ytimg.com/vi/abc/maxresdefault.jpg";
+        let key: Key = (max.to_string(), 512);
+        missed(&c, max, &key, None);
+        assert!(c.0.no_maxres.borrow().is_empty(), "no answer isn't a 404");
+        assert!(c.0.failed.borrow().contains_key(&key));
+    }
+
+    #[test]
+    fn what_failed_offline_loads_once_back() {
+        let c = cache();
+        busy(&c);
+        let url = "https://i.ytimg.com/vi/abc/hqdefault.jpg";
+        let key: Key = (url.to_string(), 256);
+        missed(&c, url, &key, None);
+        // nothing moves `Covers.rev` for a failure: RETRY has to
+        assert!(c.0.retry_pending.get());
+        let _ = c.get(url, 256);
+        assert!(!c.0.queue.borrow().contains_key(&key), "inside RETRY");
+        // the server came back: asked again at once
+        c.retry_failed();
+        assert!(c.0.rev_pending.get(), "the screen asks again");
+        let _ = c.get(url, 256);
+        assert!(c.0.queue.borrow().contains_key(&key));
+    }
+
+    #[test]
+    fn a_video_without_a_big_frame_takes_the_480_at_once() {
+        let c = cache();
+        busy(&c);
+        let max = "https://i.ytimg.com/vi/abc/maxresdefault.jpg";
+        let key: Key = (max.to_string(), 512);
+        missed(&c, max, &key, Some(404));
+        assert!(c.0.no_maxres.borrow().contains(max));
+        assert!(c.0.queue.borrow().contains_key(&key));
+        assert!(c.0.failed.borrow().is_empty());
+    }
+
+    #[test]
+    fn music_art_rests_only_when_google_says_no() {
+        let c = cache();
+        busy(&c);
+        let big = "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj";
+        let key: Key = (big.to_string(), 768);
+        missed(&c, big, &key, None);
+        assert!(c.big_ok(), "offline isn't a 429");
+        missed(&c, big, &key, Some(429));
+        assert!(!c.big_ok());
     }
 }

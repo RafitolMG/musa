@@ -719,8 +719,12 @@ impl App {
                 }
                 Ok(_) => app.video_failed(&id, String::new()),
                 Err(e) => {
-                    app.video_failed(&id, e.message.clone());
-                    app.toast_error(&if e.message.is_empty() { app.t("track.downloadFailed") } else { e.message });
+                    let error = e.words(app.t("track.downloadFailed"));
+                    app.video_failed(&id, error.clone());
+                    app.toast_error(&error);
+                    if e.offline() || e.unavailable() {
+                        app.set_offline(true);
+                    }
                 }
             }
         });

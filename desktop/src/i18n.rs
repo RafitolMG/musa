@@ -109,4 +109,10 @@ mod tests {
         assert_eq!(t("en", "nav.home", &[]), "Home");
         assert_eq!(t("en", "no.such.key", &[]), "no.such.key");
     }
+
+    #[test]
+    fn the_queue_that_couldnt_go_on_has_its_words() {
+        assert_eq!(t("es", "player.radioFailed", &[]), "No se ha podido continuar la cola");
+        assert_eq!(t("en", "player.radioFailed", &[]), "Couldn't continue the queue");
+    }
 }
