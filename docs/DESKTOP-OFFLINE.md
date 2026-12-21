@@ -1,0 +1,144 @@
+# Offline mode in the desktop app
+
+Songs saved on the computer to listen without a connection (on the train). It
+behaves as the phone's offline mode (frontend/src/features/offline), so both
+read the same: what can be saved, how a saved copy follows its list, what
+«Liberar espacio» frees.
+
+## What can be saved
+
+| What | Where | Collection id |
+| --- | --- | --- |
+| A playlist | its page, next to shuffle | the playlist's id |
+| An album | its page | `album:<title>\|<artist>` (lowercase, as the phone) |
+| Me gusta | its page | `liked` |
+| One song | the track menu (⋯ / right-click) | `songs` |
+
+Only songs in the catalog (no previews), each once. The file is the one the
+server keeps for that row: `/api/track/{id}/stream?codec&bitrate`, the same
+request the player makes, with the session cookie (the desktop has no media
+token: its requests carry the cookie, which `media_user` accepts). The desktop
+has no quality setting; the phone has none either.
+
+## Files
+
+```
+<data dir>/ytdl/offline/<uid>/        (offline.dev/ for a YTDL_URL run)
+  manifest.json                        what is saved
+  manifest.json.next                   written first, then renamed over it
+  manifest.json.<ms>.broken            an unreadable copy, set aside
+  pending.json                         saves that were cut short
+  <vid>__<codec>__<bitrate>.<ext>      audio (mp3, m4a, flac)
+  <vid>.jpg                            square cover, shared by a video's copies
+  *.part                               a transfer on its way
+```
+
+The data dir is `dirs::data_dir()`: `~/.local/share` on Linux, `%APPDATA%` on
+Windows, `~/Library/Application Support` on macOS. `<uid>` is the account's
+`user_id` from whoami (kept in the settings, so it is known offline). One
+directory per account: nobody sees, plays or removes another's copies; the
+library tab offers to delete the other accounts' folders.
+
+### manifest.json
+
+The phone's shape (`ManifestEntry`, `CollectionMeta`), without `user`:
+
+```json
+{
+  "tracks": [{
+    "video_id": "…", "codec": "mp3", "bitrate": "320",
+    "title": "…", "artist": "…", "album": "…", "album_artist": "…",
+    "release_year": 2019, "duration_sec": 201.5,
+    "thumbnail_url": "…", "source_url": "…",
+    "audioFile": "<vid>__mp3__320.mp3", "coverFile": "<vid>.jpg",
+    "coverChecked": true, "bytes": 8061234,
+    "playlistIds": ["liked", "a1b2…"]
+  }],
+  "playlists": {
+    "a1b2…": { "name": "Tren", "id": "a1b2…", "order": ["<vid>|mp3|320", …] }
+  }
+}
+```
+
+A track is reference-counted by `playlistIds`: its files go when no collection
+holds it. `order` keeps the list's order (the tracks themselves are in the
+order their transfers ended).
+
+Written atomically: `manifest.json.next`, then renamed over `manifest.json`.
+On Windows a rename over a file another process has open (an antivirus, the
+indexer) fails with a sharing error, so it is tried again a few times; if it
+still fails the `.next` stays, and the next read prefers a whole `.next` to the
+main file, as the phone does. A copy that doesn't parse is renamed to
+`.broken` instead of being overwritten, read back on later starts and merged.
+
+## Saving
+
+One save at a time, in order (the phone's `runExclusive`), with 3 transfers at
+once inside it. For each song:
+
+1. Already on disk for another collection: only the id is added.
+2. Otherwise the audio streams to `<name>.part`, renamed when complete.
+3. The cover, best effort: YouTube Music's square art at 544 px (the size
+   Google keeps cached; a 429 from Google rests it 10 minutes), else the
+   biggest i.ytimg frame: `maxresdefault`, `sddefault`, `hqdefault`, skipping a
+   404 and the 120×90 grey placeholder. Cropped square (a 4:3 frame loses its
+   black bars first) and saved as JPEG, so a list shows it as is.
+4. The entry goes into the manifest, saved every 5 songs and at the end.
+
+Stops: a full disk stops the save at once (the partial file is deleted);
+three failed transfers in a row (no connection) stop it too. The toast says
+how many weren't saved and why, in the phone's words.
+
+Cut short (the app closed, the network gone): the save is listed in
+`pending.json` from its start until it ends, and is resumed at the next start
+and when the server is back. The songs already saved are only referenced
+again. At start, `*.part` files are deleted, entries whose audio is gone are
+dropped, and our files written after the manifest was last saved that it
+doesn't name are deleted (the phone's `leftovers`); older unnamed files are
+kept, since a lost manifest must never cost the downloads, and count as
+«Sin usar».
+
+## A saved copy follows its list
+
+When a saved playlist or Me gusta is loaded online, its copy takes the list's
+name and order, and the songs taken out of the list leave the computer (unless
+another collection holds them). Songs added to the list aren't fetched: the
+button shows the copy as partial, and saving again fetches what's missing.
+Albums aren't followed (their songs depend on what YouTube Music matched).
+Deleting a playlist deletes its copy.
+
+## Playing
+
+A global index (video+codec+bitrate → audio and cover paths) is read by the
+player when it opens a song: a saved one plays from its file, online too, and
+shows its saved cover; the system media controls (MPRIS, SMTC, Now Playing)
+get it as a `file://` URL. Covers in rows of saved songs come from disk too
+(`file://` URLs, read by covers.rs without the network).
+
+Offline the queue plays as usual (next, previous, shuffle, repeat); at its end
+the engine isn't asked for more and the player stops. A song that isn't saved
+fails to load as before.
+
+## UI
+
+- Library → «Sin conexión»: the space used, «Liberar espacio sin usar» and
+  «Borrar descargas» (and the other accounts' folders when there are any);
+  Playlists (Me gusta first), Álbumes and the saved songs. A card opens the
+  saved copy, which plays with no server.
+- A collection page's button: save, progress (`12/40`), saved (✓; pressing it
+  asks to remove the copy, with a toast as on the phone). Partly saved: the
+  save key again, its tip with the count.
+- Rows of saved songs carry a small mark next to the artist.
+- Started with no server, the app opens the tab instead of Home when
+  something is saved, and the shell's «Sin conexión» leads there.
+
+## Code
+
+- `src/offline/manifest.rs`: the manifest's model and rules, no IO (tests).
+- `src/offline/store.rs`: the directory: read, atomic write, listing, cleanup
+  (tests on temp dirs, Windows rename included).
+- `src/offline/cover.rs`: which cover to fetch and the square crop (tests).
+- `src/offline/fetch.rs`: one save: transfers, covers, stops.
+- `src/offline/mod.rs`: paths and the index the player reads.
+- `src/pages/offline.rs`: the app's side: jobs, the tab, the buttons, the
+  menu entries, mirroring.
