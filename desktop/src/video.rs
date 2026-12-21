@@ -246,9 +246,14 @@ pub fn command(p: &Player, media: Media, title: &str, opts: Opts) -> (OsString, 
     if !matches!(p.how, How::OpenApp(_)) {
         match p.kind {
             Kind::Mpv => {
-                // a window at once, while the stream loads, and no yt-dlp
-                // on a URL that's MUSA's own
-                args.push("--force-window=immediate".into());
+                // A window even if the video track fails, but only once the
+                // video is there. With "immediate" mpv draws an empty frame
+                // before the stream loads; on NVIDIA under Wayland the driver
+                // then holds the surface's color management object, mpv asks
+                // for its own when the video starts, the compositor drops the
+                // connection and mpv closes a second after opening.
+                args.push("--force-window=yes".into());
+                // no yt-dlp on a URL that's MUSA's own
                 args.push("--ytdl=no".into());
                 if !title.is_empty() {
                     args.push(format!("--force-media-title={title}").into());
@@ -517,7 +522,7 @@ mod tests {
     fn each_player_gets_the_title_its_own_way() {
         let url = "https://musa.example/api/video/abc/p/tok/master.m3u8?single=1&max_height=1080";
         let mpv = Player { kind: Kind::Mpv, how: How::Exe("/usr/bin/mpv".into()) };
-        assert_eq!(line(&mpv, Media::Url(url), "A title"), ["/usr/bin/mpv", "--force-window=immediate", "--ytdl=no", "--force-media-title=A title", url]);
+        assert_eq!(line(&mpv, Media::Url(url), "A title"), ["/usr/bin/mpv", "--force-window=yes", "--ytdl=no", "--force-media-title=A title", url]);
         let vlc = Player { kind: Kind::Vlc, how: How::Exe(r"C:\Program Files\VideoLAN\VLC\vlc.exe".into()) };
         assert_eq!(line(&vlc, Media::Url(url), "A title"), [r"C:\Program Files\VideoLAN\VLC\vlc.exe", "--meta-title=A title", url]);
         let iina = Player { kind: Kind::Iina, how: How::Exe("/Applications/IINA.app/Contents/MacOS/iina-cli".into()) };
@@ -546,7 +551,7 @@ mod tests {
         let file = Path::new("/home/u/Vídeos/My video.mp4");
         assert_eq!(
             line(&mpv, Media::File(file), "My video"),
-            ["/usr/bin/flatpak", "run", "--file-forwarding", "io.mpv.Mpv", "--force-window=immediate", "--ytdl=no", "--force-media-title=My video", "@@", "/home/u/Vídeos/My video.mp4", "@@"]
+            ["/usr/bin/flatpak", "run", "--file-forwarding", "io.mpv.Mpv", "--force-window=yes", "--ytdl=no", "--force-media-title=My video", "@@", "/home/u/Vídeos/My video.mp4", "@@"]
         );
         let vlc = Player { kind: Kind::Vlc, how: How::Flatpak { flatpak: "/usr/bin/flatpak".into(), app: "org.videolan.VLC" } };
         assert_eq!(line(&vlc, Media::Url("https://x/m.m3u8"), ""), ["/usr/bin/flatpak", "run", "org.videolan.VLC", "https://x/m.m3u8"]);
@@ -559,11 +564,11 @@ mod tests {
         let mpv = Player { kind: Kind::Mpv, how: How::Exe("/usr/bin/mpv".into()) };
         assert_eq!(
             line_with(&mpv, Media::Url(url), "T", opts),
-            ["/usr/bin/mpv", "--force-window=immediate", "--ytdl=no", "--force-media-title=T", "--start=754", "--input-ipc-server=/run/user/1000/musa-mpv-1-1.sock", url]
+            ["/usr/bin/mpv", "--force-window=yes", "--ytdl=no", "--force-media-title=T", "--start=754", "--input-ipc-server=/run/user/1000/musa-mpv-1-1.sock", url]
         );
         let pipe = Opts { start: 0.0, ipc: Some(r"\\.\pipe\musa-mpv-1-1") };
         let win = Player { kind: Kind::Mpv, how: How::Exe(r"C:\mpv\mpv.exe".into()) };
-        assert_eq!(line_with(&win, Media::Url(url), "", pipe), [r"C:\mpv\mpv.exe", "--force-window=immediate", "--ytdl=no", r"--input-ipc-server=\\.\pipe\musa-mpv-1-1", url]);
+        assert_eq!(line_with(&win, Media::Url(url), "", pipe), [r"C:\mpv\mpv.exe", "--force-window=yes", "--ytdl=no", r"--input-ipc-server=\\.\pipe\musa-mpv-1-1", url]);
         let vlc = Player { kind: Kind::Vlc, how: How::Exe("/usr/bin/vlc".into()) };
         assert_eq!(line_with(&vlc, Media::Url(url), "T", opts), ["/usr/bin/vlc", "--meta-title=T", "--start-time=754", url]);
         let iina = Player { kind: Kind::Iina, how: How::Exe("/Applications/IINA.app/Contents/MacOS/iina-cli".into()) };
@@ -576,6 +581,24 @@ mod tests {
         assert!(follows(&mpv) && !follows(&vlc) && !follows(&iina));
         // under a second is the start
         assert_eq!(line_with(&vlc, Media::Url(url), "", Opts { start: 0.6, ipc: None }), ["/usr/bin/vlc", url]);
+    }
+
+    /// 1.0.21 on NVIDIA + Hyprland: "wp_color_manager_v1: CM Surface already
+    /// exists" and mpv gone a second in, for every video, saved ones too.
+    #[test]
+    fn mpv_opens_its_window_with_the_video_not_before() {
+        let opts = Opts { start: 433.0, ipc: Some("/run/user/1000/musa-mpv-1-1.sock") };
+        let players = [
+            Player { kind: Kind::Mpv, how: How::Exe("/usr/bin/mpv".into()) },
+            Player { kind: Kind::Mpv, how: How::Flatpak { flatpak: "/usr/bin/flatpak".into(), app: "io.mpv.Mpv" } },
+        ];
+        for p in &players {
+            for media in [Media::Url("https://x/m.m3u8?single=1"), Media::File(Path::new("/home/u/v.mp4"))] {
+                let args = line_with(p, media, "T", opts);
+                let windows: Vec<&String> = args.iter().filter(|a| a.starts_with("--force-window")).collect();
+                assert_eq!(windows, ["--force-window=yes"], "{args:?}");
+            }
+        }
     }
 
     #[test]
