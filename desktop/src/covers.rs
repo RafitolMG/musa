@@ -15,8 +15,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const BUDGET: usize = 48 * 1024 * 1024;
-const BUCKETS: [u32; 8] = [64, 96, 128, 192, 256, 384, 512, 768];
+/// Decoded covers kept. A 768 px slot holds a 720×720 frame, 2 MB: the
+/// six-column grid filling a 4K screen at 1.6 shows 24 of them, 48 MB, so
+/// this leaves as much again for what just scrolled away.
+const BUDGET: usize = 96 * 1024 * 1024;
+/// Sizes covers are made at. `HQ` is all the 480×360 still has: a slot up to
+/// it never needs the big frame (a collage tile in a 4K grid is about 260 px).
+const BUCKETS: [u32; 9] = [64, 96, 128, 192, 256, HQ, 384, 512, 768];
 /// Downloads at once.
 const PARALLEL: usize = 8;
 /// Asks this close together count as the same frame, served top to bottom.
@@ -36,6 +41,9 @@ const WIDE: &str = "#16x9";
 /// fails, the 544 for this long.
 const BIG: u32 = 768;
 const BIG_REST: Duration = Duration::from_secs(600);
+/// Rows of picture in the 480×360 still: a square slot bigger than this
+/// takes the 1280×720 one.
+const HQ: u32 = 270;
 
 type Key = (String, u32);
 
@@ -56,7 +64,7 @@ struct Inner {
     fetching: RefCell<HashMap<String, Vec<(Key, bool)>>>,
     originals: RefCell<VecDeque<(String, Arc<Vec<u8>>)>>,
     big_rest: Cell<Option<Instant>>,
-    /// Videos with no 1280×720 frame: the 480 one for them.
+    /// maxresdefault URLs the video doesn't have: the 480 one for them.
     no_maxres: RefCell<std::collections::HashSet<String>>,
     bytes: Cell<usize>,
     clock: Cell<u64>,
@@ -84,10 +92,11 @@ pub fn small(url: &str) -> String {
 }
 
 /// i.ytimg.com frames are 16:9; slots are square. Small ones take the
-/// bar-free 320×180 frame, big ones the 480×360 one (letterboxed: its 16:9
-/// picture is the middle 270 rows). A whole frame (`wide`, `px` across)
-/// takes the 320 one up to its width, and the 1280×720 one drawn big where
-/// the video has one (`maxres`). YT Music art comes at 544 px but where it's
+/// bar-free 320×180 frame, bigger ones the 480×360 one (letterboxed: its 16:9
+/// picture is the middle 270 rows), and past those 270 px the 1280×720 one,
+/// whose middle 720×720 is the art, where the video has one (`maxres`). A
+/// whole frame (`wide`, `px` across) takes the 320 one up to its width, and
+/// the 1280×720 one drawn big. YT Music art comes at 544 px but where it's
 /// drawn bigger. Anything else passes through.
 fn source(url: &str, px: u32, big: bool, wide: bool, maxres: bool) -> (String, bool) {
     if !(big && px >= BIG) {
@@ -100,7 +109,7 @@ fn source(url: &str, px: u32, big: bool, wide: bool, maxres: bool) -> (String, b
         if let Some(id) = rest.split('/').next() {
             return if px <= if wide { 320 } else { 192 } {
                 (format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"), false)
-            } else if wide && maxres && px >= BIG {
+            } else if maxres && if wide { px >= BIG } else { px > HQ } {
                 (format!("https://i.ytimg.com/vi/{id}/maxresdefault.jpg"), false)
             } else {
                 (format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"), true)
@@ -108,6 +117,26 @@ fn source(url: &str, px: u32, big: bool, wide: bool, maxres: bool) -> (String, b
         }
     }
     (url.to_string(), false)
+}
+
+/// i.ytimg.com answers a size the video doesn't have with a 404 and a grey
+/// 120×90 still. Should that still ever come with a 200, it isn't the frame
+/// either, and neither is something that won't read as an image.
+fn no_frame(src: &str, bytes: &[u8]) -> bool {
+    if !src.ends_with("/maxresdefault.jpg") {
+        return false;
+    }
+    let size = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    !size.is_some_and(|(w, _)| w > 120)
+}
+
+/// Physical px a cover drawn `logical` px across is made at.
+fn bucket(logical: i32, scale: f32) -> u32 {
+    if logical == 0 {
+        return 0;
+    }
+    let want = (logical.max(16) as f32 * scale).ceil() as u32;
+    BUCKETS.iter().copied().find(|b| *b >= want).unwrap_or(*BUCKETS.last().unwrap())
 }
 
 /// Size 0 is the now-playing backdrop: a few pixels of the art, blurred
@@ -190,9 +219,7 @@ impl Covers {
         if url.is_empty() {
             return Image::default();
         }
-        let want = (logical.max(16) as f32 * self.0.scale.get()).ceil() as u32;
-        let px = if logical == 0 { 0 } else { BUCKETS.iter().copied().find(|b| *b >= want).unwrap_or(*BUCKETS.last().unwrap()) };
-        let key = (url.to_string(), px);
+        let key = (url.to_string(), bucket(logical, self.0.scale.get()));
         let tick = self.0.clock.get() + 1;
         self.0.clock.set(tick);
         if let Some(e) = self.0.map.borrow_mut().get_mut(&key) {
@@ -236,8 +263,10 @@ impl Covers {
             Some(u) => (u, true),
             None => (key.0.as_str(), false),
         };
-        let maxres = !self.0.no_maxres.borrow().contains(url);
-        let (src, letterboxed) = source(url, key.1, self.big_ok(), wide, maxres);
+        let (mut src, mut letterboxed) = source(url, key.1, self.big_ok(), wide, true);
+        if self.0.no_maxres.borrow().contains(&src) {
+            (src, letterboxed) = source(url, key.1, self.big_ok(), wide, false);
+        }
         let kept = self.0.originals.borrow().iter().find(|(u, _)| *u == src).map(|(_, b)| b.clone());
         if let Some(bytes) = kept {
             return self.make(key, bytes, letterboxed);
@@ -254,7 +283,8 @@ impl Covers {
             if !res.status().is_success() {
                 return None;
             }
-            Some(Arc::new(res.bytes().await.ok()?.to_vec()))
+            let bytes = res.bytes().await.ok()?.to_vec();
+            (!no_frame(&url, &bytes)).then(|| Arc::new(bytes))
         });
         let this = self.clone();
         let _ = slint::spawn_local(async move {
@@ -279,12 +309,11 @@ impl Covers {
                     if big {
                         this.0.big_rest.set(Some(Instant::now()));
                     }
-                    // a video with no big frame: the 480 one, at once
+                    // a video with no big frame: the 480 one, at once and
+                    // for every slot and URL of that video
                     let no_maxres = src.ends_with("/maxresdefault.jpg");
                     if no_maxres {
-                        for (k, _) in &waiting {
-                            this.0.no_maxres.borrow_mut().insert(k.0.trim_end_matches(WIDE).to_string());
-                        }
+                        this.0.no_maxres.borrow_mut().insert(src);
                     }
                     for (key, _) in waiting {
                         let tick = this.0.running.borrow_mut().remove(&key).unwrap_or_default();
@@ -378,20 +407,67 @@ impl Covers {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, small, source};
+    use super::{bucket, decode, no_frame, small, source};
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(vec![]);
+        image::RgbaImage::new(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn jpeg(w: u32, h: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(vec![]);
+        image::RgbImage::from_pixel(w, h, image::Rgb([204, 204, 204])).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+        out.into_inner()
+    }
 
     #[test]
     fn video_frames_take_the_small_stills() {
-        assert_eq!(source("https://i.ytimg.com/vi_webp/abc/maxresdefault.webp", 96, true, false, true), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
-        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 384, true, false, true), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
+        let mq = ("https://i.ytimg.com/vi/abc/mqdefault.jpg".to_string(), false);
+        assert_eq!(source("https://i.ytimg.com/vi_webp/abc/maxresdefault.webp", 96, true, false, true), mq);
+        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 192, true, false, true), mq);
+        // the now-playing backdrop
+        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 0, true, false, true), mq);
+        // up to the 270 rows the 480 still has
+        let hq = ("https://i.ytimg.com/vi/abc/hqdefault.jpg".to_string(), true);
+        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 256, true, false, true), hq);
+        assert_eq!(source("https://i.ytimg.com/vi/abc/maxresdefault.jpg", 270, true, false, true), hq);
         let art = "https://yt3.googleusercontent.com/x=w544-h544-l90-rj";
         assert_eq!(source(art, 96, true, false, true), (art.into(), false));
+    }
+
+    #[test]
+    fn a_big_square_takes_the_big_frame() {
+        let max = ("https://i.ytimg.com/vi/vashJEQx5fE/maxresdefault.jpg".to_string(), false);
+        for px in [384, 512, 768] {
+            assert_eq!(source("https://i.ytimg.com/vi/vashJEQx5fE/maxresdefault.jpg", px, true, false, true), max);
+            assert_eq!(source("https://i.ytimg.com/vi/vashJEQx5fE/hqdefault.jpg?sqp=x", px, true, false, true), max);
+            // nothing to do with Google's 429s
+            assert_eq!(source("https://i.ytimg.com/vi_webp/vashJEQx5fE/maxresdefault.webp", px, false, false, true), max);
+            // the video has none that big
+            let hq = source("https://i.ytimg.com/vi/vashJEQx5fE/maxresdefault.jpg", px, true, false, false);
+            assert_eq!(hq, ("https://i.ytimg.com/vi/vashJEQx5fE/hqdefault.jpg".into(), true));
+        }
+    }
+
+    #[test]
+    fn sizes_round_up_to_a_bucket() {
+        // now playing at 1.6, a shelf card, a collage tile in the six-column grid
+        assert_eq!(bucket(480, 1.6), 768);
+        assert_eq!(bucket(192, 1.6), 384);
+        assert_eq!(bucket(163, 1.6), 270);
+        assert_eq!(bucket(192, 1.25), 256);
+        assert_eq!(bucket(40, 1.0), 64);
+        assert_eq!(bucket(2000, 1.0), 768);
+        assert_eq!(bucket(0, 1.6), 0);
     }
 
     #[test]
     fn a_whole_frame_takes_the_still_as_wide_as_its_drawn() {
         let url = "https://i.ytimg.com/vi/abc/hqdefault.jpg?sqp=x";
         assert_eq!(source(url, 256, true, true, true), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
+        assert_eq!(source(url, 270, true, true, true), ("https://i.ytimg.com/vi/abc/mqdefault.jpg".into(), false));
+        assert_eq!(source(url, 384, true, true, true), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
         assert_eq!(source(url, 512, true, true, true), ("https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), true));
         assert_eq!(source(url, 768, true, true, true), ("https://i.ytimg.com/vi/abc/maxresdefault.jpg".into(), false));
         // the video has none that big
@@ -400,12 +476,6 @@ mod tests {
 
     #[test]
     fn a_whole_frame_keeps_its_shape() {
-        use image::{ImageFormat, RgbaImage};
-        let png = |w, h| {
-            let mut out = std::io::Cursor::new(vec![]);
-            RgbaImage::new(w, h).write_to(&mut out, ImageFormat::Png).unwrap();
-            out.into_inner()
-        };
         // 480×360 with bars: its 480×270 picture, down to 256 across
         let frame = decode(&png(480, 360), 256, true, true).unwrap();
         assert_eq!((frame.width(), frame.height()), (256, 144));
@@ -417,11 +487,37 @@ mod tests {
     }
 
     #[test]
+    fn the_big_frame_gives_its_middle_square() {
+        let square = decode(&jpeg(1280, 720), 768, false, false).unwrap();
+        assert_eq!((square.width(), square.height()), (720, 720));
+        let square = decode(&jpeg(1280, 720), 384, false, false).unwrap();
+        assert_eq!((square.width(), square.height()), (384, 384));
+        // what the 480 still gave before
+        let square = decode(&jpeg(480, 360), 768, true, false).unwrap();
+        assert_eq!((square.width(), square.height()), (270, 270));
+    }
+
+    #[test]
+    fn the_grey_still_is_no_big_frame() {
+        let max = "https://i.ytimg.com/vi/abc/maxresdefault.jpg";
+        assert!(no_frame(max, &jpeg(120, 90)));
+        assert!(no_frame(max, &png(120, 90)));
+        assert!(no_frame(max, b"<html>nope</html>"));
+        assert!(no_frame(max, &[]));
+        assert!(!no_frame(max, &jpeg(1280, 720)));
+        // only the big one is checked
+        assert!(!no_frame("https://i.ytimg.com/vi/abc/hqdefault.jpg", &jpeg(120, 90)));
+        assert!(!no_frame("https://lh3.googleusercontent.com/abc=w120-h120", &jpeg(120, 90)));
+    }
+
+    #[test]
     fn music_art_is_big_only_where_drawn_big() {
         let big = "https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj";
         let at544 = "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj";
         assert_eq!(source(big, 96, true, false, true).0, at544);
         assert_eq!(source(big, 0, true, false, true).0, at544);
+        assert_eq!(source(big, 384, true, false, true).0, at544);
+        assert_eq!(source(big, 512, true, false, true).0, at544);
         assert_eq!(source(big, 768, true, false, true).0, big);
         // after Google said no to a big one
         assert_eq!(source(big, 768, false, false, true).0, at544);
@@ -429,5 +525,8 @@ mod tests {
         assert_eq!(small("https://lh3.googleusercontent.com/abc=s120"), "https://lh3.googleusercontent.com/abc=s120");
         assert_eq!(small("https://example.com/a=w1080-h1080"), "https://example.com/a=w1080-h1080");
         assert_eq!(small(""), "");
+        // the media controls keep the big frame the server has
+        let frame = "https://i.ytimg.com/vi/vashJEQx5fE/maxresdefault.jpg";
+        assert_eq!(small(frame), frame);
     }
 }
