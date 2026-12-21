@@ -130,7 +130,8 @@ fails to load as before.
 - A collection page's button: save, progress (`12/40`), saved (✓; pressing it
   asks to remove the copy, with a toast as on the phone). Partly saved: the
   save key again, its tip with the count.
-- Rows of saved songs carry a small mark next to the artist.
+- Rows of saved songs carry no mark, as on the phone; only their cover comes
+  from disk.
 - Started with no server, the app opens the tab instead of Home when
   something is saved, and the shell's «Sin conexión» leads there.
 

@@ -201,7 +201,6 @@ export component TrackRow inherits Rectangle {
                         opacity: Motion.reduce ? kept-in.t : Motion.ignite(kept-in.t);
                         kept := Text { text: T.tr("track.kept").to-uppercase(); font-family: Theme.pixel; font-size: 13px; color: Theme.hot-ink; }
                     }
-                    if root.item.saved: Icon { y: 2px; source: Icons.arrow-down-to-line; size: 13px; tint: Theme.cool; }
                     if !(root.item.remote && (root.item.dl == 1 || root.item.dl == 3)): Text {
                         text: root.item.sub; font-size: 13px; color: Theme.ink-lo; overflow: elide;
                         horizontal-stretch: root.item.sub2 == "" && root.item.tag == "" ? 1 : 0;
