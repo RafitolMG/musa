@@ -2,7 +2,7 @@
 // nativeFake): what the tab lists, and what it shows and plays once the
 // connection is gone.
 import type { Page } from '@playwright/test'
-import { byId, expect, liked, openTrackMenu, seedPlaylist, test, trackMenu, trackRow } from './fixtures'
+import { byId, expect, liked, nowPlaying, openTrackMenu, playerBar, seedPlaylist, test, trackMenu, trackRow } from './fixtures'
 import { fakeNative } from './nativeFake'
 
 const main = (page: Page) => page.getByRole('main')
@@ -91,4 +91,30 @@ test('a song taken out of a saved playlist leaves the copy on the phone', async 
   await fake.goOffline()
   await openOfflineTab(page)
   await expect(rowTitles(page)).toHaveText(gym.filter((t) => t !== gone))
+})
+
+test('the now-playing cover survives the saved cover being swapped for a bigger one', async ({ page }) => {
+  test.setTimeout(90_000)
+  const fake = await fakeNative(page)
+  // No square art: the saved covers are the 480×360 frames, which the phone
+  // swaps for the 1280×720 ones in the background.
+  await page.route(/\/api\/track\/[^/]+\/cover$/, (route) => route.fulfill({ json: { cover_url: null } }))
+  await saveOffline(page, '/playlists/pl-gym')
+  await openOfflineTab(page)
+  await main(page).getByRole('button', { name: `Play: ${gym[0]}`, exact: true }).click()
+  await expect(playerBar(page).title).toContainText(gym[0])
+  // The same song all along: the next one looks its cover up again anyway.
+  await playerBar(page).pause.click()
+  // The lock screen gets the cover as data, read from the file.
+  await expect.poll(() => fake.sessionArt()).toMatch(/^data:image\//)
+  const small = fake.sessionArt()
+  await expect
+    .poll(() => [...fake.files.keys()].filter((f) => /__[a-z0-9]+\.jpg$/.test(f)).length, { timeout: 60_000 })
+    .toBe(gym.length)
+  expect(fake.imageRequests.filter((u) => u.includes('maxresdefault'))).toHaveLength(gym.length)
+  await expect.poll(() => fake.sessionArt()).not.toBe(small)
+  await playerBar(page).open.click()
+  const art = nowPlaying(page).root.locator('.now-playing-art img')
+  await expect(art).toHaveAttribute('src', /__[a-z0-9]+\.jpg$/)
+  await expect.poll(() => art.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1280)
 })
