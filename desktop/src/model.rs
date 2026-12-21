@@ -19,6 +19,10 @@ fn loose_bool<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct WhoAmI {
+    // Whose songs saved for offline are whose (offline/): kept with the
+    // account, so they're there when starting with no connection.
+    #[serde(default)]
+    pub user_id: String,
     pub username: String,
     pub role: String,
     // The HomeAuth account as of the last login or refresh.

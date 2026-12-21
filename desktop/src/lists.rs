@@ -21,6 +21,8 @@ pub enum Target {
     LocalAlbum { title: String, artist: String, first: usize, len: usize },
     Genre(String),
     YtmPlaylist(String),
+    /// A collection saved on this computer (offline/): its copy.
+    Offline(String),
 }
 
 #[derive(Default)]
@@ -129,11 +131,12 @@ impl App {
             title: title.into(),
             sub: sub.into(),
             sub2: SharedString::default(),
-            cover: t.thumbnail_url.clone().into(),
+            cover: crate::offline::cover_for(t).into(),
             duration: fmt::opt_duration(t.duration_sec).into(),
             remote: !t.playable(),
             kept: t.keepable() && self.player.try_borrow().is_ok_and(|p| p.landed.contains(&t.video_id)),
             liked: t.playable() && self.is_liked(t),
+            saved: crate::offline::is_saved(t),
             dl: 0,
             pct: 0,
             dl_error: SharedString::default(),
@@ -150,7 +153,7 @@ impl App {
             id: t.video_id.clone().into(),
             title: title.into(),
             sub: sub.unwrap_or_else(|| if t.artist.is_empty() { self.unknown() } else { t.artist.clone() }).into(),
-            cover: t.thumbnail_url.clone().into(),
+            cover: crate::offline::cover_for(t).into(),
             covers: ModelRc::default(),
             label: SharedString::default(),
             accent: 0,
@@ -276,6 +279,42 @@ impl App {
                     let on = !r.remote && liked.contains(r.key.as_str());
                     if r.liked != on {
                         r.liked = on;
+                        rows.set_row_data(i, r);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Which rows are saved on this computer, on every list, after a save
+    /// or a removal. A row whose song left takes its own cover back.
+    pub fn refresh_saved(&self) {
+        let saved = crate::offline::saved_row_keys();
+        let fix = |r: &mut TrackItem, t: Option<&Track>| -> bool {
+            let on = !r.remote && saved.contains(r.key.as_str());
+            if r.saved == on {
+                return false;
+            }
+            r.saved = on;
+            if !on && r.cover.starts_with("file:") {
+                if let Some(t) = t {
+                    r.cover = t.thumbnail_url.clone().into();
+                }
+            }
+            true
+        };
+        for list in self.lists.borrow_mut().values_mut() {
+            let tracks = &list.tracks;
+            if let Some(all) = list.all.as_mut() {
+                for (i, r) in all.iter_mut().enumerate() {
+                    fix(r, tracks.get(i));
+                }
+            }
+            if let Some(rows) = &list.rows {
+                let start = if list.all.is_some() { list.start } else { 0 };
+                for i in 0..rows.row_count() {
+                    let Some(mut r) = rows.row_data(i) else { continue };
+                    if fix(&mut r, tracks.get(start + i)) {
                         rows.set_row_data(i, r);
                     }
                 }

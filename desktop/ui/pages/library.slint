@@ -2,7 +2,7 @@ import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { CardItem, TrackItem } from "../state.slint";
-import { Button, IconButton, Chip, Icon } from "../widgets/base.slint";
+import { Button, Variant, IconButton, Chip, Icon } from "../widgets/base.slint";
 import { Page, PageTitle } from "../widgets/page.slint";
 import { Section, Notice, RowSkeletons, CardGrid, CardSize, Skeleton } from "../widgets/cards.slint";
 import { FilterField, TrackRows } from "../widgets/collection.slint";
@@ -30,6 +30,18 @@ export global Lib {
     in property <bool> has-more;
     in property <bool> more-busy;
     in property <bool> importing;
+    // the offline tab: what's saved here takes (and what of it nothing uses,
+    // and other accounts' songs on this computer), the saved albums, and
+    // the title over every saved song
+    in property <string> off-mine;
+    in property <string> off-unused;
+    in property <string> off-others;
+    in property <[CardItem]> off-albums;
+    in property <string> off-albums-list;
+    in property <string> off-songs;
+    callback off-remove-all();
+    callback off-remove-unused();
+    callback off-remove-others();
     callback pick-tab(string);
     callback filtered(string);
     callback sort-menu(length, length);
@@ -62,6 +74,32 @@ export component CardGridSkeletons inherits Rectangle {
     }
 }
 
+component Figure inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 8px;
+    padding-right: 16px;
+    Text { text: root.label; font-size: 14px; color: Theme.ink-lo; vertical-alignment: center; }
+    Text { text: root.value; font-family: Theme.pixel; font-size: 18px; color: Theme.ink-hi; vertical-alignment: center; }
+}
+
+// What the songs saved here take, and the keys to free it.
+component StorageStrip inherits FlexboxLayout {
+    spacing: 8px;
+    padding-bottom: 32px;
+    cross-axis-alignment: center;
+    HorizontalLayout {
+        padding-right: 4px;
+        Icon { y: (parent.height - self.height) / 2; source: Icons.hard-drive; size: 18px; tint: Theme.cool; }
+    }
+    Figure { label: T.tr("offline.mine"); value: Lib.off-mine; }
+    if Lib.off-unused != "": Figure { label: T.tr("offline.unused"); value: Lib.off-unused; }
+    if Lib.off-others != "": Figure { label: T.tr("offline.others"); value: Lib.off-others; }
+    if Lib.off-unused != "": Button { size: "sm"; variant: Variant.ghost; icon: Icons.trash-2; text: T.tr("offline.removeUnused"); clicked => { Lib.off-remove-unused(); } }
+    if Lib.off-others != "": Button { size: "sm"; variant: Variant.ghost; icon: Icons.trash-2; text: T.tr("offline.removeOthers"); clicked => { Lib.off-remove-others(); } }
+    if Lib.cards.length + Lib.off-albums.length + Lib.count > 0: Button { size: "sm"; variant: Variant.ghost; icon: Icons.trash-2; text: T.tr("offline.removeAll"); clicked => { Lib.off-remove-all(); } }
+}
+
 component TabChip inherits Chip {
     in property <string> id;
     on: Lib.tab == self.id;
@@ -80,12 +118,14 @@ export component LibraryPage inherits Page {
     // Otherwise the web's phone layout: the tabs on top (wrapping if they
     // must), then the filter across with the sort beside it.
     tools := Rectangle {
-        property <bool> sorted: Lib.tab != "catalog";
-        property <length> tabs-w: t1.preferred-width + t2.preferred-width + t3.preferred-width + t4.preferred-width + 3 * 8px;
+        // the songs saved here are few and have nothing to sort by
+        property <bool> filtered: Lib.tab != "offline";
+        property <bool> sorted: Lib.tab != "catalog" && self.filtered;
+        property <length> tabs-w: t1.preferred-width + t2.preferred-width + t3.preferred-width + t4.preferred-width + t5.preferred-width + 4 * 8px;
         property <length> sort-w: self.sorted ? sort-box.width + 12px : 0px;
-        property <bool> one-row: Theme.sm && self.tabs-w + 12px + 240px + self.sort-w <= self.width;
+        property <bool> one-row: self.filtered && Theme.sm && self.tabs-w + 12px + 240px + self.sort-w <= self.width;
         property <length> tools-y: self.one-row ? 0px : tabs.height + 12px;
-        height: self.tools-y + 36px + 20px;
+        height: self.filtered ? self.tools-y + 36px + 20px : tabs.height + 20px;
         tabs := FlexboxLayout {
             x: 0px; y: 0px;
             width: parent.one-row ? parent.tabs-w : parent.width;
@@ -95,8 +135,10 @@ export component LibraryPage inherits Page {
             t2 := TabChip { id: "albums"; text: T.tr("library.albums"); }
             t3 := TabChip { id: "artists"; text: T.tr("library.artists"); }
             t4 := TabChip { id: "catalog"; text: T.tr("library.catalog"); }
+            t5 := TabChip { id: "offline"; text: T.tr("library.offline"); }
         }
         FilterField {
+            visible: parent.filtered;
             x: parent.one-row ? parent.width - parent.sort-w - 240px : 0px;
             y: parent.tools-y;
             width: parent.one-row ? 240px : parent.width - parent.sort-w;
@@ -150,10 +192,34 @@ export component LibraryPage inherits Page {
 
     if Lib.loading && Lib.tab == "catalog": RowSkeletons { count: 10; }
     if Lib.loading && Lib.tab != "catalog": CardGridSkeletons { count: Lib.tab == "playlists" ? 8 : 12; }
+    if !Lib.loading && Lib.tab == "offline" && Lib.off-mine != "": StorageStrip { }
     if !Lib.loading && Lib.error != "": Notice { error: true; title: Lib.error; }
-    if !Lib.loading && Lib.error == "" && Lib.notice != "": Notice { title: Lib.notice; hint: Lib.notice-hint; }
+    if !Lib.loading && Lib.error == "" && Lib.notice != "": Notice {
+        title: Lib.notice; hint: Lib.notice-hint;
+        icon: Lib.tab == "offline" ? Icons.arrow-down-to-line : @image-url("");
+    }
 
-    if !Lib.loading && Lib.tab != "catalog" && (Lib.cards.length > 0 || Lib.new-tile): CardGrid {
+    // what's saved here: playlists (Me gusta first), albums, every song
+    if !Lib.loading && Lib.tab == "offline" && Lib.cards.length > 0: Section {
+        title: T.tr("library.playlists");
+        CardGrid { cards: Lib.cards; list: Lib.cards-list; }
+    }
+    if !Lib.loading && Lib.tab == "offline" && Lib.off-albums.length > 0: Section {
+        title: T.tr("library.albums");
+        CardGrid { cards: Lib.off-albums; list: Lib.off-albums-list; }
+    }
+    if !Lib.loading && Lib.tab == "offline" && Lib.count > 0: Section {
+        title: Lib.off-songs;
+        padding-bottom: 0px;
+        TrackRows {
+            list: Lib.list;
+            rows: Lib.rows;
+            count: Lib.count;
+            scroll-top: -root.scroll-y - self.y - parent.y;
+        }
+    }
+
+    if !Lib.loading && Lib.tab != "catalog" && Lib.tab != "offline" && (Lib.cards.length > 0 || Lib.new-tile): CardGrid {
         cards: Lib.cards;
         list: Lib.cards-list;
         new-tile: Lib.new-tile;

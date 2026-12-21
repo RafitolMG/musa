@@ -412,6 +412,21 @@ impl App {
             "capvideo" => self.ui().global::<Cap>().invoke_pick_video(arg.parse::<i32>().unwrap_or(0)),
             "capstart" => self.ui().global::<Cap>().invoke_start(),
             "go" => self.go(arg, ""),
+            // route:page:arg, a page with its argument
+            "route" => {
+                let (page, arg) = arg.split_once(':').unwrap_or((arg, ""));
+                self.go(page, arg);
+            }
+            // the collection's save key (save it on the computer, or remove it)
+            "offtoggle" => self.ui().global::<Coll>().invoke_off_toggle(),
+            // the toast's key (a removal's "delete")
+            "toastact" => {
+                let n = slint::Model::row_count(&*self.toasts);
+                let id = n.checked_sub(1).and_then(|i| slint::Model::row_data(&*self.toasts, i)).map(|t| t.id);
+                if let Some(id) = id {
+                    self.ui().global::<Toasts>().invoke_act(id);
+                }
+            }
             // play:N plays the list on screen from its Nth; next skips
             "play" => {
                 let shown = self.coll.borrow().shown.clone();
