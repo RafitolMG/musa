@@ -30,6 +30,7 @@ const FRAME: Duration = Duration::from_millis(200);
 const STALE: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// A cover that failed is tried again after this, if it's still on screen.
+/// Coming back online tries them all at once (`retry_failed`).
 const RETRY: Duration = Duration::from_secs(60);
 /// Downloaded images kept to make other sizes from.
 const ORIGINALS: usize = 24;
@@ -70,6 +71,8 @@ struct Inner {
     clock: Cell<u64>,
     start: Instant,
     rev_pending: Cell<bool>,
+    /// A failure is waiting for its RETRY to ask the screen again.
+    retry_pending: Cell<bool>,
     on_rev: RefCell<Option<Box<dyn Fn()>>>,
 }
 
@@ -218,6 +221,7 @@ impl Covers {
             clock: Cell::new(0),
             start: Instant::now(),
             rev_pending: Cell::new(false),
+            retry_pending: Cell::new(false),
             on_rev: RefCell::new(None),
         }))
     }
@@ -346,15 +350,51 @@ impl Covers {
         if no_maxres {
             self.0.no_maxres.borrow_mut().insert(src);
         }
+        let mut failed = false;
         for (key, _) in waiting {
             let tick = self.0.running.borrow_mut().remove(&key).unwrap_or_default();
             if big || no_maxres {
                 self.0.queue.borrow_mut().insert(key, (Instant::now(), tick));
             } else {
                 self.0.failed.borrow_mut().insert(key, Instant::now());
+                failed = true;
             }
         }
+        if failed {
+            self.retry_later();
+        }
         self.pump();
+    }
+
+    /// Covers only ask again when `Covers.rev` moves, and a failure doesn't
+    /// move it: once RETRY is up, it's moved for them (and again later for
+    /// the ones that failed meanwhile).
+    fn retry_later(&self) {
+        if self.0.retry_pending.replace(true) {
+            return;
+        }
+        let this = self.clone();
+        slint::Timer::single_shot(RETRY, move || {
+            this.0.retry_pending.set(false);
+            this.bump();
+            if this.0.failed.borrow().values().any(|at| at.elapsed() < RETRY) {
+                this.retry_later();
+            }
+        });
+    }
+
+    /// The server is back: what failed while it wasn't loads now, not a
+    /// minute from when it failed.
+    pub fn retry_failed(&self) {
+        let any = {
+            let mut failed = self.0.failed.borrow_mut();
+            let any = !failed.is_empty();
+            failed.clear();
+            any
+        };
+        if any {
+            self.bump();
+        }
     }
 
     /// One size of an image that's here.
@@ -599,6 +639,24 @@ mod tests {
         missed(&c, max, &key, None);
         assert!(c.0.no_maxres.borrow().is_empty(), "no answer isn't a 404");
         assert!(c.0.failed.borrow().contains_key(&key));
+    }
+
+    #[test]
+    fn what_failed_offline_loads_once_back() {
+        let c = cache();
+        busy(&c);
+        let url = "https://i.ytimg.com/vi/abc/hqdefault.jpg";
+        let key: Key = (url.to_string(), 256);
+        missed(&c, url, &key, None);
+        // nothing moves `Covers.rev` for a failure: RETRY has to
+        assert!(c.0.retry_pending.get());
+        let _ = c.get(url, 256);
+        assert!(!c.0.queue.borrow().contains_key(&key), "inside RETRY");
+        // the server came back: asked again at once
+        c.retry_failed();
+        assert!(c.0.rev_pending.get(), "the screen asks again");
+        let _ = c.get(url, 256);
+        assert!(c.0.queue.borrow().contains_key(&key));
     }
 
     #[test]
