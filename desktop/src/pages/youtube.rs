@@ -1,5 +1,5 @@
 //! Settings → Cuenta de YouTube, and connecting it from anywhere (the videos
-//! zone's invitation too): Google's page in the system's browser, then the
+//! zone's invitation too): HomeAuth's page in the system's browser, then the
 //! server asked every 2 s until it's linked (youtube.rs says when).
 
 use crate::app::App;
@@ -173,7 +173,7 @@ impl App {
         self.youtube.borrow_mut().sync_look = Some(timer);
     }
 
-    /// «Conectar con Google»: Google's page in the browser, then the server
+    /// «Conectar con Google»: HomeAuth's page in the browser, then the server
     /// asked until it's linked. Again while waiting, it starts over (the tab
     /// may have been closed).
     pub fn yt_connect(self: &Rc<Self>) {

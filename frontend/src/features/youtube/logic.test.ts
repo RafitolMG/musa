@@ -44,11 +44,13 @@ test('a sync within the last minute is still fresh', () => {
   assert.equal(syncedJustNow('nonsense', NOW), false)
 })
 
-test('the return from Google is read and taken off the query', () => {
+test('the return from HomeAuth is read and taken off the query', () => {
   assert.equal(readReturn(''), null)
   assert.equal(readReturn('?type=videos'), null)
-  assert.deepEqual(readReturn('?youtube=linked'), { result: 'linked', rest: '' })
-  assert.deepEqual(readReturn('?a=1&youtube=error'), { result: 'error', rest: '?a=1' })
-  // Anything else is not a success.
-  assert.deepEqual(readReturn('?youtube=whatever'), { result: 'error', rest: '' })
+  assert.deepEqual(readReturn('?google=connected'), { result: 'linked', rest: '' })
+  assert.deepEqual(readReturn('?a=1&google=error'), { result: 'error', rest: '?a=1' })
+  // Cancelled, or anything else: not connected.
+  assert.deepEqual(readReturn('?google=denied'), { result: 'error', rest: '' })
+  assert.deepEqual(readReturn('?google=whatever'), { result: 'error', rest: '' })
+  assert.equal(readReturn('?youtube=linked'), null)
 })

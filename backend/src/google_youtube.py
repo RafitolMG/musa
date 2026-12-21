@@ -1,7 +1,8 @@
 """
-Every call to Google for «Conectar con Google» (docs/YOUTUBE-ACCOUNT.md): the
-OAuth endpoints, the YouTube Data API v3 with a user's own access token, and
-the public RSS feed of a channel's uploads.
+Every call MUSA makes to Google for a user's YouTube account
+(docs/YOUTUBE-ACCOUNT.md): the YouTube Data API v3 with that user's access
+token, which HomeAuth hands out, and the public RSS feed of a channel's
+uploads. Google's OAuth is HomeAuth's business; nothing here signs anyone in.
 
 Nothing else talks to Google with a user's token. Tests put an
 httpx.MockTransport in `_transport`, so nothing here reaches the network then.
@@ -11,17 +12,10 @@ from __future__ import annotations
 import asyncio
 import contextvars
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from typing import Any, TypeVar
-from urllib.parse import urlencode
 
 import httpx
 
-from src import config
-
-AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-TOKEN_URL = "https://oauth2.googleapis.com/token"
-REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 API_URL = "https://www.googleapis.com/youtube/v3"
 FEED_URL = "https://www.youtube.com/feeds/videos.xml"
 SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
@@ -37,21 +31,8 @@ class GoogleError(Exception):
         self.reason = reason
 
 
-class Revoked(GoogleError):
-    """The grant is gone: removed by the user at Google, expired, or without
-    the scope. Only connecting again brings it back."""
-
-
 class Unauthorized(GoogleError):
     """The access token was refused; a fresh one may do."""
-
-
-@dataclass
-class Tokens:
-    access_token: str
-    expires_in: int
-    refresh_token: str | None
-    scope: str
 
 
 # ── HTTP ───────────────────────────────────────────────────────────────────────
@@ -100,7 +81,7 @@ def run(work: Callable[[], Awaitable[T]]) -> T:
 
 
 def _reason(body: Any) -> str | None:
-    """`error` of an OAuth answer, or the first `errors[].reason` of an API one."""
+    """The first `errors[].reason` of an API error, or its `status`."""
     if not isinstance(body, dict):
         return None
     err = body.get("error")
@@ -129,72 +110,12 @@ async def _send(method: str, url: str, **kw) -> httpx.Response:
         raise GoogleError(f"request failed: {type(e).__name__}") from e
 
 
-# ── OAuth ──────────────────────────────────────────────────────────────────────
-
-
-def auth_url(*, state: str, challenge: str, redirect_uri: str) -> str:
-    """Google's consent page: read-only YouTube, a refresh token every time
-    (offline access, consent asked again), PKCE with S256."""
-    return AUTH_URL + "?" + urlencode({
-        "client_id": config.GOOGLE_OAUTH_CLIENT_ID,
-        "redirect_uri": redirect_uri,
-        "response_type": "code",
-        "scope": SCOPE,
-        "access_type": "offline",
-        "prompt": "consent",
-        "state": state,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
-    })
-
-
-async def _token(form: dict) -> Tokens:
-    r = await _send("POST", TOKEN_URL, data={
-        "client_id": config.GOOGLE_OAUTH_CLIENT_ID,
-        "client_secret": config.GOOGLE_OAUTH_CLIENT_SECRET,
-        **form,
-    })
-    body = _json(r)
-    if r.status_code != 200 or not isinstance(body, dict):
-        reason = _reason(body)
-        cls = Revoked if reason == "invalid_grant" else GoogleError
-        raise cls(f"token endpoint answered {r.status_code} ({reason})", status=r.status_code, reason=reason)
-    access = body.get("access_token")
-    if not isinstance(access, str) or not access:
-        raise GoogleError("token endpoint answered without an access token")
-    refresh = body.get("refresh_token")
-    try:
-        expires = int(body.get("expires_in") or 3600)
-    except (TypeError, ValueError):
-        expires = 3600
-    return Tokens(access, expires, refresh if isinstance(refresh, str) and refresh else None,
-                  str(body.get("scope") or ""))
-
-
-async def exchange(code: str, verifier: str, redirect_uri: str) -> Tokens:
-    return await _token({
-        "grant_type": "authorization_code", "code": code,
-        "code_verifier": verifier, "redirect_uri": redirect_uri,
-    })
-
-
-async def refresh(refresh_token: str) -> Tokens:
-    """Raises Revoked when the refresh token is dead."""
-    return await _token({"grant_type": "refresh_token", "refresh_token": refresh_token})
-
-
-async def revoke(token: str) -> None:
-    r = await _send("POST", REVOKE_URL, data={"token": token})
-    if r.status_code != 200:
-        raise GoogleError(f"revoke answered {r.status_code}", status=r.status_code, reason=_reason(_json(r)))
-
-
 # ── YouTube Data API ───────────────────────────────────────────────────────────
 
 
 async def api(access_token: str, resource: str, params: dict) -> dict:
     """One GET of the Data API (one unit of quota per call for the lists used
-    here). Unauthorized on 401; Revoked when the token lacks the scope."""
+    here). Unauthorized on 401."""
     r = await _send("GET", f"{API_URL}/{resource}", params=params,
                     headers={"Authorization": f"Bearer {access_token}"})
     body = _json(r)
@@ -204,8 +125,9 @@ async def api(access_token: str, resource: str, params: dict) -> dict:
     message = f"{resource} answered {r.status_code} ({reason})"
     if r.status_code == 401:
         raise Unauthorized(message, status=401, reason=reason)
-    if r.status_code == 403 and reason in ("insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"):
-        raise Revoked(message, status=403, reason=reason)
+    # A token without the scope (insufficientPermissions) is an error like any
+    # other: HomeAuth only hands out tokens that have it, and it alone says
+    # whether the account is still connected.
     raise GoogleError(message, status=r.status_code, reason=reason)
 
 

@@ -407,8 +407,9 @@ export const api = {
   // ── the user's own YouTube account, read only (Settings) ──
   youtubeLink: () => json<YoutubeLink>('/api/youtube/link'),
 
-  /** Google's consent page to send the user to. `web` comes back to
-   *  /videos in this tab; `app` ends on a page that says to go back. */
+  /** HomeAuth's page that connects the account, which goes on to Google's.
+   *  `web` comes back to /videos in this tab; `app` ends on a page that says
+   *  to go back. */
   youtubeLinkStart: (back: 'web' | 'app') =>
     json<{ url: string }>('/api/youtube/link', { method: 'POST', body: JSON.stringify({ return: back }) }),
 

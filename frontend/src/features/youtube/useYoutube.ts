@@ -1,6 +1,7 @@
 /**
- * The user's own YouTube account, linked read-only through Google: its state,
- * connecting it on each platform, and what it brings to the Vídeos zone.
+ * The user's own YouTube account, linked read-only through HomeAuth: its
+ * state, connecting it on each platform, and what it brings to the Vídeos
+ * zone.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -44,20 +45,20 @@ export function useYoutubeLink() {
 
 const errorText = (t: ReturnType<typeof useT>) => (navigator.onLine ? t('common.error') : t('shell.offline'))
 
-// Google's consent is valid for 10 minutes; a listener left by a browser that
-// never said it closed goes after that.
+// HomeAuth's sign-in with Google is valid for 10 minutes; a listener left by a
+// browser that never said it closed goes after that.
 const BROWSER_WAIT_MS = 10 * 60_000
 
-/** «Conectar con Google». On the web this tab goes to Google and comes back
- *  to /videos (YoutubeReturn takes it from there). In the phone apps Google
- *  opens over the app, and the state is asked again when it closes or the
- *  app comes back to the front. */
+/** «Conectar con Google». On the web this tab goes to HomeAuth's page, on to
+ *  Google's, and comes back to /videos (YoutubeReturn takes it from there).
+ *  In the phone apps that page opens over the app, and the state is asked
+ *  again when it closes or the app comes back to the front. */
 export function useConnectYoutube() {
   const qc = useQueryClient()
   const t = useT()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
-  // A second tap before the first one's answer would open Google twice.
+  // A second tap before the first one's answer would open HomeAuth twice.
   const going = useRef(false)
 
   const done = useCallback(() => {
@@ -65,7 +66,7 @@ export function useConnectYoutube() {
     setBusy(false)
   }, [])
 
-  // Back from Google's page with the browser's own back button: the page can
+  // Back from HomeAuth's page with the browser's own back button: the page can
   // come out of the back-forward cache just as it was left, busy.
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => {
@@ -117,9 +118,9 @@ export function useConnectYoutube() {
   return { connect, busy }
 }
 
-/** Google over the app. `check` runs when the browser says it closed and
- *  whenever the app comes back to the front, until the account is linked or
- *  the consent has expired. */
+/** HomeAuth's page over the app. `check` runs when the browser says it closed
+ *  and whenever the app comes back to the front, until the account is linked
+ *  or the sign-in has expired. */
 async function openInApp(url: string, check: (closed: boolean) => Promise<boolean>) {
   const subs: Promise<PluginListenerHandle>[] = []
   let over = false

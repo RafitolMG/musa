@@ -1,27 +1,24 @@
 """
 Routes of «Conectar con Google». Contract: docs/YOUTUBE-ACCOUNT.md; the work is
-in src/youtube_account.py.
+in src/youtube_account.py, and the link itself in HomeAuth.
 
-Everything takes the session cookie except the OAuth callback, where Google
-sends the browser back and `state` says whose sign-in it was.
+Everything takes the session cookie except the return page, where HomeAuth
+sends the apps' browser at the end.
 """
 from __future__ import annotations
 
-import asyncio
 import html
-import logging
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from src import auth, config, db
+from src import db
 from src import youtube_account as ya
 from src.auth import CurrentUser, current_user
 
 router = APIRouter()
-log = logging.getLogger("uvicorn.error")
 
 
 def _require_available() -> None:
@@ -34,20 +31,31 @@ class LinkStart(BaseModel):
 
 
 @router.get("/api/youtube/link")
-def link_status(user: CurrentUser = Depends(current_user)):
-    return ya.view(user.user_id)
+async def link_status(background: BackgroundTasks, user: CurrentUser = Depends(current_user)):
+    """The link, after asking HomeAuth whether the account is still connected
+    and let to MUSA. Just connected, its first sync runs once the answer is
+    out."""
+    out, first_sync = await ya.status(user.user_id)
+    if first_sync:
+        background.add_task(ya.sync, user.user_id)
+    return out
 
 
 @router.post("/api/youtube/link")
 def link_start(body: LinkStart | None = None, user: CurrentUser = Depends(current_user)):
-    """The URL of Google's consent page, valid for 10 minutes."""
-    _require_available()
-    return {"url": ya.start_link(user.user_id, (body or LinkStart()).return_mode)}
+    """HomeAuth's page that connects the account; it goes on to Google's."""
+    url = ya.connect_url(user.user_id, (body or LinkStart()).return_mode)
+    if url is None:
+        raise HTTPException(status_code=404, detail="YouTube accounts are not set up on this server")
+    return {"url": url}
 
 
 @router.delete("/api/youtube/link", status_code=204)
 async def link_delete(user: CurrentUser = Depends(current_user)):
-    await ya.unlink(user.user_id)
+    try:
+        await ya.unlink(user.user_id)
+    except ya.HomeAuthDown:
+        raise HTTPException(status_code=503, detail="auth service unreachable") from None
     return Response(status_code=204)
 
 
@@ -62,7 +70,7 @@ def sync_now(background: BackgroundTasks, user: CurrentUser = Depends(current_us
     return Response(status_code=202)
 
 
-# ── Callback ───────────────────────────────────────────────────────────────────
+# ── Return page ─────────────────────────────────────────────────────────────────
 
 _NO_TRACE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 _PAGE_HEADERS = {
@@ -93,6 +101,7 @@ _INTER = (
     "U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}"
 )
 LINKED_TEXT = "Cuenta conectada. Ya puedes volver a MUSA."
+CANCELLED_TEXT = "No se ha conectado la cuenta. Ya puedes volver a MUSA."
 FAILED_TEXT = "No se ha podido conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo."
 
 
@@ -113,35 +122,13 @@ def _page(text: str, status: int = 200) -> HTMLResponse:
     return HTMLResponse(body, status_code=status, headers=_PAGE_HEADERS)
 
 
-def _back_to_web(linked: bool) -> RedirectResponse:
-    return RedirectResponse(
-        f"{config.FRONTEND_ORIGIN}/videos?youtube={'linked' if linked else 'error'}",
-        status_code=303, headers=_NO_TRACE,
-    )
-
-
-@router.get("/api/youtube/oauth/callback")
-async def oauth_callback(
-    background: BackgroundTasks,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
-    ytdl_session: str | None = Cookie(default=None, alias=config.SESSION_COOKIE_NAME),
-):
-    """Google sends the user back here. No session needed: `state` names the
-    user and how they came. The first sync runs once the answer is out."""
-    session_user = None
-    if ytdl_session:
-        session = await asyncio.to_thread(auth._get_live_session, ytdl_session)
-        session_user = session["user_id"] if session else None
-    try:
-        mode, user_id, ok = await ya.finish_link(state, code, error, session_user)
-    except Exception:
-        log.exception("youtube callback")
-        mode, user_id, ok = None, None, False
-    if ok and user_id:
-        background.add_task(ya.sync, user_id)
-    if mode == "web":
-        return _back_to_web(ok)
-    # The app's browser, or a state nobody knows (expired, used, made up).
-    return _page(LINKED_TEXT if ok else FAILED_TEXT, 200 if ok else 400)
+@router.get(ya.RETURN_PATH)
+def link_return(google: str | None = None):
+    """Where HomeAuth sends the phone and desktop apps' browser once it's
+    done, with `?google=connected`, `denied` or `error`. It says nothing about
+    whose account: the app asks the server itself when it comes back."""
+    if google == "connected":
+        return _page(LINKED_TEXT)
+    if google == "denied":
+        return _page(CANCELLED_TEXT)
+    return _page(FAILED_TEXT, 400)

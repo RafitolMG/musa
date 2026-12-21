@@ -6,9 +6,9 @@ import { useToast } from '@/shared/ui/ToastProvider'
 import { readReturn } from './logic'
 import { YT_LINK_KEY } from './useYoutube'
 
-/** Back on the web from Google's consent (`?youtube=linked` or `=error`):
- *  says how it went and takes the mark off the address, so a reload or a
- *  shared link doesn't say it again. Mounted once by the shell. */
+/** Back on the web from HomeAuth (`?google=connected`, `=denied` or
+ *  `=error`): says how it went and takes the mark off the address, so a
+ *  reload or a shared link doesn't say it again. Mounted once by the shell. */
 export function YoutubeReturn() {
   const t = useT()
   const toast = useToast()

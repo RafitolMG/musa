@@ -175,8 +175,8 @@ function AccountDetails() {
 }
 
 /** The user's own YouTube account, linked read-only: what MUSA learns
- *  "Para ti" and the subscriptions from. Hidden while the server has no
- *  Google client configured. */
+ *  "Para ti" and the subscriptions from. Hidden while HomeAuth doesn't let
+ *  MUSA read YouTube. */
 function YoutubeSection() {
   const t = useT()
   const headingId = useId()

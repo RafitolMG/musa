@@ -656,6 +656,15 @@ def _migrate_youtube_account(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_youtube_via_homeauth(conn: sqlite3.Connection) -> None:
+    # The Google sign-in moved to HomeAuth (docs/YOUTUBE-ACCOUNT.md): MUSA no
+    # longer keeps sign-ins in progress or anyone's refresh token.
+    conn.execute("DROP TABLE IF EXISTS youtube_oauth_states")
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(youtube_links)")}
+    if "refresh_token" in columns:
+        conn.execute("ALTER TABLE youtube_links DROP COLUMN refresh_token")
+
+
 # (version, migration_fn) in apply order. Bump past `current` runs only the new ones.
 _MIGRATIONS: list[tuple[int, Any]] = [
     (1, _migrate_jobs_owner_id),
@@ -674,6 +683,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (14, _migrate_legacy_host_hits),
     (15, _migrate_video_history),
     (16, _migrate_youtube_account),
+    (17, _migrate_youtube_via_homeauth),
 ]
 
 
@@ -2613,14 +2623,15 @@ def delete_video_history(user_id: str, video_id: str | None = None) -> None:
 
 
 # ── YouTube account ────────────────────────────────────────────────────────────
-# «Conectar con Google» (docs/YOUTUBE-ACCOUNT.md). Synced once a day per user
-# and read by the Vídeos zone; nothing in memory follows these tables, so every
-# write is quiet. The refresh token arrives sealed (src/token_box.py): this layer
-# never sees it in the clear.
+# «Conectar con Google» (docs/YOUTUBE-ACCOUNT.md). The link itself lives in
+# HomeAuth; a row here says MUSA reads the user's account, and keeps what it
+# read. Synced once a day per user and read by the Vídeos zone; nothing in
+# memory follows these tables, so every write is quiet. No token is ever
+# written here.
 
 YOUTUBE_OK, YOUTUBE_REVOKED, YOUTUBE_ERROR = "ok", "revoked", "error"
 _YOUTUBE_LINK_COLS = (
-    "user_id, link_id, refresh_token, channel_title, channel_thumbnail, state, error,"
+    "user_id, link_id, channel_title, channel_thumbnail, state, error,"
     " subscriptions, likes, linked_at, synced_at, next_sync_at"
 )
 VIDEO_DISMISSED_MAX = 1000
@@ -2633,31 +2644,21 @@ def youtube_link(user_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def youtube_link_save(user_id: str, *, link_id: str, refresh_token: str, next_sync_at: float) -> dict[str, Any] | None:
-    """Link (or link again) the user's account with a new sealed refresh token.
-    Returns the link it replaced, if any."""
+def youtube_link_create(user_id: str, *, link_id: str, next_sync_at: float) -> bool:
+    """Start reading the user's account. False when it already was."""
     with _write(quiet=True) as conn:
-        old = conn.execute(
-            f"SELECT {_YOUTUBE_LINK_COLS} FROM youtube_links WHERE user_id = ?", (user_id,),
-        ).fetchone()
-        conn.execute(
-            """
-            INSERT INTO youtube_links (user_id, link_id, refresh_token, state, linked_at, next_sync_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT (user_id) DO UPDATE SET
-                link_id = excluded.link_id, refresh_token = excluded.refresh_token,
-                state = excluded.state, error = NULL, linked_at = excluded.linked_at,
-                next_sync_at = excluded.next_sync_at
-            """,
-            (user_id, link_id, refresh_token, YOUTUBE_OK, _now(), next_sync_at),
+        cur = conn.execute(
+            "INSERT INTO youtube_links (user_id, link_id, state, linked_at, next_sync_at) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT (user_id) DO NOTHING",
+            (user_id, link_id, YOUTUBE_OK, _now(), next_sync_at),
         )
-        return dict(old) if old else None
+        return cur.rowcount > 0
 
 
 def youtube_link_update(user_id: str, link_id: str, **fields: Any) -> bool:
     """Set some columns of the link, unless it was undone or replaced since
     `link_id` was read. False then."""
-    allowed = {"refresh_token", "state", "error", "next_sync_at"}
+    allowed = {"state", "error", "next_sync_at"}
     if not fields or not set(fields) <= allowed:
         raise ValueError(f"unknown youtube_links fields: {sorted(set(fields) - allowed)}")
     sets = ", ".join(f"{k} = ?" for k in fields)
@@ -2703,14 +2704,13 @@ def youtube_store_sync(
 
 
 def youtube_unlink(user_id: str) -> dict[str, Any] | None:
-    """Forget the user's account: the link, what was read from it, their
-    pending sign-ins and their "No me interesa". Returns the link that was."""
+    """Forget the user's account: the link, what was read from it and their
+    "No me interesa". Returns the link that was."""
     with _write(quiet=True) as conn:
         old = conn.execute(
             f"SELECT {_YOUTUBE_LINK_COLS} FROM youtube_links WHERE user_id = ?", (user_id,),
         ).fetchone()
-        for table in ("youtube_links", "youtube_subscriptions", "youtube_likes",
-                      "youtube_oauth_states", "video_dismissed"):
+        for table in ("youtube_links", "youtube_subscriptions", "youtube_likes", "video_dismissed"):
             conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
         return dict(old) if old else None
 
@@ -2725,35 +2725,6 @@ def youtube_due(now: float, limit: int) -> list[str]:
             (YOUTUBE_REVOKED, now, limit),
         )
     ]
-
-
-def youtube_state_put(
-    state: str, *, user_id: str, return_mode: str, verifier: str, expires_at: float, now: float, keep: int,
-) -> None:
-    """A sign-in in progress. Expired ones go, and a user keeps `keep` at most."""
-    with _write(quiet=True) as conn:
-        conn.execute("DELETE FROM youtube_oauth_states WHERE expires_at <= ?", (now,))
-        conn.execute(
-            "DELETE FROM youtube_oauth_states WHERE user_id = ? AND state NOT IN ("
-            " SELECT state FROM youtube_oauth_states WHERE user_id = ? ORDER BY expires_at DESC LIMIT ?)",
-            (user_id, user_id, keep - 1),
-        )
-        conn.execute(
-            "INSERT INTO youtube_oauth_states (state, user_id, return_mode, verifier, expires_at) VALUES (?, ?, ?, ?, ?)",
-            (state, user_id, return_mode, verifier, expires_at),
-        )
-
-
-def youtube_state_take(state: str, now: float) -> dict[str, Any] | None:
-    """The sign-in `state` names, used up whether or not it is still valid."""
-    with _write(quiet=True) as conn:
-        row = conn.execute(
-            "DELETE FROM youtube_oauth_states WHERE state = ? RETURNING user_id, return_mode, verifier, expires_at",
-            (state,),
-        ).fetchone()
-    if row is None or row["expires_at"] <= now:
-        return None
-    return dict(row)
 
 
 def youtube_subscriptions(user_id: str) -> list[dict[str, Any]]:

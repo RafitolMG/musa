@@ -2,16 +2,17 @@
 """Test backend launcher for the Playwright suite.
 
 Runs the real FastAPI app against a throwaway data dir, with YouTube / YouTube
-Music / HomeAuth / Spotify faked at the library boundary (see fakes.py) and
-Google's sign-in, Data API and feeds behind the server's Google client (see
-google_fakes.py), a seeded library, and — only inside this launcher — a
+Music / HomeAuth / Spotify faked at the library boundary (see fakes.py),
+HomeAuth's Google accounts and Google's Data API and feeds as google_fakes.py
+has them, a seeded library, and — only inside this launcher — a
 POST /__e2e/reset route that restores the seed between tests.
 
   python run_backend.py --port 8701 --mode bypass   # DEV_AUTH_BYPASS, user "dev"
   python run_backend.py --port 8703 --mode auth     # real sessions vs fake HomeAuth
 
 `--public-origin` is where the browser loads the app (the Vite dev server,
-which passes /api on): Google's fake consent sends it back there.
+which passes /api on): MUSA's address in the fake HomeAuth, which sends the
+browser back there once it has connected Google.
 """
 from __future__ import annotations
 
@@ -29,9 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.normpath(os.path.join(HERE, "..", "..", "backend"))
 
 
-def _configure_env(mode: str, run_dir: str, public_origin: str) -> None:
-    for var in ("YT_COOKIES_FILE", "YT_COOKIES_DATA", "YTDL_FRONTEND_DIST", "FRONTEND_ORIGIN",
-                "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"):
+def _configure_env(mode: str, run_dir: str, origin: str) -> None:
+    for var in ("YT_COOKIES_FILE", "YT_COOKIES_DATA", "YTDL_FRONTEND_DIST", "FRONTEND_ORIGIN"):
         os.environ.pop(var, None)
     os.environ.update({
         "YTDL_E2E": "1",
@@ -46,19 +46,20 @@ def _configure_env(mode: str, run_dir: str, public_origin: str) -> None:
         "YTDL_LOGIN_RATELIMIT_MAX": "100000",
         "YTDL_LOGIN_RATELIMIT_GLOBAL_MAX": "100000",
         "YTDL_LOGIN_FAIL_DELAY_SEC": "0",
-        # Where Google sends the browser back to: the page's own origin, whose
-        # dev server passes /api on to this backend.
-        "YTDL_PUBLIC_ORIGIN": public_origin,
-        "GOOGLE_OAUTH_TOKEN_KEY": "e2e-google-token-key",
     })
+    # HomeAuth is the fake of fakes.py either way: without the bypass for the
+    # sign-in, and in both for the Google accounts (google_fakes.py).
+    import fakes
+    os.environ["HOMEAUTH_BASE_URL"] = f"http://{fakes.FAKE_HOMEAUTH_HOST}"
+    os.environ["HOMEAUTH_APP_API_KEY"] = "e2e-homeauth-api-key"
     if mode == "bypass":
         os.environ["DEV_AUTH_BYPASS"] = "1"
+        # Its pages, where the browser goes to connect Google, are served by
+        # this launcher (google_fakes.py).
+        os.environ["HOMEAUTH_PUBLIC_URL"] = f"{origin}/__e2e/homeauth"
     else:
         os.environ.pop("DEV_AUTH_BYPASS", None)
-        import fakes
-        os.environ["HOMEAUTH_BASE_URL"] = f"http://{fakes.FAKE_HOMEAUTH_HOST}"
         os.environ["HOMEAUTH_PUBLIC_URL"] = f"http://{fakes.FAKE_HOMEAUTH_HOST}"
-        os.environ["HOMEAUTH_APP_API_KEY"] = "e2e-homeauth-api-key"
     os.makedirs(os.environ["YTDL_DATA_DIR"], exist_ok=True)
     # The history sync reads its own cookies file, so the yt-dlp cookies stay
     # unconfigured (the admin System tab asserts that). No background loop: the
@@ -125,7 +126,8 @@ def main() -> None:
 
     sys.path.insert(0, HERE)
     sys.path.insert(0, BACKEND)
-    _configure_env(args.mode, run_dir, args.public_origin or f"http://127.0.0.1:{args.port}")
+    origin = f"http://127.0.0.1:{args.port}"
+    _configure_env(args.mode, run_dir, origin)
 
     import fakes
     import seed
@@ -142,7 +144,7 @@ def main() -> None:
     from src.auth import media_user
     import google_fakes
 
-    google_fakes.install(routes.app, media_user, f"http://127.0.0.1:{args.port}")
+    google_fakes.install(routes.app, media_user, origin, args.public_origin or origin)
 
     if os.environ.get("YTDL_E2E") == "1":
         def _reset() -> None:

@@ -218,18 +218,10 @@ VIDEO_STREAMS_MAX: int = int(_env("YTDL_VIDEO_STREAMS_MAX", "48"))
 # (admins exempt). Past it they get what is cached, or nothing.
 VIDEO_RELATED_PER_MIN: int = int(_env("YTDL_VIDEO_RELATED_PER_MIN", "30"))
 
-# «Conectar con Google» (docs/YOUTUBE-ACCOUNT.md): each user links their own
-# Google account, read-only, so "Para ti" learns from their subscriptions and
-# likes. Off until both the OAuth client's id and secret are set.
-GOOGLE_OAUTH_CLIENT_ID: str = _env("GOOGLE_OAUTH_CLIENT_ID", "").strip()
-GOOGLE_OAUTH_CLIENT_SECRET: str = _env("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
-# Encrypts the refresh tokens at rest. Any string with enough entropy
-# (`openssl rand -base64 32`). When empty, a key is derived from the media-token
-# secret; changing either afterwards means every user has to connect again.
-GOOGLE_OAUTH_TOKEN_KEY: str = _env("GOOGLE_OAUTH_TOKEN_KEY", "")
-# Where browsers reach this server. Google sends the user back to
-# <origin>/api/youtube/oauth/callback, which must be listed in the OAuth client.
-PUBLIC_ORIGIN: str = _env("YTDL_PUBLIC_ORIGIN", "https://musa.rafitolmg.dev").rstrip("/")
+# «Conectar con Google» (docs/YOUTUBE-ACCOUNT.md) needs nothing here: the
+# Google client and every person's link live in HomeAuth, which hands out
+# access tokens to this app with HOMEAUTH_APP_API_KEY. It's on once HomeAuth
+# has the client and this application's google_scopes include YouTube.
 
 # Max background download jobs (single video / playlist / tracklist import) that
 # run concurrently. Each is a long-running yt-dlp + ffmpeg pipeline that eats

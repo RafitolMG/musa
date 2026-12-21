@@ -476,7 +476,7 @@ export const es = {
   'youtube.title': 'Cuenta de YouTube',
   'youtube.connect': 'Conectar con Google',
   'youtube.reconnect': 'Volver a conectar',
-  'youtube.revoked': 'Google ya no deja a MUSA leer tu cuenta.',
+  'youtube.revoked': 'MUSA ya no tiene acceso a tu cuenta.',
   'youtube.syncFailed': 'La última sincronización ha fallado.',
   'youtube.subscriptions': 'Suscripciones',
   'youtube.likes': 'Vídeos que te gustan',
