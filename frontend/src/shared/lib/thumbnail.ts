@@ -1,3 +1,5 @@
+import { frameMissing, frameUrl, youtubeFrameId } from './coverSource'
+
 /** Upgrade an i.ytimg.com thumbnail to the full-resolution still frame.
  *
  * Stored thumbnails are `hqdefault.jpg` (480×360); blown up to a square cover on
@@ -10,8 +12,8 @@ export function hiResThumbnail(
   url: string | null | undefined,
 ): string | null | undefined {
   if (!url) return url
-  const m = url.match(/i\.ytimg\.com\/vi\/([^/]+)\//)
-  return m ? `https://i.ytimg.com/vi/${m[1]}/maxresdefault.jpg` : url
+  const id = youtubeFrameId(url)
+  return id ? frameUrl(id, 'maxresdefault') : url
 }
 
 /** Resolve the best artwork URL for a context that can't do onError/onLoad
@@ -52,9 +54,7 @@ export function thumbnailFallback(
 ): void {
   const img = e.currentTarget
   if (!original || img.src === original) return
-  const failed = img.naturalWidth === 0
-  const placeholder = img.naturalWidth > 0 && img.naturalWidth <= 120
-  if (failed || placeholder) img.src = original
+  if (frameMissing(img)) img.src = original
 }
 
 /** The 320×180 frame for list rows and small cards. ~40% of stored
@@ -63,6 +63,6 @@ export function thumbnailFallback(
  *  bars, crops cleanly into the square slots. Always exists for a video. */
 export function listThumbnail(url: string | null | undefined): string | undefined {
   if (!url) return undefined
-  const m = url.match(/i\.ytimg\.com\/vi\/([^/]+)\//)
-  return m ? `https://i.ytimg.com/vi/${m[1]}/mqdefault.jpg` : url
+  const id = youtubeFrameId(url)
+  return id ? frameUrl(id, 'mqdefault') : url
 }

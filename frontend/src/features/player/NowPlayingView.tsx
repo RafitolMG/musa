@@ -6,7 +6,8 @@ import { openTrackMenu } from '@/features/tracks/TrackMenu'
 import { albumPath } from '@/features/tracks/links'
 import { useT } from '@/shared/i18n'
 import { useModalDismiss } from '@/shared/lib/backStack'
-import { hiResThumbnail, thumbnailFallback } from '@/shared/lib/thumbnail'
+import { youtubeFrameId } from '@/shared/lib/coverSource'
+import { useCoverSource } from '@/shared/ui/Cover'
 import { MenuItem, Popover, Sheet, useIsDesktop, type Anchor } from '@/shared/ui/Overlay'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { useAudioPlayer } from './AudioPlayerProvider'
@@ -49,6 +50,9 @@ export default function NowPlayingView({
   const [closing, setClosing] = useState(false)
   const closingRef = useRef(false)
   const changed = useSongChange(p.current?.video_id)
+  // Square YT Music art or a downloaded cover as they are; a YouTube frame as
+  // its maxres, or hqdefault when the video has none (as the lg covers).
+  const art = useCoverSource(p.coverUrl ?? p.current?.thumbnail_url, 'lg')
 
   useLayoutEffect(() => {
     if (!root.current) return
@@ -70,7 +74,6 @@ export default function NowPlayingView({
 
   const cur = p.current
   if (!cur) return null
-  const art = p.coverUrl ?? hiResThumbnail(cur.thumbnail_url) ?? null
   const year = cur.release_year
 
   const onTouchStart = (e: React.TouchEvent) => {
@@ -100,7 +103,7 @@ export default function NowPlayingView({
       onTouchEnd={(e) => onTouchEnd(e, false)}
       onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)}
     >
-      {art && <CoverGlow src={art} original={cur.thumbnail_url} />}
+      {art.src && <CoverGlow src={art.src} original={cur.thumbnail_url} />}
       <div className={`now-playing-status ${scrolled ? 'is-scrolled' : ''}`} aria-hidden />
 
       <header className="np-late relative flex items-center gap-2 px-3 sm:px-6 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2">
@@ -156,13 +159,13 @@ export default function NowPlayingView({
                 onTouchEnd(e, true)
               }}
             >
-              {art ? (
+              {art.src ? (
                 <img
-                  src={art}
-                  onError={(e) => thumbnailFallback(e, cur.thumbnail_url)}
-                  onLoad={(e) => thumbnailFallback(e, cur.thumbnail_url)}
+                  src={art.src}
+                  onError={art.fallBack}
+                  onLoad={art.onLoad}
                   alt=""
-                  className={`size-full object-cover ${p.coverUrl ? '' : 'cover-zoom-wide'}`}
+                  className={`size-full object-cover ${art.zoom ? 'cover-zoom' : youtubeFrameId(art.src) ? 'cover-zoom-wide' : ''}`}
                   referrerPolicy="no-referrer"
                   draggable={false}
                 />
