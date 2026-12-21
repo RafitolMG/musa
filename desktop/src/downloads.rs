@@ -143,8 +143,12 @@ impl App {
                     app.poll_jobs();
                 }
                 Err(e) => {
-                    app.set_dl(&id, Dl { phase: 3, error: e.message.clone(), ..Default::default() });
-                    app.toast_error(&if e.message.is_empty() { app.t("track.downloadFailed") } else { e.message.clone() });
+                    let error = e.words(app.t("track.downloadFailed"));
+                    app.set_dl(&id, Dl { phase: 3, error: error.clone(), ..Default::default() });
+                    app.toast_error(&error);
+                    if e.offline() || e.unavailable() {
+                        app.set_offline(true);
+                    }
                 }
             },
         );

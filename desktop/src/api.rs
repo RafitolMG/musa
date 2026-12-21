@@ -48,6 +48,17 @@ impl ApiError {
         self.status == 503 && self.detail() == "auth service unreachable"
     }
 
+    /// What a failed action tells the person: what the server said, or
+    /// `fallback`. Never the network library's own text (English, with the
+    /// URL in it), which is all there is when the server can't be reached.
+    pub fn words(&self, fallback: String) -> String {
+        if self.offline() || self.unavailable() || self.message.is_empty() {
+            fallback
+        } else {
+            self.message.clone()
+        }
+    }
+
     /// The server's own word for it (`{"detail": "mfa_required"}`).
     pub fn detail(&self) -> &str {
         let prefix = format!("{}: ", self.status);
@@ -265,5 +276,20 @@ mod tests {
         let auth = answer_error(StatusCode::SERVICE_UNAVAILABLE, r#"{"detail": "auth service unreachable"}"#);
         assert!(auth.unavailable() && !auth.offline());
         assert!(!answer_error(StatusCode::SERVICE_UNAVAILABLE, r#"{"detail": "releases unavailable"}"#).unavailable());
+    }
+
+    #[test]
+    fn offline_a_failure_says_it_in_the_apps_words() {
+        let fallback = || "No se ha podido descargar".to_string();
+        let net = ApiError { status: 0, message: "error sending request for url (https://musa.example/api/download)".into() };
+        assert_eq!(net.words(fallback()), fallback());
+        let proxy = answer_error(StatusCode::BAD_GATEWAY, "<html><h1>502 Bad Gateway</h1></html>");
+        assert_eq!(proxy.words(fallback()), fallback());
+        let auth = answer_error(StatusCode::SERVICE_UNAVAILABLE, r#"{"detail": "auth service unreachable"}"#);
+        assert_eq!(auth.words(fallback()), fallback());
+        // what the server itself said stays
+        let busy = answer_error(StatusCode::TOO_MANY_REQUESTS, r#"{"detail": "too many downloads"}"#);
+        assert_eq!(busy.words(fallback()), "429: too many downloads");
+        assert_eq!(ApiError { status: 500, message: String::new() }.words(fallback()), fallback());
     }
 }
