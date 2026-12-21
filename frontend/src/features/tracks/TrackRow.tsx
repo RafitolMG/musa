@@ -6,6 +6,7 @@ import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayi
 import { usePreviewWarm } from '@/features/player/previewWarm'
 import { PreviewTag } from '@/features/player/PreviewTag'
 import { toPreviewItem } from '@/features/catalog/lib'
+import { useLocalCover } from '@/features/offline/useLocalCover'
 import { useExternalDownload } from '@/features/catalog/useExternalDownload'
 import { fmtDuration } from '@/shared/lib/format'
 import { fmtPercent, useT } from '@/shared/i18n'
@@ -70,6 +71,9 @@ export const TrackRow = memo(function TrackRow({
   const liked = useIsLiked(track, owned)
   const toggleLike = useToggleLike()
   const [likeTap, markLikeTap] = useLikeTap()
+  // A downloaded song shows the cover saved with it, which is there with no
+  // connection: the Offline tab is all such rows.
+  const cover = useLocalCover(track.video_id) ?? track.thumbnail_url
   const title = track.title ?? track.video_id
   const open = (anchor: TrackMenuRequest['anchor']) =>
     openTrackMenu({ anchor, track: { local: track, owned }, ...menu })
@@ -88,7 +92,7 @@ export const TrackRow = memo(function TrackRow({
       {lead}
       <button type="button" className="track-main" onClick={onPlay} aria-label={`${t('common.play')}: ${title}`}>
         <Lead index={index} current={isCurrent} playing={isPlaying} />
-        <Cover src={track.thumbnail_url} size="sm" className="size-11 sm:size-12 shrink-0" />
+        <Cover src={cover} size="sm" className="size-11 sm:size-12 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="track-title block truncate">{title}</span>
           <span className="block truncate text-[13px] text-ink-lo">

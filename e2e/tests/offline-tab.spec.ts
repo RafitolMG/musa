@@ -31,6 +31,18 @@ async function restart(page: Page) {
   await expect(page.getByRole('heading', { name: 'Offline storage' })).toBeVisible()
 }
 
+test('the rows show the covers saved on the phone once the connection is gone', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(rows(page)).toHaveCount(gym.length)
+  for (const img of await rows(page).locator('.cover img').all()) {
+    await expect(img).toHaveAttribute('src', /\/_capacitor_file_\/offline\//)
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 1)).toBe(true)
+  }
+})
+
 test('a saved playlist keeps its order on the phone', async ({ page }) => {
   const fake = await fakeNative(page)
   // The first song lands last, as a slow transfer does.
