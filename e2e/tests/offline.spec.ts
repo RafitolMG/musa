@@ -124,3 +124,10 @@ test('a like made while offline fails loudly instead of being held', async ({ pa
   await expect(page.getByRole('alert').filter({ hasText: "Couldn't update Liked Songs" })).toBeVisible()
   await expect(like).toHaveAttribute('aria-pressed', 'false')
 })
+
+test('the Offline tab of the library is the phone app\'s: on the web it opens the playlists', async ({ page }) => {
+  await page.goto('/library?tab=offline')
+  await expect(page.getByRole('tab', { name: 'Playlists' })).toHaveAttribute('aria-selected', 'true')
+  await expect(main(page).getByRole('link', { name: /Late Night Drive/ })).toBeVisible()
+  await expect(main(page).getByText('Nothing saved offline')).toHaveCount(0)
+})

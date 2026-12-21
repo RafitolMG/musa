@@ -47,7 +47,10 @@ export default function LibraryPage() {
   const t = useT()
   const off = useOffline()
   const [params, setParams] = useSearchParams()
-  const tab = (params.get('tab') as Tab) || 'playlists'
+  const asked = params.get('tab') as Tab | null
+  // Only the phone app keeps songs offline: elsewhere there's no such tab, and
+  // a link to it (a bookmark, a link copied from the phone) opens the first.
+  const tab = asked && (asked !== 'offline' || off.supported) ? asked : 'playlists'
   const [filter, setFilter] = useState('')
   const [sort, setSort] = useState<Sort>(() => (localStorage.getItem('ytdl.library.sort') as Sort) || 'recent')
   const [creating, setCreating] = useState(false)
