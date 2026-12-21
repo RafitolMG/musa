@@ -58,13 +58,14 @@ export async function playableUrlResolver(): Promise<(relPath: string) => string
   return (relPath) => Capacitor.convertFileSrc(base + relPath)
 }
 
-/** Read a downloaded cover off disk as a base64 `data:` URL (native only). The
- *  media-session plugin's native loader can't fetch a capacitor_file URL, so it
- *  needs the bytes inline; returns null when there's no local cover. */
-export async function readCoverDataUrl(videoId: string): Promise<string | null> {
+/** Read a downloaded cover (its path in the offline directory) off disk as a
+ *  base64 `data:` URL (native only). The media-session plugin's native loader
+ *  can't fetch a capacitor_file URL, so it needs the bytes inline; returns null
+ *  when the file isn't there. */
+export async function readCoverDataUrl(relPath: string): Promise<string | null> {
   if (!Capacitor.isNativePlatform()) return null
   try {
-    const { data } = await Filesystem.readFile({ path: coverRel(videoId), directory: DIR })
+    const { data } = await Filesystem.readFile({ path: relPath, directory: DIR })
     // Binary reads (no Encoding) come back base64-encoded on native.
     return typeof data === 'string' ? `data:image/jpeg;base64,${data}` : null
   } catch {

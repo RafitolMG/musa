@@ -192,7 +192,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         codec: e.codec,
         bitrate: e.bitrate,
         audioUrl: urlOf!(e.audioFile),
-        coverUrl: e.coverFile ? urlOf!(e.coverFile) : null,
+        cover: e.coverFile ? { url: urlOf!(e.coverFile), file: e.coverFile } : null,
       })),
     )
     recomputeBytes()
@@ -318,7 +318,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         // Signed out meanwhile: keep going, but out of the next account's index.
         const show = (e: ManifestEntry) => {
           if (uidRef.current !== user) return
-          offlineIndex.set(e.video_id, e.codec, e.bitrate, urlOf(e.audioFile), e.coverFile ? urlOf(e.coverFile) : null)
+          const cover = e.coverFile ? { url: urlOf(e.coverFile), file: e.coverFile } : null
+          offlineIndex.set(e.video_id, e.codec, e.bitrate, urlOf(e.audioFile), cover)
         }
         let done = 0
         let failed = 0

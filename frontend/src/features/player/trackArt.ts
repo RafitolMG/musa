@@ -25,8 +25,9 @@ const pending = new Map<string, Pending>()
 /** Already resolved, so the session can show it together with the title. */
 export function knownTrackArt(videoId: string): TrackArt | undefined {
   const hit = done.get(videoId)
-  // The download it came from is gone, or the full size can be had again.
-  if ((hit?.local && !offlineIndex.getCover(videoId)) || (hit?.partial && !resizeLimited())) {
+  // The download it came from is gone or has a bigger cover now, or the full
+  // size can be had again.
+  if ((hit?.local && hit.url !== offlineIndex.getCover(videoId)) || (hit?.partial && !resizeLimited())) {
     done.delete(videoId)
     return undefined
   }

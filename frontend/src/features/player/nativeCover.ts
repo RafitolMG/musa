@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { offlineIndex } from '@/features/offline/offlineIndex'
 import { readCoverDataUrl } from '@/features/offline/storage'
 import { squareSide } from './coverCrop'
 
@@ -33,7 +34,8 @@ export function resizeLimited(): boolean {
  *  offline). null outside Android or when the track has no local cover. */
 export async function localCoverDataUrl(videoId: string): Promise<string | null> {
   if (Capacitor.getPlatform() !== 'android') return null
-  const local = await readCoverDataUrl(videoId)
+  const file = offlineIndex.getCoverFile(videoId)
+  const local = file ? await readCoverDataUrl(file) : null
   return local ? fit(local) : null
 }
 
