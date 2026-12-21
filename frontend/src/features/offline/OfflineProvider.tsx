@@ -129,6 +129,10 @@ function deferred() {
  *  coverRefresh): the start has more urgent things to load. */
 const COVER_REFRESH_DELAY_MS = 20_000
 
+/** When this run of the app began: files written since may be on their way
+ *  into the manifest (see unusedFiles). */
+const startedAt = Date.now()
+
 /** A connection a background download may use: there is one, and it isn't
  *  mobile data or one the user asked to go easy on. */
 function unmetered(): boolean {
@@ -528,7 +532,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       if (!supported || unreadableRef.current) return
       const files = await storage.listFiles()
       if (!files) return
-      const { paths } = unusedFiles(files, manifestRef.current)
+      const { paths } = unusedFiles(files, manifestRef.current, startedAt)
       // What was read back from a set-aside copy has to be saved before the
       // copy goes.
       if (paths.length > 0) {

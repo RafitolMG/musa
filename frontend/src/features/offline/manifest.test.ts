@@ -344,3 +344,14 @@ test('a list left with none of what was saved goes from the device', () => {
   assert.equal(m.playlists[k], undefined)
   assert.deepEqual(files.sort(), ['offline/a.jpg', audioRel('a', 'mp3', '320')])
 })
+
+test('a file written since this start is not unused: it can be a cover on its way in', () => {
+  const m: Manifest = { tracks: [], playlists: {} }
+  const files = [
+    { name: 'old.jpg', mtime: 1_000, size: 10 },
+    { name: 'new__k1.jpg', mtime: 5_000, size: 20 },
+    { name: 'unknown.jpg', mtime: null, size: 30 },
+  ]
+  assert.deepEqual(unusedFiles(files, m, 5_000), { paths: ['offline/old.jpg', 'offline/unknown.jpg'], bytes: 40 })
+  assert.deepEqual(unusedFiles(files, m).bytes, 60)
+})

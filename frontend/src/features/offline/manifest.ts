@@ -369,10 +369,14 @@ function referenced(m: Manifest): Set<string> {
 
 /** Our files no download refers to, however old, and the copies of the
  *  manifest that couldn't be read back: what a lost manifest listed. Only
- *  removed when the user asks, since nothing tells them from a download. */
-export function unusedFiles(files: FileStat[], m: Manifest): { paths: string[]; bytes: number } {
+ *  removed when the user asks, since nothing tells them from a download.
+ *  With `since`, not the files written from then on: a cover being swapped
+ *  for a bigger one is on disk before the manifest names it (see
+ *  coverRefresh), and the next start cleans up any that never make it. */
+export function unusedFiles(files: FileStat[], m: Manifest, since?: number): { paths: string[]; bytes: number } {
   const keep = referenced(m)
-  const unused = files.filter((f) => (OWN_FILE.test(f.name) && !keep.has(f.name)) || isBrokenCopy(f.name))
+  const fresh = (f: FileStat) => since !== undefined && f.mtime !== null && f.mtime >= since
+  const unused = files.filter((f) => !fresh(f) && ((OWN_FILE.test(f.name) && !keep.has(f.name)) || isBrokenCopy(f.name)))
   return { paths: unused.map((f) => `${ROOT}/${f.name}`), bytes: unused.reduce((n, f) => n + (f.size ?? 0), 0) }
 }
 
