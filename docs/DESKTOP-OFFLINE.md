@@ -123,8 +123,10 @@ fails to load as before.
 
 - Library → «Sin conexión»: the space used, «Liberar espacio sin usar» and
   «Borrar descargas» (and the other accounts' folders when there are any);
-  Playlists (Me gusta first), Álbumes and the saved songs. A card opens the
-  saved copy, which plays with no server.
+  Playlists (Me gusta first), Álbumes and the saved songs (those saved one
+  by one are only there, not a card). A card opens the saved copy, which
+  plays with no server; offline, Me gusta and a saved playlist open their
+  copy instead of an error.
 - A collection page's button: save, progress (`12/40`), saved (✓; pressing it
   asks to remove the copy, with a toast as on the phone). Partly saved: the
   save key again, its tip with the count.
