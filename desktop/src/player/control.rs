@@ -93,7 +93,7 @@ pub struct PlayerState {
     /// at `radio_from`.
     pub(super) radio_play: bool,
     radio_from: Option<usize>,
-    pub(super) dry_at: Option<usize>,
+    pub(crate) dry_at: Option<usize>,
     pub(super) seen: HashSet<String>,
     pub label: String,
     pub from: Option<Route>,
@@ -172,6 +172,15 @@ pub fn track_url(t: &Track) -> String {
     }
 }
 
+/// What a saved file holds, by the codec the server keeps it in.
+fn local_mime(codec: &str) -> &'static str {
+    match codec {
+        "m4a" => "audio/mp4",
+        "flac" => "audio/flac",
+        _ => "audio/mpeg",
+    }
+}
+
 type Decoded = (rodio::Decoder<stream::HttpStream>, stream::Handle);
 
 /// Opens a track's stream and builds its decoder, on the network runtime;
@@ -181,9 +190,20 @@ pub(super) fn open_decoder(api: crate::api::Api, track: &Track, at: Option<f64>)
     let url = api.url(&track_url(track));
     let preview = !track.playable();
     let hint = if preview { "m4a".to_string() } else { track.codec.clone() };
+    // saved on this computer: from its file, online too (it saves the data)
+    let saved = crate::offline::audio(track);
+    let mime = local_mime(&track.codec);
     let (tx, rx) = tokio::sync::oneshot::channel::<stream::Handle>();
     let job = rt().spawn(async move {
-        let opened = stream::open(api, url, preview).await?;
+        let file = match saved {
+            Some(path) => tokio::fs::read(&path).await.inspect_err(|e| eprintln!("load {}: {e}", path.display())).ok(),
+            None => None,
+        };
+        let opened = match file {
+            Some(bytes) => stream::local(api, bytes, mime),
+            // a file gone from under the app plays from the server
+            None => stream::open(api, url, preview).await?,
+        };
         let handle = opened.stream.handle();
         let _ = tx.send(handle.clone());
         let spare = preview.then(|| opened.stream.again());
@@ -392,6 +412,21 @@ impl App {
             "capvideo" => self.ui().global::<Cap>().invoke_pick_video(arg.parse::<i32>().unwrap_or(0)),
             "capstart" => self.ui().global::<Cap>().invoke_start(),
             "go" => self.go(arg, ""),
+            // route:page:arg, a page with its argument
+            "route" => {
+                let (page, arg) = arg.split_once(':').unwrap_or((arg, ""));
+                self.go(page, arg);
+            }
+            // the collection's save key (save it on the computer, or remove it)
+            "offtoggle" => self.ui().global::<Coll>().invoke_off_toggle(),
+            // the toast's key (a removal's "delete")
+            "toastact" => {
+                let n = slint::Model::row_count(&*self.toasts);
+                let id = n.checked_sub(1).and_then(|i| slint::Model::row_data(&*self.toasts, i)).map(|t| t.id);
+                if let Some(id) = id {
+                    self.ui().global::<Toasts>().invoke_act(id);
+                }
+            }
             // play:N plays the list on screen from its Nth; next skips
             "play" => {
                 let shown = self.coll.borrow().shown.clone();
@@ -1288,6 +1323,27 @@ impl App {
     /// songs as previews where the catalog has nothing of theirs.
     /// `then_play`: the queue has run out, so what comes plays.
     fn auto_radio(self: &Rc<Self>, then_play: bool) {
+        // No server to ask: the queue (saved songs, say) is all there is,
+        // and at its end the player stops. Asked again once it's back.
+        if self.ui().global::<Lists>().get_offline() {
+            let ended = {
+                let mut p = self.player.borrow_mut();
+                p.dry_at = Some(p.queue.order.len());
+                let ended = then_play && !p.loaded;
+                if ended {
+                    p.playing = false;
+                    p.loading = false;
+                }
+                ended
+            };
+            if ended {
+                self.ui().global::<Player>().set_loading(false);
+                self.toast_info(&self.t("player.offlineStopped"));
+                self.player_changed();
+                self.tick();
+            }
+            return;
+        }
         let (exclude, context, queue_id, artist, playlist_id) = {
             let mut p = self.player.borrow_mut();
             if then_play {
@@ -1426,6 +1482,14 @@ impl App {
         self.connect_cover_for(t);
         let key = crate::lists::key(t);
         let ui = self.ui();
+        // a saved song has its cover on disk, there with no connection
+        if let Some(local) = t.playable().then(|| crate::offline::cover_url(&t.video_id)).flatten() {
+            ui.global::<Player>().set_cover(local.clone().into());
+            if self.is_current(&key) {
+                *self.media_cover.borrow_mut() = local;
+            }
+            return;
+        }
         ui.global::<Player>().set_cover(t.thumbnail_url.clone().into());
         if self.is_current(&key) {
             *self.media_cover.borrow_mut() = t.thumbnail_url.clone();

@@ -1,0 +1,744 @@
+//! What the offline manifest means, apart from the disk and the UI so it can
+//! be tested as it is. The phone's rules (frontend/src/features/offline/
+//! manifest.ts), kept the same so both apps behave alike; there is no `user`
+//! here, since every account has a directory of its own.
+
+use crate::model::Track;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub const MANIFEST: &str = "manifest.json";
+/// Written first and then renamed over MANIFEST, so a write cut short never
+/// leaves the only copy half-written.
+pub const MANIFEST_NEXT: &str = "manifest.json.next";
+/// The saves still to finish (see `Pending`).
+pub const PENDING: &str = "pending.json";
+/// What a transfer writes to until it's complete.
+pub const PART: &str = ".part";
+
+/// Where an unreadable manifest is moved aside instead of being overwritten,
+/// one per time it happened so a second one doesn't replace the first.
+pub fn broken_copy(at_ms: i64) -> String {
+    format!("manifest.json.{at_ms}.broken")
+}
+
+pub fn is_broken_copy(name: &str) -> bool {
+    let Some(mid) = name.strip_prefix("manifest.json.").and_then(|r| r.strip_suffix("broken")) else { return false };
+    mid.is_empty() || mid.strip_suffix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The collections that aren't a list of the server's.
+pub const LIKED: &str = "liked";
+/// Songs saved one by one, from the track menu.
+pub const SONGS: &str = "songs";
+
+/// What a collection is, by its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Liked,
+    Songs,
+    Album,
+    Playlist,
+}
+
+impl Kind {
+    pub fn of(id: &str) -> Kind {
+        match id {
+            LIKED => Kind::Liked,
+            SONGS => Kind::Songs,
+            _ if id.starts_with("album:") => Kind::Album,
+            _ => Kind::Playlist,
+        }
+    }
+}
+
+/// An album's id: its title and artist as the phone keys them (trimmed,
+/// lowercase), so another edition with the same name is another album.
+pub fn album_id(title: &str, artist: &str) -> String {
+    format!("album:{}|{}", title.trim().to_lowercase(), artist.trim().to_lowercase())
+}
+
+/// One saved track, with everything needed to play it with no server and to
+/// count the collections that hold it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Entry {
+    pub video_id: String,
+    #[serde(default)]
+    pub codec: String,
+    #[serde(default)]
+    pub bitrate: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub album_artist: Option<String>,
+    #[serde(default)]
+    pub release_year: Option<i64>,
+    #[serde(default)]
+    pub duration_sec: Option<f64>,
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    /// File names in the account's directory.
+    #[serde(rename = "audioFile")]
+    pub audio_file: String,
+    #[serde(rename = "coverFile", default)]
+    pub cover_file: Option<String>,
+    /// The cover is the biggest there was when it was saved.
+    #[serde(rename = "coverChecked", default)]
+    pub cover_checked: bool,
+    #[serde(default)]
+    pub bytes: u64,
+    /// The collections this track was saved for; its files go when none is
+    /// left.
+    #[serde(rename = "playlistIds")]
+    pub playlist_ids: Vec<String>,
+}
+
+fn opt(s: &str) -> Option<String> {
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+impl Entry {
+    pub fn key(&self) -> String {
+        track_key(&self.video_id, &self.codec, &self.bitrate)
+    }
+
+    pub fn new(t: &Track, audio_file: String, cover_file: Option<String>, bytes: u64, collection: &str) -> Entry {
+        Entry {
+            video_id: t.video_id.clone(),
+            codec: t.codec.clone(),
+            bitrate: t.bitrate.clone(),
+            title: opt(&t.title),
+            artist: opt(&t.artist),
+            album: opt(&t.album),
+            album_artist: opt(&t.album_artist),
+            release_year: t.release_year,
+            duration_sec: t.duration_sec,
+            thumbnail_url: opt(&t.thumbnail_url),
+            source_url: opt(&t.source_url),
+            audio_file,
+            cover_checked: cover_file.is_some(),
+            cover_file,
+            bytes,
+            playlist_ids: vec![collection.to_string()],
+        }
+    }
+
+    /// The song as the rest of the app knows it.
+    pub fn track(&self) -> Track {
+        let s = |v: &Option<String>| v.clone().unwrap_or_default();
+        Track {
+            video_id: self.video_id.clone(),
+            codec: self.codec.clone(),
+            bitrate: self.bitrate.clone(),
+            title: s(&self.title),
+            artist: s(&self.artist),
+            album: s(&self.album),
+            album_artist: s(&self.album_artist),
+            release_year: self.release_year,
+            duration_sec: self.duration_sec,
+            thumbnail_url: s(&self.thumbnail_url),
+            source_url: s(&self.source_url),
+            is_owned: true,
+            ..Default::default()
+        }
+    }
+
+    fn files(&self) -> Vec<&str> {
+        let mut f = vec![self.audio_file.as_str()];
+        if let Some(c) = &self.cover_file {
+            f.push(c);
+        }
+        f
+    }
+}
+
+/// A saved playlist, album, Me gusta or the songs saved one by one. `order`:
+/// its songs (see `track_key`) in the order of its list.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Collection {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Manifest {
+    pub tracks: Vec<Entry>,
+    pub playlists: BTreeMap<String, Collection>,
+}
+
+pub fn track_key(video_id: &str, codec: &str, bitrate: &str) -> String {
+    format!("{video_id}|{codec}|{bitrate}")
+}
+
+pub fn key_of(t: &Track) -> String {
+    track_key(&t.video_id, &t.codec, &t.bitrate)
+}
+
+/// The manifest in `text`, or None when it isn't a whole one. Entries
+/// without what's needed to play them are left out, not the whole file.
+pub fn parse(text: &[u8]) -> Option<Manifest> {
+    let v: serde_json::Value = serde_json::from_slice(text).ok()?;
+    let o = v.as_object()?;
+    let tracks = o
+        .get("tracks")
+        .and_then(|t| t.as_array())
+        .map(|a| a.iter().filter_map(|e| serde_json::from_value::<Entry>(e.clone()).ok()).collect())
+        .unwrap_or_default();
+    let playlists = o
+        .get("playlists")
+        .and_then(|p| p.as_object())
+        .map(|p| p.iter().filter_map(|(k, c)| serde_json::from_value::<Collection>(c.clone()).ok().map(|c| (k.clone(), c))).collect())
+        .unwrap_or_default();
+    Some(Manifest { tracks, playlists })
+}
+
+/// Add what a copy set aside lists to `into`. Adding the same copy twice
+/// changes nothing.
+pub fn merge(into: &mut Manifest, from: Manifest) {
+    for (k, c) in from.playlists {
+        into.playlists.entry(k).or_insert(c);
+    }
+    let mut have: HashMap<String, usize> = into.tracks.iter().enumerate().map(|(i, e)| (e.key(), i)).collect();
+    for e in from.tracks {
+        match have.get(&e.key()) {
+            Some(&i) => {
+                let same = &mut into.tracks[i];
+                for p in e.playlist_ids {
+                    if !same.playlist_ids.contains(&p) {
+                        same.playlist_ids.push(p);
+                    }
+                }
+            }
+            None => {
+                have.insert(e.key(), into.tracks.len());
+                into.tracks.push(e);
+            }
+        }
+    }
+}
+
+// ── File names ───────────────────────────────────────────────────────────────
+
+pub fn safe(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
+}
+
+/// Names Windows keeps for devices, whatever the extension: "CON.jpg" can't
+/// be a file there.
+const RESERVED: [&str; 22] = [
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// `safe`, and never empty nor a Windows device name: a file or folder name
+/// on every system.
+pub fn safe_name(s: &str) -> String {
+    let mut out = safe(s);
+    if out.is_empty() || RESERVED.contains(&out.to_lowercase().as_str()) {
+        out.insert(0, '_');
+    }
+    out
+}
+
+/// The extension follows the container, so a player outside the app can
+/// open the file too.
+fn audio_ext(codec: &str) -> &'static str {
+    match codec {
+        "m4a" => "m4a",
+        "flac" => "flac",
+        _ => "mp3",
+    }
+}
+
+pub fn audio_name(video_id: &str, codec: &str, bitrate: &str) -> String {
+    format!("{}__{}__{}.{}", safe(video_id), safe(codec), safe(bitrate), audio_ext(codec))
+}
+
+pub fn cover_name(video_id: &str) -> String {
+    format!("{}.jpg", safe_name(video_id))
+}
+
+/// Names of the audio and cover files this module writes. Anything else in
+/// the directory (the manifest and its copies) is never taken for a leftover.
+pub fn is_own_file(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') && matches!(ext, "mp3" | "m4a" | "flac" | "jpg")
+}
+
+// ── Collections ──────────────────────────────────────────────────────────────
+
+/// A collection's tracks in the order of its list. On disk they are in the
+/// order their transfers ended, and one saved earlier for another list is
+/// wherever it was then.
+pub fn collection_tracks<'a>(m: &'a Manifest, key: &str) -> Vec<&'a Entry> {
+    let mut tracks: Vec<&Entry> = m.tracks.iter().filter(|e| e.playlist_ids.iter().any(|p| p == key)).collect();
+    let Some(order) = m.playlists.get(key).and_then(|c| c.order.as_ref()) else { return tracks };
+    let at: HashMap<&str, usize> = order.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+    tracks.sort_by_key(|e| at.get(e.key().as_str()).copied().unwrap_or(order.len()));
+    tracks
+}
+
+/// Put the tracks one save added (`added`) in the order of its list, after
+/// the others: the order the songs section lists them in.
+pub fn list_order(m: &mut Manifest, added: &HashSet<String>, order: &[String]) {
+    let at: HashMap<&str, usize> = order.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+    let (mut new, old): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut m.tracks).into_iter().partition(|e| added.contains(&e.key()));
+    new.sort_by_key(|e| at.get(e.key().as_str()).copied().unwrap_or(order.len()));
+    m.tracks = old;
+    m.tracks.extend(new);
+}
+
+/// What of a list can be saved: songs in the catalog (no previews), each
+/// once. An album can list one twice (two of its tracks matched to the same
+/// song by title), and two transfers would write the same file.
+pub fn saveable(tracks: &[Track]) -> Vec<Track> {
+    let mut seen = HashSet::new();
+    tracks.iter().map(crate::lists::resolved).filter(|t| t.playable() && seen.insert(key_of(t))).collect()
+}
+
+/// A saved collection as the library shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub id: String,
+    pub name: String,
+    pub count: usize,
+}
+
+/// The collections with something saved, by name.
+pub fn collections(m: &Manifest) -> Vec<Saved> {
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for e in &m.tracks {
+        for p in &e.playlist_ids {
+            *count.entry(p.as_str()).or_default() += 1;
+        }
+    }
+    let mut out: Vec<Saved> = m
+        .playlists
+        .iter()
+        .filter_map(|(k, c)| count.get(k.as_str()).map(|&n| Saved { id: k.clone(), name: c.name.clone(), count: n }))
+        .collect();
+    out.sort_by_cached_key(|c| c.name.to_lowercase());
+    out
+}
+
+/// The keys of the tracks saved for `key`, or None when it was never saved.
+/// A track saved for another collection doesn't count.
+pub fn saved_keys(m: &Manifest, key: &str) -> Option<HashSet<String>> {
+    m.playlists.get(key)?;
+    Some(m.tracks.iter().filter(|e| e.playlist_ids.iter().any(|p| p == key)).map(Entry::key).collect())
+}
+
+pub fn total_bytes(m: &Manifest) -> u64 {
+    m.tracks.iter().map(|e| e.bytes).sum()
+}
+
+// ── Removing ─────────────────────────────────────────────────────────────────
+
+/// The files of `gone` none of `kept` uses: a cover is per video, so another
+/// copy of the same video can still need it.
+fn only_theirs(gone: &[Entry], kept: &[Entry]) -> Vec<String> {
+    let used: HashSet<&str> = kept.iter().flat_map(Entry::files).collect();
+    let mut out: Vec<String> = vec![];
+    for f in gone.iter().flat_map(Entry::files) {
+        if !used.contains(f) && !out.iter().any(|o| o == f) {
+            out.push(f.to_string());
+        }
+    }
+    out
+}
+
+/// Drop the collections in `keys`. Returns the tracks no collection holds
+/// any more and the files only they used.
+pub fn drop_collections(m: &mut Manifest, keys: &[String]) -> (Vec<Entry>, Vec<String>) {
+    let drop: HashSet<&str> = keys.iter().map(String::as_str).collect();
+    let mut kept = vec![];
+    let mut gone = vec![];
+    for mut e in std::mem::take(&mut m.tracks) {
+        e.playlist_ids.retain(|p| !drop.contains(p.as_str()));
+        if e.playlist_ids.is_empty() { gone.push(e) } else { kept.push(e) }
+    }
+    for k in keys {
+        m.playlists.remove(k);
+    }
+    let files = only_theirs(&gone, &kept);
+    m.tracks = kept;
+    (gone, files)
+}
+
+/// Take one song off the computer, out of every collection that holds it
+/// (the track menu's «Quitar de sin conexión»). A collection left with
+/// nothing goes too. Returns the files to delete.
+pub fn remove_track(m: &mut Manifest, key: &str) -> Vec<String> {
+    let (gone, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut m.tracks).into_iter().partition(|e| e.key() == key);
+    let emptied: Vec<String> = gone.iter().flat_map(|e| e.playlist_ids.iter().cloned()).filter(|p| !kept.iter().any(|k| k.playlist_ids.contains(p))).collect();
+    for p in emptied {
+        m.playlists.remove(&p);
+    }
+    let files = only_theirs(&gone, &kept);
+    m.tracks = kept;
+    files
+}
+
+/// Bring a saved collection in line with its list as it is now: its name, its
+/// order, and without the songs taken out of the list since (unliked, removed
+/// from the playlist). Returns whether anything changed and the files only
+/// those songs used. Songs added to the list aren't fetched here: that is
+/// saving it again. A collection that was never saved is left alone.
+pub fn mirror(m: &mut Manifest, key: &str, name: &str, keys: &[String]) -> (bool, Vec<String>) {
+    let Some(meta) = m.playlists.get_mut(key) else { return (false, vec![]) };
+    let mut changed = false;
+    if meta.name != name {
+        meta.name = name.to_string();
+        changed = true;
+    }
+    if meta.order.as_deref() != Some(keys) {
+        meta.order = Some(keys.to_vec());
+        changed = true;
+    }
+    let want: HashSet<&str> = keys.iter().map(String::as_str).collect();
+    let out: HashSet<String> = m.tracks.iter().filter(|e| e.playlist_ids.iter().any(|p| p == key) && !want.contains(e.key().as_str())).map(Entry::key).collect();
+    if out.is_empty() {
+        return (changed, vec![]);
+    }
+    let mut gone = vec![];
+    let mut kept = vec![];
+    for mut e in std::mem::take(&mut m.tracks) {
+        if out.contains(&e.key()) {
+            e.playlist_ids.retain(|p| p != key);
+        }
+        if e.playlist_ids.is_empty() { gone.push(e) } else { kept.push(e) }
+    }
+    if !kept.iter().any(|e| e.playlist_ids.iter().any(|p| p == key)) {
+        m.playlists.remove(key);
+    }
+    let files = only_theirs(&gone, &kept);
+    m.tracks = kept;
+    (true, files)
+}
+
+// ── Reconciling with the disk ────────────────────────────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct FileStat {
+    pub name: String,
+    /// ms since the epoch
+    pub mtime: Option<i64>,
+    pub size: u64,
+}
+
+/// Drop the entries whose audio isn't on disk (the app was stopped between
+/// deleting a removed collection's files and saving the manifest), and covers
+/// that are gone. Returns whether anything changed.
+pub fn prune_missing(m: &mut Manifest, files: &[FileStat]) -> bool {
+    let names: HashSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    let before = m.tracks.len();
+    m.tracks.retain(|e| names.contains(e.audio_file.as_str()));
+    let mut changed = m.tracks.len() != before;
+    for e in &mut m.tracks {
+        if e.cover_file.as_deref().is_some_and(|c| !names.contains(c)) {
+            e.cover_file = None;
+            e.cover_checked = false;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The manifest is saved every few tracks; a track whose audio landed just
+/// before a save can still be recorded after it.
+const SAVE_SLACK_MS: i64 = 60_000;
+
+fn referenced(m: &Manifest) -> HashSet<&str> {
+    m.tracks.iter().flat_map(Entry::files).collect()
+}
+
+/// Files a save left behind without recording them: written after the
+/// manifest was last saved, the app stopped before the next save. Only
+/// those are leftovers. An older file nobody references may belong to a
+/// manifest that was lost, so it is kept: a missing, empty or unreadable
+/// manifest must never cost the downloads.
+pub fn leftovers(files: &[FileStat], m: &Manifest, saved_at: i64) -> Vec<String> {
+    let keep = referenced(m);
+    files
+        .iter()
+        .filter(|f| is_own_file(&f.name) && !keep.contains(f.name.as_str()) && f.mtime.is_some_and(|t| t >= saved_at - SAVE_SLACK_MS))
+        .map(|f| f.name.clone())
+        .collect()
+}
+
+/// Our files no save refers to, however old, and the copies of the manifest
+/// that couldn't be read back: what a lost manifest listed. Only removed when
+/// asked («Liberar espacio sin usar»). With `since`, not the files written
+/// from then on: they may be on their way into the manifest.
+pub fn unused_files(files: &[FileStat], m: &Manifest, since: Option<i64>) -> (Vec<String>, u64) {
+    let keep = referenced(m);
+    let fresh = |f: &FileStat| since.is_some_and(|s| f.mtime.is_some_and(|t| t >= s));
+    let unused: Vec<&FileStat> = files.iter().filter(|f| !fresh(f) && ((is_own_file(&f.name) && !keep.contains(f.name.as_str())) || is_broken_copy(&f.name))).collect();
+    (unused.iter().map(|f| f.name.clone()).collect(), unused.iter().map(|f| f.size).sum())
+}
+
+// ── Saves cut short ──────────────────────────────────────────────────────────
+
+/// A save that hadn't ended when the app last stopped: what it was saving,
+/// to start again from where it got (the songs already in are only
+/// referenced again).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Job {
+    pub id: String,
+    pub name: String,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Pending {
+    pub jobs: Vec<Job>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(id: &str) -> Track {
+        Track { video_id: id.into(), codec: "mp3".into(), bitrate: "320".into(), title: format!("Song {id}"), ..Default::default() }
+    }
+
+    fn entry(id: &str, lists: &[&str]) -> Entry {
+        let mut e = Entry::new(&t(id), audio_name(id, "mp3", "320"), Some(cover_name(id)), 1000, lists[0]);
+        e.playlist_ids = lists.iter().map(|s| s.to_string()).collect();
+        e
+    }
+
+    fn with(lists: &[(&str, &[&str])], tracks: Vec<Entry>) -> Manifest {
+        let mut m = Manifest { tracks, ..Default::default() };
+        for (id, order) in lists {
+            m.playlists.insert(id.to_string(), Collection { name: id.to_uppercase(), id: Some(id.to_string()), order: Some(order.iter().map(|v| track_key(v, "mp3", "320")).collect()) });
+        }
+        m
+    }
+
+    fn ids(es: &[&Entry]) -> Vec<String> {
+        es.iter().map(|e| e.video_id.clone()).collect()
+    }
+
+    #[test]
+    fn reads_the_phones_shape_and_skips_what_it_cant_play() {
+        let text = br#"{
+            "tracks": [
+                {"video_id": "a", "codec": "mp3", "bitrate": "320", "title": "A", "artist": null, "duration_sec": 200,
+                 "thumbnail_url": null, "source_url": "https://youtu.be/a", "audioFile": "a__mp3__320.mp3",
+                 "coverFile": null, "bytes": 5, "playlistIds": ["p1"], "later": true},
+                {"video_id": "b", "playlistIds": ["p1"]},
+                {"audioFile": "c.mp3", "playlistIds": []},
+                "junk"
+            ],
+            "playlists": {"p1": {"name": "Tren", "id": "p1", "order": ["a|mp3|320"]}, "bad": 3}
+        }"#;
+        let m = parse(text).unwrap();
+        assert_eq!(m.tracks.len(), 1);
+        assert_eq!(m.tracks[0].audio_file, "a__mp3__320.mp3");
+        assert_eq!(m.tracks[0].track().title, "A");
+        assert_eq!(m.tracks[0].track().artist, "");
+        assert_eq!(m.playlists.len(), 1);
+        assert!(parse(b"{ half").is_none());
+        assert!(parse(b"[1, 2]").is_none());
+        // what's written reads back the same, field names and all
+        let out = serde_json::to_string(&m).unwrap();
+        assert!(out.contains("\"audioFile\"") && out.contains("\"playlistIds\"") && out.contains("\"coverChecked\""));
+        assert_eq!(parse(out.as_bytes()).unwrap(), m);
+    }
+
+    #[test]
+    fn a_copy_set_aside_merges_in_once() {
+        let mut into = with(&[("p1", &["a"])], vec![entry("a", &["p1"])]);
+        let from = with(&[("p2", &["a", "b"])], vec![entry("a", &["p2"]), entry("b", &["p2"])]);
+        merge(&mut into, from.clone());
+        merge(&mut into, from);
+        assert_eq!(into.tracks.len(), 2);
+        assert_eq!(into.tracks[0].playlist_ids, ["p1", "p2"]);
+        assert_eq!(into.playlists.len(), 2);
+    }
+
+    #[test]
+    fn names_are_safe_on_every_system() {
+        assert_eq!(audio_name("dQw4w9WgXcQ", "mp3", "320"), "dQw4w9WgXcQ__mp3__320.mp3");
+        assert_eq!(audio_name("a/b:c", "m4a", "128k"), "a_b_c__m4a__128k.m4a");
+        assert_eq!(audio_name("x", "flac", "lossless"), "x__flac__lossless.flac");
+        // nothing a Windows path would read as a folder, a drive or a device
+        let n = audio_name("..\\CON:<>|?*\"", "mp3", "1");
+        assert!(n.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)));
+        assert!(!n.contains(".."));
+        assert_eq!(cover_name("a.b"), "a_b.jpg");
+        assert_eq!(cover_name("CON"), "_CON.jpg");
+        assert_eq!(safe_name("lpt1"), "_lpt1");
+        assert_eq!(safe_name(""), "_");
+        assert_eq!(safe_name("5f0c-77_ab"), "5f0c-77_ab");
+        assert!(is_own_file("a__mp3__320.mp3") && is_own_file("a.jpg"));
+        assert!(!is_own_file("manifest.json") && !is_own_file("a.mp3.part") && !is_own_file(".jpg") && !is_own_file("pending.json"));
+        assert!(is_broken_copy("manifest.json.1766000000000.broken") && is_broken_copy("manifest.json.broken"));
+        assert!(!is_broken_copy("manifest.json.next") && !is_broken_copy("manifest.json.x.broken"));
+    }
+
+    #[test]
+    fn a_collection_plays_in_its_lists_order() {
+        // b landed first, a was saved for another list before
+        let mut m = with(&[("p1", &["a", "b", "c"]), ("p0", &["a"])], vec![entry("b", &["p1"]), entry("a", &["p0", "p1"]), entry("c", &["p1"])]);
+        assert_eq!(ids(&collection_tracks(&m, "p1")), ["a", "b", "c"]);
+        assert_eq!(ids(&collection_tracks(&m, "p0")), ["a"]);
+        m.playlists.get_mut("p1").unwrap().order = None;
+        assert_eq!(ids(&collection_tracks(&m, "p1")), ["b", "a", "c"]);
+    }
+
+    #[test]
+    fn one_save_lands_in_its_lists_order() {
+        let mut m = Manifest { tracks: vec![entry("c", &["p1"]), entry("x", &["p0"]), entry("a", &["p1"]), entry("b", &["p1"])], ..Default::default() };
+        let order: Vec<String> = ["a", "b", "c"].iter().map(|v| track_key(v, "mp3", "320")).collect();
+        let added: HashSet<String> = order.iter().cloned().collect();
+        list_order(&mut m, &added, &order);
+        assert_eq!(m.tracks.iter().map(|e| e.video_id.as_str()).collect::<Vec<_>>(), ["x", "a", "b", "c"]);
+        list_order(&mut m, &HashSet::new(), &order);
+        assert_eq!(m.tracks.len(), 4);
+    }
+
+    #[test]
+    fn only_catalog_songs_are_saved_each_once() {
+        let preview = Track { video_id: "p".into(), ..Default::default() };
+        let twin = Track { video_id: "y".into(), catalog: Some(Box::new(t("c"))), ..Default::default() };
+        let got = saveable(&[t("a"), preview, t("a"), twin, t("b")]);
+        assert_eq!(got.iter().map(|x| x.video_id.as_str()).collect::<Vec<_>>(), ["a", "c", "b"]);
+    }
+
+    #[test]
+    fn collections_count_their_own_and_sort_by_name() {
+        let mut m = with(&[("p1", &[]), ("liked", &[]), ("empty", &[])], vec![entry("a", &["p1", "liked"]), entry("b", &["p1"])]);
+        m.playlists.get_mut("p1").unwrap().name = "beta".into();
+        m.playlists.get_mut("liked").unwrap().name = "Alfa".into();
+        let got = collections(&m);
+        assert_eq!(got, [Saved { id: "liked".into(), name: "Alfa".into(), count: 1 }, Saved { id: "p1".into(), name: "beta".into(), count: 2 }]);
+        assert_eq!(saved_keys(&m, "liked").unwrap().len(), 1);
+        assert!(saved_keys(&m, "nope").is_none());
+        assert_eq!(Kind::of("liked"), Kind::Liked);
+        assert_eq!(Kind::of(&album_id(" Abbey Road ", "The Beatles")), Kind::Album);
+        assert_eq!(album_id(" Abbey Road ", "The Beatles"), "album:abbey road|the beatles");
+        assert_eq!(Kind::of("songs"), Kind::Songs);
+        assert_eq!(Kind::of("5f0c"), Kind::Playlist);
+    }
+
+    #[test]
+    fn dropping_a_collection_keeps_what_another_holds() {
+        let mut a = entry("a", &["p1", "p2"]);
+        // a second copy of video b, in another quality, shares its cover
+        let b2 = Entry { codec: "flac".into(), audio_file: audio_name("b", "flac", "x"), ..entry("b", &["p2"]) };
+        a.cover_file = Some(cover_name("a"));
+        let mut m = with(&[("p1", &[]), ("p2", &[])], vec![a, entry("b", &["p1"]), b2, entry("c", &["p1"])]);
+        let (gone, files) = drop_collections(&mut m, &["p1".to_string()]);
+        assert_eq!(gone.iter().map(|e| e.video_id.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+        assert_eq!(files, ["b__mp3__320.mp3", "c__mp3__320.mp3", "c.jpg"]);
+        assert_eq!(m.tracks.len(), 2);
+        assert_eq!(m.tracks[0].playlist_ids, ["p2"]);
+        assert!(!m.playlists.contains_key("p1"));
+    }
+
+    #[test]
+    fn a_song_taken_off_goes_from_every_collection() {
+        let mut m = with(&[("p1", &[]), ("songs", &[])], vec![entry("a", &["p1", "songs"]), entry("b", &["p1"])]);
+        let files = remove_track(&mut m, &track_key("a", "mp3", "320"));
+        assert_eq!(files, ["a__mp3__320.mp3", "a.jpg"]);
+        assert_eq!(m.tracks.len(), 1);
+        assert!(m.playlists.contains_key("p1"));
+        // the only song saved one by one: that collection goes with it
+        assert!(!m.playlists.contains_key("songs"));
+        assert!(remove_track(&mut m, "nope|mp3|1").is_empty());
+    }
+
+    #[test]
+    fn a_saved_copy_follows_its_list() {
+        let mut m = with(&[("p1", &["a", "b", "c"]), ("p2", &["b"])], vec![entry("a", &["p1"]), entry("b", &["p1", "p2"]), entry("c", &["p1"])]);
+        let keys = |v: &[&str]| v.iter().map(|x| track_key(x, "mp3", "320")).collect::<Vec<_>>();
+        // same list: nothing
+        assert_eq!(mirror(&mut m, "p1", "P1", &keys(&["a", "b", "c"])), (false, vec![]));
+        // renamed and reordered
+        let (changed, files) = mirror(&mut m, "p1", "Tren", &keys(&["c", "a", "b"]));
+        assert!(changed && files.is_empty());
+        assert_eq!(m.playlists["p1"].name, "Tren");
+        assert_eq!(ids(&collection_tracks(&m, "p1")), ["c", "a", "b"]);
+        // b and c taken out of the list: c goes, b stays for p2; a new song
+        // isn't fetched here
+        let (changed, files) = mirror(&mut m, "p1", "Tren", &keys(&["new", "a"]));
+        assert!(changed);
+        assert_eq!(files, ["c__mp3__320.mp3", "c.jpg"]);
+        assert_eq!(ids(&collection_tracks(&m, "p1")), ["a"]);
+        assert_eq!(ids(&collection_tracks(&m, "p2")), ["b"]);
+        // emptied: the collection goes
+        let (_, files) = mirror(&mut m, "p1", "Tren", &[]);
+        assert_eq!(files, ["a__mp3__320.mp3", "a.jpg"]);
+        assert!(!m.playlists.contains_key("p1"));
+        // never saved: left alone
+        assert_eq!(mirror(&mut m, "p9", "X", &keys(&["a"])), (false, vec![]));
+    }
+
+    fn stat(name: &str, mtime: i64) -> FileStat {
+        FileStat { name: name.into(), mtime: Some(mtime), size: 10 }
+    }
+
+    #[test]
+    fn the_disk_has_the_last_word() {
+        let mut m = with(&[("p1", &[]), ("p2", &[])], vec![entry("a", &["p1"]), entry("b", &["p2"])]);
+        let files = [stat("a__mp3__320.mp3", 0), stat("b.jpg", 0)];
+        assert!(prune_missing(&mut m, &files));
+        assert_eq!(m.tracks.len(), 1);
+        assert_eq!(m.tracks[0].cover_file, None);
+        // nothing left of p2 to show; its save can still fetch it again
+        assert!(collections(&m).iter().all(|c| c.id != "p2"));
+        assert!(!prune_missing(&mut m, &files));
+    }
+
+    #[test]
+    fn only_files_newer_than_the_manifest_are_leftovers() {
+        let m = with(&[("p1", &[])], vec![entry("a", &["p1"])]);
+        let saved = 1_000_000;
+        let files = [
+            stat("a__mp3__320.mp3", saved + 5),
+            stat("a.jpg", saved + 5),
+            stat("new__mp3__320.mp3", saved + 5),
+            stat("old__mp3__320.mp3", saved - 120_000),
+            stat("manifest.json", saved + 5),
+            stat("pending.json", saved + 5),
+            FileStat { name: "nomtime.jpg".into(), mtime: None, size: 1 },
+        ];
+        assert_eq!(leftovers(&files, &m, saved), ["new__mp3__320.mp3"]);
+        let (unused, bytes) = unused_files(&files, &m, None);
+        assert_eq!(unused, ["new__mp3__320.mp3", "old__mp3__320.mp3", "nomtime.jpg"]);
+        assert_eq!(bytes, 21);
+        // written since this run began: may be on its way in
+        let (unused, _) = unused_files(&files, &m, Some(saved));
+        assert_eq!(unused, ["old__mp3__320.mp3", "nomtime.jpg"]);
+        let with_broken = [stat("manifest.json.17.broken", 0)];
+        assert_eq!(unused_files(&with_broken, &m, None).0, ["manifest.json.17.broken"]);
+    }
+
+    #[test]
+    fn a_song_saved_keeps_what_it_plays_with() {
+        let mut src = t("a");
+        src.artist = "Artist".into();
+        src.album = "Album".into();
+        src.album_artist = "AA".into();
+        src.release_year = Some(2019);
+        src.duration_sec = Some(201.5);
+        src.thumbnail_url = "https://i.ytimg.com/vi/a/maxresdefault.jpg".into();
+        let e = Entry::new(&src, "f.mp3".into(), Some("a.jpg".into()), 9, "p1");
+        assert!(e.cover_checked);
+        let back = e.track();
+        assert_eq!((back.album.as_str(), back.album_artist.as_str(), back.release_year, back.duration_sec), ("Album", "AA", Some(2019), Some(201.5)));
+        assert!(back.playable() && back.is_owned);
+        assert_eq!(crate::lists::key(&back), crate::lists::key(&src));
+    }
+}

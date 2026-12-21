@@ -80,8 +80,10 @@ impl App {
             return;
         };
         let key = crate::lists::key(t);
-        // the size Google keeps cached: the shell shows it small
-        let cover = crate::covers::small(&self.media_cover.borrow());
+        // the size Google keeps cached: the shell shows it small; a saved
+        // song's from its file, as each system takes a file
+        let cover = self.media_cover.borrow().clone();
+        let cover = if cover.starts_with("file:") { crate::offline::media_art(&cover, cfg!(windows)) } else { crate::covers::small(&cover) };
         let stamp = format!("{key}|{cover}");
         if *self.media_key.borrow() != stamp {
             let dur = p.duration();

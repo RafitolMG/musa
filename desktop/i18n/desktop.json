@@ -76,7 +76,8 @@
   "videos.undismiss": "Restablecer «No me interesa»",
   "videos.allDismissed": "Lo has descartado todo",
   "videos.undismissed": "Los vídeos que no te interesaban pueden volver a salir",
-  "videos.undismissFailed": "No se han podido recuperar"
+  "videos.undismissFailed": "No se han podido recuperar",
+  "player.offlineStopped": "Sin conexión: la cola termina aquí"
  },
  "en": {
   "player.noOutput": "There's no audio output on this computer",
@@ -155,6 +156,7 @@
   "videos.undismiss": "Reset \"Not interested\"",
   "videos.allDismissed": "You've dismissed it all",
   "videos.undismissed": "Videos you weren't interested in can show up again",
-  "videos.undismissFailed": "Couldn't bring them back"
+  "videos.undismissFailed": "Couldn't bring them back",
+  "player.offlineStopped": "Offline: the queue ends here"
  }
 }

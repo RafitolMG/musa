@@ -210,6 +210,19 @@ pub async fn open(api: Api, url: String, probe: bool) -> Result<Opened, ApiError
     Ok(Opened { stream: HttpStream { shared, pos: 0 }, len, mime })
 }
 
+/// A song saved on this computer, read whole: the same reader over bytes
+/// that are all here, so nothing is ever asked of the network.
+pub fn local(api: Api, bytes: Vec<u8>, mime: &str) -> Opened {
+    let len = bytes.len() as u64;
+    let shared = Arc::new(Shared {
+        state: Mutex::new(State { data: bytes, len: Some(len), done: true, readers: 1, ..Default::default() }),
+        cv: Condvar::new(),
+        api,
+        url: String::new(),
+    });
+    Opened { stream: HttpStream { shared, pos: 0 }, len: Some(len), mime: mime.to_string() }
+}
+
 fn wait<'a>(shared: &'a Shared, s: MutexGuard<'a, State>, for_: Duration) -> MutexGuard<'a, State> {
     WAITING.fetch_add(1, Ordering::Relaxed);
     let s = shared.cv.wait_timeout(s, for_).unwrap_or_else(|e| e.into_inner()).0;
@@ -306,5 +319,32 @@ impl Seek for HttpStream {
         }
         self.pos = next as u64;
         Ok(self.pos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_song_reads_and_seeks_with_no_network() {
+        // nothing listens there: any request would fail the read
+        let api = Api::new("http://127.0.0.1:9", None);
+        let bytes: Vec<u8> = (0..=255u8).cycle().take(3 * 1024 * 1024).collect();
+        let mut s = local(api, bytes.clone(), "audio/mpeg").stream;
+        let mut head = [0u8; 16];
+        s.read_exact(&mut head).unwrap();
+        assert_eq!(head[..], bytes[..16]);
+        // far past JUMP, and back before the start of what was read
+        s.seek(SeekFrom::Start(2 * 1024 * 1024)).unwrap();
+        s.read_exact(&mut head).unwrap();
+        assert_eq!(head[..], bytes[2 * 1024 * 1024..2 * 1024 * 1024 + 16]);
+        assert_eq!(s.seek(SeekFrom::End(-4)).unwrap(), bytes.len() as u64 - 4);
+        let mut rest = vec![];
+        s.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest, bytes[bytes.len() - 4..]);
+        s.seek(SeekFrom::Start(0)).unwrap();
+        s.read_exact(&mut head).unwrap();
+        assert_eq!(head[..], bytes[..16]);
     }
 }

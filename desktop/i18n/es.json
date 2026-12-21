@@ -234,7 +234,7 @@
  "library.emptyAlbumsHint": "Las canciones que guardas se agrupan aquí por álbum.",
  "library.emptyArtists": "Aún no hay artistas",
  "library.emptyOffline": "Nada guardado sin conexión",
- "library.emptyOfflineHint": "En la app de Android, guarda una playlist o un álbum para oírlo sin red.",
+ "library.emptyOfflineHint": "Guarda una playlist o un álbum para oírlo sin red.",
  "library.publicPlaylists": "Playlists públicas",
  "library.mine": "Mías",
  "library.public": "Públicas",
@@ -661,5 +661,20 @@
  "mobileApp.addSource": "Añadir a SideStore",
  "mobileApp.copySource": "Copiar la fuente",
  "mobileApp.androidHint": "Para Android 7 o posterior. Al abrir el APK, Android pedirá permiso para instalar apps desde el navegador. A partir de ahí la app se actualiza desde dentro.",
- "mobileApp.iosHint": "Sin App Store: se instala con SideStore y un Apple ID gratuito. Instala SideStore (sidestore.io), añade esta fuente e instala MUSA desde ella. La firma dura 7 días y SideStore la renueva sola; las versiones nuevas también te llegan por ahí."
+ "mobileApp.iosHint": "Sin App Store: se instala con SideStore y un Apple ID gratuito. Instala SideStore (sidestore.io), añade esta fuente e instala MUSA desde ella. La firma dura 7 días y SideStore la renueva sola; las versiones nuevas también te llegan por ahí.",
+ "offline.notSaved": {
+  "one": "No se ha podido guardar {n} canción",
+  "other": "No se han podido guardar {n} canciones"
+ },
+ "offline.noSpace": "no queda espacio en el dispositivo",
+ "offline.noConnection": "sin conexión",
+ "offline.removeAll": "Borrar descargas",
+ "offline.removeAllConfirm": "¿Borrar tus descargas de este dispositivo?",
+ "offline.mine": "Tus descargas",
+ "offline.others": "De otras cuentas",
+ "offline.removeOthers": "Borrar las de otras cuentas",
+ "offline.removeOthersConfirm": "¿Borrar de este dispositivo las descargas de otras cuentas?",
+ "offline.unused": "Sin usar",
+ "offline.removeUnused": "Liberar espacio sin usar",
+ "offline.removeUnusedConfirm": "¿Borrar los archivos que ya no usa ninguna descarga?"
 }

@@ -139,6 +139,8 @@ pub struct App {
     pub menu: RefCell<crate::menu::MenuState>,
     pub downloads: RefCell<crate::downloads::Downloads>,
     pub coll: RefCell<crate::pages::collection::CollState>,
+    /// The songs saved on this computer (pages/offline.rs).
+    pub offline: RefCell<crate::pages::offline::OfflineState>,
     pub editing: RefCell<crate::pages::playlist::EditState>,
     /// The song a radio starts from, when known before the feed answers.
     pub radio_seed: RefCell<Option<Track>>,
@@ -212,6 +214,7 @@ impl App {
             menu: RefCell::default(),
             downloads: RefCell::default(),
             coll: RefCell::default(),
+            offline: RefCell::default(),
             editing: RefCell::default(),
             radio_seed: RefCell::default(),
             lib: RefCell::default(),
@@ -252,6 +255,7 @@ impl App {
         app.wire_playlist(ui);
         app.wire_downloads(ui);
         app.wire_library(ui);
+        app.wire_offline(ui);
         app.wire_search(ui);
         app.wire_videos(ui);
         app.wire_capture(ui);
@@ -438,6 +442,9 @@ impl App {
         self.set_offline(true);
         self.history.borrow_mut().clear();
         self.go("home", "");
+        // what was saved here plays with no connection
+        let uid = account.map(|a| a.user_id).unwrap_or_default();
+        self.offline_open(&uid);
     }
 
     /// The offline notice, and while it's up, a look for the server now and
@@ -446,9 +453,12 @@ impl App {
         let was = self.ui().global::<Lists>().get_offline();
         self.ui().global::<Lists>().set_offline(offline);
         if !offline {
-            // what failed meanwhile, the player's cover too, loads now
+            // what failed meanwhile, the player's cover too, loads now; the
+            // queue asks the engine for more again
             if was {
                 self.covers.retry_failed();
+                self.player.borrow_mut().dry_at = None;
+                self.offline_resume();
             }
             self.reconnect.borrow_mut().take();
             self.reconnect_tries.set(0);
@@ -548,6 +558,7 @@ impl App {
         g.set_mfa(false);
         g.set_error(SharedString::default());
         let session = self.api().session();
+        let uid = me.user_id.clone();
         {
             let mut s = self.settings.borrow_mut();
             if session.is_some() {
@@ -556,6 +567,7 @@ impl App {
             s.account = Some(me);
             s.save();
         }
+        self.offline_open(&uid);
         self.report_version();
         self.refresh_lists();
         self.refresh_library();
@@ -703,6 +715,8 @@ impl App {
     fn reset_account(self: &Rc<Self>) {
         self.stop_player();
         self.save_snapshot();
+        // the songs saved here stay, for when that account is back
+        self.offline_close();
         *self.downloads.borrow_mut() = Default::default();
         self.liked.borrow_mut().clear();
         *self.library.borrow_mut() = None;
@@ -939,6 +953,7 @@ impl App {
             "mix" => self.load_mix(route),
             "radio" => self.load_radio(route, 0),
             "library" => self.load_library(route),
+            "offline" => self.load_offline_copy(route),
             "explore-playlist" => self.load_ytm_playlist(route),
             "search" => self.load_search(route),
             "explore" => self.load_explore(route),
@@ -961,7 +976,7 @@ impl App {
         let route = self.current();
         match route.page.as_str() {
             "playlist" if self.playlist_shown(&route.arg) => self.playlist_refresh(&route.arg),
-            "liked" | "playlist" | "album" | "artist" | "mix" | "library" | "videos" | "video" => self.load_page(&route),
+            "liked" | "playlist" | "album" | "artist" | "mix" | "library" | "offline" | "videos" | "video" => self.load_page(&route),
             "home" => self.load_home(false, false),
             "settings" => self.load_settings(),
             _ => {}
@@ -1024,6 +1039,7 @@ impl App {
             Some(Target::LocalAlbum { title, artist, .. }) => self.go("album", &format!("find\n{title}\n{artist}")),
             Some(Target::Genre(slug)) => self.go("explore", &slug),
             Some(Target::YtmPlaylist(id)) => self.go("explore-playlist", &id),
+            Some(Target::Offline(id)) => self.go("offline", &id),
             None => {}
         }
     }
@@ -1037,6 +1053,7 @@ impl App {
                 let tracks: Vec<Track> = self.lists.borrow().get(list).map(|l| l.tracks.iter().skip(first).take(len).cloned().collect()).unwrap_or_default();
                 self.player_cmd(PlayerCmd::load(tracks, 0, title.clone(), Some(Route { page: "album".into(), arg: format!("find\n{title}\n{artist}") })));
             }
+            Some(Target::Offline(id)) => self.play_offline_copy(&id),
             _ => self.open_card(list, i),
         }
     }
@@ -1160,6 +1177,13 @@ impl App {
     /// Something done: a success.
     pub fn toast(self: &Rc<Self>, text: &str) {
         self.push_toast(text, ToastKind::Success, "", TOAST_MS);
+    }
+
+    /// A question with its answer as the key (delete this?), as the web's
+    /// undo-style confirmations.
+    pub fn toast_confirm(self: &Rc<Self>, text: &str, action: &str, f: impl Fn(&Rc<App>) + 'static) {
+        let id = self.push_toast(text, ToastKind::Info, action, TOAST_MS);
+        self.toast_actions.borrow_mut().insert(id, Box::new(f));
     }
 
     /// Something to know that isn't a success (nothing new, already there).

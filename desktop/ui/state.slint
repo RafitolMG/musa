@@ -95,6 +95,8 @@ export struct TrackItem {
     // a preview of it was kept this session (it's in the catalog now)
     kept: bool,
     liked: bool,
+    // saved on this computer: the row takes the cover from the file
+    saved: bool,
     // remote download: 0 idle, 1 working, 2 done, 3 failed
     dl: int,
     pct: int,

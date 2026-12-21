@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Player, TrackItem, CardItem, Nav, Session } from "../state.slint";
-import { Button, Variant, IconButton, PlayFab, Chip, Icon } from "../widgets/base.slint";
+import { Button, Variant, IconButton, PlayFab, Chip, Icon, Spinner } from "../widgets/base.slint";
 import { Page } from "../widgets/page.slint";
 import { MenuAnchor } from "../widgets/menu.slint";
 import { Section, Notice, RowSkeletons, Shelf, CardSkeletons } from "../widgets/cards.slint";
@@ -120,6 +120,12 @@ export global Coll {
     in property <int> recs-batch;
     callback recs-reroll();
     callback recs-add(int);
+    // saving it on this computer: 0 nothing to save, 1 save it, 2 saving
+    // (off-text: done/total), 3 saved (removing asks first)
+    in property <int> off-state;
+    in property <string> off-text;
+    in property <string> off-tip;
+    callback off-toggle();
     // the owner's own playlist
     in property <bool> owner;
     in property <bool> reordering;
@@ -193,6 +199,18 @@ export component CollectionPage inherits Page {
             enabled: !Coll.rest-done && !Coll.rest-busy;
             text: Coll.rest-text;
             clicked => { Coll.download-rest(); }
+        }
+        if (Coll.off-state == 1 || Coll.off-state == 3) && !Coll.reordering: IconButton {
+            size: "lg"; icon-size: 24px;
+            icon: Coll.off-state == 3 ? Icons.circle-check : Icons.arrow-down-to-line;
+            variant: Coll.off-state == 3 ? "active" : "outline";
+            label: Coll.off-tip;
+            clicked => { Coll.off-toggle(); }
+        }
+        if Coll.off-state == 2 && !Coll.reordering: HorizontalLayout {
+            height: 48px; padding-left: 8px; padding-right: 8px; spacing: 8px;
+            Spinner { y: (parent.height - self.height) / 2; size: 20px; tint: Theme.cool; }
+            Text { text: Coll.off-text; font-family: Theme.pixel; font-size: 18px; color: Theme.cool; vertical-alignment: center; }
         }
         if Coll.owner && !Coll.reordering: IconButton {
             size: "lg"; icon: Icons.ellipsis; icon-size: 24px; label: T.tr("common.more");

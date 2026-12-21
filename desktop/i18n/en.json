@@ -234,7 +234,7 @@
  "library.emptyAlbumsHint": "The songs you save are grouped here by album.",
  "library.emptyArtists": "No artists yet",
  "library.emptyOffline": "Nothing saved offline",
- "library.emptyOfflineHint": "In the Android app, save a playlist or album to play it without a connection.",
+ "library.emptyOfflineHint": "Save a playlist or album to play it without a connection.",
  "library.publicPlaylists": "Public playlists",
  "library.mine": "Mine",
  "library.public": "Public",
@@ -661,5 +661,20 @@
  "mobileApp.addSource": "Add to SideStore",
  "mobileApp.copySource": "Copy the source",
  "mobileApp.androidHint": "For Android 7 or later. When you open the APK, Android asks for permission to install apps from the browser. From then on the app updates itself.",
- "mobileApp.iosHint": "No App Store: it installs with SideStore and a free Apple ID. Install SideStore (sidestore.io), add this source and install MUSA from it. The signature lasts 7 days and SideStore renews it by itself; new versions reach you there too."
+ "mobileApp.iosHint": "No App Store: it installs with SideStore and a free Apple ID. Install SideStore (sidestore.io), add this source and install MUSA from it. The signature lasts 7 days and SideStore renews it by itself; new versions reach you there too.",
+ "offline.notSaved": {
+  "one": "Couldn't save {n} song",
+  "other": "Couldn't save {n} songs"
+ },
+ "offline.noSpace": "not enough space on the device",
+ "offline.noConnection": "no connection",
+ "offline.removeAll": "Delete downloads",
+ "offline.removeAllConfirm": "Delete your downloads from this device?",
+ "offline.mine": "Your downloads",
+ "offline.others": "Other accounts",
+ "offline.removeOthers": "Delete other accounts' downloads",
+ "offline.removeOthersConfirm": "Delete other accounts' downloads from this device?",
+ "offline.unused": "Unused",
+ "offline.removeUnused": "Free unused space",
+ "offline.removeUnusedConfirm": "Delete the files no download uses any more?"
 }

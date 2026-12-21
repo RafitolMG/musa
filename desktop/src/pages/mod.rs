@@ -5,6 +5,7 @@ pub mod album;
 pub mod artist;
 pub mod feeds;
 pub mod library;
+pub mod offline;
 pub mod search;
 pub mod explore;
 pub mod capture;

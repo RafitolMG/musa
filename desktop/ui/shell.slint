@@ -384,10 +384,14 @@ export component Sidebar inherits Rectangle {
         VerticalLayout {
             padding: root.full ? 12px : 8px;
             spacing: 8px;
-            if Lists.offline: HorizontalLayout {
-                alignment: root.full ? start : center; spacing: 8px; padding-left: 8px;
-                Icon { source: Icons.wifi-off; tint: Theme.sun; size: 16px; }
-                if root.full: Text { text: T.tr("shell.offline"); color: Theme.sun; font-size: 14px; }
+            // what's saved on the computer still plays: it leads there
+            if Lists.offline: Rectangle {
+                HorizontalLayout {
+                    alignment: root.full ? start : center; spacing: 8px; padding-left: 8px;
+                    Icon { source: Icons.wifi-off; tint: Theme.sun; size: 16px; }
+                    if root.full: Text { text: T.tr("shell.offline"); color: Theme.sun; font-size: 14px; }
+                }
+                TipTouch { tip: T.tr("shell.offlineHint"); mouse-cursor: pointer; clicked => { Nav.go("library", "offline"); } }
             }
             profile := Rectangle {
                 height: root.full ? 44px : 36px;
@@ -467,10 +471,13 @@ export component MobileTopBar inherits Rectangle {
             }
         }
         Rectangle { horizontal-stretch: 1; }
-        if Lists.offline: HorizontalLayout {
-            padding-left: 8px; padding-right: 8px; spacing: 4px;
-            Icon { y: (parent.height - self.height) / 2; source: Icons.wifi-off; tint: Theme.sun; size: 16px; }
-            Text { text: T.tr("shell.offline"); color: Theme.sun; font-size: 12px; vertical-alignment: center; }
+        if Lists.offline: Rectangle {
+            HorizontalLayout {
+                padding-left: 8px; padding-right: 8px; spacing: 4px;
+                Icon { y: (parent.height - self.height) / 2; source: Icons.wifi-off; tint: Theme.sun; size: 16px; }
+                Text { text: T.tr("shell.offline"); color: Theme.sun; font-size: 12px; vertical-alignment: center; }
+            }
+            TipTouch { tip: T.tr("shell.offlineHint"); mouse-cursor: pointer; clicked => { Nav.go("library", "offline"); } }
         }
         if Lists.active-jobs > 0: VerticalLayout {
             alignment: center;
@@ -530,7 +537,7 @@ component BottomTab inherits Rectangle {
 // video to the videos.
 export component BottomNav inherits Rectangle {
     property <string> owner:
-        Nav.page == "liked" || Nav.page == "playlist" || Nav.page == "album" || Nav.page == "downloads" ? "library"
+        Nav.page == "liked" || Nav.page == "playlist" || Nav.page == "album" || Nav.page == "offline" || Nav.page == "downloads" ? "library"
         : Nav.page == "artist" || Nav.page == "explore" || Nav.page == "explore-playlist" ? "search"
         : Nav.page == "video" ? "videos"
         : Nav.page;

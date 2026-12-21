@@ -1,6 +1,6 @@
 [package]
 name = "ytdl-desktop"
-version = "1.0.23"
+version = "1.0.24"
 edition = "2021"
 rust-version = "1.85"
 description = "MUSA for Windows, macOS and Linux, native"
@@ -14,8 +14,9 @@ path = "src/main.rs"
 [dependencies]
 # unstable-winit-030: for the mouse's back and forward buttons (App::wire_nav)
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "raw-window-handle-06", "unstable-winit-030"] }
-# net and io-util: talking to mpv over its socket or pipe (mpv.rs)
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+# net and io-util: talking to mpv over its socket or pipe (mpv.rs); fs: the
+# songs saved for offline, written as they come (offline/fetch.rs)
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs"] }
 reqwest = { version = "0.13", features = ["json", "cookies", "query", "multipart"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

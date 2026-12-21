@@ -416,7 +416,8 @@ impl App {
         let Some(id) = self.coll.borrow().playlist.as_ref().map(|p| p.id.clone()) else { return };
         self.ui().global::<PlEdit>().set_delete_busy(true);
         let api = self.api();
-        self.fetch(async move { api.call(reqwest::Method::DELETE, &format!("/api/playlists/{}", api::enc(&id)), None).await }, |app, r| {
+        let pid = id.clone();
+        self.fetch(async move { api.call(reqwest::Method::DELETE, &format!("/api/playlists/{}", api::enc(&id)), None).await }, move |app, r| {
             let ui = app.ui();
             let g = ui.global::<PlEdit>();
             g.set_delete_busy(false);
@@ -424,6 +425,8 @@ impl App {
                 Ok(_) => {
                     g.set_deleting(false);
                     app.toast(&app.t("playlist.deleted"));
+                    // its copy on this computer goes with it
+                    app.offline_remove(vec![pid.clone()]);
                     app.refresh_lists();
                     app.replace_route(Route { page: "library".into(), arg: String::new() });
                 }

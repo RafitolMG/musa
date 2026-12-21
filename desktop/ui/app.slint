@@ -232,7 +232,7 @@ export component AppWindow inherits Window {
                         height: parent.height;
                         opacity: page-in.t;
                         if Nav.page == "home": HomePage { }
-                        if Nav.page == "liked" || Nav.page == "playlist" || Nav.page == "album" || Nav.page == "mix" || Nav.page == "radio" || Nav.page == "explore-playlist" || Nav.page == "explore": CollectionPage { }
+                        if Nav.page == "liked" || Nav.page == "playlist" || Nav.page == "album" || Nav.page == "mix" || Nav.page == "radio" || Nav.page == "explore-playlist" || Nav.page == "explore" || Nav.page == "offline": CollectionPage { }
                         if Nav.page == "artist": ArtistPage { }
                         if Nav.page == "library": LibraryPage { }
                         if Nav.page == "search": SearchPage { }
@@ -243,7 +243,7 @@ export component AppWindow inherits Window {
                         if Nav.page == "admin": AdminPage { }
                         if Nav.page == "videos": VideosPage { }
                         if Nav.page == "video": WatchPage { }
-                        if Nav.page != "home" && Nav.page != "liked" && Nav.page != "playlist" && Nav.page != "album" && Nav.page != "artist" && Nav.page != "mix" && Nav.page != "radio" && Nav.page != "library" && Nav.page != "explore-playlist" && Nav.page != "search" && Nav.page != "explore" && Nav.page != "downloads" && Nav.page != "import" && Nav.page != "settings" && Nav.page != "stats" && Nav.page != "admin" && Nav.page != "videos" && Nav.page != "video": Text { text: Nav.page + " " + Nav.arg; color: Theme.ink-mid; font-family: Theme.pixel; font-size: 32px; }
+                        if Nav.page != "home" && Nav.page != "liked" && Nav.page != "playlist" && Nav.page != "album" && Nav.page != "artist" && Nav.page != "mix" && Nav.page != "radio" && Nav.page != "library" && Nav.page != "offline" && Nav.page != "explore-playlist" && Nav.page != "search" && Nav.page != "explore" && Nav.page != "downloads" && Nav.page != "import" && Nav.page != "settings" && Nav.page != "stats" && Nav.page != "admin" && Nav.page != "videos" && Nav.page != "video": Text { text: Nav.page + " " + Nav.arg; color: Theme.ink-mid; font-family: Theme.pixel; font-size: 32px; }
                     }
                 }
             }
