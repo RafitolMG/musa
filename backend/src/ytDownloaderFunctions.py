@@ -1063,7 +1063,8 @@ def download_track_audio(url, codec, bitrate, dest_path, on_progress=None,
     Download a single video as audio with the given codec+bitrate, writing the
     final post-processed file to `dest_path`. Creates parent dirs as needed.
 
-    Returns the music metadata dict (`_extract_music_meta` shape, plus `title`)
+    Returns the music metadata dict (`_extract_music_meta` shape, plus `title`
+    and `thumbnail`)
     captured from the actual extraction — this is the only path that sees the
     full per-video info for playlist/album imports (flat playlist entries don't
     carry artists/album), so callers use it to register accurate tags.
@@ -1115,6 +1116,9 @@ def download_track_audio(url, codec, bitrate, dest_path, on_progress=None,
 
         meta = _extract_music_meta(info or {})
         meta['title'] = (info or {}).get('title')
+        # The full extraction's pick is the biggest frame the video has; a flat
+        # playlist entry only lists copies cut down to 336x188.
+        meta['thumbnail'] = (info or {}).get('thumbnail')
         # Prefer YT Music's clean performer list over the yt-dlp credit dump
         # (which mixes in songwriters/producers). Best-effort: keeps the
         # heuristic value when the lookup yields nothing. Callers that already

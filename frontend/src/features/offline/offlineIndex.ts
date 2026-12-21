@@ -9,13 +9,17 @@
  * offline-first checks downstream are transparent no-ops off-native.
  */
 
-type Entry = { audioUrl: string; coverUrl: string | null }
+/** A downloaded cover: the URL an <img> loads and its path in the offline
+ *  directory, for reading the bytes. */
+export type LocalCover = { url: string; file: string }
+
+type Entry = { audioUrl: string; cover: LocalCover | null }
 
 const byTrack = new Map<string, Entry>()
-// videoId → a downloaded cover URL for it. getCover is called per-row per-render
+// videoId → a downloaded cover for it. getCover is called per-row per-render
 // (PlayerBar/queue/rows), so keep it O(1) here instead of scanning byTrack each
 // time. The cover is per-video (same across a video's codec/bitrate copies).
-const coverByVideo = new Map<string, string>()
+const coverByVideo = new Map<string, LocalCover>()
 const subscribers = new Set<() => void>()
 
 function key(videoId: string, codec: string, bitrate: string): string {
@@ -34,7 +38,13 @@ export const offlineIndex = {
 
   /** Local cover URL for any downloaded copy of this video, or null. O(1). */
   getCover(videoId: string): string | null {
-    return coverByVideo.get(videoId) ?? null
+    return coverByVideo.get(videoId)?.url ?? null
+  },
+
+  /** Where that cover is in the offline directory, or null. A cover that was
+   *  replaced by a bigger one has a name of its own (see refreshedCoverRel). */
+  getCoverFile(videoId: string): string | null {
+    return coverByVideo.get(videoId)?.file ?? null
   },
 
   has(videoId: string, codec: string, bitrate: string): boolean {
@@ -46,10 +56,10 @@ export const offlineIndex = {
     codec: string,
     bitrate: string,
     audioUrl: string,
-    coverUrl: string | null,
+    cover: LocalCover | null,
   ): void {
-    byTrack.set(key(videoId, codec, bitrate), { audioUrl, coverUrl })
-    if (coverUrl) coverByVideo.set(videoId, coverUrl)
+    byTrack.set(key(videoId, codec, bitrate), { audioUrl, cover })
+    if (cover) coverByVideo.set(videoId, cover)
     emit()
   },
 
@@ -58,10 +68,10 @@ export const offlineIndex = {
     // Rebuild this video's cover from any remaining copy (remove is rare, so the
     // scan over the few same-video entries is fine — the hot path is getCover).
     const prefix = `${videoId}|`
-    let cover: string | null = null
+    let cover: LocalCover | null = null
     for (const [k, v] of byTrack) {
-      if (k.startsWith(prefix) && v.coverUrl) {
-        cover = v.coverUrl
+      if (k.startsWith(prefix) && v.cover) {
+        cover = v.cover
         break
       }
     }
@@ -77,12 +87,12 @@ export const offlineIndex = {
   },
 
   /** Replace everything at once, with a single notification. */
-  reset(entries: { videoId: string; codec: string; bitrate: string; audioUrl: string; coverUrl: string | null }[]): void {
+  reset(entries: { videoId: string; codec: string; bitrate: string; audioUrl: string; cover: LocalCover | null }[]): void {
     byTrack.clear()
     coverByVideo.clear()
     for (const e of entries) {
-      byTrack.set(key(e.videoId, e.codec, e.bitrate), { audioUrl: e.audioUrl, coverUrl: e.coverUrl })
-      if (e.coverUrl) coverByVideo.set(e.videoId, e.coverUrl)
+      byTrack.set(key(e.videoId, e.codec, e.bitrate), { audioUrl: e.audioUrl, cover: e.cover })
+      if (e.cover) coverByVideo.set(e.videoId, e.cover)
     }
     emit()
   },

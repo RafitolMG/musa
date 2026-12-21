@@ -12,11 +12,13 @@ import {
   isBrokenCopy,
   leftovers,
   mergeManifest,
+  notFound,
   otherBytes,
   otherKeys,
   misnamed,
   parseManifest,
   pruneMissing,
+  refreshedCoverRel,
   serverRefused,
   unusedFiles,
   userCollections,
@@ -238,4 +240,33 @@ test('a file the server refused does not stop the rest of the download', () => {
   assert.equal(serverRefused({ code: 'OS-PLUG-FLTR-0011', message: 'The operation failed with an error - Error during file transfer' }), false)
   assert.equal(serverRefused({ code: 'OS-PLUG-FLTR-0008' }), false)
   assert.equal(serverRefused(new Error('x')), false)
+})
+
+test('a frame size the video does not have is told apart from a refusal', () => {
+  // Capacitor puts what the plugin rejected with under `data`.
+  assert.equal(notFound({ code: 'OS-PLUG-FLTR-0010', data: { httpStatus: 404 } }), true)
+  assert.equal(notFound({ code: 'OS-PLUG-FLTR-0010', httpStatus: 410 }), true)
+  assert.equal(notFound({ code: 'OS-PLUG-FLTR-0010', data: { httpStatus: 429 } }), false)
+  assert.equal(notFound({ code: 'OS-PLUG-FLTR-0010', data: { httpStatus: 503 } }), false)
+  assert.equal(notFound({ code: 'OS-PLUG-FLTR-0008' }), false)
+  assert.equal(notFound(null), false)
+})
+
+test('a replaced cover is cleaned up like any cover of ours', () => {
+  const saved = 1_000_000_000
+  const rel = refreshedCoverRel('a-B_c', saved + 5_000)
+  assert.match(rel, /^offline\/a-B_c__[0-9a-z]+\.jpg$/)
+  assert.notEqual(rel, refreshedCoverRel('a-B_c', saved + 6_000))
+  const name = rel.slice('offline/'.length)
+  const m: Manifest = { tracks: [entry('kept', ['k'], { coverFile: rel })], playlists: {} }
+  const files = [
+    { name: 'kept__mp3__320.mp3', mtime: 1, size: 100 },
+    { name, mtime: saved + 5_000, size: 10 },
+    // The one it replaced, if the app stopped between saving and deleting it.
+    { name: 'kept.jpg', mtime: 1, size: 7 },
+  ]
+  assert.deepEqual(unusedFiles(files, m), { paths: ['offline/kept.jpg'], bytes: 7 })
+  // Written but never saved in the manifest: the next start deletes it.
+  const unsaved: Manifest = { tracks: [entry('kept', ['k'])], playlists: {} }
+  assert.deepEqual(leftovers(files, unsaved, saved), [rel])
 })

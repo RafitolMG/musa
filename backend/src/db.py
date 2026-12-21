@@ -1266,6 +1266,24 @@ def set_track_sha256(video_id: str, codec: str, bitrate: str, sha256: str) -> bo
         return cur.rowcount > 0
 
 
+def list_track_covers() -> list[dict[str, Any]]:
+    """Key and thumbnail of every track whose thumbnail is a YouTube frame."""
+    rows = _get_conn().execute(
+        "SELECT video_id, codec, bitrate, thumbnail_url FROM tracks WHERE thumbnail_url LIKE '%ytimg.com/%'"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_track_cover(video_id: str, old_url: str, new_url: str) -> int:
+    """Swap a video's thumbnail where it still is `old_url`, so a download that
+    landed meanwhile keeps its own. Returns the rows changed."""
+    with _write() as conn:
+        return conn.execute(
+            "UPDATE tracks SET thumbnail_url = ? WHERE video_id = ? AND thumbnail_url = ?",
+            (new_url, video_id, old_url),
+        ).rowcount
+
+
 def list_tracks_for_backfill(only_missing_album: bool = False) -> list[dict[str, Any]]:
     """Tracks (key + file_path + current artist/album) for the metadata backfill.
     `only_missing_album` restricts to rows that never captured an album — i.e.
