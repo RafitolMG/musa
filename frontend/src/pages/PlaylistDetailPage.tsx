@@ -182,7 +182,7 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
         actions={
           <>
             {order.length > 0 && !reordering && (
-              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id={id} name={playlist.name} tracks={order} />} />
+              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id={id} name={playlist.name} tracks={order} mirror />} />
             )}
             {reordering ? (
               <Button variant="primary" icon={<Check className="size-4" />} onClick={() => setReordering(false)}>

@@ -1,0 +1,149 @@
+// Library → Offline, the phone app's downloads, with the plugins faked (see
+// nativeFake): what the tab lists, and what it shows and plays once the
+// connection is gone.
+import type { Page } from '@playwright/test'
+import { byId, expect, liked, nowPlaying, openTrackMenu, playerBar, seedPlaylist, test, trackMenu, trackRow, world } from './fixtures'
+import { fakeNative } from './nativeFake'
+
+const main = (page: Page) => page.getByRole('main')
+const gym = seedPlaylist('gym').track_ids.map((id) => byId(id).title)
+
+async function saveOffline(page: Page, path: string) {
+  await page.goto(path)
+  await main(page).getByRole('button', { name: /^Save offline/ }).click()
+  await expect(main(page).getByRole('button', { name: 'Remove offline copy' })).toBeVisible({ timeout: 20_000 })
+}
+
+/** Library → Offline, the way there in the app (no reload: the page is the
+ *  app's, and with no connection there is nothing to reload it from). */
+async function openOfflineTab(page: Page) {
+  await page.getByRole('link', { name: 'Library' }).first().click()
+  await page.getByRole('tab', { name: 'Offline' }).click()
+}
+
+const rows = (page: Page) => main(page).locator('li.track-row')
+const rowTitles = (page: Page) => rows(page).locator('.track-title')
+
+/** A new start of the app, which hasn't asked the server for anything the
+ *  library shows yet. */
+async function restart(page: Page) {
+  await page.goto('/settings')
+  await expect(page.getByRole('heading', { name: 'Offline storage' })).toBeVisible()
+}
+
+test('the rows show the covers saved on the phone once the connection is gone', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(rows(page)).toHaveCount(gym.length)
+  for (const img of await rows(page).locator('.cover img').all()) {
+    await expect(img).toHaveAttribute('src', /\/_capacitor_file_\/offline\//)
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 1)).toBe(true)
+  }
+})
+
+test('a saved playlist keeps its order on the phone', async ({ page }) => {
+  const fake = await fakeNative(page)
+  // The first song lands last, as a slow transfer does.
+  fake.delay(`/track/${seedPlaylist('gym').track_ids[0]}/stream`, 1500)
+  await saveOffline(page, '/playlists/pl-gym')
+  await restart(page)
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(rowTitles(page)).toHaveText(gym)
+  await main(page).getByRole('link', { name: /Gym Rotation/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Gym Rotation' })).toBeVisible()
+  await expect(rowTitles(page)).toHaveText(gym)
+})
+
+test('Liked Songs saved on the phone open with no connection', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/liked')
+  // A song that isn't a liked one is on the phone too.
+  await saveOffline(page, '/playlists/pl-gym')
+  const notLiked = seedPlaylist('gym').track_ids.filter((id) => !liked.some((t) => t.id === id)).map((id) => byId(id).title)
+  expect(notLiked.length).toBeGreaterThan(0)
+  // The app opened with no connection at all.
+  await fake.goOffline()
+  await restart(page)
+  await openOfflineTab(page)
+  await main(page).getByRole('link', { name: /Liked Songs/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Liked Songs' })).toBeVisible()
+  await expect(main(page).getByText(`${liked.length} songs`, { exact: true })).toBeVisible()
+  await expect(main(page).getByText("Couldn't load")).toHaveCount(0)
+  await expect(rows(page).first()).toBeVisible()
+  await main(page).getByRole('textbox', { name: 'Search in playlist' }).fill(notLiked[0])
+  await expect(rows(page)).toHaveCount(0)
+})
+
+test('a song taken out of a saved playlist leaves the copy on the phone', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  const gone = gym[1]
+  await openTrackMenu(trackRow(page, gone))
+  await trackMenu(page).getByRole('menuitem', { name: 'Remove from this playlist' }).click()
+  await expect(trackRow(page, gone)).toHaveCount(0)
+  await expect(main(page).getByRole('button', { name: 'Remove offline copy' })).toBeVisible()
+  await expect
+    .poll(() => [...fake.files.keys()].filter((f) => f.includes(seedPlaylist('gym').track_ids[1]) && f.endsWith('.mp3')), { timeout: 10_000 })
+    .toEqual([])
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(rowTitles(page)).toHaveText(gym.filter((t) => t !== gone))
+})
+
+test('the now-playing cover survives the saved cover being swapped for a bigger one', async ({ page }) => {
+  test.setTimeout(90_000)
+  const fake = await fakeNative(page)
+  // No square art: the saved covers are the 480×360 frames, which the phone
+  // swaps for the 1280×720 ones in the background.
+  await page.route(/\/api\/track\/[^/]+\/cover$/, (route) => route.fulfill({ json: { cover_url: null } }))
+  await saveOffline(page, '/playlists/pl-gym')
+  await openOfflineTab(page)
+  await main(page).getByRole('button', { name: `Play: ${gym[0]}`, exact: true }).click()
+  await expect(playerBar(page).title).toContainText(gym[0])
+  // The same song all along: the next one looks its cover up again anyway.
+  await playerBar(page).pause.click()
+  // The lock screen gets the cover as data, read from the file.
+  await expect.poll(() => fake.sessionArt()).toMatch(/^data:image\//)
+  const small = fake.sessionArt()
+  await expect
+    .poll(() => [...fake.files.keys()].filter((f) => /__[a-z0-9]+\.jpg$/.test(f)).length, { timeout: 60_000 })
+    .toBe(gym.length)
+  expect(fake.imageRequests.filter((u) => u.includes('maxresdefault'))).toHaveLength(gym.length)
+  await expect.poll(() => fake.sessionArt()).not.toBe(small)
+  await playerBar(page).open.click()
+  const art = nowPlaying(page).root.locator('.now-playing-art img')
+  await expect(art).toHaveAttribute('src', /__[a-z0-9]+\.jpg$/)
+  await expect.poll(() => art.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1280)
+})
+
+test('a song saved on the phone keeps its album', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  await fake.goOffline()
+  await openOfflineTab(page)
+  const song = byId(seedPlaylist('gym').track_ids[0])
+  await expect(trackRow(page, song.title)).toContainText(`· ${song.album}`)
+})
+
+test('the Offline tab sorts saved playlists and albums apart, with their saved covers', async ({ page }) => {
+  const fake = await fakeNative(page)
+  const album = world.albums.find((a) => a.title === 'Midnight Interstate')!
+  const albumSongs = world.tracks.filter((t) => t.album === album.title && t.in_library).length
+  await saveOffline(page, '/playlists/pl-gym')
+  await saveOffline(page, `/albums/${album.id}`)
+  await fake.goOffline()
+  await openOfflineTab(page)
+  const section = (name: string) => main(page).getByRole('region', { name })
+  const card = (name: string, title: string) => section(name).getByRole('link', { name: new RegExp(title) })
+  await expect(card('Playlists', 'Gym Rotation')).toContainText(`Gym Rotation${gym.length} songs`)
+  await expect(card('Albums', album.title)).toContainText(`${album.title}${albumSongs} songs`)
+  await expect(section('Playlists').getByRole('link', { name: new RegExp(album.title) })).toHaveCount(0)
+  for (const img of await main(page).locator('section a img').all()) {
+    await expect(img).toHaveAttribute('src', /\/_capacitor_file_\/offline\//)
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(1)
+  }
+  expect(await main(page).locator('section a img').count()).toBeGreaterThan(1)
+})

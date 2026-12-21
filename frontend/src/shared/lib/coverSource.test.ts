@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collageTileSource, coverSource, frameMissing, sharpCards, shownCover } from './coverSource.ts'
+import { collageTileSource, coverSource, frameMissing, isSavedFile, letterboxed, sharpCards, shownCover } from './coverSource.ts'
 
 const ID = 'vashJEQx5fE'
 const frame = (name: string, id = ID) => `https://i.ytimg.com/vi/${id}/${name}.jpg`
@@ -89,4 +89,20 @@ test('a missing maxres gives way to hqdefault, and the zoom goes with it', () =>
   const md = coverSource(frame('hqdefault'), 'md')
   assert.deepEqual(shownCover(md, frame('hqdefault')), HQ)
   assert.deepEqual(shownCover({ src: YTM, zoom: false }, YTM), { src: YTM, zoom: false })
+})
+
+test('a cover saved on the device is told by its URL, on Android and on iOS', () => {
+  assert.equal(isSavedFile('https://localhost/_capacitor_file_/data/user/0/app/files/offline/abc.jpg'), true)
+  assert.equal(isSavedFile('capacitor://localhost/_capacitor_file_/var/mobile/Library/NoCloud/offline/abc.jpg'), true)
+  assert.equal(isSavedFile(frame('hqdefault')), false)
+  assert.equal(isSavedFile(YTM), false)
+  assert.equal(isSavedFile(null), false)
+})
+
+test('the letterboxed frames are told from 16:9 ones and from square art', () => {
+  assert.equal(letterboxed(480, 360), true)
+  assert.equal(letterboxed(640, 480), true)
+  assert.equal(letterboxed(1280, 720), false)
+  assert.equal(letterboxed(544, 544), false)
+  assert.equal(letterboxed(0, 0), false)
 })

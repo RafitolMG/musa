@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react'
 import { Heart, Search } from 'lucide-react'
 import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
 import { OfflineFallback } from '@/features/offline/OfflineFallback'
+import { useOffline } from '@/features/offline/OfflineProvider'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
 import { useLibrary } from '@/features/tracks/likes'
 import { useCollectionPlayback, useDurationText, usePlayFrom } from '@/features/tracks/play'
 import { VirtualTrackList } from '@/features/tracks/VirtualTrackList'
-import { libraryToPlaylistRow } from '@/shared/lib/libraryItem'
+import { libraryToPlaylistRow, playlistRowToLibrary } from '@/shared/lib/libraryItem'
 import { useDebounced } from '@/shared/lib/useDebounced'
 import { useT } from '@/shared/i18n'
 import { FilterField } from '@/shared/ui/FilterField'
@@ -25,13 +26,24 @@ const fold = (s: string | null | undefined) =>
 export default function LikedSongsPage() {
   const t = useT()
   const lib = useLibrary()
+  const off = useOffline()
   const playFrom = usePlayFrom()
   const duration = useDurationText()
   const [filter, setFilter] = useState('')
   const [sort, setSort] = useState<Sort>(() => (localStorage.getItem('ytdl.liked.sort') as Sort) || 'recent')
   const f = fold(useDebounced(filter.trim(), 150))
 
-  const items = useMemo(() => lib.data?.items ?? [], [lib.data])
+  // No list from the server (no connection, or none since the app opened
+  // without one): the copy saved on the phone stands in for it. Not while the
+  // first answer is on its way with a connection, to not show one list and
+  // then the other.
+  const asking = lib.isFetching && !lib.isError && navigator.onLine !== false
+  const saved = useMemo(
+    () => (lib.data || asking ? null : off.offlineTracksFor('liked').map(playlistRowToLibrary)),
+    [lib.data, asking, off],
+  )
+  const onDevice = !!saved?.length
+  const items = useMemo(() => lib.data?.items ?? saved ?? [], [lib.data, saved])
   const shown = useMemo(() => {
     const out = f ? items.filter((x) => fold(`${x.title} ${x.artist} ${x.album ?? ''}`).includes(f)) : [...items]
     if (sort === 'title') out.sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' }))
@@ -62,7 +74,7 @@ export default function LikedSongsPage() {
         meta={[t('common.tracks', { n: items.length }), duration(items.map((x) => x.duration_sec))]}
         actions={
           items.length > 0 ? (
-            <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id="liked" name={t('playlist.liked')} tracks={offlineRows} />} />
+            <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id="liked" name={t('playlist.liked')} tracks={offlineRows} mirror={!!lib.data} />} />
           ) : undefined
         }
       />
@@ -83,9 +95,9 @@ export default function LikedSongsPage() {
         </div>
       )}
 
-      {lib.isLoading ? (
+      {lib.isLoading && !onDevice ? (
         <RowSkeletons count={12} />
-      ) : lib.isError && !lib.data ? (
+      ) : !lib.data && !onDevice ? (
         <>
           <Notice tone="error" title={t('common.loadError')} />
           <OfflineFallback />
