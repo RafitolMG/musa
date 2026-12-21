@@ -23,6 +23,8 @@ enum Action {
     Preview,
     Download,
     Remove(String),
+    SaveOffline,
+    RemoveOffline,
 }
 
 #[derive(Default)]
@@ -138,6 +140,12 @@ impl App {
             items.push(divider());
             add(&mut items, entry("like", if liked { "heart-off" } else { "heart" }, self.t(if liked { "track.unlike" } else { "track.like" })), Action::Like);
             add(&mut items, entry("add", "list-plus", self.t("track.addToPlaylist")), Action::AddTo);
+            // on this computer, to play with no connection
+            if crate::offline::is_saved(&t) {
+                add(&mut items, entry("offline", "circle-check", self.t("track.removeOffline")), Action::RemoveOffline);
+            } else if self.offline_ready() {
+                add(&mut items, entry("offline", "arrow-down-to-line", self.t("track.saveOffline")), Action::SaveOffline);
+            }
             items.push(divider());
             artist_items(&mut items, &mut add);
             if !t.album.is_empty() && !opts.hide_album {
@@ -227,6 +235,8 @@ impl App {
             Action::Preview => self.player_cmd(PlayerCmd::load(vec![t], 0, String::new(), None)),
             Action::Download => self.download_track(&t, self.owns_downloads()),
             Action::Remove(id) => self.remove_from_playlist(&id, &t),
+            Action::SaveOffline => self.offline_save_song(&t),
+            Action::RemoveOffline => self.offline_remove_song(&t),
         }
     }
 

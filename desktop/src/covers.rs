@@ -303,6 +303,13 @@ impl Covers {
         let api = self.0.api.borrow().clone();
         let url = src.clone();
         let job = crate::rt().spawn(async move {
+            // a cover saved for offline: from the disk, with or without a network
+            if let Some(path) = crate::offline::url_path(&url) {
+                return match tokio::fs::read(&path).await {
+                    Ok(bytes) => Fetched::Image(Arc::new(bytes)),
+                    Err(_) => Fetched::Refused(404),
+                };
+            }
             let Ok(res) = api.http.get(api.url(&url)).timeout(TIMEOUT).send().await else { return Fetched::Unreachable };
             if !res.status().is_success() {
                 return Fetched::Refused(res.status().as_u16());

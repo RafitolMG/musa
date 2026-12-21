@@ -164,6 +164,8 @@ impl App {
     /// The library changed: the page on screen redraws what it built from
     /// it, keeping its filter, sort and scroll; and the player's ♥.
     pub fn library_changed(self: &Rc<Self>) {
+        // Me gusta saved here follows it
+        self.offline_mirror_liked();
         let now = self.player.borrow().queue.current().cloned();
         if let Some(t) = now {
             self.player_liked(&crate::lists::key(&t), t.playable() && self.is_liked(&t));
@@ -227,7 +229,7 @@ impl App {
     }
 
     pub fn load_library(self: &Rc<Self>, route: &Route) {
-        let tab = if ["playlists", "albums", "artists", "catalog"].contains(&route.arg.as_str()) { route.arg.clone() } else { "playlists".into() };
+        let tab = if ["playlists", "albums", "artists", "catalog", "offline"].contains(&route.arg.as_str()) { route.arg.clone() } else { "playlists".into() };
         let gen = {
             let mut l = self.lib.borrow_mut();
             l.gen += 1;
@@ -286,6 +288,8 @@ impl App {
                 );
             }
             "catalog" => self.lib_catalog(false),
+            // on the computer: there with no connection, no waiting
+            "offline" => self.lib_offline_render(),
             _ => {
                 if self.library.borrow().is_some() {
                     self.lib_render();

@@ -212,6 +212,9 @@ impl App {
             c.menu = menu.clone();
             c.tracks = rows.clone();
             c.shown = rows.clone();
+            // the phone's key for it: by title and artist, as YouTube Music has them
+            let by = album.map(|a| a.artist.clone()).unwrap_or_else(|| find_artist.to_string());
+            c.offline = Some((crate::offline::manifest::album_id(&title, &by), title.clone()));
         }
         let from = self.coll.borrow().route.clone();
         // The rows, then the strays, so a click plays everything here.
@@ -239,5 +242,6 @@ impl App {
         }
         self.coll_rest_text();
         self.coll_sync_playing();
+        self.coll_offline_sync();
     }
 }

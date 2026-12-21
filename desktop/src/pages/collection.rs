@@ -49,6 +49,8 @@ pub struct CollState {
     pub recs_adding: std::collections::HashSet<String>,
     /// The newest quiet reload of the playlist (`playlist_refresh`).
     pub refresh_gen: u64,
+    /// What its copy on this computer is (id, name), for the save key.
+    pub offline: Option<(String, String)>,
 }
 
 /// Where an imported playlist came from, as the web's SourceLink names it:
@@ -219,6 +221,8 @@ impl App {
         g.set_recs(ModelRc::default());
         g.set_recs_loading(false);
         g.set_recs_busy(false);
+        g.set_off_state(0);
+        g.set_off_text(SharedString::default());
         gen
     }
 
@@ -280,6 +284,7 @@ impl App {
         g.set_total(total as i32);
         g.set_list(LIST.into());
         self.coll_sync_playing();
+        self.coll_offline_sync();
     }
 
     /// The big play key: lit while this collection plays, and a pause /
@@ -416,6 +421,7 @@ impl App {
             let mut c = self.coll.borrow_mut();
             c.label = self.t("playlist.liked");
             c.sort = sort;
+            c.offline = Some((crate::offline::manifest::LIKED.into(), self.t("playlist.liked")));
         }
         let ui = self.ui();
         let g = ui.global::<Coll>();
@@ -479,6 +485,9 @@ impl App {
     /// The page didn't load: the web's error notice, with the server's
     /// message under it (liked songs show none).
     pub fn coll_failed(self: &Rc<Self>, e: &api::ApiError) {
+        if self.offline_fallback(e) {
+            return;
+        }
         let ui = self.ui();
         let g = ui.global::<Coll>();
         g.set_loading(false);
@@ -575,8 +584,11 @@ impl App {
             c.label = p.name.clone();
             c.tracks = p.tracks.clone();
             c.menu = MenuOpts { remove_from: p.is_owner.then(|| p.id.clone()), ..Default::default() };
-            c.playlist = Some(p);
+            c.offline = Some((p.id.clone(), p.name.clone()));
         }
+        // a saved copy of it follows it
+        self.offline_mirror(&p.id, &p.name, &p.tracks);
+        self.coll.borrow_mut().playlist = Some(p);
         self.coll_render();
     }
 
@@ -607,6 +619,14 @@ impl App {
         self.fetch(async move { api.call(reqwest::Method::DELETE, &path, None).await }, move |app, r| match r {
             Ok(_) => {
                 app.refresh_lists();
+                // a saved copy lets go of it too
+                let shown = {
+                    let c = app.coll.borrow();
+                    c.playlist.as_ref().filter(|p| p.id == pid).map(|p| (p.name.clone(), c.tracks.clone()))
+                };
+                if let Some((name, tracks)) = shown {
+                    app.offline_mirror(&pid, &name, &tracks);
+                }
                 app.toast_action(&app.t("playlist.removed"), &app.t("playlist.undo"), {
                     let pid = pid.clone();
                     let track = track.clone();

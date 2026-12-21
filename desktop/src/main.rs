@@ -15,6 +15,7 @@ mod menu;
 mod model;
 mod motion;
 mod mpv;
+mod offline;
 mod pages;
 mod player;
 mod settings;
