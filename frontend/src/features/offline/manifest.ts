@@ -30,6 +30,9 @@ export type ManifestEntry = {
   /** Relative paths under the app's data directory; URLs are recomputed on load. */
   audioFile: string
   coverFile: string | null
+  /** The cover was looked at and there's no bigger frame to fetch for it (see
+   *  coverRefresh). Missing on downloads nobody looked at yet. */
+  coverChecked?: boolean
   bytes: number
   /** Keys (see collectionKey) of the collections this track was downloaded
    *  for; the file is removed when none is left. */
@@ -104,6 +107,14 @@ export function audioRel(videoId: string, codec: string, bitrate: string): strin
 
 export function coverRel(videoId: string): string {
   return `${ROOT}/${safe(videoId)}.jpg`
+}
+
+/** A bigger cover that replaces the one saved with the download. A name of its
+ *  own: the old file stays what the manifest on disk points at until the new
+ *  one is saved, and nothing that cached the old image by its URL (the
+ *  WebView, Android Auto's covers) keeps showing it. */
+export function refreshedCoverRel(videoId: string, at: number): string {
+  return `${ROOT}/${safe(videoId)}__${at.toString(36)}.jpg`
 }
 
 export function basename(relPath: string): string {
@@ -322,4 +333,13 @@ export function failureOf(e: unknown): SaveFailure | null {
  *  work, unlike after a transfer that broke. */
 export function serverRefused(e: unknown): boolean {
   return /FLTR-0*(9|10)$/.test(codeOf(e))
+}
+
+/** The server answered that there's no such file (404, 410): what i.ytimg.com
+ *  says for a frame size a video doesn't have. */
+export function notFound(e: unknown): boolean {
+  if (!e || typeof e !== 'object') return false
+  const { data, httpStatus } = e as { data?: { httpStatus?: unknown }; httpStatus?: unknown }
+  const status = Number(data?.httpStatus ?? httpStatus)
+  return status === 404 || status === 410
 }

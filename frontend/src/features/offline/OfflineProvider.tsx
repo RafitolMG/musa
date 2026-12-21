@@ -23,6 +23,7 @@ import {
 import { useAuth } from '@/features/auth/AuthProvider'
 import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
+import { refreshCovers } from './coverRefresh'
 import { offlineIndex } from './offlineIndex'
 import {
   adoptRenamed,
@@ -116,6 +117,19 @@ function deferred() {
   return { promise, resolve }
 }
 
+/** How long after the downloads are ready the covers are looked at (see
+ *  coverRefresh): the start has more urgent things to load. */
+const COVER_REFRESH_DELAY_MS = 20_000
+
+/** A connection a background download may use: there is one, and it isn't
+ *  mobile data or one the user asked to go easy on. Only Android's WebView
+ *  tells; iOS's says nothing either way. */
+function unmetered(): boolean {
+  if (navigator.onLine === false) return false
+  const c = (navigator as Navigator & { connection?: { type?: string; saveData?: boolean } }).connection
+  return !c?.saveData && c?.type !== 'cellular'
+}
+
 const toRow = (e: ManifestEntry, i: number): PlaylistTrackRow => ({
   video_id: e.video_id,
   codec: e.codec,
@@ -192,7 +206,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         codec: e.codec,
         bitrate: e.bitrate,
         audioUrl: urlOf!(e.audioFile),
-        coverUrl: e.coverFile ? urlOf!(e.coverFile) : null,
+        cover: e.coverFile ? { url: urlOf!(e.coverFile), file: e.coverFile } : null,
       })),
     )
     recomputeBytes()
@@ -282,6 +296,32 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     if (claimed) void runExclusive(() => storage.writeManifest(manifestRef.current)).catch(() => undefined)
   }, [uid, loaded, supported, publish, hydrated, runExclusive])
 
+  // Covers saved before the server kept each video's big frame are 480×360 or
+  // smaller: bring them up to it in the background, once per start.
+  useEffect(() => {
+    if (!ready || !supported) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void refreshCovers({
+        manifest: () => manifestRef.current,
+        measure: async (file) => (urlOfRef.current ? storage.imageSize(urlOfRef.current(file)) : null),
+        download: storage.saveCover,
+        remove: storage.deleteFiles,
+        mayFetch: unmetered,
+        exclusive: runExclusive,
+        save: () => storage.writeManifest(manifestRef.current),
+        changed: publish,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        now: Date.now,
+        cancelled: () => cancelled,
+      }).catch(() => undefined)
+    }, COVER_REFRESH_DELAY_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [ready, supported, runExclusive, publish])
+
   const isDownloaded = useCallback(
     (videoId: string, codec: string, bitrate: string) =>
       offlineIndex.has(videoId, codec, bitrate),
@@ -318,7 +358,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         // Signed out meanwhile: keep going, but out of the next account's index.
         const show = (e: ManifestEntry) => {
           if (uidRef.current !== user) return
-          offlineIndex.set(e.video_id, e.codec, e.bitrate, urlOf(e.audioFile), e.coverFile ? urlOf(e.coverFile) : null)
+          const cover = e.coverFile ? { url: urlOf(e.coverFile), file: e.coverFile } : null
+          offlineIndex.set(e.video_id, e.codec, e.bitrate, urlOf(e.audioFile), cover)
         }
         let done = 0
         let failed = 0
