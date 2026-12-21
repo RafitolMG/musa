@@ -100,8 +100,7 @@ export async function downloadTrackFiles(
   if (coverSrc) {
     try {
       const rel = coverRel(track.video_id)
-      const cUri = (await Filesystem.getUri({ path: rel, directory: DIR })).uri
-      await FileTransfer.downloadFile({ url: coverSrc, path: cUri })
+      await saveCover(coverSrc, rel)
       cRel = rel
     } catch {
       cRel = null // art is best-effort; audio is what matters
@@ -115,6 +114,31 @@ export async function downloadTrackFiles(
     // stat is informational only
   }
   return { audioFile: aRel, coverFile: cRel, bytes }
+}
+
+/** Save the image at `url`, bytes as they come, under `relPath`. Throws what
+ *  file-transfer throws (see notFound). */
+export async function saveCover(url: string, relPath: string): Promise<void> {
+  await ensureRoot()
+  const uri = (await Filesystem.getUri({ path: relPath, directory: DIR })).uri
+  await FileTransfer.downloadFile({ url, path: uri })
+}
+
+/** Width and height of the image at a playable URL, or null when it doesn't
+ *  load. The WebView reads the file itself: no bytes over the bridge. */
+export function imageSize(url: string, timeoutMs = 10_000): Promise<{ w: number; h: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    const timer = setTimeout(() => done(null), timeoutMs)
+    function done(size: { w: number; h: number } | null) {
+      clearTimeout(timer)
+      img.onload = img.onerror = null
+      resolve(size)
+    }
+    img.onload = () => done(img.naturalWidth > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null)
+    img.onerror = () => done(null)
+    img.src = url
+  })
 }
 
 const PROBE = `${ROOT}/space.probe`

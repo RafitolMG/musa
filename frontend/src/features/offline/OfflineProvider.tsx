@@ -23,6 +23,7 @@ import {
 import { useAuth } from '@/features/auth/AuthProvider'
 import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
+import { refreshCovers } from './coverRefresh'
 import { offlineIndex } from './offlineIndex'
 import {
   adoptRenamed,
@@ -114,6 +115,19 @@ function deferred() {
   let resolve!: () => void
   const promise = new Promise<void>((r) => (resolve = r))
   return { promise, resolve }
+}
+
+/** How long after the downloads are ready the covers are looked at (see
+ *  coverRefresh): the start has more urgent things to load. */
+const COVER_REFRESH_DELAY_MS = 20_000
+
+/** A connection a background download may use: there is one, and it isn't
+ *  mobile data or one the user asked to go easy on. Only Android's WebView
+ *  tells; iOS's says nothing either way. */
+function unmetered(): boolean {
+  if (navigator.onLine === false) return false
+  const c = (navigator as Navigator & { connection?: { type?: string; saveData?: boolean } }).connection
+  return !c?.saveData && c?.type !== 'cellular'
 }
 
 const toRow = (e: ManifestEntry, i: number): PlaylistTrackRow => ({
@@ -281,6 +295,32 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     hydrated.resolve()
     if (claimed) void runExclusive(() => storage.writeManifest(manifestRef.current)).catch(() => undefined)
   }, [uid, loaded, supported, publish, hydrated, runExclusive])
+
+  // Covers saved before the server kept each video's big frame are 480×360 or
+  // smaller: bring them up to it in the background, once per start.
+  useEffect(() => {
+    if (!ready || !supported) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void refreshCovers({
+        manifest: () => manifestRef.current,
+        measure: async (file) => (urlOfRef.current ? storage.imageSize(urlOfRef.current(file)) : null),
+        download: storage.saveCover,
+        remove: storage.deleteFiles,
+        mayFetch: unmetered,
+        exclusive: runExclusive,
+        save: () => storage.writeManifest(manifestRef.current),
+        changed: publish,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        now: Date.now,
+        cancelled: () => cancelled,
+      }).catch(() => undefined)
+    }, COVER_REFRESH_DELAY_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [ready, supported, runExclusive, publish])
 
   const isDownloaded = useCallback(
     (videoId: string, codec: string, bitrate: string) =>
