@@ -605,7 +605,7 @@ impl App {
                 cookie_rows.push(info(self.t("admin.expiry"), v, tone));
             }
             if let Some(f) = &x.cookies.listing_fallbacks {
-                cookie_rows.push(info(self.t("desktop.admin.listingFallbacks"), fallbacks_text(f, &lang), if f.count > 0 { "warn" } else { "" }));
+                cookie_rows.push(info(self.t("admin.listingFallbacks"), fallbacks_text(f, &lang), if f.count > 0 { "warn" } else { "" }));
             }
             let cookies = SysCard {
                 title: self.t("admin.cookies").into(),
