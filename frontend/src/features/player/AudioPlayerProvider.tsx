@@ -54,7 +54,7 @@ import {
   type PlayerState,
 } from '@/features/connect/client'
 import { afterWelcome, isRepeat, nextRepeat, shownPosition } from '@/features/connect/logic'
-import { fitQueue, fitSnapshot, parseSnapshot, toTrack, toTracks, type Snapshot } from '@/features/connect/snapshot'
+import { contextOut, fitQueue, fitSnapshot, parseSnapshot, playContextOf, toTrack, toTracks, type Snapshot } from '@/features/connect/snapshot'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -1447,7 +1447,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       const ctx = takeRemotePlayContext()
       if (q.length === 0) return
       const fit = fitQueue(q, Math.max(0, Math.min(startAt, q.length - 1)))
-      remoteSend('load', { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}) }, () => {
+      const context = contextOut(ctx)
+      remoteSend('load', { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}), ...(context ? { context } : {}) }, () => {
         setPlayContext(ctx)
         localActions.play(q, startAt)
       })
@@ -1578,7 +1579,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         const queue = toTracks(arg.queue)
         const start = arg.start ?? 0
         if (!queue || typeof start !== 'number' || !Number.isInteger(start) || start < 0 || start >= queue.length) return bad
-        setPlayContext(typeof arg.label === 'string' && arg.label ? { label: arg.label } : null)
+        setPlayContext(playContextOf(arg.label, arg.context))
         localActions.play(queue, start)
         return ok
       }
@@ -1616,6 +1617,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       shuffle: shuffleRef.current,
       repeat: repeatRef.current,
       label: getPlayContext()?.label ?? null,
+      context: contextOut(getPlayContext()),
       listen: heard ? { sec: h.sec, played: playRecordedRef.current, session: sessionRef.current.snapshot() } : null,
     })
   }
@@ -1669,7 +1671,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     pendingSeekRef.current = at > 0 ? at : null
     // Not just the metadata: the song itself, so it starts at once.
     el.preload = 'auto'
-    restorePlayContext(snap.label ? { label: snap.label } : null)
+    restorePlayContext(playContextOf(snap.label, snap.context))
     setQueue(snap.queue)
     setOrder(snap.order)
     setPos(snap.pos)

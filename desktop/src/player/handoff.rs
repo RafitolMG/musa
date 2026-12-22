@@ -9,7 +9,7 @@ use super::control::{open_decoder, Loaded};
 use super::output::{Controlled, Ctl};
 use super::{stream, Queue, Session};
 use crate::app::App;
-use crate::connect::proto::{Listen, SessionData, Snapshot};
+use crate::connect::proto::{Context, Listen, SessionData, Snapshot};
 use crate::*;
 use slint::ComponentHandle;
 use std::rc::Rc;
@@ -69,6 +69,7 @@ impl App {
             shuffle: p.queue.shuffle,
             repeat: p.queue.repeat,
             label: p.label.clone(),
+            context: Context { from: p.from.clone(), artist_id: p.artist_id.clone(), playlist_id: p.playlist_id.clone() },
             listen,
         })
     }
@@ -263,9 +264,9 @@ impl App {
             p.radio_play = false;
             p.queue = Queue { tracks: snap.queue, order: snap.order, pos: Some(snap.pos), shuffle: snap.shuffle, repeat: snap.repeat };
             p.label = snap.label;
-            p.from = None;
-            p.artist_id = None;
-            p.playlist_id = None;
+            p.from = snap.context.from;
+            p.artist_id = snap.context.artist_id;
+            p.playlist_id = snap.context.playlist_id;
             p.playing = play;
             p.duration = duration;
             p.failures = 0;
