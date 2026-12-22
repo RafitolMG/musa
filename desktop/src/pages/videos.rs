@@ -137,11 +137,12 @@ pub(crate) async fn lookup(api: &api::Api, id: &str) -> Option<Watched> {
     (w.video_id == id).then_some(w)
 }
 
-/// One viewing, off the UI thread: the reports to the server (fire and
-/// forget: a saved video watched offline must not complain), and what the
-/// app is told. Followed over mpv's IPC when there's one; otherwise one
-/// report as it opens.
-async fn view(api: api::Api, card: VideoCard, start: f64, ipc: Option<String>, mut exit: oneshot::Receiver<Option<ExitStatus>>, tx: mpsc::UnboundedSender<Viewed>) {
+/// One viewing, off the UI thread: the reports to the server (with no
+/// complaint: a saved video watched offline must not; the last position
+/// that couldn't go is kept for `uid` and sent when the server is back),
+/// and what the app is told. Followed over mpv's IPC when there's one;
+/// otherwise one report as it opens.
+async fn view(api: api::Api, uid: String, card: VideoCard, start: f64, ipc: Option<String>, mut exit: oneshot::Receiver<Option<ExitStatus>>, tx: mpsc::UnboundedSender<Viewed>) {
     let path = format!("/api/video/history/{}", api::enc(&card.video_id));
     // a file saved with no id is no video of the server's
     let reports = watching::is_video_id(&card.video_id);
@@ -150,9 +151,10 @@ async fn view(api: api::Api, card: VideoCard, start: f64, ipc: Option<String>, m
             return;
         }
         let body = watching::report_body(&card, dur, pos);
-        let (api, path) = (api.clone(), path.clone());
+        let report = crate::player::owed::Owed::put(&path, body, crate::offline::now_ms());
+        let (api, uid) = (api.clone(), uid.clone());
         tokio::spawn(async move {
-            if let Err(e) = api.call(Method::PUT, &path, Some(body)).await {
+            if let Err(e) = crate::player::owed::deliver(api, uid, report).await {
                 eprintln!("video history: {e}");
             }
         });
@@ -595,7 +597,7 @@ impl App {
                 (rx, false)
             }
         };
-        rt().spawn(view(self.api(), card.clone(), start, ipc, exit, tx));
+        rt().spawn(view(self.api(), self.account_uid(), card.clone(), start, ipc, exit, tx));
         let weak = Rc::downgrade(self);
         let opened = Instant::now();
         let _ = slint::spawn_local(async move {
