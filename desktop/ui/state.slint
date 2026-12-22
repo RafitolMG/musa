@@ -28,6 +28,7 @@ export global Session {
     in-out property <bool> mfa;
     in-out property <string> error;
     in property <string> register-url;
+    in property <string> forgot-url;
     callback login(/* user */ string, /* password */ string, /* code */ string);
     callback logout();
     callback set-lang(string);

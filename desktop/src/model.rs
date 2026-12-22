@@ -59,6 +59,8 @@ pub struct AuthConfig {
     pub register_url: Option<String>,
     #[serde(default)]
     pub account_url: Option<String>,
+    #[serde(default)]
+    pub forgot_url: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]

@@ -83,11 +83,27 @@ export component LoginPage inherits Rectangle {
                             init => { self.grab(); }
                             accepted => { pass.grab(); }
                         }
-                        pass := LoginField {
-                            label: T.tr("login.password");
-                            password: true;
-                            text <=> root.pass-text;
-                            accepted => { root.submit(); }
+                        VerticalLayout {
+                            spacing: 8px;
+                            pass := LoginField {
+                                label: T.tr("login.password");
+                                password: true;
+                                text <=> root.pass-text;
+                                accepted => { root.submit(); }
+                            }
+                            // HomeAuth's own page, as the register link
+                            if Session.forgot-url != "": HorizontalLayout {
+                                alignment: end;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { Session.open-url(Session.forgot-url); }
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Text { text: T.tr("login.forgot"); color: Theme.ink-mid; font-size: 14px; }
+                                        Icon { source: Icons.arrow-up-right; tint: Theme.ink-mid; size: 13px; y: 3px; }
+                                    }
+                                }
+                            }
                         }
                     }
                     if Session.mfa: LoginField {

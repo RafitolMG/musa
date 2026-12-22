@@ -651,7 +651,9 @@ impl App {
         let _ = slint::spawn_local(async move {
             if let Ok(Ok(cfg)) = rt().spawn(async move { api.auth_config().await }).await {
                 if let Some(u) = w.upgrade() {
-                    u.global::<Session>().set_register_url(cfg.register_url.unwrap_or_default().into());
+                    let g = u.global::<Session>();
+                    g.set_register_url(cfg.register_url.unwrap_or_default().into());
+                    g.set_forgot_url(cfg.forgot_url.unwrap_or_default().into());
                 }
             }
         });
