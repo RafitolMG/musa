@@ -77,7 +77,8 @@
   "videos.allDismissed": "Lo has descartado todo",
   "videos.undismissed": "Los vídeos que no te interesaban pueden volver a salir",
   "videos.undismissFailed": "No se han podido recuperar",
-  "player.offlineStopped": "Sin conexión: la cola termina aquí"
+  "player.offlineStopped": "Sin conexión: la cola termina aquí",
+  "desktop.offlineListGone": "«{name}» ya no está disponible: se ha quitado de este dispositivo"
  },
  "en": {
   "player.noOutput": "There's no audio output on this computer",
@@ -157,6 +158,7 @@
   "videos.allDismissed": "You've dismissed it all",
   "videos.undismissed": "Videos you weren't interested in can show up again",
   "videos.undismissFailed": "Couldn't bring them back",
-  "player.offlineStopped": "Offline: the queue ends here"
+  "player.offlineStopped": "Offline: the queue ends here",
+  "desktop.offlineListGone": "“{name}” is no longer available: removed from this device"
  }
 }

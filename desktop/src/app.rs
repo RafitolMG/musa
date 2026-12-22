@@ -619,7 +619,8 @@ impl App {
         if self.library.borrow().is_some() {
             self.liked.borrow().contains(&crate::lists::key(t))
         } else {
-            t.is_owned
+            // no library (no connection): Me gusta as saved here, when it is
+            crate::offline::liked(t).unwrap_or(t.is_owned)
         }
     }
 
@@ -766,6 +767,8 @@ impl App {
                     let mine: Vec<PlaylistCard> = r.items.iter().filter(|p| p.is_owner).map(playlist_card).collect();
                     g.set_mine(ModelRc::new(VecModel::from(mine)));
                     g.set_liked_count(r.liked_count.unwrap_or(-1) as i32);
+                    app.offline_list_covers(r.items.iter().map(|p| (p.id.clone(), p.cover_url.clone())));
+                    app.offline_lists_loaded(r.items.iter().map(|p| p.id.clone()).collect());
                     *app.playlists.borrow_mut() = r.items;
                     let a = ui.global::<AddTo>();
                     if a.get_open() {

@@ -269,6 +269,8 @@ impl App {
                         }
                         match r {
                             Ok((mine, all)) => {
+                                app.offline_list_covers(mine.items.iter().chain(&all).map(|p| (p.id.clone(), p.cover_url.clone())));
+                                app.offline_lists_loaded(mine.items.iter().chain(&all).map(|p| p.id.clone()).collect());
                                 {
                                     let mut l = app.lib.borrow_mut();
                                     l.mine = Some(mine);
