@@ -93,6 +93,8 @@ test('signed out, the media keys play nothing and leave the queue where it was',
   await page.getByRole('menu', { name: 'Profile' }).getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/login$/)
   await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+  // Nor does the lock screen keep showing the song.
+  await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata)).toBeNull()
 
   const press = (key: string) =>
     page.evaluate((k) => (window as unknown as { mediaKeys: Record<string, MediaSessionActionHandler> }).mediaKeys[k]({ action: k as MediaSessionAction }), key)
@@ -105,6 +107,7 @@ test('signed out, the media keys play nothing and leave the queue where it was',
 
   await login(page, 'rafa')
   await expectNowPlaying(page, first)
+  await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe(first)
 })
 
 test('a song refused because the session ended goes to the login instead of skipping on', async ({ page, context }) => {

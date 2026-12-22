@@ -1928,7 +1928,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const savedCover = useLocalCover(current?.video_id ?? '')
   const artOfRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!current) {
+    // Signed out, the lock screen and the notification no longer show the song.
+    if (!current || !userId) {
       artOfRef.current = null
       msSetMetadata(null)
       setCoverUrl(null)
@@ -1973,7 +1974,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       cancelled = true
       window.clearTimeout(alone)
     }
-  }, [current && trackKey(current), savedCover])
+  }, [current && trackKey(current), savedCover, userId])
 
   // The covers around this song (the next two and the previous one) once its
   // own is up, so skipping either way finds them ready. Not right away, so they
