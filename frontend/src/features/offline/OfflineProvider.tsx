@@ -20,9 +20,11 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { api, ensureMediaToken } from '@/shared/api/client'
-import type { PlaylistTrackRow } from '@/shared/api/types'
+import type { LibraryResponse, PlaylistTrackRow } from '@/shared/api/types'
+import { libraryToPlaylistRow } from '@/shared/lib/libraryItem'
 import { onMeteredConnection } from '@/shared/lib/network'
 import { limitResize, resizeLimited } from '@/features/player/nativeCover'
 import { coverCandidates, refreshCovers, saveFirstCover, type CoverIO } from './coverRefresh'
@@ -142,6 +144,10 @@ function deferred() {
 /** How long after the downloads are ready the covers are looked at (see
  *  coverRefresh): the start has more urgent things to load. */
 const COVER_REFRESH_DELAY_MS = 20_000
+
+/** The saved Liked Songs follow the likes this long after they last
+ *  changed, as a saved list follows its page (see useOfflineMirror). */
+const LIKED_MIRROR_DELAY_MS = 2_000
 
 /** The most playlists the server lists in one go. */
 const LISTS_LIMIT = 500
@@ -617,6 +623,36 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     },
     [supported, publish, runExclusive, listIO],
   )
+
+  // The saved Liked Songs follow the likes wherever they change, not only
+  // while their page is open: an unlike from the player, the car or another
+  // device (once the library is asked for again) takes the song off the phone.
+  const qc = useQueryClient()
+  useEffect(() => {
+    if (!ready || !supported) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const follow = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        // A like shows before the server takes it, and goes back if it fails.
+        if (qc.isMutating() > 0) return follow()
+        const lib = qc.getQueryData<LibraryResponse>(['library'])
+        const user = uidRef.current
+        const name = user ? manifestRef.current.playlists[collectionKey(user, 'liked')]?.name : undefined
+        if (!lib || name === undefined) return
+        void mirror('liked', name, lib.items.map((x, i) => libraryToPlaylistRow(x, i))).catch(() => undefined)
+      }, LIKED_MIRROR_DELAY_MS)
+    }
+    const off = qc.getQueryCache().subscribe((e) => {
+      const key = e.query.queryKey
+      if (e.type === 'updated' && e.action.type === 'success' && key.length === 1 && key[0] === 'library') follow()
+    })
+    if (qc.getQueryData(['library'])) follow()
+    return () => {
+      off()
+      clearTimeout(timer)
+    }
+  }, [ready, supported, qc, mirror])
 
   const removeAll = useCallback(
     () => runExclusive(async () => {

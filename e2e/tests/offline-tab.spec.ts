@@ -93,6 +93,18 @@ test('a song taken out of a saved playlist leaves the copy on the phone', async 
   await expect(rowTitles(page)).toHaveText(gym.filter((t) => t !== gone))
 })
 
+test('a song unliked away from Liked Songs leaves their saved copy', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/liked')
+  const song = liked.find((t) => seedPlaylist('gym').track_ids.includes(t.id))!
+  const inLiked = () => savedTracks(fake).some((e) => e.video_id === song.id && e.playlistIds.some((p) => p.endsWith('/liked')))
+  expect(inLiked()).toBe(true)
+  await page.goto('/playlists/pl-gym')
+  await trackRow(page, song.title).getByRole('button', { name: 'Remove from Liked Songs' }).click()
+  await expect(trackRow(page, song.title).getByRole('button', { name: 'Save to Liked Songs' })).toBeVisible()
+  await expect.poll(inLiked, { timeout: 15_000 }).toBe(false)
+})
+
 test('a saved playlist emptied elsewhere leaves the phone', async ({ page, request, apiURL }) => {
   const fake = await fakeNative(page)
   await saveOffline(page, '/playlists/pl-gym')
