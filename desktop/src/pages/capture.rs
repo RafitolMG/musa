@@ -219,7 +219,7 @@ impl App {
                         c.phase = "ready";
                     }
                     Ok(_) => {
-                        c.error = "Unexpected /api/resolutions response.".into();
+                        c.error = app.t("common.loadError");
                         c.phase = "error";
                     }
                     Err(e) => {
@@ -378,7 +378,7 @@ impl App {
                     app.cap_follow(&id, gen);
                     app.poll_jobs();
                 }
-                Ok(None) => app.cap_failed(gen, "Unexpected response.".into()),
+                Ok(None) => app.cap_failed(gen, app.t("common.error")),
                 Err(e) => app.cap_failed(gen, e.message),
             }
         });

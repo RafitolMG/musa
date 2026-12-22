@@ -324,9 +324,10 @@ impl App {
     fn pick_cover(self: &Rc<Self>) {
         self.ui().global::<PlEdit>().set_picking(true);
         let title = self.t("playlist.cover");
+        let images = self.t("desktop.playlist.coverFiles");
         self.fetch(
             async move {
-                let file = rfd::AsyncFileDialog::new().set_title(&title).add_filter("Image", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file().await;
+                let file = rfd::AsyncFileDialog::new().set_title(&title).add_filter(&images, &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file().await;
                 let Some(file) = file else { return Ok(None) };
                 let bytes = file.read().await;
                 Ok(Some(tokio::task::spawn_blocking(move || prepare_cover(&bytes)).await.map_err(|e| api::ApiError { status: 0, message: e.to_string() })?))
