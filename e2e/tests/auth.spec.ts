@@ -353,3 +353,32 @@ test('after an expired session, only the same account goes back where it was', a
   await expect(page).toHaveURL(/\/$/)
   await expect(greeting(page, USERS.lola.first)).toBeVisible()
 })
+
+const sessionCookie = async (page: Page) => (await page.context().cookies()).some((c) => c.name === 'ytdl_session')
+
+test('a sign-out the server never heard is sent before the next start', async ({ page }) => {
+  await login(page, 'rafa')
+  await page.route('**/api/auth/logout', (route) => route.abort('internetdisconnected'))
+  await (await openProfileMenu(page)).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  // Still good on the server: a start that asked whoami first was signed in again.
+  expect(await sessionCookie(page)).toBe(true)
+
+  await page.unroute('**/api/auth/logout')
+  await page.reload()
+  await expect.poll(() => sessionCookie(page)).toBe(false)
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(signIn(page)).toBeVisible()
+  await page.goto('/library')
+  await expect(page).toHaveURL(/\/login$/)
+})
+
+test('a sign-out made with no connection reaches the server once it is back', async ({ page }) => {
+  await login(page, 'rafa')
+  await page.route('**/api/auth/logout', (route) => route.abort('internetdisconnected'))
+  await (await openProfileMenu(page)).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  await page.unroute('**/api/auth/logout')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect.poll(() => sessionCookie(page)).toBe(false)
+})
