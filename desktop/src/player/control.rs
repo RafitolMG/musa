@@ -4,6 +4,7 @@
 
 use super::cmd::PlayerCmd;
 use super::output::{Controlled, Ctl, Device};
+use super::owed::{self, Owed};
 use super::stream;
 use super::{classify, Advance, Queue, Repeat, Session};
 use crate::api::ApiError;
@@ -735,32 +736,45 @@ impl App {
             s.id.clone()
         };
         let api = self.api();
-        let mut body = json!({
+        let body = json!({
             "video_id": t.video_id,
             "listened_sec": heard.round() as i64,
             "duration_sec": duration,
             "outcome": outcome,
             "session_id": session_id,
         });
+        let listen = Owed::post("/api/track/listen", body, crate::offline::now_ms());
+        let uid = self.account_uid();
         if t.playable() {
-            return Some(rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await }));
+            return Some(rt().spawn(owed::deliver(api, uid, listen)));
         }
         // A preview's only once the server keeps the song: it logs it when
-        // the song is in the catalog.
+        // the song is in the catalog, dated when it ended.
         let kept = self.player.borrow().kept.clone().filter(|(v, _)| *v == t.video_id);
         let (_, mut taken) = kept?;
-        let ended = std::time::Instant::now();
         Some(rt().spawn(async move {
             let ok = taken.wait_for(Option::is_some).await.map(|v| *v == Some(true)).unwrap_or(false);
             if !ok {
                 return Ok(serde_json::Value::Null);
             }
-            let ago = ended.elapsed().as_secs_f64();
-            if ago >= 1.0 {
-                body["ago_sec"] = json!(ago.round() as i64);
-            }
-            api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await
+            owed::deliver(api, uid, listen).await
         }))
+    }
+
+    /// Whose the plays and listens are: the account signed in, or the last
+    /// one, whose own songs still play with the session gone.
+    pub(crate) fn account_uid(&self) -> String {
+        self.settings.borrow().account.as_ref().map(|a| a.user_id.clone()).unwrap_or_default()
+    }
+
+    /// The plays and listens that couldn't go before, now that the server
+    /// answers (owed.rs).
+    pub fn send_owed(&self) {
+        let uid = self.account_uid();
+        if uid.is_empty() || !self.ui().global::<crate::Session>().get_signed_in() {
+            return;
+        }
+        rt().spawn(owed::send_all(self.api(), uid));
     }
 
     /// Load the queue's current track; `autoplay` false resumes paused.
@@ -1602,9 +1616,10 @@ impl App {
         };
         match due {
             Some(t) if t.playable() => {
-                let api = self.api();
+                // offline, it's kept and goes later with `ago_sec`
                 let body = json!({ "video_id": t.video_id, "codec": t.codec, "bitrate": t.bitrate });
-                rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/play", Some(body)).await });
+                let play = Owed::post("/api/track/play", body, crate::offline::now_ms());
+                rt().spawn(owed::deliver(self.api(), self.account_uid(), play));
             }
             // a preview isn't in the catalog, where a play has to point:
             // the server keeps the song and counts the play once it's in

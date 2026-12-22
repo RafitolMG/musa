@@ -459,6 +459,7 @@ impl App {
                 self.covers.retry_failed();
                 self.player.borrow_mut().dry_at = None;
                 self.offline_resume();
+                self.send_owed();
             }
             self.reconnect.borrow_mut().take();
             self.reconnect_tries.set(0);
@@ -569,6 +570,7 @@ impl App {
         }
         self.offline_open(&uid);
         self.report_version();
+        self.send_owed();
         self.refresh_lists();
         self.refresh_library();
         if self.downloads.borrow().by_video.values().any(|d| d.phase == 1) {
