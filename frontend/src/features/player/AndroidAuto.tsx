@@ -181,10 +181,11 @@ async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS, late?
   }
 }
 
-/** The liked songs, or what's downloaded when there's no server. */
-async function libraryItems(deps: Deps): Promise<LibraryItem[]> {
+/** The liked songs, or what's downloaded when there's no server. For Liked
+ *  Songs themselves (`liked`), not every download: their saved copy. */
+async function libraryItems(deps: Deps, liked = false): Promise<LibraryItem[]> {
   const { qc, offline } = deps
-  const downloaded = () => (degrade(deps), offline.downloadedTracks().map(rowToItem))
+  const downloaded = () => (degrade(deps), (liked ? offline.offlineTracksFor('liked') : offline.downloadedTracks()).map(rowToItem))
   let items: LibraryItem[]
   try {
     items = (await carFetch(qc, libraryQuery)).items
@@ -255,7 +256,7 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
   const arg = colon < 0 ? '' : decodeURIComponent(list.slice(colon + 1))
   switch (kind) {
     case 'liked':
-      return { items: await libraryItems(deps), context: { label: t('playlist.liked'), to: '/playlists/liked', kind: 'liked' } }
+      return { items: await libraryItems(deps, true), context: { label: t('playlist.liked'), to: '/playlists/liked', kind: 'liked' } }
     case 'songs':
       return { items: [...(await libraryItems(deps))].sort(byTitle), context: { label: t('search.songs'), to: '/library' } }
     case 'recent': {
