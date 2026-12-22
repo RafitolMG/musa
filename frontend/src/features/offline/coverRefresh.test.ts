@@ -5,9 +5,14 @@ import {
   BATCH_MS,
   FETCH_GAP_MS,
   applyCoverResults,
+  coverCandidates,
+  coversMissing,
   coversToCheck,
   framesToTry,
   refreshCovers,
+  saveFirstCover,
+  smallArt,
+  type CoverIO,
   type RefreshIO,
   type Size,
 } from './coverRefresh.ts'
@@ -119,7 +124,12 @@ test('what changed meanwhile wins over a result', () => {
 
 type Remote = Size | 404 | 429 | 'offline'
 
-function fakeIO(m: Manifest, disk: Record<string, Size | null>, remote: Record<string, Remote> = {}) {
+function fakeIO(
+  m: Manifest,
+  disk: Record<string, Size | null>,
+  remote: Record<string, Remote> = {},
+  art: Record<string, string> = {},
+) {
   const files = new Map(Object.entries(disk))
   let clock = 1_000_000
   const log = {
@@ -131,8 +141,14 @@ function fakeIO(m: Manifest, disk: Record<string, Size | null>, remote: Record<s
   let metered = false
   let cancelAfter = Infinity
   let saveFails = false
+  let googleResting = false
   const io: RefreshIO = {
     manifest: () => m,
+    squareArt: async (videoId) => art[videoId] ?? null,
+    googleOk: () => !googleResting,
+    restGoogle: () => {
+      googleResting = true
+    },
     measure: async (file) => files.get(file) ?? null,
     download: async (url, file) => {
       log.requests.push({ url, at: clock })
@@ -172,6 +188,7 @@ function fakeIO(m: Manifest, disk: Record<string, Size | null>, remote: Record<s
     files,
     log,
     meter: (v: boolean) => (metered = v),
+    googleResting: () => googleResting,
     cancelAfterRequests: (n: number) => (cancelAfter = n),
     failSaves: () => (saveFails = true),
   }
@@ -335,4 +352,137 @@ test('a failed save deletes nothing', async () => {
   assert.equal(out.stopped, true)
   assert.deepEqual(f.log.removed, [])
   assert.ok(f.files.has(coverRel('a')))
+})
+
+// ── What a download saves ────────────────────────────────────────────────────
+
+const YTM = 'https://lh3.googleusercontent.com/abc=w1080-h1080-l90-rj'
+const YTM_544 = 'https://lh3.googleusercontent.com/abc=w544-h544-l90-rj'
+
+test("YT Music's art is asked for at the size Google keeps ready", () => {
+  assert.equal(smallArt(YTM), YTM_544)
+  assert.equal(smallArt(frame('a', 'hqdefault')), frame('a', 'hqdefault'))
+})
+
+test('the candidates are the square art, the frames, then the thumbnail', () => {
+  assert.deepEqual(coverCandidates('abcdefghijk', YTM, frame('abcdefghijk', 'hqdefault')), [
+    YTM_544,
+    frame('abcdefghijk', 'maxresdefault'),
+    frame('abcdefghijk', 'sddefault'),
+    frame('abcdefghijk', 'hqdefault'),
+  ])
+  // The song's own thumbnail is that art: once, at 544.
+  assert.deepEqual(coverCandidates('abcdefghijk', null, YTM), [
+    YTM_544,
+    frame('abcdefghijk', 'maxresdefault'),
+    frame('abcdefghijk', 'sddefault'),
+    frame('abcdefghijk', 'hqdefault'),
+  ])
+  // No id to build frames from: what the song has.
+  assert.deepEqual(coverCandidates('x', null, 'https://example.com/a.jpg'), ['https://example.com/a.jpg'])
+})
+
+function coverIO(remote: Record<string, Remote>) {
+  const files = new Map<string, Size>()
+  const asked: string[] = []
+  let resting = false
+  const io: CoverIO = {
+    download: async (url, file) => {
+      asked.push(url)
+      const r = remote[url] ?? 404
+      if (r === 'offline') throw Object.assign(new Error('Failed to connect'), { code: 'OS-PLUG-FLTR-0008' })
+      if (typeof r === 'number') {
+        files.set(file, GREY)
+        throw Object.assign(new Error('HTTP error'), { code: 'OS-PLUG-FLTR-0010', data: { httpStatus: r } })
+      }
+      files.set(file, r)
+    },
+    remove: async (paths) => {
+      for (const p of paths) files.delete(p)
+    },
+    measure: async (file) => files.get(file) ?? null,
+    googleOk: () => !resting,
+    restGoogle: () => {
+      resting = true
+    },
+  }
+  return { io, files, asked, resting: () => resting }
+}
+
+test('a 429 from Google rests it, and the frames stand in', async () => {
+  const id = 'abcdefghijk'
+  const f = coverIO({ [YTM_544]: 429, [frame(id, 'maxresdefault')]: GREY, [frame(id, 'sddefault')]: SD })
+  assert.equal(await saveFirstCover(f.io, coverCandidates(id, YTM, null), 'c.jpg'), 'saved')
+  assert.equal(f.files.get('c.jpg'), SD)
+  assert.equal(f.resting(), true)
+  // The next song doesn't ask Google at all.
+  const before = f.asked.length
+  assert.equal(await saveFirstCover(f.io, coverCandidates('bcdefghijkl', YTM, null), 'd.jpg'), 'later')
+  assert.ok(f.asked.slice(before).every((u) => u.startsWith('https://i.ytimg.com/')))
+  assert.equal(f.files.size, 1)
+})
+
+test('no connection stops at the first try', async () => {
+  const f = coverIO({ [YTM_544]: 'offline' })
+  assert.equal(await saveFirstCover(f.io, coverCandidates('abcdefghijk', YTM, null), 'c.jpg'), 'stop')
+  assert.equal(f.asked.length, 1)
+  assert.equal(f.files.size, 0)
+})
+
+test('a song saved with no cover gets one on a later start, square art first', async () => {
+  const m = manifest(entry('abcdefghijk', { coverFile: null }), entry('bcdefghijkl', { coverFile: null }))
+  m.tracks.push(entry('abcdefghijk', { codec: 'flac', bitrate: 'lossless', coverFile: null }))
+  assert.deepEqual(
+    coversMissing(m).map((c) => [c.videoId, c.keys.length]),
+    [
+      ['abcdefghijk', 2],
+      ['bcdefghijkl', 1],
+    ],
+  )
+  const f = fakeIO(
+    m,
+    {},
+    { [YTM_544]: SQUARE, [frame('bcdefghijkl', 'maxresdefault')]: 404, [frame('bcdefghijkl', 'sddefault')]: SD },
+    { abcdefghijk: YTM },
+  )
+  const out = await refreshCovers(f.io)
+  assert.equal(out.replaced, 2)
+  const [a, b, a2] = m.tracks
+  assert.match(a.coverFile!, /^offline\/abcdefghijk__[0-9a-z]+\.jpg$/)
+  assert.equal(a2.coverFile, a.coverFile)
+  assert.equal(f.files.get(a.coverFile!), SQUARE)
+  assert.equal(f.files.get(b.coverFile!), SD)
+  // One at a time, a second apart.
+  const at = f.log.requests.map((r) => r.at)
+  for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= FETCH_GAP_MS)
+  assert.equal(coversMissing(m).length, 0)
+})
+
+test('a song with no cover to be had is not asked about again', async () => {
+  const m = manifest(entry('abcdefghijk', { coverFile: null }))
+  const f = fakeIO(m, {})
+  await refreshCovers(f.io)
+  assert.equal(m.tracks[0].coverFile, null)
+  assert.equal(m.tracks[0].coverChecked, true)
+  assert.equal(coversMissing(m).length, 0)
+})
+
+test('with no connection the songs with no cover wait, and so do the rest', async () => {
+  const m = manifest(entry('abcdefghijk', { coverFile: null }), entry('b'))
+  const f = fakeIO(m, { [coverRel('b')]: HQ }, { [frame('abcdefghijk', 'maxresdefault')]: 'offline' })
+  const out = await refreshCovers(f.io)
+  assert.equal(out.stopped, true)
+  assert.equal(m.tracks[0].coverChecked, undefined)
+  // b's frame is still looked at on disk, without asking for a bigger one.
+  assert.equal(f.log.requests.length, 1)
+  assert.equal(m.tracks[1].coverChecked, undefined)
+})
+
+test('while Google rests, a song whose only cover is its art waits for it', async () => {
+  const m = manifest(entry('x', { coverFile: null, thumbnail_url: YTM }))
+  const f = fakeIO(m, {}, { [YTM_544]: SQUARE })
+  f.io.restGoogle()
+  await refreshCovers(f.io)
+  assert.equal(m.tracks[0].coverChecked, undefined)
+  assert.equal(f.log.requests.length, 0)
 })

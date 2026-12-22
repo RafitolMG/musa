@@ -161,11 +161,11 @@ impl App {
     /// Drop the recommendations already in the playlist and draw the rest;
     /// with `refill`, ask for more once none are left.
     pub fn recs_trim(self: &Rc<Self>, refill: bool) {
-        let (recs, adding, label, id) = {
+        let (recs, adding, from, id) = {
             let mut c = self.coll.borrow_mut();
             let have: std::collections::HashSet<String> = c.tracks.iter().map(|t| t.video_id.clone()).collect();
             c.recs.retain(|t| !have.contains(&t.video_id));
-            (c.recs.clone(), c.recs_adding.clone(), c.label.clone(), c.playlist.as_ref().map(|p| p.id.clone()))
+            (c.recs.clone(), c.recs_adding.clone(), c.route.clone(), c.playlist.as_ref().map(|p| p.id.clone()))
         };
         let mut items = self.coll_items(&recs, false);
         for (it, t) in items.iter_mut().zip(&recs) {
@@ -174,7 +174,8 @@ impl App {
             }
         }
         let empty = recs.is_empty();
-        let model = self.set_rows(RECS, recs.clone(), items, label, None);
+        // "Playing from" says what these are, and leads back to the list
+        let model = self.set_rows(RECS, recs.clone(), items, self.t("playlist.recommended"), from);
         // played from here, the queue goes on with more of them
         self.set_plays(RECS, crate::lists::Plays { queue: recs, playlist_id: id, ..Default::default() });
         let ui = self.ui();
@@ -324,9 +325,10 @@ impl App {
     fn pick_cover(self: &Rc<Self>) {
         self.ui().global::<PlEdit>().set_picking(true);
         let title = self.t("playlist.cover");
+        let images = self.t("desktop.playlist.coverFiles");
         self.fetch(
             async move {
-                let file = rfd::AsyncFileDialog::new().set_title(&title).add_filter("Image", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file().await;
+                let file = rfd::AsyncFileDialog::new().set_title(&title).add_filter(&images, &["jpg", "jpeg", "png", "webp", "gif", "bmp"]).pick_file().await;
                 let Some(file) = file else { return Ok(None) };
                 let bytes = file.read().await;
                 Ok(Some(tokio::task::spawn_blocking(move || prepare_cover(&bytes)).await.map_err(|e| api::ApiError { status: 0, message: e.to_string() })?))
@@ -461,15 +463,22 @@ impl App {
         let Some(id) = id else { return };
         let order: Vec<_> = next.iter().map(|x| json!({ "video_id": x.video_id, "codec": x.codec, "bitrate": x.bitrate })).collect();
         let api = self.api();
-        self.fetch(
-            async move { api.call(reqwest::Method::PATCH, &format!("/api/playlists/{}/order", api::enc(&id)), Some(json!({ "order": order }))).await },
-            |app, r| {
-                if r.is_err() {
-                    app.toast_error(&app.t("common.error"));
-                    app.reload_page();
-                }
-            },
-        );
+        let path = format!("/api/playlists/{}/order", api::enc(&id));
+        self.fetch(async move { api.call(reqwest::Method::PATCH, &path, Some(json!({ "order": order }))).await }, move |app, r| {
+            if r.is_err() {
+                app.toast_error(&app.t("common.error"));
+                app.reload_page();
+                return;
+            }
+            // a saved copy takes the new order
+            let shown = {
+                let c = app.coll.borrow();
+                c.playlist.as_ref().filter(|p| p.id == id).map(|p| (p.name.clone(), c.tracks.clone()))
+            };
+            if let Some((name, tracks)) = shown {
+                app.offline_mirror(&id, &name, &tracks);
+            }
+        });
     }
 
     fn playlist_export(self: &Rc<Self>) {

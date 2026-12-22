@@ -53,6 +53,33 @@ function subscribe(fn: () => void) {
   return () => listeners.delete(fn)
 }
 
+/** The photos of these artists, asking for the ones not asked for yet: for
+ *  code outside React (the car). Waits for them up to `ms`; the ones still
+ *  unknown then come as undefined, and are there the next time. */
+export async function artistImagesFor(names: string[], ms: number): Promise<Map<string, string | null | undefined>> {
+  for (const name of names) {
+    if (asked.has(name)) continue
+    asked.add(name)
+    enqueue(name)
+  }
+  const known = () => names.every((n) => cache.has(n))
+  if (!known()) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(limit)
+        listeners.delete(check)
+        resolve()
+      }
+      const check = () => {
+        if (known()) done()
+      }
+      const limit = setTimeout(done, ms)
+      listeners.add(check)
+    })
+  }
+  return new Map(names.map((n) => [n, cache.get(n)]))
+}
+
 /** The artist's photo URL; null when they have none, undefined while unknown.
  *  With `ask` false it only reads what is already known: for a page that gets
  *  the photo some other way, so the server doesn't look the artist up twice. */

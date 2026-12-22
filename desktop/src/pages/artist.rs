@@ -42,6 +42,8 @@ pub struct ArtistState {
     pub id: Option<String>,
     pub page: Option<ArtistView>,
     pub failed: bool,
+    /// It failed for want of a connection.
+    pub offline: bool,
     pub more_popular: bool,
     pub all_catalog: bool,
     /// The discography tab picked (an index of KINDS), and "See all" on each.
@@ -75,7 +77,7 @@ fn parse_arg(arg: &str) -> (String, Option<String>) {
 }
 
 /// What the page lays out, from the server's answer (or, without one, the
-/// liked songs by them).
+/// liked songs by them; with no connection, those saved here).
 struct Laid {
     title: String,
     popular: Vec<Track>,
@@ -85,7 +87,7 @@ struct Laid {
     missing: Vec<Track>,
 }
 
-fn lay(st: &ArtistState, lib: Option<&Vec<Track>>) -> Laid {
+fn lay(st: &ArtistState, lib: Option<&Vec<Track>>, saved: &[Track]) -> Laid {
     let popular: Vec<Track> = st.page.iter().flat_map(|p| &p.top).map(|s| s.db.clone().unwrap_or_else(|| s.song.clone())).collect();
     let missing: Vec<Track> = st.page.iter().flat_map(|p| &p.top).filter(|s| s.db.is_none()).map(|s| s.song.clone()).collect();
     let rest: Vec<Track> = match &st.page {
@@ -93,8 +95,11 @@ fn lay(st: &ArtistState, lib: Option<&Vec<Track>>) -> Laid {
         None if st.failed => {
             let key = fold(&st.name).trim().to_string();
             let mut seen = HashSet::new();
-            lib.into_iter()
-                .flatten()
+            let from: &[Track] = match lib {
+                Some(l) if !st.offline => l,
+                _ => saved,
+            };
+            from.iter()
                 .filter(|t| split_artists(&t.artist).iter().any(|a| fold(a).trim() == key) && seen.insert(t.video_id.clone()))
                 .cloned()
                 .collect()
@@ -176,8 +181,10 @@ impl App {
                     }
                 }
                 let failed = page.is_err();
+                let offline = page.as_ref().err().is_some_and(|e| e.offline() || e.unavailable());
                 if let Some(a) = app.coll.borrow_mut().artist.as_mut() {
                     a.failed = failed;
+                    a.offline = offline;
                     a.page = page.ok();
                 }
                 // the page brings the photo; without it, the name looks it up
@@ -273,7 +280,8 @@ impl App {
     pub fn artist_render(self: &Rc<Self>) {
         let Some(st) = self.coll.borrow().artist.clone() else { return };
         let lib = self.library.borrow().clone();
-        let laid = lay(&st, lib.as_ref());
+        let saved = if st.failed { self.offline_saved_tracks() } else { vec![] };
+        let laid = lay(&st, lib.as_ref(), &saved);
         let loading = st.page.is_none() && !st.failed;
         let channel = st.channel();
         let owned: HashSet<&str> = lib.iter().flatten().map(|x| x.video_id.as_str()).collect();
@@ -437,7 +445,7 @@ mod tests {
             ..Default::default()
         };
         let st = ArtistState { name: "glass harbor".into(), page: Some(page), ..Default::default() };
-        let laid = lay(&st, None);
+        let laid = lay(&st, None, &[]);
         assert_eq!(laid.title, "Glass Harbor");
         let ids: Vec<(&str, bool)> = laid.queue.iter().map(|t| (t.video_id.as_str(), t.playable())).collect();
         assert_eq!(ids, [("a", true), ("b", false), ("c", true)]);
@@ -452,10 +460,29 @@ mod tests {
         other.artist = "Someone".into();
         let lib = vec![mine, other];
         let st = ArtistState { name: "Glass Harbor".into(), failed: true, ..Default::default() };
-        assert_eq!(lay(&st, Some(&lib)).queue.iter().map(|t| t.video_id.as_str()).collect::<Vec<_>>(), ["x"]);
+        assert_eq!(lay(&st, Some(&lib), &[]).queue.iter().map(|t| t.video_id.as_str()).collect::<Vec<_>>(), ["x"]);
         // still asking: nothing yet
         let st = ArtistState { name: "Glass Harbor".into(), ..Default::default() };
-        assert!(lay(&st, Some(&lib)).queue.is_empty());
+        assert!(lay(&st, Some(&lib), &[]).queue.is_empty());
+    }
+
+    #[test]
+    fn with_no_connection_the_songs_saved_here_by_them_play() {
+        let mut liked = track("x", true);
+        liked.artist = "Glass Harbor".into();
+        let mut saved = track("s", true);
+        saved.artist = "Someone, glass harbor".into();
+        let mut other = track("o", true);
+        other.artist = "Someone".into();
+        let saved = vec![saved, other];
+        let offline = ArtistState { name: "Glass Harbor".into(), failed: true, offline: true, ..Default::default() };
+        let ids = |l: Laid| l.queue.iter().map(|t| t.video_id.clone()).collect::<Vec<_>>();
+        // the library may be known from before: what plays now is what's saved
+        assert_eq!(ids(lay(&offline, Some(&vec![liked.clone()]), &saved)), ["s"]);
+        assert_eq!(ids(lay(&offline, None, &saved)), ["s"]);
+        // the server failed, the library is there: as before
+        let failed = ArtistState { offline: false, ..offline };
+        assert_eq!(ids(lay(&failed, Some(&vec![liked]), &saved)), ["x"]);
     }
 
     #[test]

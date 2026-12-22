@@ -383,12 +383,14 @@ test('disconnecting leaves the Google account in HomeAuth for other apps', async
   expect((await fake(request, apiURL)).homeauth).toEqual({ connected: true, granted: false, state: 'ok' })
 })
 
-test("the phone app's return page says to go back to MUSA", async ({ page, request, apiURL }) => {
+test("the phone app's return page says to go back to MUSA, in the app's language", async ({ page, request, apiURL }) => {
   await youtube(request, apiURL, { available: true })
   const start = async () =>
-    ((await (await request.post(`${apiURL}/api/youtube/link`, { data: { return: 'app' } })).json()) as { url: string }).url
+    ((await (await request.post(`${apiURL}/api/youtube/link`, { data: { return: 'app', lang: 'es' } })).json()) as {
+      url: string
+    }).url
   await page.goto(await start())
-  await expect(page).toHaveURL(/\/api\/youtube\/return\?google=connected$/)
+  await expect(page).toHaveURL(/\/api\/youtube\/return\?lang=es&google=connected$/)
   await expect(page.getByText('Cuenta conectada. Ya puedes volver a MUSA.')).toBeVisible()
   // The page says nothing to the server: the app asks it once it's back.
   expect((await fake(request, apiURL)).link.linked).toBe(false)
@@ -398,8 +400,10 @@ test("the phone app's return page says to go back to MUSA", async ({ page, reque
   await page.goto(await start())
   await expect(page.getByText('No se ha conectado la cuenta. Ya puedes volver a MUSA.')).toBeVisible()
 
+  // Without the app's word, the browser's language (this suite's is English).
   await page.goto('/api/youtube/return?google=error')
-  await expect(page.getByText('No se ha podido conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo.')).toBeVisible()
+  await expect(page.getByText("The account couldn't be connected. Go back to MUSA and try again.")).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
 })
 
 // The phone apps, as far as a desktop browser can play them: Capacitor told
@@ -425,7 +429,9 @@ test.describe('in the phone app', () => {
     const opened = page.waitForEvent('popup')
     await card.getByRole('button', { name: 'Connect with Google' }).click()
     const tab = await opened
-    await expect(tab.getByText('Cuenta conectada. Ya puedes volver a MUSA.')).toBeVisible()
+    // The return page in the app's language, English here.
+    await expect(tab).toHaveURL(/\/api\/youtube\/return\?lang=en&google=connected$/)
+    await expect(tab.getByText('Account connected. You can go back to MUSA now.')).toBeVisible()
     await tab.close()
     await browserClosed(page)
 

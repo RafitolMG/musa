@@ -65,12 +65,47 @@ export function getPlayContext(): PlayContext | null {
   return ctx
 }
 
+// The queue that went from here to play on another device, and that device;
+// a null device is the one the switch under way makes active.
+let sent: { device: string | null; ctx: PlayContext | null } | null = null
+// Which device plays: this one ('here'), another, or none known.
+let playing: string | null = null
+
+/** A queue sent to `device`, or handed over to it at a switch (null: the
+ *  device that switch makes active). */
+export function setSentPlayContext(device: string | null, next: PlayContext | null) {
+  sent = { device, ctx: next }
+  listeners.forEach((l) => l())
+}
+
+/** The device that plays now: 'here', another's id, or null. */
+export function setPlayingDevice(device: string | null) {
+  if (device === playing) return
+  playing = device
+  if (device === 'here') sent = null
+  else if (device && sent?.device === null) sent = { ...sent, device }
+  listeners.forEach((l) => l())
+}
+
+function subscribe(cb: () => void) {
+  listeners.add(cb)
+  return () => {
+    listeners.delete(cb)
+  }
+}
+
 export function usePlayContext(): PlayContext | null {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb)
-      return () => listeners.delete(cb)
-    },
-    () => ctx,
-  )
+  return useSyncExternalStore(subscribe, () => ctx)
+}
+
+/** The context of what plays, here or on the device this one controls: for
+ *  the pages' play buttons. Another device's queue that didn't go from here
+ *  has none. */
+export function shownPlayContext(): PlayContext | null {
+  if (!playing || playing === 'here') return ctx
+  return sent?.device === playing ? sent.ctx : null
+}
+
+export function useShownPlayContext(): PlayContext | null {
+  return useSyncExternalStore(subscribe, shownPlayContext)
 }

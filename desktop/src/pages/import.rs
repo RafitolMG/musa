@@ -78,6 +78,16 @@ fn name_from_file(file: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// The likes lists, which the server would name in English: YouTube Music's
+/// (LM) and YouTube's (LL).
+pub fn liked_list_name(list_id: &str) -> Option<&'static str> {
+    match list_id {
+        "LM" => Some("import.ytmLiked"),
+        "LL" => Some("import.ytLiked"),
+        _ => None,
+    }
+}
+
 impl App {
     pub fn wire_import(self: &Rc<Self>, ui: &AppWindow) {
         let g = ui.global::<Imp>();
@@ -148,11 +158,7 @@ impl App {
     }
 
     fn ytm_title(&self, p: &YtmPlaylist) -> String {
-        if p.id == "LM" {
-            self.t("import.ytmLiked")
-        } else {
-            p.title.clone()
-        }
+        liked_list_name(&p.id).map(|k| self.t(k)).unwrap_or_else(|| p.title.clone())
     }
 
     /// Starts an import job and follows it; `title` shows until the server
@@ -184,7 +190,7 @@ impl App {
                     app.poll_jobs();
                 }
                 Ok(None) => app.import_failed(gen, String::new()),
-                Err(e) => app.import_failed(gen, e.message),
+                Err(e) => app.import_failed(gen, app.error_text(&e)),
             }
         });
     }
@@ -276,12 +282,14 @@ impl App {
                 "progress" => s.pct = ev.get("value").and_then(Value::as_f64).unwrap_or(0.0),
                 "track_skipped" => {
                     let message = str_of("message").unwrap_or_default();
-                    if message.contains("no match") {
+                    // a server from before `reason` only said so in English
+                    let reason = str_of("reason").unwrap_or_else(|| if message.contains("no match") { "no_match".into() } else { String::new() });
+                    if reason == "no_match" {
                         s.no_match += 1;
                     } else {
                         s.skipped += 1;
                     }
-                    s.skips.push((str_of("title").unwrap_or_else(|| "?".into()), message));
+                    s.skips.push((str_of("title").unwrap_or_else(|| "?".into()), api::event_says(&self.lang(), &reason, &message)));
                 }
                 "done" => {
                     s.imported = num("imported");
@@ -294,7 +302,7 @@ impl App {
                     end = true;
                 }
                 "error" => {
-                    s.error = str_of("message").unwrap_or_else(|| self.t("import.failed"));
+                    s.error = str_of("message").map(|m| api::event_says(&self.lang(), &str_of("reason").unwrap_or_default(), &m)).unwrap_or_else(|| self.t("import.failed"));
                     s.phase = "error";
                     end = true;
                 }
@@ -352,7 +360,7 @@ impl App {
                     }
                     Err(e) => {
                         s.ytm.clear();
-                        s.ytm_error = e.message;
+                        s.ytm_error = app.error_text(&e);
                     }
                 }
             }
@@ -403,6 +411,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_likes_lists_are_named_in_the_apps_language() {
+        assert_eq!(liked_list_name("LM"), Some("import.ytmLiked"));
+        assert_eq!(liked_list_name("LL"), Some("import.ytLiked"));
+        assert_eq!(liked_list_name("PLabc"), None);
+        assert_eq!(crate::i18n::t("es", "import.ytLiked", &[]), "Vídeos que te gustan");
+    }
 
     #[test]
     fn youtube_playlist_links_are_told_apart_from_lists() {

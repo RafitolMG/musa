@@ -5,6 +5,7 @@ import { ArrowDownToLine, FileUp, Heart, ListMusic, Lock, Plus } from 'lucide-re
 import { api } from '@/shared/api/client'
 import type { CatalogSort, PlaylistSummary } from '@/shared/api/types'
 import { groupLibraryAlbums, groupLibraryArtists } from '@/features/albums/libraryAlbums'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { useOffline, type DownloadedCollection } from '@/features/offline/OfflineProvider'
 import { CreatePlaylistSheet } from '@/features/playlists/CreatePlaylistSheet'
@@ -47,6 +48,8 @@ const fold = (s: string | null | undefined) =>
 export default function LibraryPage() {
   const t = useT()
   const off = useOffline()
+  // No session: only the Offline tab opens (see RequireAuth), nothing to create.
+  const signedIn = !!useAuth().user
   const [params, setParams] = useSearchParams()
   const asked = params.get('tab') as Tab | null
   // Only the phone app keeps songs offline: elsewhere there's no such tab, and
@@ -90,10 +93,14 @@ export default function LibraryPage() {
     <div>
       <div className="mb-4 flex items-center gap-3">
         <h1 className="page-title flex-1 text-3xl sm:text-4xl">{t('library.title')}</h1>
-        <ImportJsonButton />
-        <IconButton label={t('nav.newPlaylist')} variant="outline" onClick={() => setCreating(true)}>
-          <Plus className="size-5" />
-        </IconButton>
+        {signedIn && (
+          <>
+            <ImportJsonButton />
+            <IconButton label={t('nav.newPlaylist')} variant="outline" onClick={() => setCreating(true)}>
+              <Plus className="size-5" />
+            </IconButton>
+          </>
+        )}
       </div>
 
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -406,7 +413,7 @@ function OfflineTab() {
 }
 
 /** A playlist or album saved on the phone, with the covers saved with it:
- *  they show with no connection. */
+ *  they show with no connection. A playlist's own cover first, as online. */
 function OfflineCard({ c }: { c: DownloadedCollection }) {
   const t = useT()
   const off = useOffline()
@@ -420,7 +427,7 @@ function OfflineCard({ c }: { c: DownloadedCollection }) {
     <Cover src={covers[0]} size="md" />
   ) : (
     <PlaylistArt
-      cover={null}
+      cover={c.cover}
       covers={covers}
       size="md"
       fallback={

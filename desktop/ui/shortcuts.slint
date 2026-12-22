@@ -19,7 +19,7 @@ export component ShortcutsSheet inherits Sheet {
         padding: 20px;
         spacing-horizontal: 24px;
         spacing-vertical: 12px;
-        Row { HorizontalLayout { horizontal-stretch: 0; alignment: start; Kbd { prefix: "Space"; } } Label { text: T.tr("keys.playPause"); } }
+        Row { HorizontalLayout { horizontal-stretch: 0; alignment: start; Kbd { prefix: T.tr("keys.space"); } } Label { text: T.tr("keys.playPause"); } }
         Row { HorizontalLayout { horizontal-stretch: 0; alignment: start; Kbd { prefix: "Shift"; arrows: [Icons.arrow-right]; } } Label { text: T.tr("keys.next"); } }
         Row { HorizontalLayout { horizontal-stretch: 0; alignment: start; Kbd { prefix: "Shift"; arrows: [Icons.arrow-left]; } } Label { text: T.tr("keys.prev"); } }
         Row { HorizontalLayout { horizontal-stretch: 0; alignment: start; Kbd { arrows: [Icons.arrow-left, Icons.arrow-right]; } } Label { text: T.tr("keys.seek"); } }

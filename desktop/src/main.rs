@@ -136,6 +136,8 @@ fn main() {
     #[cfg(windows)]
     drop(rt().spawn_blocking(|| fmt::timezone()));
     ui.run().expect("event loop");
+    // what was playing, its listen too, for the next start
+    app.save_on_close();
     // Closed before those two seconds: it did start, and the next one isn't
     // to undo it.
     update::swap_ok();

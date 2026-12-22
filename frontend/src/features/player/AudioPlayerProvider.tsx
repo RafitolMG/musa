@@ -40,8 +40,9 @@ import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { keepPreview, onPreviewKept } from './previewKeep'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
-import { getPlayContext, restorePlayContext, setPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
+import { getPlayContext, restorePlayContext, setPlayContext, setPlayingDevice, setSentPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
 import { mergeContinuation } from './continuation'
+import { keptListens, keptPlays, sendLater } from './statsOutbox'
 import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
 import { afterLoadError, ResumeGuard } from './resumeGuard'
 import {
@@ -54,7 +55,7 @@ import {
   type PlayerState,
 } from '@/features/connect/client'
 import { afterWelcome, isRepeat, nextRepeat, shownPosition } from '@/features/connect/logic'
-import { fitQueue, fitSnapshot, parseSnapshot, toTrack, toTracks, type Snapshot } from '@/features/connect/snapshot'
+import { contextOut, fitQueue, fitSnapshot, parseSnapshot, playContextOf, toTrack, toTracks, type Snapshot } from '@/features/connect/snapshot'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -264,6 +265,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // The account the queue belongs to.
   const ownerRef = useRef<string | null>(null)
   const userIdRef = useRef<string | null>(null)
+  // With the session gone, the account whose downloads still play here.
+  const localIdRef = useRef<string | null>(null)
   const pendingSeekRef = useRef<number | null>(null)
   // Suppress autoplay for the one track restored on mount (resume paused);
   // every subsequent track load autoplays normally.
@@ -375,7 +378,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // and stalls add nothing), where the last timeupdate left it (`mark`, with
   // the clock then), whether it started at all, and `cut` when it was carried
   // over a reload. Started again with every new play of a song.
-  const heardRef = useRef({ sec: 0, mark: null as number | null, wall: 0, started: false, cut: false })
+  const heardRef = useRef({ sec: 0, mark: null as number | null, wall: 0, started: false, cut: false, kind: undefined as string | undefined })
   // Has this play of the song been counted? Feeds "recently played" and the
   // daily mixes. `listenedMsRef` is the time it has been playing (not paused),
   // toward the 20 s that count it.
@@ -403,7 +406,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   /** `carried.cut`: what came before isn't known exactly (a reload), so it
    *  can't end as a skip. A transfer's is. */
   function startListen(carried?: { sec: number; played: boolean; cut?: boolean }) {
-    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried && carried.cut !== false }
+    // The listen is logged with the kind of queue it was heard in.
+    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried && carried.cut !== false, kind: getPlayContext()?.kind }
     playRecordedRef.current = carried?.played ?? false
     listenedMsRef.current = (carried?.sec ?? 0) * 1000
     listenGenRef.current += 1
@@ -428,30 +432,34 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const outcome = classifyListen(h.sec, dur, !!how.ended, !!how.interrupted || h.cut)
     sessionRef.current.record(t.video_id, outcome)
     if (t.codec !== 'preview') {
-      sendListen(t.video_id, h.sec, dur, outcome)
+      sendListen(t.video_id, h.sec, dur, outcome, undefined, h.kind)
       return
     }
     const kept = keptRef.current
     if (!kept || kept.gen !== listenGenRef.current || kept.videoId !== t.video_id) return
     const sec = h.sec
+    const kind = h.kind
     const endedAt = Date.now()
     void kept.accepted.then((ok) => {
       const ago = (Date.now() - endedAt) / 1000
-      if (ok) sendListen(t.video_id, sec, dur, outcome, ago >= 1 ? Math.round(ago) : undefined)
+      if (ok) sendListen(t.video_id, sec, dur, outcome, ago >= 1 ? Math.round(ago) : undefined, kind)
     })
   }
 
-  function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number) {
-    void api
-      .recordListen({
-        video_id: videoId,
-        listened_sec: Math.round(sec),
-        duration_sec: dur,
-        outcome,
-        session_id: sessionRef.current.id,
-        ago_sec: agoSec,
-      })
-      .catch(() => {})
+  function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number, context?: string) {
+    const body = {
+      video_id: videoId,
+      listened_sec: Math.round(sec),
+      duration_sec: dur,
+      outcome,
+      session_id: sessionRef.current.id,
+      context,
+    }
+    const user = userIdRef.current
+    void api.recordListen({ ...body, ago_sec: agoSec }).catch((e: unknown) => {
+      // Kept to go out with the network: what's heard offline counts too.
+      if (user && sendLater(e)) keptListens.add(user, body, Date.now() - (agoSec ?? 0) * 1000)
+    })
   }
 
   /** On every timeupdate: add what played since the last one. */
@@ -572,7 +580,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (autoplay || playOnLoadRef.current) {
         playOnLoadRef.current = false
         // Signed out while it waited for the token or the downloads.
-        if (!userIdRef.current) {
+        if (!userIdRef.current && !(localIdRef.current && local)) {
           setIsPlaying(false)
           return
         }
@@ -649,19 +657,18 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (!track.no_keep) keptRef.current = { gen, videoId: track.video_id, accepted: keepPreview(track.video_id) }
       return
     }
+    const key = { video_id: track.video_id, codec: track.codec, bitrate: track.bitrate }
+    const user = userIdRef.current
     void api
-      .recordPlay({
-        video_id: track.video_id,
-        codec: track.codec,
-        bitrate: track.bitrate,
-      })
+      .recordPlay(key)
       .then(() => {
         // Daily mixes are deliberately not refreshed per play: they are a
         // day's lineup, and rebuilding one every track cost a heavy request.
         queryClient.invalidateQueries({ queryKey: ['recent'] })
       })
-      .catch(() => {
-        /* losing a play event is harmless */
+      .catch((e: unknown) => {
+        // Kept to go out with the network, dated when it was heard.
+        if (user && sendLater(e)) keptPlays.add(user, key)
       })
   }
 
@@ -671,7 +678,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (nextQueue.length === 0) return
       // Fresh queue → let auto-radio seed from scratch again.
       dropContinuation()
-      ownerRef.current = userIdRef.current
+      ownerRef.current = userIdRef.current ?? localIdRef.current
       consecutiveFailuresRef.current = 0
       const clamped = Math.max(0, Math.min(startAt, nextQueue.length - 1))
       const newOrder = buildOrder(nextQueue.length, clamped, shuffle)
@@ -744,6 +751,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   /** Asked to play with nobody signed in: the car and the lock screen say so. */
   const signInFirst = () => msPlayFailed(tr('car.signIn'), 'auth')
 
+  /** Signed in, or `t` is on the phone for the account whose session ended. */
+  const mayPlay = (t: LibraryItem | null | undefined) =>
+    !!userIdRef.current ||
+    (!!localIdRef.current && !!t && t.codec !== 'preview' && !!offlineIndex.get(t.video_id, t.codec, t.bitrate))
+
   /** Call off the jump to the continuation the tail is waiting for. */
   const cancelTailWait = () => {
     if (!radioLoadingRef.current) return
@@ -769,7 +781,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const cur = currentRef.current
     if (!el || !cur || radioLoadingRef.current) return
     // Signed out, the queue is kept for the next sign-in, not for a media key.
-    if (!userIdRef.current) return signInFirst()
+    if (!mayPlay(cur)) return signInFirst()
     heldRef.current = null
     // On an iPhone, played right here: a play the lock screen asks for only
     // starts from the background within its command. A song gone stale loads
@@ -826,7 +838,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const jumpTo = useCallback(
     (orderPos: number) => {
       if (orderPos < 0 || orderPos >= order.length) return
-      if (!userIdRef.current) return signInFirst()
+      if (!mayPlay(queueRef.current[orderRef.current[orderPos]])) return signInFirst()
       // The song that's already there (paused, maybe still loading) plays.
       if (orderPos === posRef.current) {
         cancelTailWait()
@@ -877,7 +889,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }, [order, pos, queue.length, repeat, shuffle, moveTo])
 
   const next = useCallback(() => {
-    if (!userIdRef.current) return signInFirst()
+    if (!userIdRef.current && !localIdRef.current) return signInFirst()
     advanceOrReshuffle()
   }, [advanceOrReshuffle])
 
@@ -901,7 +913,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const el = audioRef.current
     const p = posRef.current
     if (p < 0) return
-    if (!userIdRef.current) return signInFirst()
+    if (!userIdRef.current && !localIdRef.current) return signInFirst()
     // More than 3s in, or nothing to step back to: restart the track. Through
     // seek(), so the session's bar goes back too.
     if ((el && el.currentTime > 3) || (p === 0 && repeat !== 'all')) {
@@ -975,28 +987,33 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   // Signed out, by hand or because the session expired (a 401): pause and
   // keep the queue and where it was, so signing in again picks it up. Another
-  // account signing in on this device gets none of it.
-  const { user } = useAuth()
+  // account signing in on this device gets none of it. With the session
+  // expired the account's downloads still play (`localId`); signed out by
+  // hand, nothing does.
+  const { user, local: kept, confirm: confirmSession } = useAuth()
   const userId = user?.user_id ?? null
+  const localId = !userId && offline.supported ? kept?.user_id ?? null : null
+  const who = userId ?? localId
   userIdRef.current = userId
+  localIdRef.current = localId
   useEffect(() => {
     if (!userId) {
       dropContinuation()
       setSleepTimer(null, () => {})
       release()
-      return
     }
+    if (!who) return
     if (!hydratedRef.current) {
-      restoreSaved(userId)
+      restoreSaved(who)
       return
     }
-    if (ownerRef.current && ownerRef.current !== userId) {
+    if (ownerRef.current && ownerRef.current !== who) {
       forgetQueue()
       stop()
     }
-    ownerRef.current = userId
+    ownerRef.current = who
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId])
+  }, [userId, who])
 
   /** No other tab answering for the player: this one takes over, and what's
    *  saved goes with the queue it just stopped. */
@@ -1017,11 +1034,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }, TAB_ANSWER_MS)
   }
 
-  /** Drop the last account's queue without reporting its listen as this one's. */
+  /** Drop the last account's queue without reporting its listen as this one's,
+   *  nor continuing from what it heard. */
   function forgetQueue() {
     prevTrackRef.current = null
     startListen()
     setPlayContext(null)
+    sessionRef.current = new ListeningSession()
   }
 
   // Computed outside any state updater: StrictMode runs updaters twice, and a
@@ -1400,11 +1419,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void) {
+  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void, onOk?: () => void) {
     const to = remoteRef.current
     if (!to) return
     void connect.command(to.id, action, arg).then((a) => {
-      if (a.ok) return
+      if (a.ok) return onOk?.()
       // Gone without a word (the server holds it a few seconds in case it
       // comes back): what was asked for plays here instead.
       if (a.error === 'offline' && orElse) return orElse()
@@ -1447,10 +1466,17 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       const ctx = takeRemotePlayContext()
       if (q.length === 0) return
       const fit = fitQueue(q, Math.max(0, Math.min(startAt, q.length - 1)))
-      remoteSend('load', { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}) }, () => {
-        setPlayContext(ctx)
-        localActions.play(q, startAt)
-      })
+      const context = contextOut(ctx)
+      const to = remoteRef.current?.id ?? null
+      remoteSend(
+        'load',
+        { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}), ...(context ? { context } : {}) },
+        () => {
+          setPlayContext(ctx)
+          localActions.play(q, startAt)
+        },
+        () => setSentPlayContext(to, ctx),
+      )
     },
     // Never a toggle on the wire: late or twice, it mustn't flip back.
     togglePlay: () => remoteSend(remoteState?.playing ? 'pause' : 'play'),
@@ -1492,15 +1518,16 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // Open while someone is signed in. A session the server finds gone is
   // checked here too, so the app signs out instead of sitting disconnected.
   useEffect(() => {
+    // Another account gets a socket of its own, not the last one's.
+    connect.stop()
     if (userId) connect.start()
-    else connect.stop()
   }, [userId])
   useEffect(() => {
-    connect.onAuthLost = () => void sessionAlive()
+    connect.onAuthLost = () => void sessionAlive(confirmSession)
     return () => {
       connect.onAuthLost = null
     }
-  }, [])
+  }, [confirmSession])
 
   /** Another device or tab plays now: stop here, as a tab does when another
    *  takes over. What was heard is a listen of its own. */
@@ -1578,7 +1605,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         const queue = toTracks(arg.queue)
         const start = arg.start ?? 0
         if (!queue || typeof start !== 'number' || !Number.isInteger(start) || start < 0 || start >= queue.length) return bad
-        setPlayContext(typeof arg.label === 'string' && arg.label ? { label: arg.label } : null)
+        setPlayContext(playContextOf(arg.label, arg.context))
         localActions.play(queue, start)
         return ok
       }
@@ -1616,6 +1643,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       shuffle: shuffleRef.current,
       repeat: repeatRef.current,
       label: getPlayContext()?.label ?? null,
+      context: contextOut(getPlayContext()),
       listen: heard ? { sec: h.sec, played: playRecordedRef.current, session: sessionRef.current.snapshot() } : null,
     })
   }
@@ -1669,7 +1697,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     pendingSeekRef.current = at > 0 ? at : null
     // Not just the metadata: the song itself, so it starts at once.
     el.preload = 'auto'
-    restorePlayContext(snap.label ? { label: snap.label } : null)
+    restorePlayContext(playContextOf(snap.label, snap.context))
+    heardRef.current.kind = snap.context?.kind
     setQueue(snap.queue)
     setOrder(snap.order)
     setPos(snap.pos)
@@ -1718,6 +1747,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (x.role === 'source') {
       window.clearTimeout(x.timer)
       x.switching = true
+      // This queue plays on the device the switch makes active.
+      setSentPlayContext(null, getPlayContext())
       window.setTimeout(() => {
         if (xferRef.current !== x) return
         xferRef.current = null
@@ -1815,6 +1846,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (!x.switching) {
         window.clearTimeout(x.timer)
         xferRef.current = null
+        setSentPlayContext(active.device, getPlayContext())
         pause()
         startListen()
       }
@@ -1925,7 +1957,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   const savedCover = useLocalCover(current?.video_id ?? '')
   const artOfRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!current) {
+    // Signed out, the lock screen and the notification no longer show the song.
+    if (!current || !who) {
       artOfRef.current = null
       msSetMetadata(null)
       setCoverUrl(null)
@@ -1970,7 +2003,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       cancelled = true
       window.clearTimeout(alone)
     }
-  }, [current && trackKey(current), savedCover])
+  }, [current && trackKey(current), savedCover, who])
 
   // The covers around this song (the next two and the previous one) once its
   // own is up, so skipping either way finds them ready. Not right away, so they
@@ -2212,6 +2245,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     setNowPlaying(shown ? nowPlayingKey(shown.video_id, shown.codec, shown.bitrate) : null, value.isPlaying)
   }, [shown, value.isPlaying])
+  const playingOn = cx.active.device === cx.device ? 'here' : (remote?.id ?? null)
+  useLayoutEffect(() => setPlayingDevice(playingOn), [playingOn])
 
   /** Load `url` again where the song was. */
   const reloadAt = (url: string, at: number, play: boolean) => {
@@ -2221,7 +2256,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     el.src = url
     keptStreamRef.current = false
     el.currentTime = at
-    if (play && userIdRef.current) void el.play().catch(() => setIsPlaying(false))
+    if (play && mayPlay(currentRef.current)) void el.play().catch(() => setIsPlaying(false))
   }
 
   /** Play the song the element holds, within the caller's call stack;
@@ -2263,7 +2298,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
    *  after launch, with the downloads not read yet, the effect starts it. */
   function startNow(track: LibraryItem) {
     const el = audioRef.current
-    if (!el || !userIdRef.current) return
+    if (!el || !mayPlay(track)) return
     if (track.codec !== 'preview' && !offlineRef.current.ready) return
     prestartRef.current = trackKey(track)
     loadHere(el, track, 0)
@@ -2291,7 +2326,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const el = audioRef.current
     if (fromServer && el && navigator.onLine !== false) {
       const src = el.currentSrc
-      void sessionAlive().then((alive) => {
+      void sessionAlive(confirmSession).then((alive) => {
         const now = currentRef.current
         if (!alive || !userIdRef.current || !now || trackKey(now) !== trackKey(cur) || el.currentSrc !== src) return
         failedForGood(cur, at)
@@ -2488,7 +2523,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
           if (!cur || !el || !el.error || !el.currentSrc) return
           // Signed out (the stream answers 401): resume() loads it again once
           // signed back in. Not playing meanwhile, whatever the session showed.
-          if (!userIdRef.current) {
+          if (!mayPlay(cur)) {
             resumeGuard.willPause()
             el.pause()
             setIsPlaying(false)
@@ -2560,11 +2595,13 @@ function serverReachable(): Promise<boolean> {
   )
 }
 
-/** Is the session still good? A 401 here signs out, as any API call's would. */
-function sessionAlive(): Promise<boolean> {
-  return withTimeout(api.whoami(), CHECK_TIMEOUT_MS).then(
+/** Is the session still good, and still this account's? A 401 signs out, as
+ *  any API call's would, and another account is a change of account (see
+ *  AuthProvider's confirm). No answer counts as good. */
+function sessionAlive(confirm: () => Promise<boolean | null>): Promise<boolean> {
+  return withTimeout(confirm(), CHECK_TIMEOUT_MS).then(
+    (same) => same !== false,
     () => true,
-    (e) => !(e instanceof ApiError && e.status === 401),
   )
 }
 

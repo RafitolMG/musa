@@ -7,6 +7,7 @@ import {
   expectNowPlaying,
   library,
   openFullCatalog,
+  nowPlaying,
   openTrackMenu,
   playerBar,
   test,
@@ -440,6 +441,24 @@ test.describe('full catalog', () => {
     await main(page).getByRole('button', { name: 'Play', exact: true }).click()
     await expectNowPlaying(page, first)
     await expectAudible(page)
+  })
+
+  test('"Playing from" a radio opens the batch that plays', async ({ page }) => {
+    const seed = byTitle[0]
+    await page.goto(`/radio/${seed.id}`)
+    await expect(rowButtons(page).first()).toBeVisible()
+    await main(page).getByRole('button', { name: 'Another batch' }).click()
+    await expect(page).toHaveURL(`/radio/${seed.id}?roll=1`)
+    await main(page).getByRole('button', { name: 'Play', exact: true }).click()
+    await expectAudible(page)
+
+    await page.getByRole('complementary', { name: 'Primary navigation' }).getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(page).toHaveURL('/')
+    await playerBar(page).open.click()
+    await nowPlaying(page).root.getByRole('link', { name: /^Radio: / }).click()
+    await expect(page).toHaveURL(`/radio/${seed.id}?roll=1`)
+    // Its play button knows it's the one playing.
+    await expect(main(page).getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
   })
 
   test('a radio whose next batch fails keeps the one on screen', async ({ page }) => {

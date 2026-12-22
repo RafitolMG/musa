@@ -65,10 +65,15 @@ def preview(u, list_id: str):
     return u["c"].post("/api/resolutions", json={"url": url(list_id)})
 
 
-def import_(u, list_id: str) -> dict:
-    r = u["c"].post("/api/download-playlist", json={"url": url(list_id)})
+def import_(u, list_id: str, **body) -> dict:
+    r = u["c"].post("/api/download-playlist", json={"url": url(list_id), **body})
     assert r.status_code == 200, r.text
     return db.get(r.json()["job_id"])
+
+
+def end_of(job: dict) -> dict | None:
+    """The job's last event, as a socket that comes late gets it."""
+    return routes._recent_end(job["id"])[1]
 
 
 def api_calls(g, resource: str) -> int:
@@ -141,9 +146,12 @@ def test_someone_elses_private_playlist_says_so(user, g, ytdlp):
         ("priv0000001", "Primera", "Canal")]}
     u = linked(user, g, "ana")
     r = preview(u, PRIVATE)
-    assert r.status_code == 400 and r.json()["detail"] == ya.NOT_YOURS
+    assert r.status_code == 400 and r.json() == {"detail": ya.NOT_YOURS, "reason": "private_not_yours"}
     job = import_(u, PRIVATE)
     assert job["status"] == db.ERROR and job["error_message"] == ya.NOT_YOURS
+    assert end_of(job) == {"type": "error", "message": ya.NOT_YOURS, "reason": "private_not_yours"}
+    job = import_(u, PRIVATE, as_file=True)
+    assert end_of(job) == {"type": "error", "message": ya.NOT_YOURS, "reason": "private_not_yours"}
     assert ytdlp["downloads"] == []
     # Seen as private by the account, but Google refuses its items: the same.
     g.playlists[PRIVATE]["owner"] = "ana"
@@ -152,7 +160,18 @@ def test_someone_elses_private_playlist_says_so(user, g, ytdlp):
     assert r.status_code == 400 and r.json()["detail"] == ya.NOT_YOURS
     # Without a linked account, the way to read it is to link one.
     r = preview(user(), PRIVATE)
-    assert r.status_code == 400 and r.json()["detail"] == ya.LINK_TO_IMPORT
+    assert r.status_code == 400 and r.json() == {"detail": ya.LINK_TO_IMPORT, "reason": "link_to_import"}
+    assert end_of(import_(user(), PRIVATE))["reason"] == "link_to_import"
+
+
+def test_any_other_failure_has_no_reason(user, g, ytdlp, monkeypatch):
+    def broken(u):
+        raise RuntimeError("ERROR: [youtube:tab] HTTP Error 500")
+
+    monkeypatch.setattr(routes.ytDownloaderFunctions, "get_playlist_tracks", broken)
+    r = preview(user(), PUBLIC)
+    assert r.status_code == 400 and r.json() == {"detail": "ERROR: [youtube:tab] HTTP Error 500"}
+    assert end_of(import_(user(), PUBLIC)) == {"type": "error", "message": "ERROR: [youtube:tab] HTTP Error 500"}
 
 
 def test_liked_videos_come_from_the_users_account(user, g, ytdlp):
@@ -184,14 +203,20 @@ def test_liked_videos_through_the_rating_when_ll_doesnt_answer(user, g, ytdlp):
 def test_liked_videos_need_a_linked_account(user, g, ytdlp, monkeypatch):
     plain = user()
     for r in (preview(plain, "LL"), plain["c"].post("/api/download-playlist", json={"url": url("LL")})):
-        assert r.status_code == 400 and "link your YouTube account" in r.json()["detail"]
+        assert r.status_code == 400 and r.json() == {
+            "detail": "link your YouTube account in Settings to import your liked videos", "reason": "link_for_likes"}
     assert ytdlp["listed"] == []
     # Liked Music and Watch later, and anything with the feature off: as before.
+    server_list = {"detail": "that list belongs to the account signed in on the server; share a playlist link instead",
+                   "reason": "account_list"}
     for lid in ("LM", "WL"):
-        assert "belongs to the account signed in on the server" in preview(plain, lid).json()["detail"]
+        r = preview(plain, lid)
+        assert r.status_code == 400 and r.json() == server_list
+    r = plain["c"].post("/api/download-playlist", json={"url": url("WL")})
+    assert r.status_code == 400 and r.json() == server_list
     g.ha.app["googleAvailable"] = False
     ya._app_cache.clear()
-    assert "belongs to the account signed in on the server" in preview(plain, "LL").json()["detail"]
+    assert preview(plain, "LL").json() == server_list
 
 
 def test_a_revoked_account_says_to_connect_again(user, g, ytdlp):
@@ -199,10 +224,29 @@ def test_a_revoked_account_says_to_connect_again(user, g, ytdlp):
     g.kill()
     ya._access.pop(u["uid"])
     r = preview(u, "LL")
-    assert r.status_code == 400 and r.json()["detail"] == ya.RELINK
+    assert r.status_code == 400 and r.json() == {"detail": ya.RELINK, "reason": "relink"}
     assert rows("youtube_links", u["uid"])[0]["state"] == "revoked"
     # Revoked, it can no longer get past the check either.
-    assert "link your YouTube account" in preview(u, "LL").json()["detail"]
+    assert preview(u, "LL").json()["reason"] == "link_for_likes"
+
+
+def test_a_revoked_account_fails_the_import_with_its_reason(user, g, ytdlp):
+    u = linked(user, g, "ana")
+    g.kill()
+    ya._access.pop(u["uid"])
+    job = import_(u, "LL")
+    assert job["status"] == db.ERROR and job["error_message"] == ya.RELINK
+    assert end_of(job) == {"type": "error", "message": ya.RELINK, "reason": "relink"}
+
+
+def test_google_not_answering_for_the_likes_says_to_try_later(user, g, ytdlp):
+    u = linked(user, g, "ana")
+    g.api_status = 503
+    r = preview(u, "LL")
+    assert r.status_code == 400 and r.json() == {"detail": ya.GOOGLE_DOWN, "reason": "google_down"}
+    job = import_(u, "LL")
+    assert job["error_message"] == ya.GOOGLE_DOWN
+    assert end_of(job) == {"type": "error", "message": ya.GOOGLE_DOWN, "reason": "google_down"}
 
 
 def test_one_users_token_is_never_used_for_another(user, g, ytdlp):

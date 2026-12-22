@@ -1,5 +1,7 @@
-import { useCallback, useRef } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useAuth } from '@/features/auth/AuthProvider'
+import { offlineIndex } from '@/features/offline/offlineIndex'
 import { api } from '@/shared/api/client'
 import type { LibraryItem, LibraryResponse } from '@/shared/api/types'
 import { t } from '@/shared/i18n'
@@ -33,14 +35,56 @@ export function useLibrary() {
 }
 
 /** Liked = in the caller's library ("owned"). `fallback` is the row's own
- *  is_owned flag, used until the library has loaded. */
+ *  is_owned flag, used until the library has loaded; with no library at all
+ *  (a start with no connection) the Liked Songs saved on the phone say too. */
 export function useIsLiked(k: Key, fallback = false): boolean {
   const { data } = useQuery(libraryQuery)
-  return data ? keySet(data).has(trackId(k)) : fallback
+  const saved = useSyncExternalStore(offlineIndex.subscribe, () => !data && offlineIndex.isLiked(k.video_id, k.codec, k.bitrate))
+  return data ? keySet(data).has(trackId(k)) : fallback || saved
 }
 
 const LIKE_KEY = ['track-like']
 let refetchOwed = false
+
+/** Ask for the library again: what was liked or unliked on another device.
+ *  Not under a like on its way, which it would undo on screen: the last one
+ *  asks once it's done (onSettled). */
+function refreshLibrary(qc: QueryClient) {
+  if (qc.isMutating({ mutationKey: LIKE_KEY }) > 0) {
+    refetchOwed = true
+    return
+  }
+  void qc.invalidateQueries({ queryKey: ['library'] })
+}
+
+const REFRESH_EVERY_MS = 3 * 60_000
+// Coming back to the window again and again asks once.
+const REFRESH_GAP_MS = 30_000
+
+/** The library, and with it the hearts, kept up with the other devices: on
+ *  coming back to the app and every few minutes while it's in front. */
+export function FreshLibrary() {
+  const qc = useQueryClient()
+  const signedIn = !!useAuth().user
+  useEffect(() => {
+    if (!signedIn) return
+    let last = Date.now()
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < REFRESH_GAP_MS) return
+      last = Date.now()
+      refreshLibrary(qc)
+    }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    const id = window.setInterval(refresh, REFRESH_EVERY_MS)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+      window.clearInterval(id)
+    }
+  }, [qc, signedIn])
+  return null
+}
 
 export function useToggleLike() {
   const qc = useQueryClient()

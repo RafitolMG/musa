@@ -211,3 +211,23 @@ test('watching a video with the history out of reach still plays', async ({ page
   await page.keyboard.press('k')
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
+
+test('where a video was left with no network reaches the history once it is back', async ({ page, request, apiURL }) => {
+  const entry = `**/api/video/history/${bike.id}`
+  await page.route(entry, (route) => (route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue()))
+  await page.goto(`/video/${bike.id}`)
+  await expectWatching(page, 6)
+  const failed = page.waitForEvent('requestfailed', (r) => r.method() === 'PUT' && path(r) === `/api/video/history/${bike.id}`)
+  await page.keyboard.press('k')
+  await failed
+  const left = Math.floor((await videoState(page)).time)
+  expect(left).toBeGreaterThanOrEqual(6)
+
+  await page.unroute(entry)
+  const sent = page.waitForResponse((r) => r.request().method() === 'PUT' && path(r.request()) === `/api/video/history/${bike.id}` && r.ok())
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await sent
+  const res = await request.get(`${apiURL}/api/video/history/${bike.id}`)
+  const kept = ((await res.json()) as { position_sec: number }).position_sec
+  expect(Math.abs(kept - left)).toBeLessThanOrEqual(1)
+})

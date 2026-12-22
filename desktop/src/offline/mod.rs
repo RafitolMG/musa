@@ -36,6 +36,8 @@ struct Index {
     covers: HashMap<String, String>,
     /// The same songs by the key the rows go by (`lists::key`).
     rows: HashSet<String>,
+    /// Those in Me gusta (track keys), when it's saved here.
+    liked: Option<HashSet<String>>,
 }
 
 static INDEX: RwLock<Option<Index>> = RwLock::new(None);
@@ -51,6 +53,9 @@ fn index_mut() -> std::sync::RwLockWriteGuard<'static, Option<Index>> {
 /// What's saved, from the manifest, all at once.
 pub fn index_reset(dir: &Path, m: &Manifest) {
     let mut ix = Index { dir: dir.to_path_buf(), ..Default::default() };
+    if m.playlists.contains_key(manifest::LIKED) {
+        ix.liked = Some(HashSet::new());
+    }
     for e in &m.tracks {
         index_entry(&mut ix, e);
     }
@@ -60,6 +65,9 @@ pub fn index_reset(dir: &Path, m: &Manifest) {
 fn index_entry(ix: &mut Index, e: &Entry) {
     ix.by_key.insert(e.key(), (e.audio_file.clone(), e.cover_file.clone()));
     ix.rows.insert(crate::lists::key(&e.track()));
+    if e.playlist_ids.iter().any(|p| p == manifest::LIKED) {
+        ix.liked.get_or_insert_default().insert(e.key());
+    }
     if let Some(c) = &e.cover_file {
         ix.covers.insert(e.video_id.clone(), c.clone());
     }
@@ -87,6 +95,14 @@ pub fn audio(t: &Track) -> Option<PathBuf> {
 
 pub fn is_saved(t: &Track) -> bool {
     t.playable() && index().as_ref().is_some_and(|ix| ix.by_key.contains_key(&manifest::key_of(t)))
+}
+
+/// Whether `t` is in Me gusta as saved here; None when Me gusta isn't saved.
+/// What the hearts go by with no library loaded (no connection).
+pub fn liked(t: &Track) -> Option<bool> {
+    let g = index();
+    let liked = g.as_ref()?.liked.as_ref()?;
+    Some(t.playable() && liked.contains(&manifest::key_of(t)))
 }
 
 /// The cover saved for a video, as a `file://` URL the covers cache reads.
@@ -357,7 +373,7 @@ mod tests {
         let _turn = serial();
         let dir = scratch("open");
         let mut m = Manifest::default();
-        m.playlists.insert("p1".into(), Collection { name: "Tren".into(), id: Some("p1".into()), order: None });
+        m.playlists.insert("p1".into(), Collection { name: "Tren".into(), id: Some("p1".into()), ..Default::default() });
         for id in ["a", "b"] {
             m.tracks.push(Entry::new(&track(id), audio_name(id, "mp3", "320"), Some(cover_name(id)), 4, "p1"));
         }
@@ -383,10 +399,62 @@ mod tests {
         assert!(is_saved(&track("a")) && !is_saved(&track("b")));
         assert_eq!(audio(&track("a")).unwrap(), dir.join("a__mp3__320.mp3"));
         assert_eq!(url_path(&cover_url("a").unwrap()).unwrap(), dir.join("a.jpg"));
+        // Me gusta isn't saved here: nothing to say about hearts
+        assert_eq!(liked(&track("a")), None);
         // what's on disk says so too
         assert_eq!(store::read(&dir, 0).manifest.tracks.len(), 1);
         index_clear();
         assert!(!is_saved(&track("a")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_hearts_follow_the_saved_me_gusta() {
+        let _turn = serial();
+        let dir = scratch("liked");
+        let mut m = Manifest::default();
+        m.playlists.insert(manifest::LIKED.into(), Collection { name: String::new(), ..Default::default() });
+        m.playlists.insert("p1".into(), Collection { name: "Tren".into(), ..Default::default() });
+        let mut a = Entry::new(&track("a"), audio_name("a", "mp3", "320"), None, 4, "p1");
+        a.playlist_ids.push(manifest::LIKED.into());
+        m.tracks.push(a);
+        m.tracks.push(Entry::new(&track("b"), audio_name("b", "mp3", "320"), None, 4, "p1"));
+        index_reset(&dir, &m);
+        assert_eq!(liked(&track("a")), Some(true));
+        // saved for a playlist only, or not saved at all
+        assert_eq!(liked(&track("b")), Some(false));
+        assert_eq!(liked(&track("z")), Some(false));
+        // one more liked song saved
+        let c = Entry::new(&track("c"), audio_name("c", "mp3", "320"), None, 4, manifest::LIKED);
+        index_add(&dir, &c);
+        assert_eq!(liked(&track("c")), Some(true));
+        index_clear();
+        assert_eq!(liked(&track("a")), None);
+    }
+
+    #[test]
+    fn opening_keeps_a_playlists_own_cover() {
+        let _turn = serial();
+        let dir = scratch("listcover");
+        let mut m = Manifest::default();
+        let saved = |f: &str| Collection { name: f.into(), cover_url: Some(format!("/api/playlist-covers/{f}.jpg")), cover_file: Some(format!("list__{f}.jpg")), ..Default::default() };
+        m.playlists.insert("p1".into(), saved("aa"));
+        m.playlists.insert("p2".into(), saved("bb"));
+        let mut e = Entry::new(&track("a"), audio_name("a", "mp3", "320"), None, 4, "p1");
+        e.playlist_ids.push("p2".into());
+        m.tracks.push(e);
+        store::write(&dir, &m).unwrap();
+        // written after the manifest, as a stop right after a save leaves it; p2's is gone
+        for f in ["a__mp3__320.mp3", "list__aa.jpg"] {
+            std::fs::write(dir.join(f), b"data").unwrap();
+        }
+        let opened = Store::open(dir.clone());
+        assert_eq!(opened.unused, 0);
+        assert!(dir.join("list__aa.jpg").exists());
+        let m = store::read(&dir, 0).manifest;
+        assert_eq!(m.playlists["p1"].cover_file.as_deref(), Some("list__aa.jpg"));
+        assert_eq!((m.playlists["p2"].cover_url.as_ref(), m.playlists["p2"].cover_file.as_ref()), (None, None));
+        index_clear();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

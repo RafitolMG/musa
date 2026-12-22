@@ -1,6 +1,6 @@
 /**
  * The list of videos this app saved to the device (Library › Videos), as kept
- * in local storage. Only the list's rules live here, so they can be tested on
+ * in local storage, one per account. Only the list's rules live here, so they can be tested on
  * plain Node; reading and checking the files is in savedVideos.ts.
  */
 
@@ -34,6 +34,21 @@ export type FileCheck =
   | { state: 'gone' }
 
 export const SAVED_MAX = 500
+
+/** Where the list was kept, one for the device, before it was per account. */
+export const SHARED_KEY = 'ytdl.videos.saved'
+
+/** Where an account's list is kept. */
+export const savedKey = (user: string) => `${SHARED_KEY}.${encodeURIComponent(user)}`
+
+/** The account's stored list. The one from before the lists were per account
+ *  is the first account's to sign in (`shared`: to move it to theirs). */
+export function storedFor(read: (key: string) => string | null, user: string): { raw: string | null; shared: boolean } {
+  const own = read(savedKey(user))
+  if (own !== null) return { raw: own, shared: false }
+  const old = read(SHARED_KEY)
+  return { raw: old, shared: old !== null }
+}
 
 /** The same file, however many times it was recorded. */
 export function fileKey(f: SavedFile): string {

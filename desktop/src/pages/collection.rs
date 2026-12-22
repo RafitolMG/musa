@@ -49,8 +49,10 @@ pub struct CollState {
     pub recs_adding: std::collections::HashSet<String>,
     /// The newest quiet reload of the playlist (`playlist_refresh`).
     pub refresh_gen: u64,
-    /// What its copy on this computer is (id, name), for the save key.
+    /// What its copy on this computer is (id, name), for the save key, and
+    /// an album's YouTube Music id to keep on it.
     pub offline: Option<(String, String)>,
+    pub offline_ytm: Option<String>,
 }
 
 /// Where an imported playlist came from, as the web's SourceLink names it:
@@ -493,7 +495,7 @@ impl App {
         g.set_loading(false);
         g.set_error(self.t("common.loadError").into());
         let liked = self.coll.borrow().route.as_ref().map(|r| r.page == "liked").unwrap_or(false);
-        g.set_error_hint(if liked { String::new() } else { e.message.clone() }.into());
+        g.set_error_hint(if liked { String::new() } else { self.error_hint(e) }.into());
         if e.status == 401 {
             self.api_error(e);
         }
@@ -503,9 +505,10 @@ impl App {
     pub fn load_playlist(self: &Rc<Self>, route: &Route) {
         let gen = self.coll_begin(route);
         let id = route.arg.clone();
+        let path = format!("/api/playlists/{}", api::enc(&id));
         let api = self.api();
         self.fetch(
-            async move { api.get::<PlaylistDetail>(&format!("/api/playlists/{}", api::enc(&id))).await },
+            async move { api.get::<PlaylistDetail>(&path).await },
             move |app, r| {
                 if !app.coll_current(gen) {
                     return;
@@ -515,7 +518,13 @@ impl App {
                         app.playlist_loaded(p);
                         app.load_recs(false);
                     }
-                    Err(e) => app.coll_failed(&e),
+                    Err(e) => {
+                        // deleted or made private: its copy here goes too
+                        if crate::pages::offline::playlist_gone(&e) {
+                            app.offline_list_gone(&id);
+                        }
+                        app.coll_failed(&e);
+                    }
                 }
             },
         );
@@ -552,10 +561,7 @@ impl App {
     }
 
     fn playlist_loaded(self: &Rc<Self>, p: PlaylistDetail) {
-        let covers: Vec<String> = {
-            let mut seen = std::collections::HashSet::new();
-            p.tracks.iter().filter(|t| !t.thumbnail_url.is_empty() && seen.insert(if t.album.is_empty() { t.video_id.clone() } else { t.album.clone() })).take(4).map(|t| t.thumbnail_url.clone()).collect()
-        };
+        let covers = crate::pages::offline::collage(&p.tracks);
         let visibility = self.t(if p.visibility == "public" { "common.public" } else { "common.private" });
         let ui = self.ui();
         let g = ui.global::<Coll>();
@@ -587,7 +593,7 @@ impl App {
             c.offline = Some((p.id.clone(), p.name.clone()));
         }
         // a saved copy of it follows it
-        self.offline_mirror(&p.id, &p.name, &p.tracks);
+        self.offline_list_seen(&p);
         self.coll.borrow_mut().playlist = Some(p);
         self.coll_render();
     }

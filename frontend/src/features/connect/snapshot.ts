@@ -6,6 +6,7 @@
  */
 import type { LibraryItem } from '../../shared/api/types.ts'
 import type { SessionEntry } from '../player/listeningSession.ts'
+import type { PlayContext } from '../player/playContext.ts'
 import { isRepeat, type RepeatMode } from './logic.ts'
 
 export type ListenCarry = {
@@ -15,6 +16,10 @@ export type ListenCarry = {
   played: boolean
   session: { id: string; history: SessionEntry[] } | null
 }
+
+/** What the queue is beyond its label: its kind (`artist`, `playlist-recs`,
+ *  …), the id that kind needs, and the app path it came from. */
+export type QueueContext = { kind?: string; id?: string; to?: string }
 
 export type Snapshot = {
   queue: LibraryItem[]
@@ -26,6 +31,7 @@ export type Snapshot = {
   shuffle: boolean
   repeat: RepeatMode
   label: string | null
+  context: QueueContext | null
   listen: ListenCarry | null
 }
 
@@ -101,6 +107,38 @@ function toListen(x: unknown): ListenCarry | null {
   return { sec, played: o.played === true, session }
 }
 
+/** A path inside the app: an absolute one, or `//host` would take a link
+ *  out of it. */
+const isAppPath = (v: unknown): v is string => typeof v === 'string' && v.length <= 2048 && /^\/(?![/\\])/.test(v)
+
+/** The context from the wire, with only what's readable; null with nothing. */
+export function toContext(x: unknown): QueueContext | null {
+  if (!x || typeof x !== 'object') return null
+  const o = x as Record<string, unknown>
+  const out: QueueContext = {}
+  if (typeof o.kind === 'string' && o.kind && o.kind.length <= 64) out.kind = o.kind
+  if (typeof o.id === 'string' && o.id && o.id.length <= 256) out.id = o.id
+  if (isAppPath(o.to)) out.to = o.to
+  return Object.keys(out).length ? out : null
+}
+
+/** The context to send for the play context here; null without one. */
+export function contextOut(ctx: PlayContext | null | undefined): QueueContext | null {
+  if (!ctx) return null
+  const out: QueueContext = {}
+  if (ctx.kind) out.kind = ctx.kind
+  if (ctx.id) out.id = ctx.id
+  if (ctx.to) out.to = ctx.to
+  return Object.keys(out).length ? out : null
+}
+
+/** The play context for a queue that came with `label` and `context`. As
+ *  before contexts travelled: without a label there's none. */
+export function playContextOf(label: unknown, context: unknown): PlayContext | null {
+  if (typeof label !== 'string' || !label) return null
+  return { label, ...toContext(context) }
+}
+
 /** A snapshot from the wire; null when its queue, order or pos are wrong. */
 export function parseSnapshot(x: unknown): Snapshot | null {
   if (!x || typeof x !== 'object') return null
@@ -121,6 +159,7 @@ export function parseSnapshot(x: unknown): Snapshot | null {
     shuffle: o.shuffle === true,
     repeat: isRepeat(o.repeat) ? o.repeat : 'off',
     label: str(o.label),
+    context: toContext(o.context),
     listen: toListen(o.listen),
   }
 }

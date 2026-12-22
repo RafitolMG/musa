@@ -1,6 +1,6 @@
-//! The videos this app saved on this computer (videos.json, next to the
-//! settings), for the videos zone. Only what's needed to show and open
-//! them: the file itself is the person's.
+//! The videos this app saved on this computer, a list for each account
+//! (videos-<id>.json, next to the settings), for the videos zone. Only
+//! what's needed to show and open them: the file itself is the person's.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -26,8 +26,29 @@ struct Stored {
     videos: Vec<SavedVideo>,
 }
 
-pub fn file() -> Option<PathBuf> {
-    crate::settings::file("videos")
+/// The account's list.
+pub fn file_for(uid: &str) -> Option<PathBuf> {
+    if uid.is_empty() {
+        return None;
+    }
+    crate::settings::file(&format!("videos-{}", crate::offline::manifest::safe_name(uid)))
+}
+
+/// Before the lists went by account, there was one for everyone: the
+/// account signed in at the first start since takes it (the files stay
+/// where they are).
+pub fn adopt_shared(uid: &str) {
+    if let (Some(shared), Some(mine)) = (crate::settings::file("videos"), file_for(uid)) {
+        adopt(&shared, &mine);
+    }
+}
+
+fn adopt(shared: &Path, mine: &Path) {
+    if shared.exists() && !mine.exists() {
+        if let Err(e) = std::fs::rename(shared, mine) {
+            eprintln!("videos: couldn't move {}: {e}", shared.display());
+        }
+    }
 }
 
 /// Nothing (or something unreadable) there is an empty list.
@@ -96,6 +117,25 @@ mod tests {
         // fields it doesn't know yet, or lacks, don't lose the rest
         std::fs::write(&file, br#"{"videos":[{"video_id":"c","path":"/v/c.mp4","later":1}]}"#).unwrap();
         assert_eq!(load(&file), vec![SavedVideo { video_id: "c".into(), path: "/v/c.mp4".into(), ..Default::default() }]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shared_list_goes_to_the_first_account() {
+        let dir = scratch("adopt");
+        let (shared, a, b) = (dir.join("videos.json"), dir.join("videos-a.json"), dir.join("videos-b.json"));
+        store(&shared, &[video("x", "/v/x.mp4")]).unwrap();
+        adopt(&shared, &a);
+        assert_eq!(load(&a), [video("x", "/v/x.mp4")]);
+        assert!(!shared.exists());
+        // the next account starts with a list of its own
+        adopt(&shared, &b);
+        assert!(load(&b).is_empty());
+        // one already there isn't overwritten
+        store(&shared, &[video("y", "/v/y.mp4")]).unwrap();
+        adopt(&shared, &a);
+        assert_eq!(load(&a), [video("x", "/v/x.mp4")]);
+        assert!(file_for("").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

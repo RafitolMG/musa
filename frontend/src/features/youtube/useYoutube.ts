@@ -11,7 +11,7 @@ import { Capacitor, type PluginListenerHandle } from '@capacitor/core'
 import { api } from '@/shared/api/client'
 import type { YoutubeLink } from '@/shared/api/types'
 import { RECOMMENDED_KEY } from '@/features/video/watchHistory'
-import { useT } from '@/shared/i18n'
+import { getLang, useT } from '@/shared/i18n'
 import { useToast } from '@/shared/ui/ToastProvider'
 import { linkMoved } from './logic'
 
@@ -85,7 +85,7 @@ export function useConnectYoutube() {
     const native = Capacitor.isNativePlatform()
     let url: string
     try {
-      url = (await api.youtubeLinkStart(native ? 'app' : 'web')).url
+      url = (await api.youtubeLinkStart(native ? 'app' : 'web', getLang())).url
     } catch {
       toast({ message: errorText(t), variant: 'err' })
       done()

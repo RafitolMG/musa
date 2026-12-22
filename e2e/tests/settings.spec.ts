@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { catalogRow, expect, test, track } from './fixtures'
+import { fakeNative } from './nativeFake'
 
 const section = (page: Page, heading: string) =>
   page.getByRole('main').locator('section').filter({ has: page.getByRole('heading', { name: heading, exact: true }) })
@@ -160,4 +161,23 @@ test('on a phone there is no card that only explains things @mobile', async ({ p
   // The keyboard shortcuts were all that card had left.
   await expect(page.getByRole('heading', { level: 2, name: 'Playback' })).toHaveCount(0)
   await expect(page.getByRole('main').getByText('Name, email, photo and password')).toHaveCount(0)
+})
+
+test('the phone app asks which connections its own downloads may use, and keeps it', async ({ page }) => {
+  await fakeNative(page)
+  await page.goto('/settings')
+  const storage = section(page, 'Offline storage')
+  const choice = storage.getByRole('radiogroup', { name: 'Automatic downloads' })
+  await expect(choice.getByRole('radio', { name: 'Wi-Fi only' })).toBeChecked()
+  await choice.getByRole('radio', { name: 'Wi-Fi and mobile data' }).check()
+  // Only the choice, nothing explaining it.
+  await expect(storage.locator('p')).toHaveCount(0)
+  await page.reload()
+  await expect(section(page, 'Offline storage').getByRole('radio', { name: 'Wi-Fi and mobile data' })).toBeChecked()
+})
+
+test('the web has no such choice', async ({ page }) => {
+  await page.goto('/settings')
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+  await expect(page.getByRole('radiogroup', { name: 'Automatic downloads' })).toHaveCount(0)
 })

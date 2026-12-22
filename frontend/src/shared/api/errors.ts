@@ -21,9 +21,32 @@ export function detailText(detail: unknown): string {
   return detail == null ? '' : JSON.stringify(detail)
 }
 
+// The server's `reason` codes, on a 400 or a job's error event.
+const REASONS = new Map<string, MsgKey>([
+  ['not_music', 'capture.notMusic'],
+  ['private_not_yours', 'capture.privateNotYours'],
+  ['relink', 'capture.relink'],
+  ['link_to_import', 'capture.linkToImport'],
+  ['google_down', 'capture.googleDown'],
+  ['link_for_likes', 'capture.linkForLikes'],
+  ['account_list', 'capture.accountList'],
+])
+
+/** The message for a server `reason`; null for none or one this app doesn't
+ *  know yet, which then shows the server's own words. */
+export function reasonKey(reason: string | null | undefined): MsgKey | null {
+  return (reason && REASONS.get(reason)) || null
+}
+
 /** The message to show for an API failure, when there's a better one than
  *  the server's English `detail`. */
-export function errorKey(status: number, detail: string): { key: MsgKey; params?: TParams } | null {
+export function errorKey(
+  status: number,
+  detail: string,
+  reason?: string | null,
+): { key: MsgKey; params?: TParams } | null {
+  const known = reasonKey(reason)
+  if (known) return { key: known }
   const limit = /playlist limit reached \((\d+)\)/.exec(detail)
   if (status === 409 && limit) return { key: 'apiError.playlistLimit', params: { n: Number(limit[1]) } }
   if (status === 409 && detail.includes('paste the list again')) return { key: 'apiError.cantRetry' }

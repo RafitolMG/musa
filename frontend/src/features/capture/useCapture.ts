@@ -4,6 +4,7 @@ import { api, wsUrl } from '@/shared/api/client'
 import { errorText, jobErrorText } from '@/shared/api/errorText'
 import { saveJobFile } from '@/shared/lib/fileSaver'
 import { rememberSavedJobVideo } from '@/features/video/savedVideos'
+import { likedListName, listIdOf } from './likedLists'
 import { getLang, translate } from '@/shared/i18n'
 import {
   ACTIVE_STATUSES,
@@ -151,7 +152,7 @@ export function useCapture() {
         setCommittedUrl(target)
         setPhase('ready')
       } else {
-        throw new Error('Unexpected /api/resolutions response.')
+        throw new Error(translate(getLang(), 'apiError.server'))
       }
     } catch (e) {
       setErrorMsg(errorText(e))
@@ -332,6 +333,7 @@ export function useCapture() {
           // path the user picks via `playlistQuality`.
           quality: asFile ? playlistQuality : 'mp3-320',
           as_file: asFile,
+          name: likedListName(listIdOf(url)) ?? undefined,
         })
         setJobId(job_id)
         subscribeWs(job_id)

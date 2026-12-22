@@ -5,6 +5,7 @@ import { Mic2 } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import type { ArtistRelease, ArtistSong, LibraryItem } from '@/shared/api/types'
 import { toPreviewItem } from '@/features/catalog/lib'
+import { useOffline } from '@/features/offline/OfflineProvider'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
 import { useArtistImage } from '@/features/tracks/artistImages'
 import { ArtistCard } from '@/features/tracks/cards'
@@ -12,7 +13,7 @@ import { useLibrary } from '@/features/tracks/likes'
 import { albumIdPath, splitArtists } from '@/features/tracks/links'
 import { useCollectionPlayback, usePlayFrom } from '@/features/tracks/play'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
-import { catalogToLibrary } from '@/shared/lib/libraryItem'
+import { catalogToLibrary, playlistRowToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
 import { Cover } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
@@ -48,6 +49,7 @@ export default function ArtistPage() {
   const key = fold(name)
   const playFrom = usePlayFrom()
   const lib = useLibrary()
+  const off = useOffline()
   const [morePopular, setMorePopular] = useState(false)
   const [allCatalog, setAllCatalog] = useState(false)
   const [disc, setDisc] = useState<Kind>('albums')
@@ -59,6 +61,8 @@ export default function ArtistPage() {
     staleTime: 10 * 60_000,
   })
   const data = page.data
+  // Not asked: there is no connection to ask with.
+  const offline = page.fetchStatus === 'paused'
   const credits = useCallback((artist: string | null) => splitArtists(artist).some((a) => fold(a) === key), [key])
 
   const { popular, rest, queue, missing } = useMemo(() => {
@@ -72,16 +76,21 @@ export default function ArtistPage() {
       queue.push(item)
       return { kind: 'local', item, owned: !!s.db.is_owned }
     })
-    // Without an answer from the server, the liked songs by them still play.
+    // Without an answer from the server, the liked songs by them still play,
+    // and so do the ones saved on the device; with no connection, only those.
+    const saved = data || !(page.isError || offline) ? [] : off.downloadedTracks().map(playlistRowToLibrary).filter((it) => credits(it.artist))
+    const liked = page.isError ? (lib.data?.items ?? []).filter((it) => credits(it.artist)) : []
+    const likedIds = new Set(liked.map((it) => `${it.video_id}|${it.codec}|${it.bitrate}`))
     const rest: Local[] = data
       ? data.catalog.map((c) => ({ item: catalogToLibrary(c), owned: !!c.is_owned }))
-      : page.isError
-        ? (lib.data?.items ?? []).filter((it) => credits(it.artist)).map((item) => ({ item, owned: true }))
-        : []
+      : [
+          ...liked.map((item) => ({ item, owned: true })),
+          ...saved.filter((it) => !likedIds.has(`${it.video_id}|${it.codec}|${it.bitrate}`)).map((item) => ({ item, owned: false })),
+        ]
     queue.push(...rest.map((r) => r.item))
     const missing = (data?.top ?? []).filter((s) => !s.db)
     return { popular, rest, queue, missing }
-  }, [data, page.isError, lib.data, credits])
+  }, [data, page.isError, offline, lib.data, credits, off])
 
   const title = data?.name ?? name
   const known = useArtistImage(name, page.isError)

@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Ellipsis, FileDown, GripVertical, ImageOff, ImagePlus, ListMusic, Pencil, Search, Share2, Trash2 } from 'lucide-react'
-import { API_BASE, api } from '@/shared/api/client'
+import { API_BASE, ApiError, api } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { PlaylistDetail, PlaylistTrackRow, PlaylistVisibility } from '@/shared/api/types'
 import { useOffline } from '@/features/offline/OfflineProvider'
-import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
+import { OfflineCollection } from '@/features/offline/OfflineCollection'
+import { OfflineDownloadButton, useOfflineMirror } from '@/features/offline/OfflineDownloadButton'
+import { isPlaylist } from '@/features/offline/manifest'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { VisibilityPicker } from '@/features/playlists/CreatePlaylistSheet'
 import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
@@ -22,7 +24,7 @@ import { useDebounced } from '@/shared/lib/useDebounced'
 import { useT } from '@/shared/i18n'
 import { FilterField } from '@/shared/ui/FilterField'
 import { Button, ButtonLink, IconButton } from '@/shared/ui/Button'
-import { Cover, CoverCollage } from '@/shared/ui/Cover'
+import { Cover } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
 import { MenuDivider, MenuItem, Popover, Sheet, useIsDesktop, type Anchor } from '@/shared/ui/Overlay'
 import { Notice, RowSkeletons } from '@/shared/ui/Section'
@@ -47,13 +49,23 @@ function PlaylistView({ id }: { id: string }) {
   const t = useT()
   const off = useOffline()
   const q = useQuery({ queryKey: ['playlist', id], queryFn: () => api.playlist(id), enabled: !!id })
+  // Deleted, or someone else's made private: its copy on this device goes too.
+  // Not for a lost connection, nor for a saved album, which has no list here.
+  const gone = isPlaylist(id) && q.error instanceof ApiError && (q.error.status === 404 || q.error.status === 403)
+  const saved = !!off.savedTracks(id)
+  useEffect(() => {
+    if (gone && saved) void off.removePlaylist(id).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone, saved, id])
 
   if (q.isLoading) return <RowSkeletons count={10} />
   // A failed refetch keeps what was there.
   if (!q.data) {
     // Offline: a downloaded playlist still opens from its on-device copy.
-    const tracks = off.offlineTracksFor(id)
-    if (tracks.length > 0) return <OfflinePlaylist id={id} name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />
+    const tracks = gone ? [] : off.offlineTracksFor(id)
+    if (tracks.length > 0) {
+      return <OfflineCollection id={id} name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} album={!isPlaylist(id) && id !== 'liked'} />
+    }
     return (
       <Notice tone="error" icon={<ListMusic className="size-6" />} title={t('common.loadError')} hint={q.error ? errorText(q.error) : undefined}>
         <ButtonLink to="/library">{t('nav.library')}</ButtonLink>
@@ -65,6 +77,7 @@ function PlaylistView({ id }: { id: string }) {
 
 function Loaded({ playlist }: { playlist: PlaylistDetail }) {
   const t = useT()
+  const off = useOffline()
   const qc = useQueryClient()
   const toast = useToast()
   const playFrom = usePlayFrom()
@@ -150,11 +163,17 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
     reorder.mutate(next)
   }
 
+  // Here and not in the button, which goes with the last song: an emptied list
+  // takes its copy with it.
+  useOfflineMirror(id, playlist.name, order, playlist.cover_url)
+
   const shareUrl = `${API_BASE || window.location.origin}/playlists/${id}`
   const covers = useMemo(() => collageCovers(order, localCover), [order])
+  // The copy on the phone when it's the same one: it still shows once the
+  // connection goes.
   const cover = (
     <PlaylistArt
-      cover={playlist.cover_url}
+      cover={off.savedCover(id, playlist.cover_url) ?? playlist.cover_url}
       covers={covers}
       size="lg"
       eager
@@ -182,7 +201,7 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
         actions={
           <>
             {order.length > 0 && !reordering && (
-              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id={id} name={playlist.name} tracks={order} mirror />} />
+              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id={id} name={playlist.name} tracks={order} cover={playlist.cover_url} />} />
             )}
             {reordering ? (
               <Button variant="primary" icon={<Check className="size-4" />} onClick={() => setReordering(false)}>
@@ -518,35 +537,6 @@ function exportJson(
       if (savesNatively()) toast({ message: t('playlist.exported', { where: t(SAVE_LOCATION) }), variant: 'success' })
     })
     .catch((e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }))
-}
-
-function OfflinePlaylist({ id, name, tracks }: { id: string; name: string; tracks: PlaylistTrackRow[] }) {
-  const t = useT()
-  const navigate = useNavigate()
-  const playFrom = usePlayFrom()
-  const items = useMemo(() => tracks.map(playlistRowToLibrary), [tracks])
-  const pb = useCollectionPlayback(items)
-  const ctx = { label: name, kind: 'playlist' }
-  return (
-    <div>
-      <EntityHeader
-        accent="cool"
-        art={<CoverCollage urls={collageCovers(tracks, localCover)} size="lg" />}
-        kicker={t('library.offline')}
-        title={name}
-        meta={[t('common.tracks', { n: tracks.length })]}
-        actions={
-          <CollectionActions
-            local={items}
-            external={[]}
-            ctx={ctx}
-            extra={<OfflineDownloadButton id={id} name={name} tracks={tracks} onRemoved={() => navigate('/library?tab=offline', { replace: true })} />}
-          />
-        }
-      />
-      <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, { ...ctx, to: pb.here })} />
-    </div>
-  )
 }
 
 const SOURCES: [RegExp, string][] = [

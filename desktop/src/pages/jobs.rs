@@ -38,6 +38,8 @@ pub struct JobsState {
     sockets: HashMap<String, tokio::task::JoinHandle<()>>,
     timer: Option<slint::Timer>,
     fetching: bool,
+    /// Jobs whose file is being fetched, or was: no second Save.
+    saving: std::collections::HashSet<String>,
 }
 
 fn failed(s: &str) -> bool {
@@ -90,6 +92,14 @@ impl App {
                 _ => g.on_delete(act),
             }
         }
+        let weak = Rc::downgrade(self);
+        g.on_save(move |i| {
+            let Some(app) = weak.upgrade() else { return };
+            let job = { app.jobs.borrow().shown.get(i as usize).and_then(|id| app.jobs.borrow().jobs.iter().find(|j| &j.id == id).cloned()) };
+            if let Some(j) = job {
+                app.job_save(j);
+            }
+        });
         let weak = Rc::downgrade(self);
         g.on_play(move |i| {
             let Some(app) = weak.upgrade() else { return };
@@ -253,6 +263,41 @@ impl App {
         end
     }
 
+    /// The job's file, from the server to where the person picks, as when
+    /// the download ended with its page open; a video goes into the saved
+    /// ones.
+    fn job_save(self: &Rc<Self>, j: Job) {
+        if j.file_name.is_empty() || !self.jobs.borrow_mut().saving.insert(j.id.clone()) {
+            return;
+        }
+        self.jobs_render();
+        let meta = video_id_of(&j.url).filter(|_| !j.resolution.is_empty()).map(|video_id| crate::pages::videos::VideoMeta {
+            video_id,
+            title: j.title.clone(),
+            channel: j.uploader.clone(),
+            thumbnail: j.thumbnail_url.clone(),
+            duration_sec: j.duration_sec,
+        });
+        let id = j.id.clone();
+        self.fetch(crate::pages::capture::save_job_file(self.api(), j.id, j.file_name), move |app, r| {
+            match r {
+                Ok(Some(path)) => match meta {
+                    Some(meta) => app.video_saved(meta, &path),
+                    None => app.toast_saved(&path),
+                },
+                // the dialog closed: it can be asked for again
+                Ok(None) => {
+                    app.jobs.borrow_mut().saving.remove(&id);
+                }
+                Err(e) => {
+                    app.jobs.borrow_mut().saving.remove(&id);
+                    app.toast_error(&format!("{}: {}", app.t("capture.saveFailed"), e.message));
+                }
+            }
+            app.jobs_render();
+        });
+    }
+
     /// A cancel, retry or delete that didn't go. Retrying what was already
     /// retried (a second tap, another device) is no error: the refetch just
     /// takes its Retry away.
@@ -260,7 +305,7 @@ impl App {
         if kind == "retry" && e.status == 409 && e.message.contains("already retried") {
             return;
         }
-        self.toast_error(&e.message);
+        self.toast_error(&self.error_text(e));
     }
 
     /// The live state of a job, for the admin's rows.
@@ -324,6 +369,7 @@ impl App {
             error: if status == "error" { j.error_message.clone() } else { String::new() }.into(),
             can_play: landed.is_some(),
             can_retry: status != "done" && j.retried_as.is_none(),
+            can_save: !active && !j.file_name.is_empty() && !self.jobs.borrow().saving.contains(&j.id),
         }
     }
 

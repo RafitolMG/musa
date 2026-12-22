@@ -308,9 +308,10 @@ test('the account comes from HomeAuth, with its picture', async ({ page }) => {
   await expect(account.getByText('rafa@example.test')).toBeVisible()
   await expect(account.getByText('On', { exact: true })).toBeVisible()
   await expect(account.getByText('September 14, 2026')).toBeVisible()
-  // Editing is HomeAuth's: the button leads to its account page.
+  // Editing is HomeAuth's: the button leads to its account page, for this
+  // user (another HomeAuth session in that browser offers to switch).
   await expect(account.getByRole('link', { name: 'Manage account' })).toHaveAttribute(
-    'href', 'http://homeauth.e2e.test/account')
+    'href', 'http://homeauth.e2e.test/account?user=dev-user')
   // No photo in HomeAuth: the same identicon HomeAuth shows.
   expect(await drawnIdenticon(account.locator('.avatar').first())).toEqual(HOMEAUTH_IDENTICONS.rafa)
 })
@@ -332,4 +333,83 @@ test('a HomeAuth photo replaces the identicon, which comes back if it fails', as
   await page.reload()
   await expect(avatar.locator('img')).toHaveCount(0)
   expect(await drawnIdenticon(avatar)).toEqual(HOMEAUTH_IDENTICONS.lola)
+})
+
+test('after an expired session, only the same account goes back where it was', async ({ page, context }) => {
+  await login(page, 'rafa')
+  await page.route('**/api/artists/images**', (route) => route.abort())
+  await page.goto('/playlists/pl-gym')
+  await expect(page.getByRole('heading', { name: 'Gym Rotation', level: 1 })).toBeVisible()
+  await context.clearCookies()
+  await page.reload()
+  await expect(page).toHaveURL(/\/login$/)
+  await fillLogin(page, 'rafa', USERS.rafa.password)
+  await fillCode(page, USERS.rafa.code)
+  await expect(page).toHaveURL(/\/playlists\/pl-gym$/)
+
+  await context.clearCookies()
+  await page.reload()
+  await expect(page).toHaveURL(/\/login$/)
+  await fillLogin(page, 'lola', USERS.lola.password)
+  await expect(page).toHaveURL(/\/$/)
+  await expect(greeting(page, USERS.lola.first)).toBeVisible()
+})
+
+const sessionCookie = async (page: Page) => (await page.context().cookies()).some((c) => c.name === 'ytdl_session')
+
+test('a sign-out the server never heard is sent before the next start', async ({ page }) => {
+  await login(page, 'rafa')
+  await page.route('**/api/auth/logout', (route) => route.abort('internetdisconnected'))
+  await (await openProfileMenu(page)).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  // Still good on the server: a start that asked whoami first was signed in again.
+  expect(await sessionCookie(page)).toBe(true)
+
+  await page.unroute('**/api/auth/logout')
+  await page.reload()
+  await expect.poll(() => sessionCookie(page)).toBe(false)
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(signIn(page)).toBeVisible()
+  await page.goto('/library')
+  await expect(page).toHaveURL(/\/login$/)
+})
+
+test('a sign-out made with no connection reaches the server once it is back', async ({ page }) => {
+  await login(page, 'rafa')
+  await page.route('**/api/auth/logout', (route) => route.abort('internetdisconnected'))
+  await (await openProfileMenu(page)).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  await page.unroute('**/api/auth/logout')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect.poll(() => sessionCookie(page)).toBe(false)
+})
+
+test('another tab signing out, then in as someone else, is followed here', async ({ page, context }) => {
+  await login(page, 'rafa')
+  await page.goto('/playlists/pl-gym')
+  await expect(page.getByRole('heading', { name: 'Gym Rotation', level: 1 })).toBeVisible()
+
+  const other = await context.newPage()
+  await other.goto('/')
+  await expect(greeting(other, USERS.rafa.first)).toBeVisible()
+  await (await openProfileMenu(other)).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(other).toHaveURL(/\/login$/)
+  await expect(page).toHaveURL(/\/login$/)
+
+  await fillLogin(other, 'lola', USERS.lola.password)
+  await expect(greeting(other, USERS.lola.first)).toBeVisible()
+  // Rafa's playlist was his: lola's home instead.
+  await expect(page).toHaveURL(/\/$/)
+  await expect(greeting(page, USERS.lola.first)).toBeVisible()
+})
+
+test('back in front, a session that ended meanwhile goes to the login', async ({ page, context }) => {
+  await login(page, 'rafa')
+  await page.route('**/api/artists/images**', (route) => route.abort())
+  await context.clearCookies()
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(page).toHaveURL(/\/login$/)
 })

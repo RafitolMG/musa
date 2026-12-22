@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fitQueue, fitSnapshot, isOrder, parseSnapshot, toTrack, toTracks } from './snapshot.ts'
+import { contextOut, fitQueue, fitSnapshot, isOrder, parseSnapshot, playContextOf, toContext, toTrack, toTracks } from './snapshot.ts'
 
 const song = (id: string, extra: Record<string, unknown> = {}) => ({ video_id: id, codec: 'mp3', bitrate: '320', title: id, ...extra })
 
@@ -14,6 +14,7 @@ const wire = (over: Record<string, unknown> = {}) => ({
   shuffle: true,
   repeat: 'all',
   label: 'Daily Mix 1',
+  context: { kind: 'artist', id: 'UC1', to: '/artists/Rels%20B?id=UC1' },
   listen: { sec: 81.9, played: true, session: { id: 's1', history: [{ video_id: 'z', skipped: false }] } },
   ...over,
 })
@@ -28,6 +29,7 @@ test('a good snapshot comes through with every field', () => {
   assert.equal(s.shuffle, true)
   assert.equal(s.repeat, 'all')
   assert.equal(s.label, 'Daily Mix 1')
+  assert.deepEqual(s.context, { kind: 'artist', id: 'UC1', to: '/artists/Rels%20B?id=UC1' })
   assert.deepEqual(s.listen, { sec: 81.9, played: true, session: { id: 's1', history: [{ video_id: 'z', skipped: false }] } })
 })
 
@@ -103,4 +105,37 @@ test('a queue too big to load is cut from where it starts', () => {
   assert.equal(cut.start, 0)
   assert.equal(cut.queue[0].id, 5)
   assert.ok(cut.queue.length < 8)
+})
+
+test('a queue from an older client has no context, and keeps its label', () => {
+  const s = parseSnapshot(wire({ context: undefined }))!
+  assert.equal(s.context, null)
+  assert.deepEqual(playContextOf(s.label, s.context), { label: 'Daily Mix 1' })
+  assert.equal(playContextOf('', { kind: 'mix' }), null)
+  assert.equal(playContextOf(undefined, undefined), null)
+})
+
+test('the context comes back as the play context, with what it needs to go on', () => {
+  assert.deepEqual(playContextOf('Rels B', { kind: 'artist', id: 'UC1', to: '/artists/Rels%20B' }), {
+    label: 'Rels B',
+    kind: 'artist',
+    id: 'UC1',
+    to: '/artists/Rels%20B',
+  })
+  assert.deepEqual(contextOut({ label: 'Recomendadas', kind: 'playlist-recs', id: 'p1', to: '/playlists/p1' }), {
+    kind: 'playlist-recs',
+    id: 'p1',
+    to: '/playlists/p1',
+  })
+  assert.equal(contextOut({ label: 'Búsqueda' }), null)
+  assert.equal(contextOut(null), null)
+})
+
+test('a context link never leaves the app', () => {
+  assert.equal(toContext({ to: 'https://example.com' }), null)
+  assert.equal(toContext({ to: '//example.com/x' }), null)
+  assert.equal(toContext({ to: '/\\example.com' }), null)
+  assert.equal(toContext({ to: 'stats' }), null)
+  assert.deepEqual(toContext({ to: '/stats', kind: 3, id: '' }), { to: '/stats' })
+  assert.equal(toContext('artist'), null)
 })

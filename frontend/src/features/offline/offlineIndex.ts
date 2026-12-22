@@ -21,6 +21,8 @@ const byTrack = new Map<string, Entry>()
 // time. The cover is per-video (same across a video's codec/bitrate copies).
 const coverByVideo = new Map<string, LocalCover>()
 const subscribers = new Set<() => void>()
+// The songs (see key) of the account's saved Liked Songs.
+let liked = new Set<string>()
 
 function key(videoId: string, codec: string, bitrate: string): string {
   return `${videoId}|${codec}|${bitrate}`
@@ -94,6 +96,20 @@ export const offlineIndex = {
       byTrack.set(key(e.videoId, e.codec, e.bitrate), { audioUrl: e.audioUrl, cover: e.cover })
       if (e.cover) coverByVideo.set(e.videoId, e.cover)
     }
+    emit()
+  },
+
+  /** Whether this song is in the signed-in account's Liked Songs as saved on
+   *  the device: what a ♥ goes by with no library from the server. */
+  isLiked(videoId: string, codec: string, bitrate: string): boolean {
+    return liked.has(key(videoId, codec, bitrate))
+  },
+
+  /** Replace the saved Liked Songs, keys as trackKey makes them. */
+  setLiked(keys: Iterable<string>): void {
+    const next = new Set(keys)
+    if (next.size === liked.size && [...next].every((k) => liked.has(k))) return
+    liked = next
     emit()
   },
 

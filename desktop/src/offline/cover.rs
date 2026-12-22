@@ -139,6 +139,23 @@ pub async fn fetch(http: &reqwest::Client, video_id: &str, ytm: Option<&str>, th
     None
 }
 
+/// A playlist's own cover as the server keeps it (square already, JPEG);
+/// None when it didn't come or isn't a picture.
+pub async fn list_cover(http: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
+    let res = tokio::time::timeout(TIMEOUT, http.get(url).send()).await.ok()?.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let bytes = tokio::time::timeout(TIMEOUT, res.bytes()).await.ok()?.ok()?.to_vec();
+    is_picture(&bytes).then_some(bytes)
+}
+
+/// Reads as an image, not an error page.
+fn is_picture(bytes: &[u8]) -> bool {
+    let size = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    size.is_some_and(|(w, h)| w > 0 && h > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

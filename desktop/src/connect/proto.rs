@@ -1,7 +1,9 @@
 //! What docs/CONNECT.md says, apart from the socket and the player: the
 //! messages, the shared clock, and the checks on what comes in.
 
+use crate::app::Route;
 use crate::model::Track;
+use crate::pages::artist::artist_arg;
 use crate::player::cmd::{Load, PlayerCmd};
 use crate::player::Repeat;
 use serde_json::{json, Map, Value};
@@ -299,6 +301,181 @@ pub struct Listen {
     pub session: Option<SessionData>,
 }
 
+/// What a queue is beyond its label: the page it came from, and the artist
+/// or playlist recommendations the engine goes on with. On the wire it's the
+/// web app's play context: a kind, the id that kind needs and a web path.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Context {
+    pub from: Option<Route>,
+    pub artist_id: Option<String>,
+    pub playlist_id: Option<String>,
+}
+
+impl Context {
+    /// None (an older client) is a queue with nothing but its label, as
+    /// before. `label` names the artist when no artist page came with it.
+    pub fn from_wire(v: Option<&Value>, label: &str) -> Context {
+        let Some(o) = v.and_then(Value::as_object) else { return Context::default() };
+        let s = |k: &str| o.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        let id = s("id").filter(|id| id.len() <= 256).map(str::to_string);
+        let mut c = Context { from: s("to").and_then(route_of), ..Default::default() };
+        match s("kind") {
+            Some("artist") => {
+                // the radio after it keeps to the artist of an artist page
+                if c.from.as_ref().is_none_or(|r| r.page != "artist") && !label.is_empty() {
+                    c.from = Some(Route { page: "artist".into(), arg: artist_arg(label, id.as_deref()) });
+                }
+                c.artist_id = id;
+            }
+            Some("playlist-recs") => c.playlist_id = id,
+            _ => {}
+        }
+        c
+    }
+
+    pub fn to_wire(&self) -> Option<Value> {
+        let (kind, id) = match (&self.artist_id, &self.playlist_id) {
+            (Some(a), _) => (Some("artist"), Some(a.as_str())),
+            (None, Some(p)) => (Some("playlist-recs"), Some(p.as_str())),
+            _ => (self.from.as_ref().and_then(kind_of), None),
+        };
+        let mut o = Map::new();
+        if let Some(k) = kind {
+            o.insert("kind".into(), json!(k));
+        }
+        if let Some(id) = id {
+            o.insert("id".into(), json!(id));
+        }
+        if let Some(to) = self.from.as_ref().and_then(path_of) {
+            o.insert("to".into(), json!(to));
+        }
+        (!o.is_empty()).then_some(Value::Object(o))
+    }
+}
+
+/// The web app's kind of play context for a queue started on that page.
+fn kind_of(r: &Route) -> Option<&'static str> {
+    Some(match r.page.as_str() {
+        "playlist" | "explore-playlist" => "playlist",
+        "liked" => "liked",
+        "album" => "album",
+        "artist" => "artist",
+        "mix" => "mix",
+        "radio" => "radio",
+        "stats" => "stats",
+        "offline" if r.arg == "liked" => "liked",
+        "offline" if r.arg.starts_with("album:") => "album",
+        "offline" => "playlist",
+        _ => return None,
+    })
+}
+
+/// A path piece as the web app's encodeURIComponent writes it, so the path
+/// reads the same as the ones it makes.
+fn seg(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn unescape(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The web app's path for a page here; None for one it doesn't have.
+pub fn path_of(r: &Route) -> Option<String> {
+    let a = r.arg.as_str();
+    let id = |prefix: &str| (!a.is_empty()).then(|| format!("{prefix}{}", seg(a)));
+    match r.page.as_str() {
+        "home" => Some("/".into()),
+        "liked" => Some("/playlists/liked".into()),
+        "playlist" => id("/playlists/"),
+        "album" => match a.strip_prefix("find\n") {
+            Some(rest) => {
+                let (title, artist) = rest.split_once('\n').unwrap_or((rest, ""));
+                let mut q = url::form_urlencoded::Serializer::new(String::new());
+                q.append_pair("title", title);
+                if !artist.is_empty() {
+                    q.append_pair("artist", artist);
+                }
+                Some(format!("/albums/find?{}", q.finish()))
+            }
+            None => id("/albums/"),
+        },
+        "artist" => match a.split_once('\n') {
+            Some((name, ch)) if !ch.is_empty() => Some(format!("/artists/{}?id={}", seg(name), seg(ch))),
+            Some((name, _)) => Some(format!("/artists/{}", seg(name))),
+            None => id("/artists/"),
+        },
+        "mix" => id("/mixes/"),
+        "radio" => id("/radio/"),
+        "library" if a.is_empty() => Some("/library".into()),
+        "library" => id("/library?tab="),
+        "offline" if a == "liked" => Some("/playlists/liked".into()),
+        // the web app has no page of its own for a saved album
+        "offline" if a.starts_with("album:") => Some("/library?tab=offline".into()),
+        "offline" => id("/playlists/"),
+        "explore-playlist" => id("/explore/playlists/"),
+        "explore" => id("/explore/"),
+        "search" => id("/search?q="),
+        "video" => id("/video/"),
+        "stats" | "videos" | "downloads" | "import" | "settings" | "admin" => Some(format!("/{}", r.page)),
+        _ => None,
+    }
+}
+
+/// The page here for a web app path; None for one it doesn't have, or one
+/// that isn't a path inside the app.
+pub fn route_of(path: &str) -> Option<Route> {
+    if !path.starts_with('/') || path.starts_with("//") || path.starts_with("/\\") || path.len() > 2048 {
+        return None;
+    }
+    let u = url::Url::parse("http://musa/").ok()?.join(path).ok()?;
+    let segs: Vec<String> = u.path_segments()?.map(unescape).collect::<Option<_>>()?;
+    let q = |k: &str| u.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty());
+    let r = |page: &str, arg: &str| Some(Route { page: page.into(), arg: arg.into() });
+    let segs: Vec<&str> = segs.iter().map(String::as_str).collect();
+    match segs.as_slice() {
+        [""] => r("home", ""),
+        ["playlists", "liked"] => r("liked", ""),
+        ["albums", "find"] => r("album", &format!("find\n{}\n{}", q("title")?, q("artist").unwrap_or_default())),
+        ["artists", name] if !name.is_empty() => r("artist", &artist_arg(name, q("id").as_deref())),
+        ["library"] => r("library", &q("tab").unwrap_or_default()),
+        ["search"] => r("search", &q("q").unwrap_or_default()),
+        ["explore", "playlists", id] if !id.is_empty() => r("explore-playlist", id),
+        [page @ ("playlists" | "albums" | "mixes" | "radio" | "explore" | "video"), id] if !id.is_empty() => {
+            let page = match *page {
+                "playlists" => "playlist",
+                "albums" => "album",
+                "mixes" => "mix",
+                p => p,
+            };
+            r(page, id)
+        }
+        [page @ ("stats" | "videos" | "downloads" | "import" | "settings" | "admin")] => r(page, ""),
+        _ => None,
+    }
+}
+
 /// The player as it moves to another device.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
@@ -311,6 +488,7 @@ pub struct Snapshot {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub label: String,
+    pub context: Context,
     pub listen: Option<Listen>,
 }
 
@@ -353,6 +531,7 @@ impl Snapshot {
             return Err(BAD);
         }
         let f = |k: &str| o.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
+        let label = text(o, "label");
         Ok(Snapshot {
             queue,
             order,
@@ -362,7 +541,8 @@ impl Snapshot {
             playing: o.get("playing").and_then(Value::as_bool).unwrap_or(false),
             shuffle: o.get("shuffle").and_then(Value::as_bool).unwrap_or(false),
             repeat: o.get("repeat").and_then(Value::as_str).and_then(repeat_in).unwrap_or_default(),
-            label: text(o, "label"),
+            context: Context::from_wire(o.get("context"), &label),
+            label,
             listen: o.get("listen").and_then(listen_in),
         })
     }
@@ -378,7 +558,7 @@ impl Snapshot {
                 })),
             })
         });
-        json!({
+        let mut v = json!({
             "queue": self.queue.iter().map(track_out).collect::<Vec<_>>(),
             "order": self.order,
             "pos": self.pos,
@@ -389,7 +569,11 @@ impl Snapshot {
             "repeat": repeat_out(self.repeat),
             "label": self.label,
             "listen": listen,
-        })
+        });
+        if let Some(c) = self.context.to_wire() {
+            v["context"] = c;
+        }
+        v
     }
 
     pub fn current(&self) -> &Track {
@@ -480,7 +664,8 @@ pub fn command(action: &str, arg: &Value) -> Result<PlayerCmd, &'static str> {
                 return Err(BAD);
             }
             let label = arg.get("label").and_then(Value::as_str).unwrap_or_default().to_string();
-            PlayerCmd::Load(Load { tracks, start, label, ..Default::default() })
+            let Context { from, artist_id, playlist_id } = Context::from_wire(arg.get("context"), &label);
+            PlayerCmd::Load(Load { tracks, start, label, from, artist_id, playlist_id })
         }
         "play_next" | "enqueue" => PlayerCmd::Enqueue { track: Box::new(arg.get("track").and_then(track_in).ok_or(BAD)?), next: action == "play_next" },
         _ => return Err("unsupported"),
@@ -522,7 +707,12 @@ pub fn forward(cmd: &PlayerCmd, st: &State, now: f64) -> Option<(&'static str, V
                 return None;
             }
             let (tracks, start) = fit_load(tracks, l.start.min(l.tracks.len() - 1), SNAPSHOT_BUDGET);
-            ("load", json!({ "queue": tracks.iter().map(track_out).collect::<Vec<_>>(), "start": start, "label": l.label }))
+            let mut arg = json!({ "queue": tracks.iter().map(track_out).collect::<Vec<_>>(), "start": start, "label": l.label });
+            let context = Context { from: l.from.clone(), artist_id: l.artist_id.clone(), playlist_id: l.playlist_id.clone() };
+            if let Some(c) = context.to_wire() {
+                arg["context"] = c;
+            }
+            ("load", arg)
         }
         PlayerCmd::Enqueue { track, next } => (if *next { "play_next" } else { "enqueue" }, json!({ "track": track_out(&crate::lists::resolved(track)) })),
         PlayerCmd::Jump(_) | PlayerCmd::Remove(_) => return None,
@@ -676,6 +866,96 @@ mod tests {
         let bare = snap(json!({ "queue": q, "order": [0, 1, 2], "pos": 2, "listen": null })).unwrap();
         assert_eq!(bare.listen, None);
         assert!(!bare.playing);
+    }
+
+    fn route(page: &str, arg: &str) -> Route {
+        Route { page: page.into(), arg: arg.into() }
+    }
+
+    #[test]
+    fn pages_and_web_paths_map_both_ways() {
+        let both = [
+            (route("home", ""), "/"),
+            (route("liked", ""), "/playlists/liked"),
+            (route("playlist", "p1"), "/playlists/p1"),
+            (route("album", "MPREb_x"), "/albums/MPREb_x"),
+            (route("album", "find\nEl Mal Querer\nRosalía"), "/albums/find?title=El+Mal+Querer&artist=Rosal%C3%ADa"),
+            (route("artist", "Rels B"), "/artists/Rels%20B"),
+            (route("artist", "Rels B\nUC1"), "/artists/Rels%20B?id=UC1"),
+            (route("mix", "cluster-1"), "/mixes/cluster-1"),
+            (route("radio", "dQw4w9WgXcQ"), "/radio/dQw4w9WgXcQ"),
+            (route("library", "catalog"), "/library?tab=catalog"),
+            (route("explore-playlist", "VL1"), "/explore/playlists/VL1"),
+            (route("explore", "rock"), "/explore/rock"),
+            (route("search", "a/b c"), "/search?q=a%2Fb%20c"),
+            (route("stats", ""), "/stats"),
+        ];
+        for (r, p) in both {
+            assert_eq!(path_of(&r).as_deref(), Some(p), "{r:?}");
+            assert_eq!(route_of(p), Some(r), "{p}");
+        }
+        // the web app's own spellings read too
+        assert_eq!(route_of("/radio/x?roll=2"), Some(route("radio", "x")));
+        assert_eq!(route_of("/search?q=a+b"), Some(route("search", "a b")));
+        assert_eq!(route_of("/artists/Ni%C3%B1o%20(2)"), Some(route("artist", "Niño (2)")));
+        // a saved list is the list's page there
+        assert_eq!(path_of(&route("offline", "p1")).as_deref(), Some("/playlists/p1"));
+        assert_eq!(path_of(&route("offline", "liked")).as_deref(), Some("/playlists/liked"));
+        // nothing outside the app, nor what it hasn't
+        for p in ["https://x.com/", "//x.com/playlists/a", "/\\x.com", "stats", "/playlists/", "/nowhere", "/artists/%ZZ"] {
+            assert_eq!(route_of(p), None, "{p}");
+        }
+        assert_eq!(path_of(&route("playlist", "")), None);
+    }
+
+    #[test]
+    fn a_context_carries_what_the_queue_goes_on_with() {
+        let c = Context::from_wire(Some(&json!({ "kind": "artist", "id": "UC1", "to": "/artists/Rels%20B?id=UC1" })), "Rels B");
+        assert_eq!(c, Context { from: Some(route("artist", "Rels B\nUC1")), artist_id: Some("UC1".into()), playlist_id: None });
+        assert_eq!(c.to_wire(), Some(json!({ "kind": "artist", "id": "UC1", "to": "/artists/Rels%20B?id=UC1" })));
+        let recs = Context::from_wire(Some(&json!({ "kind": "playlist-recs", "id": "p1", "to": "/playlists/p1" })), "Recomendadas");
+        assert_eq!(recs, Context { from: Some(route("playlist", "p1")), artist_id: None, playlist_id: Some("p1".into()) });
+        assert_eq!(recs.to_wire(), Some(json!({ "kind": "playlist-recs", "id": "p1", "to": "/playlists/p1" })));
+        // an artist with no page behind it: the label names them
+        let bare = Context::from_wire(Some(&json!({ "kind": "artist" })), "Quevedo");
+        assert_eq!(bare.from, Some(route("artist", "Quevedo")));
+        // the kind of the page it came from
+        let mix = Context { from: Some(route("mix", "m1")), ..Default::default() };
+        assert_eq!(mix.to_wire(), Some(json!({ "kind": "mix", "to": "/mixes/m1" })));
+        let search = Context { from: Some(route("search", "q")), ..Default::default() };
+        assert_eq!(search.to_wire(), Some(json!({ "to": "/search?q=q" })));
+        // an older client sends none: the label alone, as before
+        assert_eq!(Context::from_wire(None, "Mix"), Context::default());
+        assert_eq!(Context::default().to_wire(), None);
+        assert_eq!(Context::from_wire(Some(&json!({ "kind": "mix", "to": "//x.com" })), "Mix"), Context::default());
+    }
+
+    #[test]
+    fn a_load_and_a_snapshot_take_the_context_along() {
+        let q: Vec<Value> = [t("a"), t("b")].iter().map(track_out).collect();
+        let arg = json!({ "queue": q, "start": 0, "label": "Recomendadas", "context": { "kind": "playlist-recs", "id": "p1", "to": "/playlists/p1" } });
+        let Ok(PlayerCmd::Load(l)) = command("load", &arg) else { panic!() };
+        assert_eq!((l.from, l.artist_id, l.playlist_id.as_deref()), (Some(route("playlist", "p1")), None, Some("p1")));
+        // with none, as an older client sends it
+        let Ok(PlayerCmd::Load(l)) = command("load", &json!({ "queue": q, "label": "Mix" })) else { panic!() };
+        assert_eq!((l.from, l.artist_id, l.playlist_id), (None, None, None));
+        // what goes out carries it
+        let st = State::default();
+        let load = Load { tracks: vec![t("a")], label: "Rels B".into(), from: Some(route("artist", "Rels B\nUC1")), artist_id: Some("UC1".into()), ..Default::default() };
+        let (_, arg) = forward(&PlayerCmd::Load(load), &st, 0.0).unwrap();
+        assert_eq!(arg["context"], json!({ "kind": "artist", "id": "UC1", "to": "/artists/Rels%20B?id=UC1" }));
+        let (_, arg) = forward(&PlayerCmd::load(vec![t("a")], 0, String::new(), None), &st, 0.0).unwrap();
+        assert!(arg.get("context").is_none());
+        let s = Snapshot {
+            queue: vec![t("a")],
+            order: vec![0],
+            label: "Mix 1".into(),
+            context: Context { from: Some(route("mix", "m1")), ..Default::default() },
+            ..Default::default()
+        };
+        let wire = s.to_wire();
+        assert_eq!(wire["context"], json!({ "kind": "mix", "to": "/mixes/m1" }));
+        assert_eq!(Snapshot::from_wire(&wire).unwrap(), s);
     }
 
     #[test]

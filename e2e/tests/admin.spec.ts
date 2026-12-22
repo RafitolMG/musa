@@ -207,8 +207,19 @@ test('system tab shows extraction, cookies, database and disk', async ({ page })
   }
   await expect(infoValue(page, 'yt-dlp')).not.toBeEmpty()
   await expect(infoValue(page, 'Configured')).toHaveText('No')
+  // Without cookies nothing is asked again with them.
+  await expect(infoValue(page, 'Retried with cookies')).toHaveText('0')
   for (const label of ['Size', 'Used', 'Free', 'Total']) {
     await expect(infoValue(page, label)).toHaveText(/^\d+(\.\d+)? (B|KB|MB|GB|TB)$/)
   }
   await expect(main(page).getByRole('progressbar')).toBeVisible()
+})
+
+test('a tab that fails to load says so in the app language', async ({ page }) => {
+  await page.route('**/api/admin/system', (route) =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'boom' }) }),
+  )
+  await openAdmin(page, 'System')
+  await expect(main(page).getByText('The server failed. Try again.')).toBeVisible()
+  await expect(main(page).getByText(/500:/)).toHaveCount(0)
 })

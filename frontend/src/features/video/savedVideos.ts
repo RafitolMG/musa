@@ -1,6 +1,7 @@
 /**
  * Library › Videos on the phone apps: the video files this app saved to the
- * device, kept in local storage on this device. A browser can't say where its
+ * device, kept in local storage on this device, a list per account (the files
+ * are where they are, whoever is signed in). A browser can't say where its
  * downloads went, so there it stays empty.
  *
  * Files can disappear behind the app's back (deleted or moved from the Files
@@ -11,22 +12,15 @@ import { Capacitor } from '@capacitor/core'
 import { Directory, Filesystem } from '@capacitor/filesystem'
 import { api } from '@/shared/api/client'
 import { androidDownload, removeAndroidDownload, type SavedToDevice } from '@/shared/lib/fileSaver'
-import { addSaved, applyChecks, parseSaved, removeSaved, type FileCheck, type SavedVideo } from './savedList'
+import { SHARED_KEY, addSaved, applyChecks, parseSaved, removeSaved, savedKey, storedFor, type FileCheck, type SavedVideo } from './savedList'
 
 export type { SavedVideo } from './savedList'
 
-const KEY = 'ytdl.videos.saved'
 const VIDEO_FILE = /\.(mp4|m4v|mov|webm|mkv)$/i
 
-function load(): SavedVideo[] {
-  try {
-    return parseSaved(localStorage.getItem(KEY))
-  } catch {
-    return []
-  }
-}
-
-let list = load()
+// Whose list it is: none until someone signs in.
+let account: string | null = null
+let list: SavedVideo[] = []
 // Android downloads still under way, by entry: how far along (0–100).
 const progress = new Map<string, number>()
 const listeners = new Set<() => void>()
@@ -44,10 +38,31 @@ function commit(next: SavedVideo[]) {
   if (next === list) return
   list = next
   try {
-    localStorage.setItem(KEY, JSON.stringify(list))
+    if (account) localStorage.setItem(savedKey(account), JSON.stringify(list))
   } catch {
     /* storage full or unavailable: kept for this run */
   }
+  emit()
+}
+
+/** The account signed in, whose list Library › Videos shows. Signing out
+ *  leaves it there until someone signs in. */
+export function setSavedVideosAccount(user: string): void {
+  if (user === account) return
+  account = user
+  let raw: string | null = null
+  try {
+    const stored = storedFor((k) => localStorage.getItem(k), user)
+    raw = stored.raw
+    if (stored.shared && raw !== null) {
+      localStorage.setItem(savedKey(user), raw)
+      localStorage.removeItem(SHARED_KEY)
+    }
+  } catch {
+    /* unavailable: an empty list for this run */
+  }
+  list = parseSaved(raw)
+  progress.clear()
   emit()
 }
 

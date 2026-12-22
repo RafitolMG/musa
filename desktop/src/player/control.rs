@@ -4,6 +4,7 @@
 
 use super::cmd::PlayerCmd;
 use super::output::{Controlled, Ctl, Device};
+use super::owed::{self, Owed};
 use super::stream;
 use super::{classify, Advance, Queue, Repeat, Session};
 use crate::api::ApiError;
@@ -72,8 +73,9 @@ pub struct PlayerState {
     /// Heard of this song, as the 20-second play counts it.
     pub(super) listened_ms: u64,
     pub(super) play_recorded: bool,
-    /// What its listen counts on top of where it got to: what was heard
-    /// before it came from another device, less where it came in.
+    /// What another device taking over is told was heard, on top of where
+    /// it got to: what was heard before it came from one, less where it came
+    /// in. The listen here goes by `listened_ms`.
     pub(super) heard_adjust: f64,
     /// Its listen was cut by another device taking over: not a skip.
     interrupted: bool,
@@ -140,6 +142,11 @@ impl PlayerState {
     pub fn duration(&self) -> f64 {
         self.duration
     }
+
+    /// Seconds of this song heard (seeks add nothing), what its listen says.
+    pub(super) fn heard(&self) -> f64 {
+        self.listened_ms as f64 / 1000.0
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -156,6 +163,16 @@ struct Snapshot {
     shuffle: bool,
     repeat: u8,
     position: f64,
+    /// The listen in course when it was saved: if the app closes (or is
+    /// closed) before it ends, it's sent at the next start, dated then.
+    listen: Option<LeftListen>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct LeftListen {
+    /// Whose it is.
+    uid: String,
+    listen: Owed,
 }
 
 fn snapshot_path() -> Option<std::path::PathBuf> {
@@ -644,6 +661,11 @@ impl App {
         }
         let i = i.min(tracks.len() - 1);
         let same = self.player.borrow().queue.current().map(crate::lists::key) == Some(crate::lists::key(&tracks[i]));
+        if !(same && self.player.borrow().loaded) {
+            // the song that was playing counts as part of the queue it came from
+            self.close_listen();
+            self.report_previous();
+        }
         {
             let mut p = self.player.borrow_mut();
             p.seen.clear();
@@ -687,9 +709,33 @@ impl App {
         self.send_previous()
     }
 
-    /// The listen in course goes uncounted: it was someone else's.
-    pub fn forget_listen(&self) {
+    /// The listen in course was the last account's: kept for them, to go
+    /// when they sign in again, and nothing of it is sent with this one's
+    /// session.
+    pub fn owe_listen(&self) {
+        self.close_listen();
+        if let Some(left) = self.open_listen() {
+            owed::keep(&left.uid, left.listen);
+        }
         self.player.borrow_mut().prev = None;
+    }
+
+    /// A new listening session: the engine goes on from what this account
+    /// heard, not from the last one's.
+    pub fn new_listening_session(&self) {
+        self.player.borrow_mut().session = Some(Session::new());
+    }
+
+    /// Whether what's saved on this computer may play: signed in, or with
+    /// the session run out, the last account's own downloads (they play from
+    /// their files). Signed out by hand, or with no account known, nothing.
+    pub fn can_play_local(&self) -> bool {
+        self.ui().global::<crate::Session>().get_signed_in() || self.settings.borrow().account.is_some()
+    }
+
+    /// The song loaded plays from its file here: no session needed.
+    pub fn playing_from_disk(&self) -> bool {
+        self.player.borrow().queue.current().is_some_and(|t| crate::offline::audio(t).is_some())
     }
 
     /// The listen ends here because another device took over: as far as it
@@ -701,29 +747,27 @@ impl App {
         self.player.borrow_mut().interrupted = false;
     }
 
-    /// The listen of the loaded song ends where it is now.
+    /// The listen of the loaded song ends here, with what was heard of it.
     pub(super) fn close_listen(&self) {
-        if !self.player.borrow().loaded {
+        let mut p = self.player.borrow_mut();
+        if !p.loaded {
             return;
         }
-        let at = self.position();
-        if let Some(prev) = self.player.borrow_mut().prev.as_mut() {
-            prev.1 = at;
+        let heard = p.heard();
+        if let Some(prev) = p.prev.as_mut() {
+            prev.1 = heard;
         }
     }
 
     fn send_previous(self: &Rc<Self>) -> Option<tokio::task::JoinHandle<crate::api::Result<serde_json::Value>>> {
         let prev = self.player.borrow_mut().prev.take();
-        let (t, listened, dur) = prev?;
-        let (ended, interrupted, adjust) = {
+        let (t, heard, dur) = prev?;
+        let (ended, interrupted) = {
             let p = self.player.borrow();
-            (p.ended_naturally, p.interrupted, p.heard_adjust)
+            (p.ended_naturally, p.interrupted)
         };
-        let listened = (listened + adjust).max(0.0);
-        let outcome = match classify(listened, if dur > 0.0 { Some(dur) } else { t.duration_sec }, ended) {
-            "skip" if interrupted => "partial",
-            o => o,
-        };
+        let duration = if dur > 0.0 { Some(dur) } else { t.duration_sec };
+        let outcome = listen_outcome(heard, duration, ended, interrupted);
         let session_id = {
             let mut p = self.player.borrow_mut();
             let s = p.session.get_or_insert_with(Session::new);
@@ -731,32 +775,85 @@ impl App {
             s.id.clone()
         };
         let api = self.api();
-        let mut body = json!({
-            "video_id": t.video_id,
-            "listened_sec": listened.round() as i64,
-            "duration_sec": if dur > 0.0 { Some(dur) } else { t.duration_sec },
-            "outcome": outcome,
-            "session_id": session_id,
-        });
+        let listen = Owed::post("/api/track/listen", self.listen_body(&t, heard, duration, outcome, &session_id), crate::offline::now_ms());
+        let uid = self.account_uid();
         if t.playable() {
-            return Some(rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await }));
+            return Some(rt().spawn(owed::deliver(api, uid, listen)));
         }
         // A preview's only once the server keeps the song: it logs it when
-        // the song is in the catalog.
+        // the song is in the catalog, dated when it ended.
         let kept = self.player.borrow().kept.clone().filter(|(v, _)| *v == t.video_id);
         let (_, mut taken) = kept?;
-        let ended = std::time::Instant::now();
         Some(rt().spawn(async move {
             let ok = taken.wait_for(Option::is_some).await.map(|v| *v == Some(true)).unwrap_or(false);
             if !ok {
                 return Ok(serde_json::Value::Null);
             }
-            let ago = ended.elapsed().as_secs_f64();
-            if ago >= 1.0 {
-                body["ago_sec"] = json!(ago.round() as i64);
-            }
-            api.call(reqwest::Method::POST, "/api/track/listen", Some(body)).await
+            owed::deliver(api, uid, listen).await
         }))
+    }
+
+    fn listen_body(&self, t: &Track, heard: f64, duration: Option<f64>, outcome: &str, session_id: &str) -> serde_json::Value {
+        let mut body = json!({
+            "video_id": t.video_id,
+            "listened_sec": heard.round() as i64,
+            "duration_sec": duration,
+            "outcome": outcome,
+            "session_id": session_id,
+        });
+        if let Some(kind) = self.listen_context() {
+            body["context"] = json!(kind);
+        }
+        body
+    }
+
+    /// The listen open now, as it would go if the app closed here: never a
+    /// skip, since how it would have ended isn't known (the web's
+    /// pickUpListen). None for a preview, whose listen waits on its keep.
+    fn open_listen(&self) -> Option<LeftListen> {
+        let (t, heard, duration, session_id) = {
+            let p = self.player.borrow();
+            let (t, closed, dur) = p.prev.as_ref()?;
+            let heard = if p.loaded { p.heard() } else { *closed };
+            let duration = if *dur > 0.0 { Some(*dur) } else { t.duration_sec };
+            (t.clone(), heard, duration, p.session.as_ref().map(|s| s.id.clone()).unwrap_or_default())
+        };
+        let uid = self.account_uid();
+        if heard < 1.0 || !t.playable() || uid.is_empty() {
+            return None;
+        }
+        let outcome = listen_outcome(heard, duration, false, true);
+        let body = self.listen_body(&t, heard, duration, outcome, &session_id);
+        Some(LeftListen { uid, listen: Owed::post("/api/track/listen", body, crate::offline::now_ms()) })
+    }
+
+    /// The window closed: where things were, with the listen in course,
+    /// which counts at the next start.
+    pub fn save_on_close(&self) {
+        self.close_listen();
+        self.save_snapshot();
+    }
+
+    /// What the queue playing came from, for its listens.
+    fn listen_context(&self) -> Option<&'static str> {
+        let p = self.player.borrow();
+        context_kind(p.from.as_ref(), p.playlist_id.as_deref())
+    }
+
+    /// Whose the plays and listens are: the account signed in, or the last
+    /// one, whose own songs still play with the session gone.
+    pub(crate) fn account_uid(&self) -> String {
+        self.settings.borrow().account.as_ref().map(|a| a.user_id.clone()).unwrap_or_default()
+    }
+
+    /// The plays and listens that couldn't go before, now that the server
+    /// answers (owed.rs).
+    pub fn send_owed(&self) {
+        let uid = self.account_uid();
+        if uid.is_empty() || !self.ui().global::<crate::Session>().get_signed_in() {
+            return;
+        }
+        rt().spawn(owed::send_all(self.api(), uid));
     }
 
     /// Load the queue's current track; `autoplay` false resumes paused.
@@ -945,9 +1042,9 @@ impl App {
         // a song that broke on reopening: what was heard of it counts
         {
             let mut p = self.player.borrow_mut();
-            let at = p.pending_seek.unwrap_or(0.0);
+            let heard = p.heard();
             match p.prev.as_mut() {
-                Some(prev) if prev.0.video_id == t.video_id => prev.1 = prev.1.max(at),
+                Some(prev) if prev.0.video_id == t.video_id => prev.1 = heard,
                 _ => p.prev = None,
             }
         }
@@ -994,9 +1091,9 @@ impl App {
                 p.playing = false;
                 p.loaded = false;
                 p.ended_naturally = true;
-                let d = p.duration;
+                let heard = p.heard();
                 if let Some(prev) = p.prev.as_mut() {
-                    prev.1 = d;
+                    prev.1 = heard;
                 }
                 p.pending_seek = None;
             }
@@ -1013,9 +1110,9 @@ impl App {
         {
             let mut p = self.player.borrow_mut();
             p.ended_naturally = true;
-            let d = p.duration;
+            let heard = p.heard();
             if let Some(prev) = p.prev.as_mut() {
-                prev.1 = d;
+                prev.1 = heard;
             }
             p.loaded = false;
         }
@@ -1045,8 +1142,9 @@ impl App {
             p.loaded = false;
             p.track = None;
             p.ended_naturally = false;
+            let heard = p.heard();
             if let Some(prev) = p.prev.as_mut() {
-                prev.1 = at;
+                prev.1 = heard;
             }
         }
         self.report_previous();
@@ -1140,7 +1238,7 @@ impl App {
             let at = self.position();
             let mut p = self.player.borrow_mut();
             if let Some(cur) = p.queue.current().cloned() {
-                p.prev = Some((cur, at, p.duration));
+                p.prev = Some((cur, 0.0, p.duration));
                 p.heard_adjust = -at;
                 p.listened_ms = 0;
                 p.play_recorded = false;
@@ -1338,7 +1436,7 @@ impl App {
             };
             if ended {
                 self.ui().global::<Player>().set_loading(false);
-                self.toast_info(&self.t("player.offlineStopped"));
+                self.toast_info(&self.t("desktop.player.offlineStopped"));
                 self.player_changed();
                 self.tick();
             }
@@ -1482,18 +1580,26 @@ impl App {
         self.connect_cover_for(t);
         let key = crate::lists::key(t);
         let ui = self.ui();
-        // a saved song has its cover on disk, there with no connection
-        if let Some(local) = t.playable().then(|| crate::offline::cover_url(&t.video_id)).flatten() {
+        ui.global::<Player>().set_cover_big(SharedString::default());
+        // a saved song has its cover on disk, there with no connection; the
+        // big art takes the server's, bigger than the saved 544 px, while
+        // it's there
+        let local = t.playable().then(|| crate::offline::cover_url(&t.video_id)).flatten();
+        if let Some(local) = &local {
             ui.global::<Player>().set_cover(local.clone().into());
             if self.is_current(&key) {
-                *self.media_cover.borrow_mut() = local;
+                *self.media_cover.borrow_mut() = local.clone();
             }
-            return;
+            if ui.global::<Lists>().get_offline() || !ui.global::<crate::Session>().get_signed_in() {
+                return;
+            }
+        } else {
+            ui.global::<Player>().set_cover(t.thumbnail_url.clone().into());
+            if self.is_current(&key) {
+                *self.media_cover.borrow_mut() = t.thumbnail_url.clone();
+            }
         }
-        ui.global::<Player>().set_cover(t.thumbnail_url.clone().into());
-        if self.is_current(&key) {
-            *self.media_cover.borrow_mut() = t.thumbnail_url.clone();
-        }
+        let saved = local.is_some();
         let api = self.api();
         let id = t.video_id.clone();
         self.fetch(
@@ -1502,6 +1608,12 @@ impl App {
                 let shown = app.shown_track().is_some_and(|t| crate::lists::key(&t) == key);
                 let here = app.is_current(&key);
                 let Some(url) = r.ok().and_then(|v| v.get("cover_url").and_then(|u| u.as_str()).map(str::to_string)) else { return };
+                if saved {
+                    if shown && !app.ui().global::<Lists>().get_offline() {
+                        app.ui().global::<Player>().set_cover_big(url.into());
+                    }
+                    return;
+                }
                 if shown {
                     app.ui().global::<Player>().set_cover(url.clone().into());
                 }
@@ -1597,9 +1709,10 @@ impl App {
         };
         match due {
             Some(t) if t.playable() => {
-                let api = self.api();
+                // offline, it's kept and goes later with `ago_sec`
                 let body = json!({ "video_id": t.video_id, "codec": t.codec, "bitrate": t.bitrate });
-                rt().spawn(async move { api.call(reqwest::Method::POST, "/api/track/play", Some(body)).await });
+                let play = Owed::post("/api/track/play", body, crate::offline::now_ms());
+                rt().spawn(owed::deliver(self.api(), self.account_uid(), play));
             }
             // a preview isn't in the catalog, where a play has to point:
             // the server keeps the song and counts the play once it's in
@@ -1721,6 +1834,7 @@ impl App {
     pub fn save_snapshot(&self) {
         let Some(path) = snapshot_path() else { return };
         let position = self.position();
+        let listen = self.open_listen();
         let p = self.player.borrow();
         // Previews proxy a live YouTube URL: nothing stable to resume.
         let keep: Vec<usize> = (0..p.queue.tracks.len()).filter(|i| p.queue.tracks[*i].playable()).collect();
@@ -1747,6 +1861,7 @@ impl App {
                 Repeat::One => 2,
             },
             position: if cur_q.map(|q| p.queue.tracks[q].playable()).unwrap_or(false) { position } else { 0.0 },
+            listen,
         };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -1761,9 +1876,17 @@ impl App {
 
     /// Last session's queue, paused where it was left.
     fn restore_snapshot(self: &Rc<Self>) {
-        let Some(snap) = snapshot_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Snapshot>(&b).ok()) else {
+        let Some(mut snap) = snapshot_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Snapshot>(&b).ok()) else {
             return;
         };
+        // the last run's listen counts, for its account, once it can be sent;
+        // the state saved again below no longer has it
+        if let Some(left) = snap.listen.take() {
+            owed::keep(&left.uid, left.listen);
+            if snap.queue.is_empty() {
+                let _ = snapshot_path().map(std::fs::remove_file);
+            }
+        }
         if snap.queue.is_empty() {
             return;
         }
@@ -1793,6 +1916,43 @@ impl App {
             self.find_cover(&t);
         }
         self.sync_player();
+        self.save_snapshot();
+    }
+}
+
+/// The kind of queue a listen came from, by the names the web gives its
+/// play context (playContext.ts and its callers). None for a queue with
+/// no context of its own there (home, search, the library's lists).
+fn context_kind(from: Option<&Route>, playlist_id: Option<&str>) -> Option<&'static str> {
+    if playlist_id.is_some() {
+        return Some("playlist-recs");
+    }
+    let r = from?;
+    Some(match r.page.as_str() {
+        "liked" => "liked",
+        "playlist" | "explore-playlist" => "playlist",
+        "album" => "album",
+        "artist" => "artist",
+        "mix" => "mix",
+        "radio" => "radio",
+        "stats" => "stats",
+        // a saved copy plays as what it's a copy of
+        "offline" => match crate::offline::manifest::Kind::of(&r.arg) {
+            crate::offline::manifest::Kind::Liked => "liked",
+            crate::offline::manifest::Kind::Album => "album",
+            crate::offline::manifest::Kind::Playlist => "playlist",
+            crate::offline::manifest::Kind::Songs => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// How a listen went, by the seconds heard of it: one cut by another
+/// device taking over is never a skip.
+fn listen_outcome(heard: f64, duration: Option<f64>, ended: bool, interrupted: bool) -> &'static str {
+    match classify(heard, duration, ended) {
+        "skip" if interrupted => "partial",
+        o => o,
     }
 }
 
@@ -1820,6 +1980,46 @@ mod tests {
         let broken = ApiError { status: 500, message: "500: boom".into() };
         assert_eq!(tail_word::<model::QueueNext>(&Err(broken)), Tail::Failed);
         assert_eq!(tail_word(&Ok(model::QueueNext::default())), Tail::End);
+    }
+
+    #[test]
+    fn a_listen_says_what_its_queue_came_from() {
+        let r = |page: &str, arg: &str| Route { page: page.into(), arg: arg.into() };
+        assert_eq!(context_kind(Some(&r("playlist", "p1")), None), Some("playlist"));
+        assert_eq!(context_kind(Some(&r("playlist", "p1")), Some("p1")), Some("playlist-recs"));
+        assert_eq!(context_kind(Some(&r("album", "find\nX\nY")), None), Some("album"));
+        assert_eq!(context_kind(Some(&r("artist", "Rosalía")), None), Some("artist"));
+        assert_eq!(context_kind(Some(&r("mix", "m1")), None), Some("mix"));
+        assert_eq!(context_kind(Some(&r("liked", "")), None), Some("liked"));
+        assert_eq!(context_kind(Some(&r("offline", "liked")), None), Some("liked"));
+        assert_eq!(context_kind(Some(&r("offline", "album:x|y")), None), Some("album"));
+        assert_eq!(context_kind(Some(&r("offline", "songs")), None), None);
+        assert_eq!(context_kind(Some(&r("search", "q")), None), None);
+        assert_eq!(context_kind(None, None), None);
+    }
+
+    #[test]
+    fn the_listen_left_open_is_kept_with_the_state() {
+        let snap: Snapshot = serde_json::from_str(r#"{"queue": [], "position": 12.5}"#).unwrap();
+        assert!(snap.listen.is_none());
+        let left = LeftListen { uid: "u1".into(), listen: Owed::post("/api/track/listen", json!({ "video_id": "a", "listened_sec": 40 }), 5) };
+        let s = serde_json::to_string(&Snapshot { listen: Some(left), ..Default::default() }).unwrap();
+        let back: Snapshot = serde_json::from_str(&s).unwrap();
+        let l = back.listen.unwrap();
+        assert_eq!((l.uid.as_str(), l.listen.at, &l.listen.body["listened_sec"]), ("u1", 5, &json!(40)));
+        // cut by the app closing: not a skip
+        assert_eq!(listen_outcome(5.0, Some(200.0), false, true), "partial");
+    }
+
+    #[test]
+    fn a_listen_goes_by_what_was_heard() {
+        // 10 s heard after a seek to 3:00 of 3:20 is a skip, not near complete
+        let mut p = PlayerState { listened_ms: 10_000, ..Default::default() };
+        assert_eq!(listen_outcome(p.heard(), Some(200.0), false, false), "skip");
+        p.listened_ms = 185_500;
+        assert_eq!(listen_outcome(p.heard(), Some(200.0), false, false), "complete");
+        assert_eq!(listen_outcome(5.0, Some(200.0), false, true), "partial");
+        assert_eq!(listen_outcome(5.0, Some(200.0), true, false), "complete");
     }
 
     #[test]

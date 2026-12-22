@@ -10,9 +10,12 @@ import { AudioPlayerProvider } from '@/features/player/AudioPlayerProvider'
 import { AndroidAuto } from '@/features/player/AndroidAuto'
 import { OfflineProvider } from '@/features/offline/OfflineProvider'
 import { holdDownloads, resetDownloads, scheduleRefresh } from '@/features/tracks/downloads'
+import { FreshLibrary } from '@/features/tracks/likes'
+import { setSavedVideosAccount } from '@/features/video/savedVideos'
 import { setJobsChangedHandler } from '@/shared/api/client'
 import { finishedJobs } from '@/shared/api/jobWatch'
 import type { JobRow } from '@/shared/api/types'
+import { SendKept } from './SendKept'
 import { ToastProvider } from '@/shared/ui/ToastProvider'
 
 const queryClient = new QueryClient({
@@ -69,8 +72,15 @@ queryClient.getQueryCache().subscribe((e) => {
  *  out (an expired session too), they wait for the same one, as the player's
  *  queue does. */
 function ForgetOnAccountChange() {
-  const id = useAuth().user?.user_id ?? null
+  const auth = useAuth()
+  const id = auth.user?.user_id ?? null
+  // The saved videos follow the account whose downloads still play, which
+  // outlives an expired session.
+  const local = auth.local?.user_id ?? null
   const last = useRef(id)
+  useEffect(() => {
+    if (local) setSavedVideosAccount(local)
+  }, [local])
   useEffect(() => {
     if (!id) {
       holdDownloads(true)
@@ -92,6 +102,8 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <BrowserRouter>
         <AuthProvider>
           <ForgetOnAccountChange />
+          <SendKept />
+          <FreshLibrary />
           <OfflineProvider>
             {/* ToastProvider wraps the player so the player can surface toasts
                 (e.g. a track that fails to load). Children get both contexts. */}
