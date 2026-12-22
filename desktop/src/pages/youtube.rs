@@ -182,7 +182,9 @@ impl App {
         }
         self.yt_render();
         let api = self.api();
-        self.fetch(async move { api.post::<AuthUrl>("/api/youtube/link", json!({ "return": "app" })).await }, |app, r| {
+        // the page the browser ends on speaks the app's language
+        let body = json!({ "return": "app", "lang": self.lang() });
+        self.fetch(async move { api.post::<AuthUrl>("/api/youtube/link", body).await }, |app, r| {
             app.youtube.borrow_mut().connecting = false;
             match r {
                 Ok(a) if youtube::auth_url_ok(&a.url) => match open::that_detached(&a.url) {
