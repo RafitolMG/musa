@@ -72,8 +72,9 @@ pub struct PlayerState {
     /// Heard of this song, as the 20-second play counts it.
     pub(super) listened_ms: u64,
     pub(super) play_recorded: bool,
-    /// What its listen counts on top of where it got to: what was heard
-    /// before it came from another device, less where it came in.
+    /// What another device taking over is told was heard, on top of where
+    /// it got to: what was heard before it came from one, less where it came
+    /// in. The listen here goes by `listened_ms`.
     pub(super) heard_adjust: f64,
     /// Its listen was cut by another device taking over: not a skip.
     interrupted: bool,
@@ -139,6 +140,11 @@ impl PlayerState {
 
     pub fn duration(&self) -> f64 {
         self.duration
+    }
+
+    /// Seconds of this song heard (seeks add nothing), what its listen says.
+    pub(super) fn heard(&self) -> f64 {
+        self.listened_ms as f64 / 1000.0
     }
 }
 
@@ -701,29 +707,27 @@ impl App {
         self.player.borrow_mut().interrupted = false;
     }
 
-    /// The listen of the loaded song ends where it is now.
+    /// The listen of the loaded song ends here, with what was heard of it.
     pub(super) fn close_listen(&self) {
-        if !self.player.borrow().loaded {
+        let mut p = self.player.borrow_mut();
+        if !p.loaded {
             return;
         }
-        let at = self.position();
-        if let Some(prev) = self.player.borrow_mut().prev.as_mut() {
-            prev.1 = at;
+        let heard = p.heard();
+        if let Some(prev) = p.prev.as_mut() {
+            prev.1 = heard;
         }
     }
 
     fn send_previous(self: &Rc<Self>) -> Option<tokio::task::JoinHandle<crate::api::Result<serde_json::Value>>> {
         let prev = self.player.borrow_mut().prev.take();
-        let (t, listened, dur) = prev?;
-        let (ended, interrupted, adjust) = {
+        let (t, heard, dur) = prev?;
+        let (ended, interrupted) = {
             let p = self.player.borrow();
-            (p.ended_naturally, p.interrupted, p.heard_adjust)
+            (p.ended_naturally, p.interrupted)
         };
-        let listened = (listened + adjust).max(0.0);
-        let outcome = match classify(listened, if dur > 0.0 { Some(dur) } else { t.duration_sec }, ended) {
-            "skip" if interrupted => "partial",
-            o => o,
-        };
+        let duration = if dur > 0.0 { Some(dur) } else { t.duration_sec };
+        let outcome = listen_outcome(heard, duration, ended, interrupted);
         let session_id = {
             let mut p = self.player.borrow_mut();
             let s = p.session.get_or_insert_with(Session::new);
@@ -733,8 +737,8 @@ impl App {
         let api = self.api();
         let mut body = json!({
             "video_id": t.video_id,
-            "listened_sec": listened.round() as i64,
-            "duration_sec": if dur > 0.0 { Some(dur) } else { t.duration_sec },
+            "listened_sec": heard.round() as i64,
+            "duration_sec": duration,
             "outcome": outcome,
             "session_id": session_id,
         });
@@ -945,9 +949,9 @@ impl App {
         // a song that broke on reopening: what was heard of it counts
         {
             let mut p = self.player.borrow_mut();
-            let at = p.pending_seek.unwrap_or(0.0);
+            let heard = p.heard();
             match p.prev.as_mut() {
-                Some(prev) if prev.0.video_id == t.video_id => prev.1 = prev.1.max(at),
+                Some(prev) if prev.0.video_id == t.video_id => prev.1 = heard,
                 _ => p.prev = None,
             }
         }
@@ -994,9 +998,9 @@ impl App {
                 p.playing = false;
                 p.loaded = false;
                 p.ended_naturally = true;
-                let d = p.duration;
+                let heard = p.heard();
                 if let Some(prev) = p.prev.as_mut() {
-                    prev.1 = d;
+                    prev.1 = heard;
                 }
                 p.pending_seek = None;
             }
@@ -1013,9 +1017,9 @@ impl App {
         {
             let mut p = self.player.borrow_mut();
             p.ended_naturally = true;
-            let d = p.duration;
+            let heard = p.heard();
             if let Some(prev) = p.prev.as_mut() {
-                prev.1 = d;
+                prev.1 = heard;
             }
             p.loaded = false;
         }
@@ -1045,8 +1049,9 @@ impl App {
             p.loaded = false;
             p.track = None;
             p.ended_naturally = false;
+            let heard = p.heard();
             if let Some(prev) = p.prev.as_mut() {
-                prev.1 = at;
+                prev.1 = heard;
             }
         }
         self.report_previous();
@@ -1140,7 +1145,7 @@ impl App {
             let at = self.position();
             let mut p = self.player.borrow_mut();
             if let Some(cur) = p.queue.current().cloned() {
-                p.prev = Some((cur, at, p.duration));
+                p.prev = Some((cur, 0.0, p.duration));
                 p.heard_adjust = -at;
                 p.listened_ms = 0;
                 p.play_recorded = false;
@@ -1796,6 +1801,15 @@ impl App {
     }
 }
 
+/// How a listen went, by the seconds heard of it: one cut by another
+/// device taking over is never a skip.
+fn listen_outcome(heard: f64, duration: Option<f64>, ended: bool, interrupted: bool) -> &'static str {
+    match classify(heard, duration, ended) {
+        "skip" if interrupted => "partial",
+        o => o,
+    }
+}
+
 /// What the end of the queue says when nothing came to play after it.
 #[derive(PartialEq, Debug)]
 enum Tail {
@@ -1820,6 +1834,17 @@ mod tests {
         let broken = ApiError { status: 500, message: "500: boom".into() };
         assert_eq!(tail_word::<model::QueueNext>(&Err(broken)), Tail::Failed);
         assert_eq!(tail_word(&Ok(model::QueueNext::default())), Tail::End);
+    }
+
+    #[test]
+    fn a_listen_goes_by_what_was_heard() {
+        // 10 s heard after a seek to 3:00 of 3:20 is a skip, not near complete
+        let mut p = PlayerState { listened_ms: 10_000, ..Default::default() };
+        assert_eq!(listen_outcome(p.heard(), Some(200.0), false, false), "skip");
+        p.listened_ms = 185_500;
+        assert_eq!(listen_outcome(p.heard(), Some(200.0), false, false), "complete");
+        assert_eq!(listen_outcome(5.0, Some(200.0), false, true), "partial");
+        assert_eq!(listen_outcome(5.0, Some(200.0), true, false), "complete");
     }
 
     #[test]
