@@ -214,3 +214,12 @@ test('system tab shows extraction, cookies, database and disk', async ({ page })
   }
   await expect(main(page).getByRole('progressbar')).toBeVisible()
 })
+
+test('a tab that fails to load says so in the app language', async ({ page }) => {
+  await page.route('**/api/admin/system', (route) =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: 'boom' }) }),
+  )
+  await openAdmin(page, 'System')
+  await expect(main(page).getByText('The server failed. Try again.')).toBeVisible()
+  await expect(main(page).getByText(/500:/)).toHaveCount(0)
+})

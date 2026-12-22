@@ -152,7 +152,7 @@ export function useCapture() {
         setCommittedUrl(target)
         setPhase('ready')
       } else {
-        throw new Error('Unexpected /api/resolutions response.')
+        throw new Error(translate(getLang(), 'apiError.server'))
       }
     } catch (e) {
       setErrorMsg(errorText(e))

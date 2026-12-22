@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ListPlus, X } from 'lucide-react'
 import { api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import { useT } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
@@ -106,7 +107,7 @@ function SaveQueueButton({ onSaved }: { onSaved?: () => void }) {
       onSaved?.()
       navigate(playlistPath(id))
     },
-    onError: (e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }),
+    onError: (e) => toast({ message: errorText(e), variant: 'err' }),
   })
 
   if (real.length < 2) return null
