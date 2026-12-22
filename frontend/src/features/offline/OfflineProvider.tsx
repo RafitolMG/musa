@@ -236,6 +236,13 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     setOtherBytes(u ? othersSize(manifestRef.current, u) : 0)
   }, [])
 
+  /** What the hearts go by with no library from the server. */
+  const publishLiked = useCallback(() => {
+    const u = uidRef.current
+    const saved = u ? collectionTracks(manifestRef.current, collectionKey(u, 'liked')) : []
+    offlineIndex.setLiked(saved.map((e) => trackKey(e.video_id, e.codec, e.bitrate)))
+  }, [])
+
   /** Index and size for what the signed-in account downloaded. */
   const publish = useCallback(() => {
     const u = uidRef.current
@@ -252,8 +259,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         cover: e.coverFile ? { url: urlOf!(e.coverFile), file: e.coverFile } : null,
       })),
     )
+    publishLiked()
     recomputeBytes()
-  }, [recomputeBytes])
+  }, [recomputeBytes, publishLiked])
 
   // Serialize every manifest read-modify-write. download/remove both mutate
   // manifestRef and then writeManifest; running two at once let their writes
@@ -556,6 +564,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         return { failed: left, reason }
       } finally {
         recomputeBytes()
+        if (playlistId === 'liked') publishLiked()
         setActive((a) => {
           const next = { ...a }
           delete next[key]
@@ -563,7 +572,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         })
       }
     }),
-    [supported, recomputeBytes, runExclusive, listIO, saveTrackCover],
+    [supported, recomputeBytes, runExclusive, listIO, saveTrackCover, publishLiked],
   )
 
   const removeKeys = useCallback(

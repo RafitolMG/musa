@@ -1,5 +1,6 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { offlineIndex } from '@/features/offline/offlineIndex'
 import { api } from '@/shared/api/client'
 import type { LibraryItem, LibraryResponse } from '@/shared/api/types'
 import { t } from '@/shared/i18n'
@@ -33,10 +34,12 @@ export function useLibrary() {
 }
 
 /** Liked = in the caller's library ("owned"). `fallback` is the row's own
- *  is_owned flag, used until the library has loaded. */
+ *  is_owned flag, used until the library has loaded; with no library at all
+ *  (a start with no connection) the Liked Songs saved on the phone say too. */
 export function useIsLiked(k: Key, fallback = false): boolean {
   const { data } = useQuery(libraryQuery)
-  return data ? keySet(data).has(trackId(k)) : fallback
+  const saved = useSyncExternalStore(offlineIndex.subscribe, () => !data && offlineIndex.isLiked(k.video_id, k.codec, k.bitrate))
+  return data ? keySet(data).has(trackId(k)) : fallback || saved
 }
 
 const LIKE_KEY = ['track-like']

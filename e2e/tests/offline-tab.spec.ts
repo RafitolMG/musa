@@ -310,6 +310,21 @@ test('a saved song takes what the server says about it now', async ({ page }) =>
   await expect(trackRow(page, byId(id).title)).toContainText('Corrected Artist')
 })
 
+test('with no connection the hearts say what the saved Liked Songs hold', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/liked')
+  await saveOffline(page, '/playlists/pl-gym')
+  const gymIds = seedPlaylist('gym').track_ids
+  const likedOne = liked.find((t) => gymIds.includes(t.id))!
+  const other = byId(gymIds.find((id) => !liked.some((t) => t.id === id))!)
+  await fake.goOffline()
+  await restart(page)
+  // Gym's five fit on screen; the Offline tab's list is virtual.
+  await page.goto('/playlists/pl-gym')
+  await expect(trackRow(page, likedOne.title).getByRole('button', { name: 'Remove from Liked Songs' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(trackRow(page, other.title).getByRole('button', { name: 'Save to Liked Songs' })).toHaveAttribute('aria-pressed', 'false')
+})
+
 test('a song saved on the phone keeps its album', async ({ page }) => {
   const fake = await fakeNative(page)
   await saveOffline(page, '/playlists/pl-gym')
