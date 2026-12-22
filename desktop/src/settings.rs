@@ -2,6 +2,7 @@
 //! language, the accent, the session and the player's volume.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 pub const DEFAULT_SERVER: &str = "https://musa.rafitolmg.dev";
@@ -35,8 +36,10 @@ pub struct Settings {
     /// Library cards: 0 recent, 1 name, 2 count.
     #[serde(default)]
     pub library_sort: usize,
-    #[serde(default)]
-    pub recent_searches: Vec<String>,
+    /// From before these went by account (`by_account`): the first account
+    /// signed in takes them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recent_searches: Vec<String>,
     /// The new version whose notice was closed: it isn't shown again.
     #[serde(default)]
     pub update_dismissed: String,
@@ -45,14 +48,40 @@ pub struct Settings {
     pub voice: String,
     /// This install among the account's devices (MUSA Connect), made once.
     pub device_id: String,
-    /// The videos zone's invitation to connect a YouTube account was hidden.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    youtube_invite_hidden: bool,
+    /// What each account keeps here, by its user id.
     #[serde(default)]
+    pub by_account: HashMap<String, AccountPrefs>,
+}
+
+/// What's one account's own on this computer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct AccountPrefs {
+    pub recent_searches: Vec<String>,
+    /// The videos zone's invitation to connect a YouTube account was hidden.
     pub youtube_invite_hidden: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { server: DEFAULT_SERVER.into(), lang: "auto".into(), session: None, account: None, volume: 1.0, muted: false, liked_sort: 0, library_sort: 0, recent_searches: vec![], update_dismissed: String::new(), voice: "magenta".into(), device_id: String::new(), youtube_invite_hidden: false }
+        Settings {
+            server: DEFAULT_SERVER.into(),
+            lang: "auto".into(),
+            session: None,
+            account: None,
+            volume: 1.0,
+            muted: false,
+            liked_sort: 0,
+            library_sort: 0,
+            recent_searches: vec![],
+            update_dismissed: String::new(),
+            voice: "magenta".into(),
+            device_id: String::new(),
+            youtube_invite_hidden: false,
+            by_account: HashMap::new(),
+        }
     }
 }
 
@@ -103,7 +132,38 @@ impl Settings {
                 s.account = None;
             }
         }
+        s.adopt_shared();
         s
+    }
+
+    fn uid(&self) -> &str {
+        self.account.as_ref().map(|a| a.user_id.as_str()).unwrap_or_default()
+    }
+
+    /// The account's own: the one signed in, or the last one.
+    pub fn mine(&self) -> AccountPrefs {
+        self.by_account.get(self.uid()).cloned().unwrap_or_default()
+    }
+
+    /// To change the account's own.
+    pub fn mine_mut(&mut self) -> &mut AccountPrefs {
+        let uid = self.uid().to_string();
+        self.adopt_shared();
+        self.by_account.entry(uid).or_default()
+    }
+
+    /// What was everyone's goes to the account signed in now, once.
+    pub fn adopt_shared(&mut self) {
+        let uid = self.uid().to_string();
+        if uid.is_empty() || (self.recent_searches.is_empty() && !self.youtube_invite_hidden) {
+            return;
+        }
+        let mine = self.by_account.entry(uid).or_default();
+        if mine.recent_searches.is_empty() {
+            mine.recent_searches = std::mem::take(&mut self.recent_searches);
+        }
+        mine.youtube_invite_hidden |= std::mem::take(&mut self.youtube_invite_hidden);
+        self.recent_searches.clear();
     }
 
     pub fn save(&self) {
@@ -123,6 +183,26 @@ mod tests {
         assert_eq!(moved("https://ytdl.rafitolmg.dev/".into()), DEFAULT_SERVER);
         assert_eq!(moved("http://localhost:9877".into()), "http://localhost:9877");
         assert_eq!(moved(DEFAULT_SERVER.into()), DEFAULT_SERVER);
+    }
+
+    #[test]
+    fn searches_and_the_invite_go_by_account() {
+        let who = |id: &str| Some(crate::model::WhoAmI { user_id: id.into(), ..Default::default() });
+        let mut s: Settings = serde_json::from_str(r#"{"recent_searches": ["rosalía", "bad bunny"], "youtube_invite_hidden": true}"#).unwrap();
+        // the first account in takes what was shared
+        s.account = who("a");
+        s.adopt_shared();
+        assert_eq!(s.mine(), AccountPrefs { recent_searches: vec!["rosalía".into(), "bad bunny".into()], youtube_invite_hidden: true });
+        let saved = serde_json::to_value(&s).unwrap();
+        assert!(saved.get("recent_searches").is_none() && saved.get("youtube_invite_hidden").is_none());
+        // the next one starts with nothing of it
+        s.account = who("b");
+        assert_eq!(s.mine(), AccountPrefs::default());
+        s.mine_mut().recent_searches.push("c. tangana".into());
+        s.account = who("a");
+        assert_eq!(s.mine().recent_searches, ["rosalía", "bad bunny"]);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.by_account.len(), 2);
     }
 
     #[test]

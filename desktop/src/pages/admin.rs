@@ -85,6 +85,15 @@ struct Expiry {
     days_remaining: Option<i64>,
 }
 
+/// Listings YouTube turned away without cookies, asked again with them,
+/// since the server started; when the last one was (seconds since the epoch).
+#[derive(Deserialize, Default, Clone)]
+#[serde(default)]
+struct Fallbacks {
+    count: i64,
+    last_at: Option<f64>,
+}
+
 #[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 struct Cookies {
@@ -92,6 +101,7 @@ struct Cookies {
     source: String,
     error: Option<String>,
     expiry: Option<Expiry>,
+    listing_fallbacks: Option<Fallbacks>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -148,7 +158,9 @@ pub struct AdminState {
 }
 
 const MAINT: [(&str, &str); 3] = [
-    ("/api/admin/tracks/backfill-metadata?only_missing=true&overwrite_artist=true", "admin.backfill"),
+    // as the web: the artists tidied or fetched again aren't put back as the
+    // file's tags have them
+    ("/api/admin/tracks/backfill-metadata?only_missing=true", "admin.backfill"),
     ("/api/admin/tracks/normalize-artists", "admin.tidyArtists"),
     ("/api/admin/tracks/refetch-artists", "admin.refetchArtists"),
 ];
@@ -218,6 +230,15 @@ fn iso_of(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// How many, and when the last was.
+fn fallbacks_text(f: &Fallbacks, lang: &str) -> String {
+    let n = fmt::number(lang, f.count);
+    match f.last_at.filter(|_| f.count > 0) {
+        Some(at) => format!("{n} · {}", fmt::relative(lang, &iso_of(at as i64))),
+        None => n,
+    }
+}
+
 impl App {
     pub fn wire_admin(self: &Rc<Self>, ui: &AppWindow) {
         let g = ui.global::<Adm>();
@@ -252,7 +273,7 @@ impl App {
                         app.admin_reload();
                     }
                     Err(e) => {
-                        app.toast_error(&e.message);
+                        app.toast_error(&app.error_text(&e));
                         app.admin_render();
                     }
                 }
@@ -282,7 +303,7 @@ impl App {
                         app.admin_reload();
                     }
                     Err(e) => {
-                        app.toast_error(&e.message);
+                        app.toast_error(&app.error_text(&e));
                         app.admin_render();
                     }
                 }
@@ -379,7 +400,7 @@ impl App {
                         "system" => s.system = serde_json::from_value(v).ok(),
                         _ => s.overview = serde_json::from_value(v).ok(),
                     },
-                    Err(e) => s.error = e.message,
+                    Err(e) => s.error = app.error_text(&e),
                 }
             }
             if tab == "jobs" {
@@ -583,6 +604,9 @@ impl App {
                 };
                 cookie_rows.push(info(self.t("admin.expiry"), v, tone));
             }
+            if let Some(f) = &x.cookies.listing_fallbacks {
+                cookie_rows.push(info(self.t("admin.listingFallbacks"), fallbacks_text(f, &lang), if f.count > 0 { "warn" } else { "" }));
+            }
             let cookies = SysCard {
                 title: self.t("admin.cookies").into(),
                 icon: ui.global::<Icons>().get_cookie(),
@@ -639,6 +663,24 @@ mod tests {
         assert!(!outdated(&device(Some("desktop"), None), &latest));
         assert!(!outdated(&device(None, Some("1.0.0")), &latest));
         assert!(!outdated(&device(Some("desktop"), Some("1.0.0")), &Latest::default()));
+    }
+
+    #[test]
+    fn listing_fallbacks_read_as_a_count() {
+        let c: Cookies = serde_json::from_str(r#"{"configured": true, "source": "file", "listing_fallbacks": {"count": 0, "last_at": null}}"#).unwrap();
+        let f = c.listing_fallbacks.unwrap();
+        assert_eq!(fallbacks_text(&f, "en"), "0");
+        let c: Cookies = serde_json::from_str(r#"{"listing_fallbacks": {"count": 1234, "last_at": 1766400000.5}}"#).unwrap();
+        let text = fallbacks_text(&c.listing_fallbacks.unwrap(), "en");
+        assert!(text.starts_with("1,234 · "), "{text}");
+        // a server from before says nothing of them
+        assert!(serde_json::from_str::<Cookies>(r#"{"configured": false}"#).unwrap().listing_fallbacks.is_none());
+    }
+
+    #[test]
+    fn backfill_leaves_the_artists_alone() {
+        assert!(MAINT.iter().all(|(path, _)| !path.contains("overwrite_artist")));
+        assert!(MAINT[0].0.contains("only_missing=true"));
     }
 
     #[test]

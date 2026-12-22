@@ -316,29 +316,50 @@ component Overview inherits VerticalLayout {
     }
 }
 
+// They rewrite the whole catalog: the first click asks, the second runs;
+// the question goes away after 4 s
+component MaintRow inherits HorizontalLayout {
+    in property <Maint> m;
+    callback run();
+    property <bool> armed;
+    spacing: 12px;
+    VerticalLayout { alignment: start; padding-top: 2px; Icon { source: root.m.icon; size: 20px; tint: Theme.violet; } }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: start;
+        // wraps on a narrow card, like the hint under it
+        Text { min-height: 24px; vertical-alignment: center; text: root.m.title; font-size: 16px; font-weight: 600; color: Theme.ink-hi; wrap: word-wrap; }
+        Small { text: root.m.hint; color: Theme.ink-lo; }
+        if root.m.result != "": HorizontalLayout {
+            padding-top: 4px;
+            spacing: 6px;
+            alignment: start;
+            VerticalLayout { alignment: center; Icon { source: Icons.check-circle-2; size: 16px; tint: Theme.cool; } }
+            Text { height: 20px; vertical-alignment: center; text: root.m.result; font-size: 14px; color: Theme.cool; }
+        }
+    }
+    VerticalLayout {
+        alignment: start;
+        Button {
+            size: "sm";
+            variant: root.armed ? Variant.danger : Variant.secondary;
+            text: root.armed ? T.tr("admin.confirmRun") : T.tr("admin.run");
+            busy: root.m.busy;
+            clicked => {
+                if !root.armed { root.armed = true; return; }
+                root.armed = false;
+                root.run();
+            }
+        }
+    }
+    Timer { interval: 4s; running: root.armed; triggered => { root.armed = false; } }
+}
+
 component Maintenance inherits Panel {
     Heading { text: T.tr("admin.maintenance"); }
     VerticalLayout {
         spacing: 12px;
-        for m[i] in Adm.maint: HorizontalLayout {
-            spacing: 12px;
-            VerticalLayout { alignment: start; padding-top: 2px; Icon { source: m.icon; size: 20px; tint: Theme.violet; } }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: start;
-                // wraps on a narrow card, like the hint under it
-                Text { min-height: 24px; vertical-alignment: center; text: m.title; font-size: 16px; font-weight: 600; color: Theme.ink-hi; wrap: word-wrap; }
-                Small { text: m.hint; color: Theme.ink-lo; }
-                if m.result != "": HorizontalLayout {
-                    padding-top: 4px;
-                    spacing: 6px;
-                    alignment: start;
-                    VerticalLayout { alignment: center; Icon { source: Icons.check-circle-2; size: 16px; tint: Theme.cool; } }
-                    Text { height: 20px; vertical-alignment: center; text: m.result; font-size: 14px; color: Theme.cool; }
-                }
-            }
-            VerticalLayout { alignment: start; Button { size: "sm"; text: T.tr("admin.run"); busy: m.busy; clicked => { Adm.run(i); } } }
-        }
+        for m[i] in Adm.maint: MaintRow { m: m; run => { Adm.run(i); } }
     }
 }
 

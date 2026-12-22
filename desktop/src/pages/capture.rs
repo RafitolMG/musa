@@ -75,6 +75,11 @@ fn normalize(s: &str) -> String {
     if v.to_lowercase().starts_with("http://") || v.to_lowercase().starts_with("https://") { v.to_string() } else { format!("https://{v}") }
 }
 
+/// A link's `list=`.
+fn list_of(u: &str) -> Option<String> {
+    url::Url::parse(u).ok()?.query_pairs().find(|(k, _)| k == "list").map(|(_, v)| v.into_owned())
+}
+
 fn video_id_of(u: &str) -> Option<String> {
     let u = url::Url::parse(u).ok()?;
     if u.host_str()?.ends_with("youtu.be") {
@@ -158,7 +163,7 @@ impl App {
             let api = app.api();
             app.fetch(async move { api.call(reqwest::Method::POST, &format!("/api/jobs/{}/cancel", api::enc(&id)), None).await }, |app, r| {
                 if let Err(e) = r {
-                    app.cap.borrow_mut().error = e.message;
+                    app.cap.borrow_mut().error = app.error_text(&e);
                 }
             });
         });
@@ -219,11 +224,11 @@ impl App {
                         c.phase = "ready";
                     }
                     Ok(_) => {
-                        c.error = "Unexpected /api/resolutions response.".into();
+                        c.error = app.t("common.loadError");
                         c.phase = "error";
                     }
                     Err(e) => {
-                        c.error = e.message;
+                        c.error = app.error_text(&e);
                         c.phase = "error";
                     }
                 }
@@ -347,7 +352,11 @@ impl App {
             let c = self.cap.borrow();
             if c.is_playlist {
                 let q = if c.zip { c.zip_quality.clone() } else { "mp3-320".into() };
-                (c.url.clone(), json!({ "url": c.url, "quality": q, "as_file": c.zip }), "/api/download-playlist")
+                let mut body = json!({ "url": c.url, "quality": q, "as_file": c.zip });
+                if let Some(k) = list_of(&c.url).and_then(|id| crate::pages::import::liked_list_name(&id)) {
+                    body["name"] = json!(self.t(k));
+                }
+                (c.url.clone(), body, "/api/download-playlist")
             } else if let Some(q) = &c.audio {
                 let code = if c.to_file { q.clone() } else { "mp3-320".into() };
                 (c.url.clone(), json!({ "url": c.url, "format_code": code, "as_file": c.to_file }), "/api/download")
@@ -378,8 +387,8 @@ impl App {
                     app.cap_follow(&id, gen);
                     app.poll_jobs();
                 }
-                Ok(None) => app.cap_failed(gen, "Unexpected response.".into()),
-                Err(e) => app.cap_failed(gen, e.message),
+                Ok(None) => app.cap_failed(gen, app.t("common.error")),
+                Err(e) => app.cap_failed(gen, app.error_text(&e)),
             }
         });
     }
@@ -510,7 +519,7 @@ impl App {
                     end = true;
                     c.status = "error".into();
                     // the server's message is in English only
-                    c.error = if s(ev, "reason").as_deref() == Some("not_music") { self.t("capture.notMusic") } else { s(ev, "message").unwrap_or_default() };
+                    c.error = api::event_says(&self.lang(), &s(ev, "reason").unwrap_or_default(), &s(ev, "message").unwrap_or_default());
                     c.phase = "error";
                 }
                 "cancelled" => {
@@ -628,7 +637,14 @@ async fn download_to(mut res: reqwest::Response, path: &std::path::Path) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use super::download_to;
+    use super::{download_to, list_of};
+
+    #[test]
+    fn a_links_list() {
+        assert_eq!(list_of("https://www.youtube.com/playlist?list=LL").as_deref(), Some("LL"));
+        assert_eq!(list_of("https://music.youtube.com/watch?v=abc&list=LM").as_deref(), Some("LM"));
+        assert_eq!(list_of("https://youtu.be/abc"), None);
+    }
     use std::io::{Read, Write};
 
     /// Serves one response, `head` then `body`, and hangs up.

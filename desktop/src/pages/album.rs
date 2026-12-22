@@ -175,7 +175,7 @@ impl App {
         if !loading && detail.is_none() && owned.is_empty() {
             g.set_loading(false);
             g.set_error(self.t("common.notFound").into());
-            g.set_error_hint(err.map(|e| e.message).unwrap_or_default().into());
+            g.set_error_hint(err.map(|e| self.error_hint(&e)).unwrap_or_default().into());
             return;
         }
         g.set_title(title.clone().into());

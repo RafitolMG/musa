@@ -136,6 +136,9 @@ pub struct App {
     /// What the OS controls last got (track key | cover), to send it once.
     pub media_key: RefCell<String>,
     pub media_cover: RefCell<String>,
+    /// A video frame's art for the system's controls, cut square: the
+    /// frame's URL and the file's (empty while it's made).
+    pub media_square: RefCell<(String, String)>,
     pub menu: RefCell<crate::menu::MenuState>,
     pub downloads: RefCell<crate::downloads::Downloads>,
     pub coll: RefCell<crate::pages::collection::CollState>,
@@ -163,6 +166,9 @@ pub struct App {
     /// In without the server's word on the session (it couldn't be reached):
     /// `signed_in` is still owed.
     signed_in_blind: Cell<bool>,
+    /// Goes up when the account changes: `fetch` drops what comes back for
+    /// the one before.
+    account_gen: Cell<u64>,
     /// While offline: the next look for the server, and how many went unanswered.
     reconnect: RefCell<Option<slint::Timer>>,
     reconnect_tries: Cell<usize>,
@@ -170,6 +176,10 @@ pub struct App {
     /// When coming back last reloaded the page: a page whose own load
     /// takes the server down again isn't reloaded over and over.
     reconnect_reload: Cell<Option<std::time::Instant>>,
+    /// When the library was last asked for, and the clock that asks again
+    /// while the window has the focus: likes made on another device show.
+    library_at: Cell<Option<std::time::Instant>>,
+    library_clock: RefCell<Option<slint::Timer>>,
     /// Home's sources that failed last time: recent, mixes.
     pub home_failed: Cell<[bool; 2]>,
 }
@@ -211,6 +221,7 @@ impl App {
             media: RefCell::new(None),
             media_key: RefCell::default(),
             media_cover: RefCell::default(),
+            media_square: RefCell::default(),
             menu: RefCell::default(),
             downloads: RefCell::default(),
             coll: RefCell::default(),
@@ -233,10 +244,13 @@ impl App {
             toast_actions: RefCell::default(),
             toast_clocks: RefCell::default(),
             signed_in_blind: Cell::new(false),
+            account_gen: Cell::new(0),
             reconnect: RefCell::new(None),
             reconnect_tries: Cell::new(0),
             reconnecting: Cell::new(false),
             reconnect_reload: Cell::new(None),
+            library_at: Cell::new(None),
+            library_clock: RefCell::default(),
             home_failed: Cell::new([false; 2]),
         });
         ui.global::<T>().set_lang(lang.into());
@@ -279,6 +293,7 @@ impl App {
         done: impl FnOnce(&Rc<App>, api::Result<T>) + 'static,
     ) {
         let app = self.clone();
+        let gen = self.account_gen.get();
         let _ = slint::spawn_local(async move {
             let r = match rt().spawn(fut).await {
                 Ok(r) => r,
@@ -292,6 +307,10 @@ impl App {
                 } else {
                     app.set_offline(false);
                 }
+            }
+            // the last account's: nothing of it belongs on this one's pages
+            if app.account_gen.get() != gen {
+                return;
             }
             done(&app, r);
         });
@@ -425,8 +444,25 @@ impl App {
             // was known of the account; pages say they can't load, and the
             // server is asked again until it answers.
             Err(e) if has_session && (e.offline() || e.unavailable()) => app.signed_in_offline(),
+            Err(e) if e.status == 401 => app.session_expired(),
             Err(_) => app.signed_out(),
         });
+    }
+
+    /// The server no longer takes the session (it ran out or was revoked):
+    /// it's dropped, so the next start with no connection doesn't open as
+    /// that account, and the login comes up. The account stays the last one
+    /// here: its downloads still play from their files.
+    fn session_expired(self: &Rc<Self>) {
+        let had = self.settings.borrow_mut().session.take().is_some();
+        if had {
+            self.settings.borrow().save();
+        }
+        let server = self.settings.borrow().server.clone();
+        let api = Api::new(&server, None);
+        self.covers.set_api(api.clone());
+        *self.api.borrow_mut() = api;
+        self.signed_out();
     }
 
     fn signed_in_offline(self: &Rc<Self>) {
@@ -444,6 +480,7 @@ impl App {
         self.go("home", "");
         // what was saved here plays with no connection
         let uid = account.map(|a| a.user_id).unwrap_or_default();
+        crate::videos::adopt_shared(&uid);
         self.offline_open(&uid);
     }
 
@@ -459,11 +496,14 @@ impl App {
                 self.covers.retry_failed();
                 self.player.borrow_mut().dry_at = None;
                 self.offline_resume();
+                self.send_owed();
             }
             self.reconnect.borrow_mut().take();
             self.reconnect_tries.set(0);
             return;
         }
+        // a saved song's art from its file again
+        self.ui().global::<Player>().set_cover_big(SharedString::default());
         if self.reconnect.borrow().is_some() {
             return;
         }
@@ -504,7 +544,7 @@ impl App {
                         }
                     }
                 }
-                Err(e) if e.status == 401 => app.signed_out(),
+                Err(e) if e.status == 401 => app.session_expired(),
                 // the session is still to be filled in: whatever the
                 // answer, it's asked again in a while
                 Err(e) if e.offline() || e.unavailable() || app.signed_in_blind.get() => {
@@ -531,10 +571,10 @@ impl App {
 
     fn begin_session(self: &Rc<Self>, me: model::WhoAmI) {
         // someone else on this computer: nothing of the last one's stays
-        let last = self.settings.borrow().account.as_ref().map(|a| a.username.clone());
-        if last.is_some_and(|u| u != me.username) {
-            // what the last one was hearing isn't this one's to count
-            self.forget_listen();
+        let last = self.settings.borrow().account.clone();
+        if last.is_some_and(|a| !same_account(&a, &me)) {
+            // what the last one was hearing counts for them, when they're back
+            self.owe_listen();
             self.connect_stop();
             self.reset_account();
         }
@@ -542,13 +582,16 @@ impl App {
         self.show_account(&me);
         let ui = self.ui();
         let g = ui.global::<Session>();
-        // Where the account is edited: HomeAuth's own page.
+        // Where the account is edited: HomeAuth's own page, for this user
+        // (the browser may be signed in to HomeAuth as someone else).
         let api = self.api();
         let w = self.ui.clone();
+        let uid = me.user_id.clone();
         let _ = slint::spawn_local(async move {
             if let Ok(Ok(cfg)) = rt().spawn(async move { api.auth_config().await }).await {
                 if let Some(u) = w.upgrade() {
-                    u.global::<Session>().set_account_url(cfg.account_url.unwrap_or_default().into());
+                    let url = cfg.account_url.map(|a| for_user(&a, &uid)).unwrap_or_default();
+                    u.global::<Session>().set_account_url(url.into());
                 }
             }
         });
@@ -565,10 +608,13 @@ impl App {
                 s.session = session;
             }
             s.account = Some(me);
+            s.adopt_shared();
             s.save();
         }
+        crate::videos::adopt_shared(&uid);
         self.offline_open(&uid);
         self.report_version();
+        self.send_owed();
         self.refresh_lists();
         self.refresh_library();
         if self.downloads.borrow().by_video.values().any(|d| d.phase == 1) {
@@ -597,6 +643,7 @@ impl App {
 
     /// Your library: what's liked.
     pub fn refresh_library(self: &Rc<Self>) {
+        self.library_at.set(Some(std::time::Instant::now()));
         let api = self.api();
         self.fetch(async move { api.library().await }, |app, r| {
             if let Ok(lib) = r {
@@ -613,6 +660,34 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The window has the focus (or lost it): the library is asked for
+    /// again on coming back, and every few minutes while it's here, never
+    /// closer together than a minute.
+    fn focus_changed(self: &Rc<Self>, focused: bool) {
+        if !focused {
+            self.library_clock.borrow_mut().take();
+            return;
+        }
+        self.yt_focused();
+        self.library_if_due();
+        let timer = slint::Timer::default();
+        let app = Rc::downgrade(self);
+        timer.start(slint::TimerMode::Repeated, LIBRARY_EVERY, move || {
+            if let Some(app) = app.upgrade() {
+                app.library_if_due();
+            }
+        });
+        *self.library_clock.borrow_mut() = Some(timer);
+    }
+
+    fn library_if_due(self: &Rc<Self>) {
+        let ui = self.ui();
+        let ready = ui.global::<Session>().get_signed_in() && !ui.global::<Lists>().get_offline() && !self.signed_in_blind.get();
+        if ready && library_due(self.library_at.get(), std::time::Instant::now()) {
+            self.refresh_library();
+        }
     }
 
     pub fn is_liked(&self, t: &Track) -> bool {
@@ -636,18 +711,29 @@ impl App {
         self.set_offline(false);
         self.yt_reset();
         // Nothing to ask the server for until someone signs in. The queue
-        // stays, paused where it was, for when the session comes back.
+        // stays, paused where it was, for when the session comes back; a
+        // song from its file plays on, the last account's own.
         self.downloads.borrow_mut().stop_polling();
-        if was_in {
+        if was_in && !(self.can_play_local() && self.playing_from_disk()) {
             self.pause_for_login();
+        } else if was_in {
+            self.save_snapshot();
         }
+        // the last account's downloads, which play without a session
+        let last = self.settings.borrow().account.as_ref().map(|a| a.user_id.clone());
+        if let Some(uid) = last {
+            self.offline_open(&uid);
+        }
+        self.media_sync();
         self.connect_stop();
         let api = self.api();
         let w = self.ui.clone();
         let _ = slint::spawn_local(async move {
             if let Ok(Ok(cfg)) = rt().spawn(async move { api.auth_config().await }).await {
                 if let Some(u) = w.upgrade() {
-                    u.global::<Session>().set_register_url(cfg.register_url.unwrap_or_default().into());
+                    let g = u.global::<Session>();
+                    g.set_register_url(cfg.register_url.unwrap_or_default().into());
+                    g.set_forgot_url(cfg.forgot_url.unwrap_or_default().into());
                 }
             }
         });
@@ -677,9 +763,9 @@ impl App {
                         app.t("login.failed")
                     }
                     Login::Unreachable => app.t("login.unreachable"),
-                    Login::TooMany => app.t("login.tooMany"),
+                    Login::TooMany => app.t("desktop.login.tooMany"),
                     Login::Other if e.detail().is_empty() => app.t("login.error"),
-                    Login::Other => e.detail().to_string(),
+                    Login::Other => app.error_text(&e),
                 };
                 g.set_error(msg.into());
             }
@@ -714,7 +800,9 @@ impl App {
     /// queue, downloads, lists and pages. Gone on sign-out, and when someone
     /// else signs in.
     fn reset_account(self: &Rc<Self>) {
+        self.account_gen.set(self.account_gen.get() + 1);
         self.stop_player();
+        self.new_listening_session();
         self.save_snapshot();
         // the songs saved here stay, for when that account is back
         self.offline_close();
@@ -732,8 +820,12 @@ impl App {
         *self.import.borrow_mut() = Default::default();
         *self.stats.borrow_mut() = Default::default();
         *self.admin.borrow_mut() = Default::default();
+        *self.prefs.borrow_mut() = Default::default();
         *self.search.borrow_mut() = Default::default();
-        // the videos zone is the account's; the videos saved here aren't
+        // the genres say how many of each are yours
+        *self.explore.borrow_mut() = None;
+        // the videos zone is the account's, and so is the list of the
+        // videos saved here (the files stay)
         self.videos.borrow_mut().forget_account();
         self.yt_reset();
         let ui = self.ui();
@@ -754,6 +846,7 @@ impl App {
         h.set_activity(ModelRc::default());
         h.set_suggestions(ModelRc::default());
         h.set_suggestions_loading(true);
+        h.set_genres(ModelRc::default());
     }
 
     /// The sidebar's playlists and the liked count.
@@ -816,13 +909,24 @@ impl App {
             self.set_offline(true);
         } else if e.status == 401 {
             if self.ui().global::<Session>().get_signed_in() {
-                self.signed_out();
+                self.session_expired();
             }
         } else if e.status == api::UNREADABLE {
             self.toast_error(&self.t("common.loadError"));
         } else {
-            self.toast_error(&e.message);
+            self.toast_error(&self.error_text(e));
         }
+    }
+
+    /// A failed request in the person's words (`ApiError::says`).
+    pub fn error_text(&self, e: &ApiError) -> String {
+        e.says(&self.lang())
+    }
+
+    /// The line under a page that couldn't load: none when it would only
+    /// say the title again.
+    pub fn error_hint(&self, e: &ApiError) -> String {
+        if e.status == 404 { String::new() } else { self.error_text(e) }
     }
 
     // ── navigation ──
@@ -848,11 +952,11 @@ impl App {
         ui.window().on_winit_window_event(move |_, ev| {
             // back in the window: from the browser, maybe, with a YouTube
             // account just linked (asked after this event is through)
-            if let WindowEvent::Focused(true) = ev {
+            if let WindowEvent::Focused(focused) = *ev {
                 let app = app.clone();
                 slint::Timer::single_shot(std::time::Duration::ZERO, move || {
                     if let Some(app) = app.upgrade() {
-                        app.yt_focused();
+                        app.focus_changed(focused);
                     }
                 });
                 return EventResult::Propagate;
@@ -1320,6 +1424,35 @@ fn login_failure(e: &ApiError) -> Login {
     }
 }
 
+/// How often the library is asked for while the window has the focus, and
+/// the least time between two asks.
+const LIBRARY_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+const LIBRARY_GAP: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn library_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= LIBRARY_GAP)
+}
+
+/// Accounts go by id: a username can be changed in HomeAuth. One saved
+/// before the id was kept goes by its username.
+fn same_account(last: &model::WhoAmI, me: &model::WhoAmI) -> bool {
+    if last.user_id.is_empty() || me.user_id.is_empty() { last.username == me.username } else { last.user_id == me.user_id }
+}
+
+/// One of HomeAuth's pages for this user: told who MUSA sent (MUSA's user
+/// id is HomeAuth's), it offers to switch rather than show another account
+/// the browser is signed in to (homeAuthUrl.ts). Older HomeAuth builds
+/// ignore it.
+fn for_user(url: &str, user_id: &str) -> String {
+    let Ok(mut u) = url::Url::parse(url) else { return url.to_string() };
+    if user_id.is_empty() {
+        return url.to_string();
+    }
+    let rest: Vec<(String, String)> = u.query_pairs().filter(|(k, _)| k != "user").map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    u.query_pairs_mut().clear().extend_pairs(rest).append_pair("user", user_id);
+    u.to_string()
+}
+
 pub fn playlist_card(p: &model::PlaylistSummary) -> PlaylistCard {
     PlaylistCard {
         id: p.id.clone().into(),
@@ -1352,6 +1485,32 @@ mod tests {
         assert_eq!(login_failure(&e(0, "connection refused")), Login::Unreachable);
         assert_eq!(login_failure(&e(429, "429: too many attempts")), Login::TooMany);
         assert_eq!(login_failure(&e(400, "400: bad request")), Login::Other);
+    }
+
+    #[test]
+    fn the_library_isnt_asked_for_in_bursts() {
+        let t0 = std::time::Instant::now();
+        assert!(library_due(None, t0));
+        assert!(!library_due(Some(t0), t0 + std::time::Duration::from_secs(20)));
+        assert!(library_due(Some(t0), t0 + LIBRARY_GAP));
+        assert!(library_due(Some(t0), t0 + LIBRARY_EVERY));
+    }
+
+    #[test]
+    fn an_account_is_told_by_its_id() {
+        let who = |id: &str, name: &str| model::WhoAmI { user_id: id.into(), username: name.into(), ..Default::default() };
+        assert!(same_account(&who("u1", "ana"), &who("u1", "ana.g")));
+        assert!(!same_account(&who("u1", "ana"), &who("u2", "ana")));
+        assert!(same_account(&who("", "ana"), &who("u1", "ana")));
+        assert!(!same_account(&who("", "ana"), &who("u2", "bea")));
+    }
+
+    #[test]
+    fn homeauths_pages_name_the_user() {
+        assert_eq!(for_user("https://auth.example/account", "u-1"), "https://auth.example/account?user=u-1");
+        assert_eq!(for_user("https://auth.example/account?tab=x&user=old", "u 2"), "https://auth.example/account?tab=x&user=u+2");
+        assert_eq!(for_user("not a url", "u-1"), "not a url");
+        assert_eq!(for_user("https://auth.example/account", ""), "https://auth.example/account");
     }
 
     #[test]

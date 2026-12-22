@@ -111,6 +111,20 @@ mod tests {
     }
 
     #[test]
+    fn no_desktop_string_is_hidden_by_a_web_one() {
+        // the web's dictionary is read first: a desktop key it also has with
+        // other words would never show
+        for lang in ["es", "en"] {
+            for (k, v) in super::extra(lang) {
+                if let Some(web) = super::dict(lang).get(k) {
+                    assert_eq!(web, v, "{lang} {k}: move it to desktop.*");
+                }
+            }
+        }
+        assert_eq!(t("es", "desktop.player.offlineStopped", &[]), "Sin conexión: la cola termina aquí");
+    }
+
+    #[test]
     fn the_queue_that_couldnt_go_on_has_its_words() {
         assert_eq!(t("es", "player.radioFailed", &[]), "No se ha podido continuar la cola");
         assert_eq!(t("en", "player.radioFailed", &[]), "Couldn't continue the queue");

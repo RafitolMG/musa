@@ -65,8 +65,10 @@ impl App {
 
     /// Nothing of the last account's link stays, nor its watch.
     pub fn yt_reset(self: &Rc<Self>) {
-        // taken out before it drops: the clock may be the one running this
+        // taken out before it drops: the clock may be the one running this;
+        // its count goes on, so an answer still on its way is known as old
         let old = std::mem::take(&mut *self.youtube.borrow_mut());
+        self.youtube.borrow_mut().gen = old.gen + 1;
         drop(old);
         let ui = self.ui();
         let g = ui.global::<YtLink>();
@@ -182,7 +184,9 @@ impl App {
         }
         self.yt_render();
         let api = self.api();
-        self.fetch(async move { api.post::<AuthUrl>("/api/youtube/link", json!({ "return": "app" })).await }, |app, r| {
+        // the page the browser ends on speaks the app's language
+        let body = json!({ "return": "app", "lang": self.lang() });
+        self.fetch(async move { api.post::<AuthUrl>("/api/youtube/link", body).await }, |app, r| {
             app.youtube.borrow_mut().connecting = false;
             match r {
                 Ok(a) if youtube::auth_url_ok(&a.url) => match open::that_detached(&a.url) {
@@ -300,7 +304,7 @@ impl App {
                 Err(e) if e.offline() || e.unavailable() || e.status == 401 => app.api_error(&e),
                 Err(e) => {
                     eprintln!("youtube sync: {e}");
-                    app.toast_error(&app.t("youtube.syncFailed"));
+                    app.toast_error(&app.t("desktop.youtube.syncFailed"));
                     // 409, 404: not linked, or not set up, any more
                     app.yt_load();
                 }

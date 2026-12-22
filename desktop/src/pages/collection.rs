@@ -495,7 +495,7 @@ impl App {
         g.set_loading(false);
         g.set_error(self.t("common.loadError").into());
         let liked = self.coll.borrow().route.as_ref().map(|r| r.page == "liked").unwrap_or(false);
-        g.set_error_hint(if liked { String::new() } else { e.message.clone() }.into());
+        g.set_error_hint(if liked { String::new() } else { self.error_hint(e) }.into());
         if e.status == 401 {
             self.api_error(e);
         }
