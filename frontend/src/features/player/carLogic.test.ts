@@ -116,6 +116,8 @@ test('a bare id plays as a preview', () => {
 test('library and own playlists map to the car lists built from them', () => {
   assert.ok(carListsFor(['library'])?.includes('list|liked'))
   assert.deepEqual(carListsFor(['playlists', 'mine']), ['home', 'playlists'])
+  // Others' public lists are in the playlists folder, not on Home.
+  assert.deepEqual(carListsFor(['playlists', 'all']), ['playlists'])
   assert.equal(carListsFor(['playlists', 'public']), null)
   assert.equal(carListsFor(['recent']), null)
   assert.deepEqual(carListsFor(['playlist', 'pl 1']), ['list|pl:pl%201'])

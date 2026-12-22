@@ -84,6 +84,13 @@ const playlistsQuery = {
   queryFn: () => api.playlists({ owner: 'me' }),
   staleTime: 60_000,
 }
+// The same as Library › Playlists, for the public ones of others.
+const allPlaylistsQuery = {
+  queryKey: ['playlists', 'all'],
+  queryFn: () => api.playlists(),
+  staleTime: 60_000,
+}
+const othersPublic = (r: { items: PlaylistSummary[] } | null) => (r?.items ?? []).filter((p) => !p.is_owner && p.visibility === 'public')
 // Same keys as the pages, so the car and the app share what they've loaded.
 const suggestionsQuery = {
   queryKey: ['catalog-suggestions', 0],
@@ -520,14 +527,16 @@ function libraryRows({ t, offline }: Deps): CarItem[] {
 async function playlists(deps: Deps): Promise<CarItem[]> {
   const { qc, t } = deps
   try {
-    const [lists, liked] = await Promise.all([
+    const [lists, liked, all] = await Promise.all([
       carFetch(qc, playlistsQuery),
       carFetch(qc, libraryQuery).catch(() => null),
+      carFetch(qc, allPlaylistsQuery).catch(() => null),
     ])
     return [
       likedItem(t, liked?.items ?? null, lists.liked_count ?? 0),
       ...lists.items.filter((p) => p.is_owner).map((p) => playlistItem(t, p)),
-    ]
+      ...othersPublic(all).map((p) => inGroup(t('library.publicPlaylists'))(playlistItem(t, p))),
+    ].slice(0, MAX_ITEMS)
   } catch (e) {
     const offline = downloads(deps).slice(1)
     if (!offline.length) throw e
@@ -603,10 +612,20 @@ async function search(query: string, deps: Deps): Promise<CarItem[]> {
   const q = query.trim()
   if (!q || !deps.signedIn) return []
   const needle = q.toLocaleLowerCase()
-  const [lists, found] = await Promise.allSettled([carFetch(qc, playlistsQuery, SEARCH_MS), searchSongs(q, deps)])
-  const named = (lists.status === 'fulfilled' ? lists.value.items : [])
-    .filter((p) => p.is_owner && p.name.toLocaleLowerCase().includes(needle))
-    .map((p) => inGroup(t('library.playlists'), 'grid')(playlistItem(t, p)))
+  const [lists, all, found] = await Promise.allSettled([
+    carFetch(qc, playlistsQuery, SEARCH_MS),
+    carFetch(qc, allPlaylistsQuery, SEARCH_MS),
+    searchSongs(q, deps),
+  ])
+  const matches = (p: PlaylistSummary) => p.name.toLocaleLowerCase().includes(needle)
+  const named = [
+    ...(lists.status === 'fulfilled' ? lists.value.items : [])
+      .filter((p) => p.is_owner && matches(p))
+      .map((p) => inGroup(t('library.playlists'), 'grid')(playlistItem(t, p))),
+    ...othersPublic(all.status === 'fulfilled' ? all.value : null)
+      .filter(matches)
+      .map((p) => inGroup(t('library.publicPlaylists'), 'grid')(playlistItem(t, p))),
+  ]
   if (found.status === 'rejected' && !named.length) throw found.reason
   const items = found.status === 'fulfilled' ? found.value : []
   const rows = songRows(`q:${enc(q)}`, items).map((row, i) =>
@@ -686,11 +705,14 @@ async function playFromSearch(query: string, deps: Deps, current: Current): Prom
     })
   }
   const needle = q.toLocaleLowerCase()
-  const [lists, liked] = await Promise.all([
+  const [lists, all, liked] = await Promise.all([
     carFetch(deps.qc, playlistsQuery).catch(() => null),
+    carFetch(deps.qc, allPlaylistsQuery).catch(() => null),
     libraryItems(deps).catch(() => []),
   ])
-  const playlist = lists?.items.find((p) => p.name.toLocaleLowerCase().includes(needle))
+  // Yours first, then the public ones of others.
+  const named = (p: PlaylistSummary) => p.name.toLocaleLowerCase().includes(needle)
+  const playlist = lists?.items.find(named) ?? othersPublic(all).find(named)
   if (playlist) return playFromId(`list|pl:${enc(playlist.id)}`, deps, current)
   let hits = liked.filter((it) =>
     [it.title, it.artist, it.album].some((s) => s?.toLocaleLowerCase().includes(needle)),

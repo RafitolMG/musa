@@ -186,6 +186,7 @@ export function previewOf(videoId: string): Song {
 export function carListsFor(queryKey: readonly unknown[]): string[] | null {
   if (queryKey[0] === 'library') return ['home', 'playlists', 'albums', 'artists', 'list|liked', 'list|songs']
   if (queryKey[0] === 'playlists' && queryKey[1] === 'mine') return ['home', 'playlists']
+  if (queryKey[0] === 'playlists' && queryKey[1] === 'all') return ['playlists']
   // A playlist opened or changed in the app (songs added, renamed, reordered).
   if (queryKey[0] === 'playlist' && typeof queryKey[1] === 'string') return [`list|pl:${encodeURIComponent(queryKey[1])}`]
   return null
