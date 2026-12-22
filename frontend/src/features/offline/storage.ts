@@ -73,12 +73,13 @@ export async function readCoverDataUrl(relPath: string): Promise<string | null> 
   }
 }
 
-/** Stream a track's audio (and best-effort its cover) to disk. Returns the
+/** Stream a track's audio to disk, then best-effort its cover through
+ *  `saveCover` (true when it saved one at the path it's given). Returns the
  *  relative paths + audio byte size; throws if the audio download fails. */
 export async function downloadTrackFiles(
   track: PlaylistTrackRow,
   streamUrl: string,
-  coverRemoteUrl: string | null,
+  saveCover: (relPath: string) => Promise<boolean>,
 ): Promise<{ audioFile: string; coverFile: string | null; bytes: number }> {
   await ensureRoot()
 
@@ -95,16 +96,11 @@ export async function downloadTrackFiles(
     throw full ? new Error('ENOSPC: no space left on the device') : e
   }
 
-  let cRel: string | null = null
-  const coverSrc = coverRemoteUrl || track.thumbnail_url
-  if (coverSrc) {
-    try {
-      const rel = coverRel(track.video_id)
-      await saveCover(coverSrc, rel)
-      cRel = rel
-    } catch {
-      cRel = null // art is best-effort; audio is what matters
-    }
+  let cRel: string | null = coverRel(track.video_id)
+  try {
+    if (!(await saveCover(cRel))) cRel = null
+  } catch {
+    cRel = null // art is best-effort; audio is what matters
   }
 
   let bytes = 0

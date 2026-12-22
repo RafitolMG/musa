@@ -32,6 +32,10 @@ export type NativeFake = {
   cookiesDeleted: string[]
   /** Hold the transfers whose URL contains this for so long. */
   delay: (urlPart: string, ms: number) => void
+  /** Answer the remote images whose URL contains this with an HTTP error, as
+   *  i.ytimg.com does for a frame size a video lacks (404) or Google after a
+   *  burst (429). Null takes the refusal back. */
+  refuse: (urlPart: string, status: number | null) => void
   /** The connection goes: the API and anything remote fail, as on a phone in
    *  flight mode, while the app's own files still load. A reload after it is
    *  a start with no connection. */
@@ -87,6 +91,7 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
   const imageRequests: string[] = []
   const cookiesDeleted: string[] = []
   const delays: [string, number][] = []
+  const refusals = new Map<string, number>()
   let offline = false
   let art: string | null = null
 
@@ -108,6 +113,8 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
     const u = new URL(url, page.url())
     if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost') {
       imageRequests.push(url)
+      const refused = [...refusals].find(([part]) => url.includes(part))?.[1]
+      if (refused) return fail('OS-PLUG-FLTR-0010', `HTTP ${refused}`, { httpStatus: refused, data: { httpStatus: refused } })
       put(target, png(remoteSize(u), colorOf(url)))
       return { path: ROOT + target }
     }
@@ -238,6 +245,7 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
     sessionArt: () => art,
     cookiesDeleted,
     delay: (part, ms) => delays.push([part, ms]),
+    refuse: (part, status) => (status === null ? refusals.delete(part) : refusals.set(part, status)),
     goOffline: async () => {
       offline = true
       await page.route(

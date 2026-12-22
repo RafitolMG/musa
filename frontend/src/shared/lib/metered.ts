@@ -61,3 +61,18 @@ export function trackConnection(source: NetworkSource): ConnectionTracker {
   refresh()
   return { type: () => current, refresh }
 }
+
+/** Which connections the downloads the app makes on its own may use (the new
+ *  songs of a saved list, the list itself, covers): Wi-Fi only, the default,
+ *  or mobile data as well. */
+export type BackgroundNet = 'wifi' | 'any'
+
+export function parseBackgroundNet(v: string | null | undefined): BackgroundNet {
+  return v === 'any' ? 'any' : 'wifi'
+}
+
+/** Whether such a download may go out now. "Wi-Fi only" also holds back on
+ *  Wi-Fi with data saver on, which asks to go easy whatever the connection. */
+export function backgroundAllowed(pref: BackgroundNet, online: boolean, metered: boolean): boolean {
+  return online && (pref === 'any' || !metered)
+}

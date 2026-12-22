@@ -413,7 +413,7 @@ function OfflineTab() {
 }
 
 /** A playlist or album saved on the phone, with the covers saved with it:
- *  they show with no connection. */
+ *  they show with no connection. A playlist's own cover first, as online. */
 function OfflineCard({ c }: { c: DownloadedCollection }) {
   const t = useT()
   const off = useOffline()
@@ -427,7 +427,7 @@ function OfflineCard({ c }: { c: DownloadedCollection }) {
     <Cover src={covers[0]} size="md" />
   ) : (
     <PlaylistArt
-      cover={null}
+      cover={c.cover}
       covers={covers}
       size="md"
       fallback={

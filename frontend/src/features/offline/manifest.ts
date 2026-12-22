@@ -47,7 +47,25 @@ export type ManifestEntry = {
  *  saved before downloads belonged to an account. `order`: its songs (see
  *  trackKey) in the order of the list, missing on the ones saved before it was
  *  kept. */
-export type CollectionMeta = { name: string; user?: string; id?: string; order?: string[] }
+export type CollectionMeta = {
+  name: string
+  user?: string
+  id?: string
+  order?: string[]
+  /** The playlist's own cover as the server gave it, null when it has none.
+   *  Missing when nobody looked yet: saved before these were kept, or its file
+   *  went missing. */
+  coverUrl?: string | null
+  /** Where that cover is saved; null when the server had no such file. */
+  coverFile?: string | null
+  /** An album's id on YouTube Music, for finding its copy from /albums/:id,
+   *  where neither its title nor its artist is known with no connection. */
+  ytmId?: string
+  /** Saved whole: every song of the list was saved the last time it was asked
+   *  for, so the songs added to it later are saved too. False after a save
+   *  that left some out; missing on the copies saved before this was kept. */
+  whole?: boolean
+}
 
 export type Manifest = {
   tracks: ManifestEntry[]
@@ -123,6 +141,13 @@ export function refreshedCoverRel(videoId: string, at: number): string {
   return `${ROOT}/${safe(videoId)}__${at.toString(36)}.jpg`
 }
 
+/** A playlist's own cover. Named after the collection, so two accounts that
+ *  saved the same list each keep their own, and after the time, so a new
+ *  cover never takes the name the WebView may have cached the old one under. */
+export function listCoverRel(key: string, at: number): string {
+  return `${ROOT}/list__${safe(key)}__${at.toString(36)}.jpg`
+}
+
 export function basename(relPath: string): string {
   return relPath.split('/').pop() ?? relPath
 }
@@ -137,6 +162,32 @@ const OWN_FILE = /^[\w-]+\.(mp3|m4a|flac|jpg)$/
  *  save `liked`, and neither sees or removes the other's. */
 export function collectionKey(user: string, id: string): string {
   return `${encodeURIComponent(user)}/${id}`
+}
+
+/** A playlist, which can have a cover of its own: not Liked Songs, nor an
+ *  album, whose ids are `liked` and `album:<key>`. */
+export function isPlaylist(id: string): boolean {
+  return id !== 'liked' && !id.startsWith('album:')
+}
+
+/** The ids an album's copy can be under, the one a new copy takes first:
+ *  `album:<title>|<first artist>`, the same from the library's album page
+ *  and from YouTube Music's, which may credit more artists; then all of them,
+ *  as the copies saved before were named. Lowercase and trimmed, as albumKey
+ *  in libraryAlbums. */
+export function albumCopyIds(title: string, artist: string | null | undefined): string[] {
+  const norm = (s: string) => s.trim().toLowerCase()
+  const first = norm((artist ?? '').split(',')[0])
+  return [...new Set([`album:${norm(title)}|${first}`, `album:${norm(title)}|${norm(artist ?? '')}`])]
+}
+
+/** The id `user` saved this album under: the first of `ids` saved, else the
+ *  copy saved with its YouTube Music id (`ytmId`). Null when there is none. */
+export function albumCopy(m: Manifest, user: string, ids: string[], ytmId?: string | null): string | null {
+  const mine = Object.values(m.playlists).filter((c) => c.user === user && c.id)
+  const byId = ids.find((id) => mine.some((c) => c.id === id))
+  if (byId) return byId
+  return (ytmId && mine.find((c) => c.ytmId === ytmId && !isPlaylist(c.id!))?.id) || null
 }
 
 export function hasUnowned(m: Manifest): boolean {
@@ -251,9 +302,10 @@ export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: Ma
     if (ids.length > 0) kept.push({ ...e, playlistIds: ids })
     else gone.push(e)
   }
+  const covers = [...drop].map((k) => m.playlists[k]?.coverFile)
   for (const k of drop) delete m.playlists[k]
   m.tracks = kept
-  return { gone, files: onlyTheirs(gone, kept) }
+  return { gone, files: [...onlyTheirs(gone, kept), ...unusedListCovers(m, covers)] }
 }
 
 const filesOf = (e: ManifestEntry) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])
@@ -264,15 +316,45 @@ function onlyTheirs(gone: ManifestEntry[], kept: ManifestEntry[]): string[] {
   return [...new Set(gone.flatMap(filesOf).filter((f) => !used.has(f)))]
 }
 
+/** Of these playlist cover files, the ones no collection in `m` uses. */
+function unusedListCovers(m: Manifest, files: (string | null | undefined)[]): string[] {
+  const used = new Set(Object.values(m.playlists).flatMap((c) => (c.coverFile ? [c.coverFile] : [])))
+  return [...new Set(files.filter((f): f is string => !!f && !used.has(f)))]
+}
+
+/** Whether a saved copy is one saved whole (see CollectionMeta.whole). A copy
+ *  from before that was kept is, when it holds every song of its order. */
+function isWhole(m: Manifest, key: string): boolean {
+  const meta = m.playlists[key]
+  if (!meta) return false
+  if (meta.whole !== undefined) return meta.whole
+  const have = new Set(collectionTracks(m, key).map((e) => trackKey(e.video_id, e.codec, e.bitrate)))
+  return !!meta.order && meta.order.length > 0 && meta.order.every((k) => have.has(k))
+}
+
+export type Mirrored = {
+  changed: boolean
+  /** The files only the songs taken out used. */
+  files: string[]
+  /** The songs of the list a copy saved whole doesn't hold yet: to save. */
+  missing: string[]
+}
+
 /** Bring a saved collection in line with its list as it is now: its name, its
  *  order, and without the songs taken out of the list since (unliked, removed
- *  from the playlist). Returns whether anything changed and the files only
- *  those songs used. Songs added to the list aren't fetched here: that is
- *  saving it again. A collection that was never saved is left alone. */
-export function mirrorCollection(m: Manifest, key: string, name: string, keys: string[]): { changed: boolean; files: string[] } {
+ *  from the playlist). Songs added to the list aren't fetched here; when the
+ *  copy was saved whole they come back as `missing`, for saving it again. A
+ *  collection that was never saved is left alone. */
+export function mirrorCollection(m: Manifest, key: string, name: string, keys: string[]): Mirrored {
   const meta = m.playlists[key]
-  if (!meta) return { changed: false, files: [] }
+  if (!meta) return { changed: false, files: [], missing: [] }
   let changed = false
+  // Told before the order changes, which is what an old copy is judged by.
+  const whole = isWhole(m, key)
+  if (whole && meta.whole === undefined) {
+    meta.whole = true
+    changed = true
+  }
   if (meta.name !== name) {
     meta.name = name
     changed = true
@@ -282,16 +364,97 @@ export function mirrorCollection(m: Manifest, key: string, name: string, keys: s
     changed = true
   }
   const want = new Set(keys)
-  const out = collectionTracks(m, key).filter((e) => !want.has(trackKey(e.video_id, e.codec, e.bitrate)))
-  if (out.length === 0) return { changed, files: [] }
+  const held = collectionTracks(m, key)
+  const heldKeys = new Set(held.map((e) => trackKey(e.video_id, e.codec, e.bitrate)))
+  const missing = whole ? keys.filter((k) => !heldKeys.has(k)) : []
+  const out = held.filter((e) => !want.has(trackKey(e.video_id, e.codec, e.bitrate)))
+  if (out.length === 0) return { changed, files: [], missing }
   const gone: ManifestEntry[] = []
   for (const e of out) {
     e.playlistIds = e.playlistIds.filter((p) => p !== key)
     if (e.playlistIds.length === 0) gone.push(e)
   }
   m.tracks = m.tracks.filter((e) => !gone.includes(e))
-  if (collectionTracks(m, key).length === 0) delete m.playlists[key]
-  return { changed: true, files: onlyTheirs(gone, m.tracks) }
+  if (collectionTracks(m, key).length > 0) return { changed: true, files: onlyTheirs(gone, m.tracks), missing }
+  delete m.playlists[key]
+  return { changed: true, files: [...onlyTheirs(gone, m.tracks), ...unusedListCovers(m, [meta.coverFile])], missing: [] }
+}
+
+/** What a song's row from the server says about it. A field left out isn't
+ *  known there, and stays as saved. */
+export type TrackFacts = {
+  video_id: string
+  codec: string
+  bitrate: string
+  title?: string | null
+  artist?: string | null
+  album?: string | null
+  album_artist?: string | null
+  release_year?: number | null
+  duration_sec?: number | null
+}
+
+const FACTS = ['title', 'artist', 'album', 'album_artist', 'release_year', 'duration_sec'] as const
+
+/** Bring what the saved songs say (title, artist, album, its artist, year and
+ *  length) in line with the rows the server gives now: an artist corrected,
+ *  an album filled in later. Returns whether anything changed. */
+export function refreshFacts(m: Manifest, rows: readonly TrackFacts[]): boolean {
+  const byKey = new Map(rows.map((r) => [trackKey(r.video_id, r.codec, r.bitrate), r]))
+  let changed = false
+  for (const e of m.tracks) {
+    const r = byKey.get(trackKey(e.video_id, e.codec, e.bitrate))
+    if (!r) continue
+    for (const f of FACTS) {
+      const v = r[f]
+      if (v === undefined || e[f] === v) continue
+      ;(e as Record<(typeof FACTS)[number], unknown>)[f] = v
+      changed = true
+    }
+  }
+  return changed
+}
+
+// ── A playlist's own cover ───────────────────────────────────────────────────
+
+/** Whether a saved playlist's cover has to change to `url`, its own cover as
+ *  the server has it now (null: it has none). Not when it isn't saved. */
+export function listCoverStale(m: Manifest, key: string, url: string | null): boolean {
+  const meta = m.playlists[key]
+  return !!meta && meta.coverUrl !== url
+}
+
+/** `user`'s saved playlists whose cover nobody looked at yet. Not one left
+ *  without songs (a removal stopped half-way), which doesn't show. */
+export function listCoversDue(m: Manifest, user: string): string[] {
+  const held = new Set(m.tracks.flatMap((e) => e.playlistIds))
+  return Object.entries(m.playlists).flatMap(([key, c]) =>
+    c.user === user && c.coverUrl === undefined && isPlaylist(c.id ?? key) && held.has(key) ? [key] : [],
+  )
+}
+
+/** A cover fetched for a saved playlist: `file` is where it was saved, null
+ *  when the server had no such file or the list has no cover. */
+export type ListCoverResult = { key: string; url: string | null; file: string | null }
+
+/** Record what was fetched. A result the collection no longer wants (removed,
+ *  or brought up to date by another fetch meanwhile) is dropped. Returns
+ *  whether anything changed and the files no collection uses any more, to
+ *  delete once the manifest is saved: the covers replaced, and the new ones
+ *  nobody took. */
+export function applyListCovers(m: Manifest, results: ListCoverResult[]): { changed: boolean; files: string[] } {
+  const touched: (string | null | undefined)[] = []
+  let changed = false
+  for (const r of results) {
+    touched.push(r.file)
+    if (!listCoverStale(m, r.key, r.url)) continue
+    const meta = m.playlists[r.key]
+    touched.push(meta.coverFile)
+    meta.coverUrl = r.url
+    meta.coverFile = r.file
+    changed = true
+  }
+  return { changed, files: unusedListCovers(m, touched) }
 }
 
 // ── Reconciling with the disk ────────────────────────────────────────────────
@@ -328,10 +491,17 @@ export function adoptRenamed(m: Manifest, files: FileStat[]): boolean {
 
 /** Drop the entries whose audio isn't on disk (the app was stopped between
  *  deleting a removed collection's files and saving the manifest), and covers
- *  that are gone. Returns whether anything changed. */
+ *  that are gone. A playlist's own cover that is gone is fetched again (see
+ *  listCoversDue). Returns whether anything changed. */
 export function pruneMissing(m: Manifest, files: FileStat[]): boolean {
   const names = new Set(files.map((f) => f.name))
   let changed = false
+  for (const c of Object.values(m.playlists)) {
+    if (!c.coverFile || names.has(basename(c.coverFile))) continue
+    delete c.coverUrl
+    delete c.coverFile
+    changed = true
+  }
   m.tracks = m.tracks.filter((e) => {
     if (names.has(basename(e.audioFile))) {
       if (e.coverFile && !names.has(basename(e.coverFile))) {
@@ -368,6 +538,7 @@ function referenced(m: Manifest): Set<string> {
     names.add(basename(e.audioFile))
     if (e.coverFile) names.add(basename(e.coverFile))
   }
+  for (const c of Object.values(m.playlists)) if (c.coverFile) names.add(basename(c.coverFile))
   return names
 }
 
@@ -408,11 +579,17 @@ export function serverRefused(e: unknown): boolean {
   return /FLTR-0*(9|10)$/.test(codeOf(e))
 }
 
+/** The HTTP status a failed transfer got, when the server answered. */
+export function httpStatus(e: unknown): number | null {
+  if (!e || typeof e !== 'object') return null
+  const { data, httpStatus } = e as { data?: { httpStatus?: unknown }; httpStatus?: unknown }
+  const status = Number(data?.httpStatus ?? httpStatus)
+  return Number.isFinite(status) && status > 0 ? status : null
+}
+
 /** The server answered that there's no such file (404, 410): what i.ytimg.com
  *  says for a frame size a video doesn't have. */
 export function notFound(e: unknown): boolean {
-  if (!e || typeof e !== 'object') return false
-  const { data, httpStatus } = e as { data?: { httpStatus?: unknown }; httpStatus?: unknown }
-  const status = Number(data?.httpStatus ?? httpStatus)
+  const status = httpStatus(e)
   return status === 404 || status === 410
 }

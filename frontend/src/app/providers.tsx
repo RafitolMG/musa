@@ -11,6 +11,7 @@ import { AndroidAuto } from '@/features/player/AndroidAuto'
 import { OfflineProvider } from '@/features/offline/OfflineProvider'
 import { holdDownloads, resetDownloads, scheduleRefresh } from '@/features/tracks/downloads'
 import { FreshLibrary } from '@/features/tracks/likes'
+import { setSavedVideosAccount } from '@/features/video/savedVideos'
 import { setJobsChangedHandler } from '@/shared/api/client'
 import { finishedJobs } from '@/shared/api/jobWatch'
 import type { JobRow } from '@/shared/api/types'
@@ -82,6 +83,7 @@ function ForgetOnAccountChange() {
       resetDownloads()
       resetVideoDownloads()
     }
+    setSavedVideosAccount(id)
     last.current = id
     holdDownloads(false)
   }, [id])

@@ -21,6 +21,7 @@ import { groupLibraryAlbums, groupLibraryArtists } from '@/features/albums/libra
 import { mixText, toPreviewItem } from '@/features/catalog/lib'
 import { dailyMixesQuery, exploreQuery, findCachedMix, recentQuery, statsQuery } from '@/features/catalog/queries'
 import { exploreTitle, ytmPlaylistPath } from '@/features/explore/lib'
+import { artistImagesFor } from '@/features/tracks/artistImages'
 import { libraryQuery } from '@/features/tracks/likes'
 import { albumPath, artistPath, splitArtists } from '@/features/tracks/links'
 import { useLocalPlayerActions, type PlayerActions } from './AudioPlayerProvider'
@@ -32,6 +33,7 @@ import {
   carListsFor,
   failureOf,
   findTrack,
+  isGone,
   mixSlot,
   parseMediaId,
   pickIndex,
@@ -85,6 +87,13 @@ const playlistsQuery = {
   queryFn: () => api.playlists({ owner: 'me' }),
   staleTime: 60_000,
 }
+// The same as Library › Playlists, for the public ones of others.
+const allPlaylistsQuery = {
+  queryKey: ['playlists', 'all'],
+  queryFn: () => api.playlists(),
+  staleTime: 60_000,
+}
+const othersPublic = (r: { items: PlaylistSummary[] } | null) => (r?.items ?? []).filter((p) => !p.is_owner && p.visibility === 'public')
 // Same keys as the pages, so the car and the app share what they've loaded.
 const suggestionsQuery = {
   queryKey: ['catalog-suggestions', 0],
@@ -136,6 +145,8 @@ const SECTION_MS = 5_000
 const SEARCH_MS = 7_500
 /** Lists the snapshot gets through before it stops. */
 const SNAPSHOT_MS = 60_000
+/** How long the artists folder waits for the artists' photos. */
+const PHOTOS_MS = 2_500
 /** A cold start from the car gets here before the downloads are read. */
 const OFFLINE_WAIT_MS = 3_000
 
@@ -183,10 +194,11 @@ async function carFetch<T>(qc: QueryClient, q: CarQuery<T>, ms = FETCH_MS, late?
   }
 }
 
-/** The liked songs, or what's downloaded when there's no server. */
-async function libraryItems(deps: Deps): Promise<LibraryItem[]> {
+/** The liked songs, or what's downloaded when there's no server. For Liked
+ *  Songs themselves (`liked`), not every download: their saved copy. */
+async function libraryItems(deps: Deps, liked = false): Promise<LibraryItem[]> {
   const { qc, offline } = deps
-  const downloaded = () => (degrade(deps), offline.downloadedTracks().map(rowToItem))
+  const downloaded = () => (degrade(deps), (liked ? offline.offlineTracksFor('liked') : offline.downloadedTracks()).map(rowToItem))
   let items: LibraryItem[]
   try {
     items = (await carFetch(qc, libraryQuery)).items
@@ -257,7 +269,7 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
   const arg = colon < 0 ? '' : decodeURIComponent(list.slice(colon + 1))
   switch (kind) {
     case 'liked':
-      return { items: await libraryItems(deps), context: { label: t('playlist.liked'), to: '/playlists/liked', kind: 'liked' } }
+      return { items: await libraryItems(deps, true), context: { label: t('playlist.liked'), to: '/playlists/liked', kind: 'liked' } }
     case 'songs':
       return { items: [...(await libraryItems(deps))].sort(byTitle), context: { label: t('search.songs'), to: '/library' } }
     case 'recent': {
@@ -298,6 +310,11 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
         const p = await carFetch(qc, { queryKey: ['playlist', arg], queryFn: () => api.playlist(arg), staleTime: 60_000 })
         return { items: p.tracks.map(rowToItem), context: { label: p.name, to, kind: 'playlist' } }
       } catch (e) {
+        // Deleted or made private: its copy on the phone goes too.
+        if (isGone(e)) {
+          await offline.removePlaylist(arg).catch(() => undefined)
+          throw e
+        }
         const rows = offline.offlineTracksFor(arg)
         if (!rows.length) throw e
         degrade(deps)
@@ -305,15 +322,20 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
       }
     }
     case 'off':
+      // Where the app shows them, so the player can lead back there.
       if (arg === '*') {
-        return { items: offline.downloadedTracks().map(rowToItem), context: { label: t('car.allDownloads') } }
+        return { items: offline.downloadedTracks().map(rowToItem), context: { label: t('car.allDownloads'), to: '/library?tab=offline' } }
       }
       return {
         items: offline.offlineTracksFor(arg).map(rowToItem),
-        context: { label: offline.playlistName(arg) ?? '', kind: 'playlist' },
+        context: {
+          label: offline.playlistName(arg) ?? '',
+          to: `/playlists/${enc(arg)}`,
+          kind: arg === 'liked' ? 'liked' : arg.startsWith('album:') ? 'album' : 'playlist',
+        },
       }
     case 'alb': {
-      const album = groupLibraryAlbums(await libraryItems(deps)).find((a) => a.key === arg)
+      const album = groupLibraryAlbums(await libraryItems(deps), coverOf).find((a) => a.key === arg)
       if (!album) throw carError('notFound')
       return {
         items: album.tracks,
@@ -395,7 +417,7 @@ function downloads({ t, offline }: Deps): CarItem[] {
       id: `list|off:${enc(c.id)}`,
       title: c.name,
       subtitle: songs(t, c.trackCount),
-      art: art(collageCovers(offline.offlineTracksFor(c.id), coverOf)),
+      art: c.cover ? [c.cover] : art(collageCovers(offline.offlineTracksFor(c.id), coverOf)),
       children: 'list' as const,
     })),
   ]
@@ -508,14 +530,16 @@ function libraryRows({ t, offline }: Deps): CarItem[] {
 async function playlists(deps: Deps): Promise<CarItem[]> {
   const { qc, t } = deps
   try {
-    const [lists, liked] = await Promise.all([
+    const [lists, liked, all] = await Promise.all([
       carFetch(qc, playlistsQuery),
       carFetch(qc, libraryQuery).catch(() => null),
+      carFetch(qc, allPlaylistsQuery).catch(() => null),
     ])
     return [
       likedItem(t, liked?.items ?? null, lists.liked_count ?? 0),
       ...lists.items.filter((p) => p.is_owner).map((p) => playlistItem(t, p)),
-    ]
+      ...othersPublic(all).map((p) => inGroup(t('library.publicPlaylists'))(playlistItem(t, p))),
+    ].slice(0, MAX_ITEMS)
   } catch (e) {
     const offline = downloads(deps).slice(1)
     if (!offline.length) throw e
@@ -554,7 +578,7 @@ async function children(parentId: string, deps: Deps): Promise<CarItem[]> {
     case 'playlists':
       return playlists(deps)
     case 'albums': {
-      const albums = groupLibraryAlbums(await libraryItems(deps)).sort((a, b) => b.latest.localeCompare(a.latest))
+      const albums = groupLibraryAlbums(await libraryItems(deps), coverOf).sort((a, b) => b.latest.localeCompare(a.latest))
       return albums.slice(0, MAX_ITEMS).map((a) => ({
         id: `list|alb:${enc(a.key)}`,
         title: a.title,
@@ -564,14 +588,22 @@ async function children(parentId: string, deps: Deps): Promise<CarItem[]> {
       }))
     }
     case 'artists': {
-      const artists = groupLibraryArtists(await libraryItems(deps), splitArtists).sort((a, b) => b.count - a.count)
-      return artists.slice(0, MAX_ITEMS).map((a) => ({
-        id: `list|art:${enc(a.name)}`,
-        title: a.name,
-        subtitle: songs(t, a.count),
-        art: a.cover ? [a.cover] : undefined,
-        children: 'list',
-      }))
+      const artists = groupLibraryArtists(await libraryItems(deps), splitArtists, coverOf)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, MAX_ITEMS)
+      // Their photos, as on the app's artist cards; with no connection, or
+      // until they come, a cover of theirs.
+      const photos = offlineNow() ? new Map<string, string | null | undefined>() : await artistImagesFor(artists.map((a) => a.name), PHOTOS_MS)
+      return artists.map((a) => {
+        const photo = photos.get(a.name) ?? a.cover
+        return {
+          id: `list|art:${enc(a.name)}`,
+          title: a.name,
+          subtitle: songs(t, a.count),
+          art: photo ? [photo] : undefined,
+          children: 'list',
+        }
+      })
     }
     case 'downloads':
       return downloads(deps)
@@ -590,10 +622,20 @@ async function search(query: string, deps: Deps): Promise<CarItem[]> {
   const q = query.trim()
   if (!q || !deps.signedIn) return []
   const needle = q.toLocaleLowerCase()
-  const [lists, found] = await Promise.allSettled([carFetch(qc, playlistsQuery, SEARCH_MS), searchSongs(q, deps)])
-  const named = (lists.status === 'fulfilled' ? lists.value.items : [])
-    .filter((p) => p.is_owner && p.name.toLocaleLowerCase().includes(needle))
-    .map((p) => inGroup(t('library.playlists'), 'grid')(playlistItem(t, p)))
+  const [lists, all, found] = await Promise.allSettled([
+    carFetch(qc, playlistsQuery, SEARCH_MS),
+    carFetch(qc, allPlaylistsQuery, SEARCH_MS),
+    searchSongs(q, deps),
+  ])
+  const matches = (p: PlaylistSummary) => p.name.toLocaleLowerCase().includes(needle)
+  const named = [
+    ...(lists.status === 'fulfilled' ? lists.value.items : [])
+      .filter((p) => p.is_owner && matches(p))
+      .map((p) => inGroup(t('library.playlists'), 'grid')(playlistItem(t, p))),
+    ...othersPublic(all.status === 'fulfilled' ? all.value : null)
+      .filter(matches)
+      .map((p) => inGroup(t('library.publicPlaylists'), 'grid')(playlistItem(t, p))),
+  ]
   if (found.status === 'rejected' && !named.length) throw found.reason
   const items = found.status === 'fulfilled' ? found.value : []
   const rows = songRows(`q:${enc(q)}`, items).map((row, i) =>
@@ -676,11 +718,14 @@ async function playFromSearch(query: string, deps: Deps, current: Current): Prom
     })
   }
   const needle = q.toLocaleLowerCase()
-  const [lists, liked] = await Promise.all([
+  const [lists, all, liked] = await Promise.all([
     carFetch(deps.qc, playlistsQuery).catch(() => null),
+    carFetch(deps.qc, allPlaylistsQuery).catch(() => null),
     libraryItems(deps).catch(() => []),
   ])
-  const playlist = lists?.items.find((p) => p.name.toLocaleLowerCase().includes(needle))
+  // Yours first, then the public ones of others.
+  const named = (p: PlaylistSummary) => p.name.toLocaleLowerCase().includes(needle)
+  const playlist = lists?.items.find(named) ?? othersPublic(all).find(named)
   if (playlist) return playFromId(`list|pl:${enc(playlist.id)}`, deps, current)
   let hits = liked.filter((it) =>
     [it.title, it.artist, it.album].some((s) => s?.toLocaleLowerCase().includes(needle)),
@@ -734,6 +779,10 @@ const FAILURE_TEXT: Record<CarFailure, MsgKey> = {
  *  within a minute (switching apps back and forth). */
 const SYNC_DELAY_MS = 8_000
 const SYNC_GAP_MS = 60_000
+/** After the downloads change (a list saved, covers swapped for bigger ones,
+ *  which deletes the old files the car's copy points to), once they've been
+ *  still this long. */
+const RESYNC_MS = 30_000
 
 export function AndroidAuto() {
   const qc = useQueryClient()
@@ -837,12 +886,17 @@ export function AndroidAuto() {
     let last = 0
     let lastUser: string | undefined
     let running = false
+    // Changes to the downloads, and how many the car's copy has seen: one
+    // that hasn't seen them all is synced again even within the minute.
+    let changes = 0
+    let synced = 0
     const sync = async () => {
       const who = whose(deps.current)
       if (running || who === undefined || (who === lastUser && Date.now() - last < SYNC_GAP_MS)) return
       running = true
       try {
         await offlineReady(deps.current)
+        const seen = changes
         const lists = await snapshot(deps.current)
         // Signed out or another account meanwhile: the car's copy was cleared
         // for it, and these lists are the old account's.
@@ -851,6 +905,9 @@ export function AndroidAuto() {
           await NativeMedia.cacheBrowse({ lists })
           last = Date.now()
           lastUser = who
+          synced = seen
+          // Changed again while this one went.
+          if (synced !== changes) later()
         }
       } catch {
         // Next time.
@@ -858,14 +915,30 @@ export function AndroidAuto() {
         running = false
       }
     }
+    // A copy that hasn't seen every change isn't fresh, however recent.
+    const syncUnseen = () => {
+      if (synced !== changes) last = 0
+      void sync()
+    }
     const timer = window.setTimeout(() => void sync(), SYNC_DELAY_MS)
+    let resync: ReturnType<typeof setTimeout> | undefined
+    function later() {
+      clearTimeout(resync)
+      resync = setTimeout(syncUnseen, Math.max(RESYNC_MS, last + SYNC_GAP_MS - Date.now()))
+    }
+    const offOffline = offlineIndex.subscribe(() => {
+      changes++
+      later()
+    })
     // Leaving the app, not the page going hidden: the plugin shows the page
     // for a moment to wake it for each command from the car.
     const sub = App.addListener('appStateChange', ({ isActive }) => {
-      if (!isActive) void sync()
+      if (!isActive) syncUnseen()
     })
     return () => {
       window.clearTimeout(timer)
+      clearTimeout(resync)
+      offOffline()
       void sub.then((h) => h.remove())
     }
   }, [])
