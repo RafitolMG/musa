@@ -54,6 +54,9 @@ pub struct OfflineState {
     cover_busy: bool,
     /// Covers that didn't come: not asked for again until the server is back.
     cover_failed: HashSet<String>,
+    /// A list seen while a save of it was under way (name, songs): its copy
+    /// follows it once the save ends.
+    later: HashMap<String, (String, Vec<Track>)>,
 }
 
 struct Queued {
@@ -251,6 +254,7 @@ impl App {
             o.covers.clear();
             o.cover_busy = false;
             o.cover_failed.clear();
+            o.later.clear();
             o.redraw = None;
             o.unused = 0;
             o.others = 0;
@@ -346,6 +350,7 @@ impl App {
         if !mine {
             return;
         }
+        let id = job.id.clone();
         // cut short by the connection or the session: again when they're back
         let again = !out.cancelled && out.failed > 0 && (out.why == Some(Why::Network) || out.signed_out);
         if again {
@@ -367,6 +372,11 @@ impl App {
         self.offline_redraw();
         self.player_offline_cover();
         self.offline_covers_follow();
+        // the list was seen while this ran: its copy follows it now
+        let later = self.offline.borrow_mut().later.remove(&id);
+        if let Some((name, tracks)) = later {
+            self.offline_mirror(&id, &name, &tracks);
+        }
         self.offline_pump();
     }
 
@@ -502,6 +512,7 @@ impl App {
         o.waiting.retain(|j| !ids.contains(&j.id));
         for id in ids {
             o.mirrors.remove(id);
+            o.later.remove(id);
         }
         if let Some(r) = o.running.as_ref().filter(|r| ids.contains(&r.job.id)) {
             r.cancel.store(true, Ordering::Relaxed);
@@ -603,18 +614,10 @@ impl App {
     /// fetched: that's saving again.
     pub fn offline_mirror(self: &Rc<Self>, id: &str, name: &str, tracks: &[Track]) {
         let Some(store) = self.offline_store() else { return };
-        if !store.read(|m| m.playlists.contains_key(id)) {
-            return;
-        }
-        // a save under way follows the list it was given
-        let busy = {
-            let o = self.offline.borrow();
-            o.running.as_ref().is_some_and(|r| r.job.id == id) || o.queue.iter().any(|q| q.job.id == id)
-        };
-        if busy {
-            return;
-        }
         let tracks = manifest::saveable(tracks);
+        if self.offline_later(id, name, &tracks) || !store.read(|m| m.playlists.contains_key(id)) {
+            return;
+        }
         let keys: Vec<String> = tracks.iter().map(manifest::key_of).collect();
         let (id, name) = (id.to_string(), name.to_string());
         let timer = slint::Timer::default();
@@ -623,6 +626,10 @@ impl App {
         timer.start(slint::TimerMode::SingleShot, MIRROR_WAIT, move || {
             let Some(app) = app.upgrade() else { return };
             app.offline.borrow_mut().mirrors.remove(&id);
+            // a save began meanwhile
+            if app.offline_later(&id, &name, &tracks) {
+                return;
+            }
             let (store, id, name, keys, tracks) = (store.clone(), id.clone(), name.clone(), keys.clone(), tracks.clone());
             app.offline_blocking(
                 move || {
@@ -641,6 +648,17 @@ impl App {
             );
         });
         self.offline.borrow_mut().mirrors.insert(key, timer);
+    }
+
+    /// A save of `id` is on: its copy follows the list once it ends, not
+    /// halfway (the save follows the list it was given). Whether it is.
+    fn offline_later(&self, id: &str, name: &str, tracks: &[Track]) -> bool {
+        let mut o = self.offline.borrow_mut();
+        let busy = o.running.as_ref().is_some_and(|r| r.job.id == id) || o.queue.iter().any(|q| q.job.id == id);
+        if busy {
+            o.later.insert(id.to_string(), (name.to_string(), tracks.to_vec()));
+        }
+        busy
     }
 
     /// Me gusta as the library has it now, for its saved copy.

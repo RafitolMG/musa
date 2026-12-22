@@ -461,15 +461,22 @@ impl App {
         let Some(id) = id else { return };
         let order: Vec<_> = next.iter().map(|x| json!({ "video_id": x.video_id, "codec": x.codec, "bitrate": x.bitrate })).collect();
         let api = self.api();
-        self.fetch(
-            async move { api.call(reqwest::Method::PATCH, &format!("/api/playlists/{}/order", api::enc(&id)), Some(json!({ "order": order }))).await },
-            |app, r| {
-                if r.is_err() {
-                    app.toast_error(&app.t("common.error"));
-                    app.reload_page();
-                }
-            },
-        );
+        let path = format!("/api/playlists/{}/order", api::enc(&id));
+        self.fetch(async move { api.call(reqwest::Method::PATCH, &path, Some(json!({ "order": order }))).await }, move |app, r| {
+            if r.is_err() {
+                app.toast_error(&app.t("common.error"));
+                app.reload_page();
+                return;
+            }
+            // a saved copy takes the new order
+            let shown = {
+                let c = app.coll.borrow();
+                c.playlist.as_ref().filter(|p| p.id == id).map(|p| (p.name.clone(), c.tracks.clone()))
+            };
+            if let Some((name, tracks)) = shown {
+                app.offline_mirror(&id, &name, &tracks);
+            }
+        });
     }
 
     fn playlist_export(self: &Rc<Self>) {
