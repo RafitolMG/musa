@@ -24,7 +24,8 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { onMeteredConnection } from '@/shared/lib/network'
-import { refreshCovers } from './coverRefresh'
+import { limitResize, resizeLimited } from '@/features/player/nativeCover'
+import { coverCandidates, refreshCovers, saveFirstCover, type CoverIO } from './coverRefresh'
 import { backfillListCovers, fetchListCover, syncListCover, type ListCoverIO } from './listCovers'
 import { offlineIndex } from './offlineIndex'
 import {
@@ -46,6 +47,7 @@ import {
   otherBytes as othersSize,
   otherKeys,
   pruneMissing,
+  refreshedCoverRel,
   saveable,
   serverRefused,
   trackKey,
@@ -253,6 +255,31 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     return result
   }, [])
 
+  const coverIO = useMemo<CoverIO>(
+    () => ({
+      download: storage.saveCover,
+      remove: storage.deleteFiles,
+      measure: async (file) => (urlOfRef.current ? storage.imageSize(urlOfRef.current(file)) : null),
+      googleOk: () => !resizeLimited(),
+      restGoogle: limitResize,
+    }),
+    [],
+  )
+
+  /** Save the best cover there is for a song as `file`; true when one came. */
+  const saveTrackCover = useCallback(
+    async (t: PlaylistTrackRow, file: string): Promise<boolean> => {
+      let ytm: string | null = null
+      try {
+        ytm = (await api.trackCover(t.video_id)).cover_url
+      } catch {
+        // the frames and the stored thumbnail are still there to try
+      }
+      return (await saveFirstCover(coverIO, coverCandidates(t.video_id, ytm, t.thumbnail_url), file)) === 'saved'
+    },
+    [coverIO],
+  )
+
   const listIO = useMemo<ListCoverIO>(
     () => ({
       manifest: () => manifestRef.current,
@@ -342,10 +369,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     let cancelled = false
     const timer = setTimeout(() => {
       void refreshCovers({
+        ...coverIO,
         manifest: () => manifestRef.current,
-        measure: async (file) => (urlOfRef.current ? storage.imageSize(urlOfRef.current(file)) : null),
-        download: storage.saveCover,
-        remove: storage.deleteFiles,
+        squareArt: async (videoId) => (await api.trackCover(videoId)).cover_url,
         mayFetch: unmetered,
         exclusive: runExclusive,
         save: () => storage.writeManifest(manifestRef.current),
@@ -359,7 +385,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [ready, supported, runExclusive, publish])
+  }, [ready, supported, runExclusive, publish, coverIO])
 
   // Playlists saved before their own covers were kept get them as gently,
   // from one listing of the playlists.
@@ -453,17 +479,16 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
             if (!existing.playlistIds.includes(key)) {
               existing.playlistIds.push(key)
             }
+            // Saved with no cover: saving it again is another try.
+            if (!existing.coverFile) {
+              const file = refreshedCoverRel(t.video_id, Date.now())
+              if (await saveTrackCover(t, file).catch(() => false)) existing.coverFile = file
+            }
             show(existing)
             return
           }
           const streamUrl = api.trackStreamUrl(t.video_id, t.codec, t.bitrate)
-          let coverRemote: string | null = null
-          try {
-            coverRemote = (await api.trackCover(t.video_id)).cover_url
-          } catch {
-            // fall back to the stored thumbnail inside downloadTrackFiles
-          }
-          const res = await storage.downloadTrackFiles(t, streamUrl, coverRemote)
+          const res = await storage.downloadTrackFiles(t, streamUrl, (file) => saveTrackCover(t, file))
           const entry: ManifestEntry = {
             video_id: t.video_id,
             codec: t.codec,
@@ -541,7 +566,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         })
       }
     }),
-    [supported, recomputeBytes, runExclusive, listIO],
+    [supported, recomputeBytes, runExclusive, listIO, saveTrackCover],
   )
 
   const removeKeys = useCallback(

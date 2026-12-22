@@ -13,16 +13,18 @@
  * stay as they are, and a smaller frame is replaced by maxresdefault, else
  * sddefault, else hqdefault, the first the video has (the order the server's
  * repair goes through). Only i.ytimg.com, which serves static files, and never
- * the resizer on googleusercontent.com that answers 429 after a burst. One
- * request at a time, a second apart, and not on mobile data. Whatever stops it
- * (no connection, a refusal, the app closing) leaves the rest for the next
- * start.
+ * the resizer on googleusercontent.com that answers 429 after a burst. A song
+ * saved with no cover at all (Google said no then, or the connection went)
+ * gets another try, through the same list a download goes through
+ * (coverCandidates). One request at a time, a second apart, and only on a
+ * connection the user allows for it. Whatever stops it (no connection, a
+ * refusal, the app closing) leaves the rest for the next start.
  *
  * The rules and the loop live here, apart from the filesystem and React, so
  * they can be tested on plain Node.
  */
 import { squareSide } from '../player/coverCrop.ts'
-import { notFound, refreshedCoverRel, trackKey, type Manifest } from './manifest.ts'
+import { httpStatus, notFound, refreshedCoverRel, trackKey, type Manifest } from './manifest.ts'
 
 export type Size = { w: number; h: number }
 
@@ -58,8 +60,9 @@ export function framesToTry(videoId: string, size: Size): string[] {
   )
 }
 
-/** A saved cover file and the downloads (see trackKey) that use it. */
-export type CoverToCheck = { videoId: string; file: string; keys: string[] }
+/** A saved cover file and the downloads (see trackKey) that use it. `file`
+ *  null: they were saved without one. */
+export type CoverToCheck = { videoId: string; file: string | null; keys: string[] }
 
 /** The cover files a download still has to have looked at. The copies of a
  *  video share one file, which is looked at once for all of them. */
@@ -73,7 +76,21 @@ export function coversToCheck(m: Manifest): CoverToCheck[] {
     c.keys.push(trackKey(e.video_id, e.codec, e.bitrate))
     if (!e.coverChecked) due.add(e.coverFile)
   }
-  return [...byFile.values()].filter((c) => due.has(c.file))
+  return [...byFile.values()].filter((c) => due.has(c.file!))
+}
+
+/** The downloads saved without a cover, because none came then, and that
+ *  nobody looked for one since: one entry per video. */
+export function coversMissing(m: Manifest): (CoverToCheck & { thumbnail: string | null })[] {
+  const byVideo = new Map<string, CoverToCheck & { thumbnail: string | null }>()
+  for (const e of m.tracks) {
+    if (e.coverFile || e.coverChecked) continue
+    let c = byVideo.get(e.video_id)
+    if (!c) byVideo.set(e.video_id, (c = { videoId: e.video_id, file: null, keys: [], thumbnail: e.thumbnail_url }))
+    c.keys.push(trackKey(e.video_id, e.codec, e.bitrate))
+    c.thumbnail ??= e.thumbnail_url
+  }
+  return [...byVideo.values()]
 }
 
 /** What looking at one file came to: `to` is the bigger cover saved to take
@@ -95,18 +112,93 @@ export function applyCoverResults(m: Manifest, results: CoverResult[]): string[]
   }
   const used = new Set(m.tracks.flatMap((e) => (e.coverFile ? [e.coverFile] : [])))
   const touched = new Set(results.flatMap((r) => (r.to ? [r.file, r.to] : [])))
-  return [...touched].filter((f) => !used.has(f))
+  return [...touched].filter((f): f is string => !!f && !used.has(f))
 }
 
-export type RefreshIO = {
-  /** The manifest as it is now: downloads and removals change it meanwhile. */
-  manifest: () => Manifest
-  /** Width and height of an image in the offline directory, null when it
-   *  can't be read. */
-  measure: (file: string) => Promise<Size | null>
+// ── What a download saves ────────────────────────────────────────────────────
+
+const isGoogle = (url: string) => url.includes('googleusercontent.com/')
+const isFrame = (url: string) => url.includes('i.ytimg.com/')
+const frameOf = (videoId: string, name: string) => `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/${name}.jpg`
+
+/** YT Music's art at 544 px, the size Google keeps ready: any other is made on
+ *  request, and a burst of those is answered with a 429. Other URLs as they
+ *  are. */
+export function smallArt(url: string): string {
+  return isGoogle(url) ? url.replace(/=w\d+-h\d+/, '=w544-h544') : url
+}
+
+/** What to save as a song's cover, best first, the same list as the desktop
+ *  (offline/cover.rs): YT Music's square art at 544 px (`ytm`, from the
+ *  server's lookup, or the song's own thumbnail when it is that art), then the
+ *  video's frames, then its thumbnail as it is. */
+export function coverCandidates(videoId: string, ytm: string | null | undefined, thumbnail: string | null | undefined): string[] {
+  const out: string[] = []
+  const push = (u: string | null | undefined) => {
+    if (u && !out.includes(u)) out.push(u)
+  }
+  for (const u of [ytm, thumbnail]) if (u && isGoogle(u)) push(smallArt(u))
+  if (/^[\w-]{6,}$/.test(videoId)) for (const f of FRAMES) push(frameOf(videoId, f.name))
+  push(thumbnail && smallArt(thumbnail))
+  return out
+}
+
+export type CoverIO = {
   /** Save the image at `url` as `file`. Throws what the transfer throws. */
   download: (url: string, file: string) => Promise<void>
   remove: (files: string[]) => Promise<void>
+  /** Width and height of an image in the offline directory, null when it
+   *  can't be read. */
+  measure: (file: string) => Promise<Size | null>
+  /** Whether Google's art may be asked for now (see resizeLimited). */
+  googleOk: () => boolean
+  /** Google said no: leave it alone for a while. */
+  restGoogle: () => void
+}
+
+/** `saved`: the first of the candidates that came as a picture is in the
+ *  file. `none`: none of them exists. `later`: Google is resting and the rest
+ *  don't exist, so another day may give its art. `stop`: the connection went,
+ *  or a server refused. */
+export type SaveOutcome = 'saved' | 'none' | 'later' | 'stop'
+
+/** Save the first of `urls` that comes as a picture, as `file`: past a size a
+ *  video doesn't have (a 404, or i.ytimg's grey still) and past Google when it
+ *  is resting or says no. */
+export async function saveFirstCover(io: CoverIO, urls: string[], file: string): Promise<SaveOutcome> {
+  let later = false
+  for (const url of urls) {
+    if (isGoogle(url) && !io.googleOk()) {
+      later = true
+      continue
+    }
+    try {
+      await io.download(url, file)
+    } catch (e) {
+      await io.remove([file])
+      if (isGoogle(url) && httpStatus(e) === 429) {
+        io.restGoogle()
+        later = true
+        continue
+      }
+      if (notFound(e)) continue
+      return 'stop'
+    }
+    if (!isFrame(url)) return 'saved'
+    const size = await io.measure(file)
+    if (size && size.w > PLACEHOLDER_WIDTH) return 'saved'
+    await io.remove([file])
+    if (!size) return 'stop'
+  }
+  return later ? 'later' : 'none'
+}
+
+export type RefreshIO = CoverIO & {
+  /** The manifest as it is now: downloads and removals change it meanwhile. */
+  manifest: () => Manifest
+  /** YT Music's square art for a song, from the server; null when it has
+   *  none or can't be asked. */
+  squareArt: (videoId: string) => Promise<string | null>
   /** Whether a request may go out now. */
   mayFetch: () => boolean
   /** Runs `fn` with nothing else changing the manifest. */
@@ -193,9 +285,48 @@ export async function refreshCovers(io: RefreshIO): Promise<RefreshSummary> {
     return { to: null }
   }
 
+  const due = async (): Promise<boolean> => {
+    const fresh = pending.filter((r) => r.to).length
+    return !(fresh >= BATCH || (pending.length > 0 && io.now() - since >= BATCH_MS)) || commit()
+  }
+
+  // The same pace for the songs saved with no cover at all: the next request
+  // waits its turn whatever it is.
+  const spaced: CoverIO = {
+    ...io,
+    download: async (url, file) => {
+      if (io.cancelled() || !io.mayFetch()) throw new Error('stopped')
+      const wait = lastFetch === null ? 0 : lastFetch + FETCH_GAP_MS - io.now()
+      if (wait > 0) await io.sleep(wait)
+      lastFetch = io.now()
+      out.requests++
+      return io.download(url, file)
+    },
+  }
+
+  // First the songs saved with no cover at all: a second chance, as worth it as
+  // any bigger frame.
+  for (const c of coversMissing(io.manifest())) {
+    if (io.cancelled()) return { ...out, stopped: true }
+    if (!fetching || !io.mayFetch()) {
+      fetching = false
+      break
+    }
+    const ytm = await io.squareArt(c.videoId).catch(() => null)
+    const file = refreshedCoverRel(c.videoId, io.now())
+    const got = await saveFirstCover(spaced, coverCandidates(c.videoId, ytm, c.thumbnail), file)
+    if (got === 'stop') fetching = false
+    if (got === 'saved' || got === 'none') {
+      pending.push({ videoId: c.videoId, file: null, keys: c.keys, to: got === 'saved' ? file : null })
+      out.checked++
+      if (got === 'saved') out.replaced++
+    }
+    if (!(await due())) return { ...out, stopped: true }
+  }
+
   for (const c of coversToCheck(io.manifest())) {
     if (io.cancelled()) return { ...out, stopped: true }
-    const size = await io.measure(c.file)
+    const size = await io.measure(c.file!)
     await io.sleep(MEASURE_GAP_MS)
     // Unreadable now (removed meanwhile, most likely): the next start.
     if (!size) continue
@@ -210,10 +341,7 @@ export async function refreshCovers(io: RefreshIO): Promise<RefreshSummary> {
       out.checked++
       if (result.to) out.replaced++
     }
-    const fresh = pending.filter((r) => r.to).length
-    if (fresh >= BATCH || (pending.length > 0 && io.now() - since >= BATCH_MS)) {
-      if (!(await commit())) return { ...out, stopped: true }
-    }
+    if (!(await due())) return { ...out, stopped: true }
   }
   // What wasn't saved is a leftover the next start deletes, and the old covers
   // are still there for the manifest on disk.

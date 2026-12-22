@@ -30,6 +30,11 @@ export function resizeLimited(): boolean {
   return Date.now() < limitedUntil
 }
 
+/** Google answered a cover with a 429 somewhere else (a download's). */
+export function limitResize(): void {
+  limitedUntil = Date.now() + LIMIT_MS
+}
+
 /** A downloaded cover as a `data:` URL for the native media session (works
  *  offline). null outside Android or when the track has no local cover. */
 export async function localCoverDataUrl(videoId: string): Promise<string | null> {
@@ -48,7 +53,7 @@ export async function remoteCoverDataUrl(url: string | null): Promise<string | n
   if (url.startsWith('data:')) return fit(url)
   try {
     const resp = await fetch(url)
-    if (resp.status === 429) limitedUntil = Date.now() + LIMIT_MS
+    if (resp.status === 429) limitResize()
     if (!resp.ok) return null
     return fit(await blobToDataUrl(await resp.blob()))
   } catch {

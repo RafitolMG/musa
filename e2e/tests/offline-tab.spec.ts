@@ -96,10 +96,15 @@ test('a song taken out of a saved playlist leaves the copy on the phone', async 
 test('the now-playing cover survives the saved cover being swapped for a bigger one', async ({ page }) => {
   test.setTimeout(90_000)
   const fake = await fakeNative(page)
-  // No square art: the saved covers are the 480×360 frames, which the phone
-  // swaps for the 1280×720 ones in the background.
+  // No square art, and no bigger frame then: the saved covers are the 480×360
+  // frames, which the phone swaps for the 1280×720 ones in the background.
   await page.route(/\/api\/track\/[^/]+\/cover$/, (route) => route.fulfill({ json: { cover_url: null } }))
+  fake.refuse('maxresdefault', 404)
+  fake.refuse('sddefault', 404)
   await saveOffline(page, '/playlists/pl-gym')
+  fake.refuse('maxresdefault', null)
+  fake.refuse('sddefault', null)
+  const asked = fake.imageRequests.length
   await openOfflineTab(page)
   await main(page).getByRole('button', { name: `Play: ${gym[0]}`, exact: true }).click()
   await expect(playerBar(page).title).toContainText(gym[0])
@@ -111,12 +116,57 @@ test('the now-playing cover survives the saved cover being swapped for a bigger 
   await expect
     .poll(() => [...fake.files.keys()].filter((f) => /__[a-z0-9]+\.jpg$/.test(f)).length, { timeout: 60_000 })
     .toBe(gym.length)
-  expect(fake.imageRequests.filter((u) => u.includes('maxresdefault'))).toHaveLength(gym.length)
+  expect(fake.imageRequests.slice(asked).filter((u) => u.includes('maxresdefault'))).toHaveLength(gym.length)
   await expect.poll(() => fake.sessionArt()).not.toBe(small)
   await playerBar(page).open.click()
   const art = nowPlaying(page).root.locator('.now-playing-art img')
   await expect(art).toHaveAttribute('src', /__[a-z0-9]+\.jpg$/)
   await expect.poll(() => art.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1280)
+})
+
+/** The cover files of the songs saved on the phone, by video id. */
+function trackCovers(fake: NativeFake): Map<string, string | null> {
+  const f = fake.files.get('offline/manifest.json')
+  if (!f) return new Map()
+  const { tracks } = JSON.parse(f.data.toString('utf8')) as { tracks: { video_id: string; coverFile: string | null }[] }
+  return new Map(tracks.map((e) => [e.video_id, e.coverFile]))
+}
+
+test('a song saved while Google refuses its art gets the biggest frame instead', async ({ page }) => {
+  const fake = await fakeNative(page)
+  fake.refuse('googleusercontent.com', 429)
+  await saveOffline(page, '/playlists/pl-gym')
+  const ids = seedPlaylist('gym').track_ids
+  await expect.poll(() => [...trackCovers(fake).values()].filter(Boolean).length).toBe(ids.length)
+  for (const id of ids) expect(fake.imageRequests).toContain(`https://i.ytimg.com/vi/${id}/maxresdefault.jpg`)
+  // At its own size, and after a 429 no more: only the songs already on their
+  // way (three at a time) asked.
+  const google = fake.imageRequests.filter((u) => u.includes('googleusercontent.com'))
+  expect(google.length).toBeLessThanOrEqual(3)
+  expect(google.length).toBeLessThan(ids.length)
+  for (const u of google) expect(u).toMatch(/=w544-h544/)
+})
+
+test('a song saved with no cover gets one on a later start', async ({ page }) => {
+  test.setTimeout(90_000)
+  const fake = await fakeNative(page)
+  fake.refuse('googleusercontent.com', 404)
+  fake.refuse('i.ytimg.com', 404)
+  await saveOffline(page, '/playlists/pl-gym')
+  const ids = seedPlaylist('gym').track_ids
+  await expect.poll(() => trackCovers(fake).size).toBe(ids.length)
+  expect([...trackCovers(fake).values()].every((c) => c === null)).toBe(true)
+  fake.refuse('googleusercontent.com', null)
+  fake.refuse('i.ytimg.com', null)
+  await restart(page)
+  await expect
+    .poll(() => [...trackCovers(fake).values()].filter((c) => c && fake.files.has(c)).length, { timeout: 60_000 })
+    .toBe(ids.length)
+  await fake.goOffline()
+  await openOfflineTab(page)
+  for (const img of await rows(page).locator('.cover img').all()) {
+    await expect(img).toHaveAttribute('src', /\/_capacitor_file_\/offline\//)
+  }
 })
 
 test('a song saved on the phone keeps its album', async ({ page }) => {

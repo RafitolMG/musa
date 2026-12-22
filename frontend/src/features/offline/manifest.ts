@@ -490,11 +490,17 @@ export function serverRefused(e: unknown): boolean {
   return /FLTR-0*(9|10)$/.test(codeOf(e))
 }
 
+/** The HTTP status a failed transfer got, when the server answered. */
+export function httpStatus(e: unknown): number | null {
+  if (!e || typeof e !== 'object') return null
+  const { data, httpStatus } = e as { data?: { httpStatus?: unknown }; httpStatus?: unknown }
+  const status = Number(data?.httpStatus ?? httpStatus)
+  return Number.isFinite(status) && status > 0 ? status : null
+}
+
 /** The server answered that there's no such file (404, 410): what i.ytimg.com
  *  says for a frame size a video doesn't have. */
 export function notFound(e: unknown): boolean {
-  if (!e || typeof e !== 'object') return false
-  const { data, httpStatus } = e as { data?: { httpStatus?: unknown }; httpStatus?: unknown }
-  const status = Number(data?.httpStatus ?? httpStatus)
+  const status = httpStatus(e)
   return status === 404 || status === 410
 }
