@@ -174,7 +174,8 @@ async function renameMisnamed(m: Manifest, files: FileStat[]): Promise<FileStat[
 
 export function OfflineProvider({ children }: { children: ReactNode }) {
   const supported = storage.isOfflineSupported()
-  const uid = useAuth().user?.user_id ?? null
+  // Signed in, or the account whose session ended: its downloads still play.
+  const uid = useAuth().local?.user_id ?? null
   // For async work, which must act for whoever is signed in when it runs.
   const uidRef = useRef(uid)
   const manifestRef = useRef<Manifest>(emptyManifest())

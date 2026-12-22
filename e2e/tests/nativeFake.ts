@@ -28,6 +28,8 @@ export type NativeFake = {
   imageRequests: string[]
   /** What the app last put on the lock screen / notification. */
   sessionArt: () => string | null
+  /** Cookies the app took out of its own jar (CapacitorCookies), by name. */
+  cookiesDeleted: string[]
   /** Hold the transfers whose URL contains this for so long. */
   delay: (urlPart: string, ms: number) => void
   /** The connection goes: the API and anything remote fail, as on a phone in
@@ -83,6 +85,7 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
   const files = new Map<string, StoredFile>()
   const dirs = new Set<string>()
   const imageRequests: string[] = []
+  const cookiesDeleted: string[] = []
   const delays: [string, number][] = []
   let offline = false
   let art: string | null = null
@@ -123,6 +126,14 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
       return method === 'carCanLaunch' ? { allowed: true } : undefined
     }
     if (plugin === 'AppUpdater') return undefined
+    // The app's jar is the browser's here.
+    if (plugin === 'CapacitorCookies') {
+      if (method === 'deleteCookie') {
+        cookiesDeleted.push(String(o.key))
+        await page.context().clearCookies({ name: String(o.key) })
+      }
+      return undefined
+    }
     if (plugin === 'FileTransfer') {
       if (method === 'downloadFile') return download(String(o.url), rel(String(o.path)))
       return undefined
@@ -186,6 +197,7 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
           { name: 'Filesystem', methods: promise(['mkdir', 'getUri', 'readFile', 'writeFile', 'deleteFile', 'rename', 'readdir', 'stat']) },
           { name: 'FileTransfer', methods: [...promise(['downloadFile', 'removeAllListeners']), { name: 'addListener', rtype: 'callback' }] },
           { name: 'AppUpdater', methods: [...promise(['download', 'install', 'removeAllListeners']), { name: 'addListener', rtype: 'callback' }] },
+          { name: 'CapacitorCookies', methods: promise(['getCookies', 'setCookie', 'deleteCookie', 'clearCookies', 'clearAllCookies']) },
           {
             name: 'MediaSession',
             methods: [
@@ -224,6 +236,7 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
     files,
     imageRequests,
     sessionArt: () => art,
+    cookiesDeleted,
     delay: (part, ms) => delays.push([part, ms]),
     goOffline: async () => {
       offline = true

@@ -18,7 +18,8 @@ import { useGlobalPlayerHotkeys } from './useGlobalPlayerHotkeys'
 const NowPlaying = lazyView(() => import('./NowPlayingView').then((m) => m.default))
 
 export function PlayerBar() {
-  const { user } = useAuth()
+  // Without a session the bar stays for what the phone has saved (see RequireAuth).
+  const { user, local } = useAuth()
   const p = useAudioPlayer()
   const desktop = useIsDesktop()
   useGlobalPlayerHotkeys()
@@ -27,7 +28,7 @@ export function PlayerBar() {
   // it starts to close.
   const [expanded, setExpanded] = useState(false)
   const [behind, setBehind] = useState(false)
-  const visible = !!user && !!p.current
+  const visible = (!!user || !!local) && !!p.current
   const expand = () => setExpanded(true)
 
   // Fetched ahead, so the first tap opens it straight away.
