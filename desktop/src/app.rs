@@ -498,6 +498,8 @@ impl App {
             self.reconnect_tries.set(0);
             return;
         }
+        // a saved song's art from its file again
+        self.ui().global::<Player>().set_cover_big(SharedString::default());
         if self.reconnect.borrow().is_some() {
             return;
         }

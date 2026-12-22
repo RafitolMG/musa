@@ -133,6 +133,9 @@ export global Player {
     in property <[ArtistLink]> artists;
     in property <string> album;
     in property <string> cover;
+    // A saved song's cover from the server, for where it's drawn big; empty
+    // for the rest, and with no connection.
+    in property <string> cover-big;
     in property <bool> remote;
     in property <float> position;
     in property <float> duration;

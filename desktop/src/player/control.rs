@@ -1580,18 +1580,26 @@ impl App {
         self.connect_cover_for(t);
         let key = crate::lists::key(t);
         let ui = self.ui();
-        // a saved song has its cover on disk, there with no connection
-        if let Some(local) = t.playable().then(|| crate::offline::cover_url(&t.video_id)).flatten() {
+        ui.global::<Player>().set_cover_big(SharedString::default());
+        // a saved song has its cover on disk, there with no connection; the
+        // big art takes the server's, bigger than the saved 544 px, while
+        // it's there
+        let local = t.playable().then(|| crate::offline::cover_url(&t.video_id)).flatten();
+        if let Some(local) = &local {
             ui.global::<Player>().set_cover(local.clone().into());
             if self.is_current(&key) {
-                *self.media_cover.borrow_mut() = local;
+                *self.media_cover.borrow_mut() = local.clone();
             }
-            return;
+            if ui.global::<Lists>().get_offline() || !ui.global::<crate::Session>().get_signed_in() {
+                return;
+            }
+        } else {
+            ui.global::<Player>().set_cover(t.thumbnail_url.clone().into());
+            if self.is_current(&key) {
+                *self.media_cover.borrow_mut() = t.thumbnail_url.clone();
+            }
         }
-        ui.global::<Player>().set_cover(t.thumbnail_url.clone().into());
-        if self.is_current(&key) {
-            *self.media_cover.borrow_mut() = t.thumbnail_url.clone();
-        }
+        let saved = local.is_some();
         let api = self.api();
         let id = t.video_id.clone();
         self.fetch(
@@ -1600,6 +1608,12 @@ impl App {
                 let shown = app.shown_track().is_some_and(|t| crate::lists::key(&t) == key);
                 let here = app.is_current(&key);
                 let Some(url) = r.ok().and_then(|v| v.get("cover_url").and_then(|u| u.as_str()).map(str::to_string)) else { return };
+                if saved {
+                    if shown && !app.ui().global::<Lists>().get_offline() {
+                        app.ui().global::<Player>().set_cover_big(url.into());
+                    }
+                    return;
+                }
                 if shown {
                     app.ui().global::<Player>().set_cover(url.clone().into());
                 }

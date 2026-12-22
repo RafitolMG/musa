@@ -263,7 +263,7 @@ export component AppWindow inherits Window {
             y: main.bar-art-y + (NowArt.y - main.bar-art-y) * main.rise;
             width: main.bar-art + (NowArt.size - main.bar-art) * main.rise;
             height: self.width;
-            url: Player.cover;
+            url: Player.cover-big != "" ? Player.cover-big : Player.cover;
             px: 480;
             radius: 2px + 4px * main.rise;
         }

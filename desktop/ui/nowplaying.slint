@@ -62,7 +62,7 @@ component Art inherits Rectangle {
     drop-shadow-blur: 60px; drop-shadow-offset-y: 24px; drop-shadow-color: #00000099;
     // the web's second shadow, a faint cyan glow all round
     Rectangle { border-radius: 6px; background: Theme.page-mid; drop-shadow-blur: 40px; drop-shadow-color: #00f0ff26; }
-    Cover { url: Player.cover; px: 480; radius: 6px; }
+    Cover { url: Player.cover-big != "" ? Player.cover-big : Player.cover; px: 480; radius: 6px; }
     CoverCut { key: Player.vid; radius: 6px; }
 }
 
