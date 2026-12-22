@@ -552,10 +552,7 @@ impl App {
     }
 
     fn playlist_loaded(self: &Rc<Self>, p: PlaylistDetail) {
-        let covers: Vec<String> = {
-            let mut seen = std::collections::HashSet::new();
-            p.tracks.iter().filter(|t| !t.thumbnail_url.is_empty() && seen.insert(if t.album.is_empty() { t.video_id.clone() } else { t.album.clone() })).take(4).map(|t| t.thumbnail_url.clone()).collect()
-        };
+        let covers = crate::pages::offline::collage(&p.tracks);
         let visibility = self.t(if p.visibility == "public" { "common.public" } else { "common.private" });
         let ui = self.ui();
         let g = ui.global::<Coll>();

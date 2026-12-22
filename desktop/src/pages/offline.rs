@@ -69,16 +69,33 @@ struct Running {
     total: usize,
 }
 
-/// Up to four covers from different albums, for a playlist's collage.
-fn collage(tracks: &[Track]) -> Vec<String> {
+/// Up to four covers from different albums, for a playlist's collage, as
+/// the web and the server pick them (collageCovers, collage_covers): by the
+/// album's title trimmed and lowercase, a song without one on its own. The
+/// cover shown is the one saved here when there is one.
+pub fn collage(tracks: &[Track]) -> Vec<String> {
     let mut seen = HashSet::new();
-    tracks
-        .iter()
-        .filter(|t| seen.insert(if t.album.is_empty() { t.video_id.clone() } else { t.album.to_lowercase() }))
-        .map(crate::offline::cover_for)
-        .filter(|c| !c.is_empty())
-        .take(4)
-        .collect()
+    let mut out = vec![];
+    for t in tracks {
+        let cover = crate::offline::cover_for(t);
+        let url = if t.thumbnail_url.is_empty() { &cover } else { &t.thumbnail_url };
+        if url.is_empty() {
+            continue;
+        }
+        let album = t.album.trim().to_lowercase();
+        let by_url = format!("url:{url}");
+        let key = if album.is_empty() { by_url.clone() } else { format!("album:{album}") };
+        if seen.contains(&key) || seen.contains(&by_url) {
+            continue;
+        }
+        seen.insert(key);
+        seen.insert(by_url);
+        out.push(cover);
+        if out.len() == 4 {
+            break;
+        }
+    }
+    out
 }
 
 /// A saved playlist's own cover, as a URL the covers cache reads from the
@@ -966,10 +983,17 @@ mod tests {
 
     #[test]
     fn a_collage_takes_one_cover_per_album() {
-        let tracks = [t("a", "Uno"), t("b", "uno"), t("c", ""), t("d", "Dos"), t("e", "Tres"), t("f", "Cuatro")];
+        // ids no other test saves a cover for: the index is the program's
+        let tracks = [t("ca", "Uno"), t("cb", " uno "), t("cc", ""), t("cd", "Dos"), t("ce", "Tres"), t("cf", "Cuatro")];
         let covers = collage(&tracks);
         assert_eq!(covers.len(), 4);
-        assert!(covers[0].contains("/a/") && covers[1].contains("/c/") && covers[2].contains("/d/"));
+        assert!(covers[0].contains("/ca/") && covers[1].contains("/cc/") && covers[2].contains("/cd/"));
+        // a song with no picture at all is skipped; two with the same one count once
+        let bare = Track { thumbnail_url: String::new(), ..t("cx", "") };
+        let twin = Track { video_id: "cy".into(), ..t("ca", "") };
+        let covers = collage(&[bare, t("ca", ""), twin, t("cd", "Dos")]);
+        assert_eq!(covers.len(), 2);
+        assert!(covers[0].contains("/ca/") && covers[1].contains("/cd/"));
     }
 
     #[test]
