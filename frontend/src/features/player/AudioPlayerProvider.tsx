@@ -376,7 +376,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // and stalls add nothing), where the last timeupdate left it (`mark`, with
   // the clock then), whether it started at all, and `cut` when it was carried
   // over a reload. Started again with every new play of a song.
-  const heardRef = useRef({ sec: 0, mark: null as number | null, wall: 0, started: false, cut: false })
+  const heardRef = useRef({ sec: 0, mark: null as number | null, wall: 0, started: false, cut: false, kind: undefined as string | undefined })
   // Has this play of the song been counted? Feeds "recently played" and the
   // daily mixes. `listenedMsRef` is the time it has been playing (not paused),
   // toward the 20 s that count it.
@@ -404,7 +404,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   /** `carried.cut`: what came before isn't known exactly (a reload), so it
    *  can't end as a skip. A transfer's is. */
   function startListen(carried?: { sec: number; played: boolean; cut?: boolean }) {
-    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried && carried.cut !== false }
+    // The listen is logged with the kind of queue it was heard in.
+    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried && carried.cut !== false, kind: getPlayContext()?.kind }
     playRecordedRef.current = carried?.played ?? false
     listenedMsRef.current = (carried?.sec ?? 0) * 1000
     listenGenRef.current += 1
@@ -429,26 +430,28 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const outcome = classifyListen(h.sec, dur, !!how.ended, !!how.interrupted || h.cut)
     sessionRef.current.record(t.video_id, outcome)
     if (t.codec !== 'preview') {
-      sendListen(t.video_id, h.sec, dur, outcome)
+      sendListen(t.video_id, h.sec, dur, outcome, undefined, h.kind)
       return
     }
     const kept = keptRef.current
     if (!kept || kept.gen !== listenGenRef.current || kept.videoId !== t.video_id) return
     const sec = h.sec
+    const kind = h.kind
     const endedAt = Date.now()
     void kept.accepted.then((ok) => {
       const ago = (Date.now() - endedAt) / 1000
-      if (ok) sendListen(t.video_id, sec, dur, outcome, ago >= 1 ? Math.round(ago) : undefined)
+      if (ok) sendListen(t.video_id, sec, dur, outcome, ago >= 1 ? Math.round(ago) : undefined, kind)
     })
   }
 
-  function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number) {
+  function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number, context?: string) {
     const body = {
       video_id: videoId,
       listened_sec: Math.round(sec),
       duration_sec: dur,
       outcome,
       session_id: sessionRef.current.id,
+      context,
     }
     const user = userIdRef.current
     void api.recordListen({ ...body, ago_sec: agoSec }).catch((e: unknown) => {
@@ -1680,6 +1683,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     // Not just the metadata: the song itself, so it starts at once.
     el.preload = 'auto'
     restorePlayContext(playContextOf(snap.label, snap.context))
+    heardRef.current.kind = snap.context?.kind
     setQueue(snap.queue)
     setOrder(snap.order)
     setPos(snap.pos)

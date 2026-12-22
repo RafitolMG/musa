@@ -169,7 +169,7 @@ test('a list played on the controller plays on the device that plays', async ({ 
 
 test('moving the music carries the position over and the song counts once', async ({ page, browser, baseURL, apiURL }) => {
   const plays: string[] = []
-  const listens: { video_id: string; listened_sec: number; outcome: string; session_id: string }[] = []
+  const listens: { video_id: string; listened_sec: number; outcome: string; session_id: string; context?: string }[] = []
   const watch = (p: Page) =>
     p.on('request', (r) => {
       if (r.method() !== 'POST') return
@@ -222,6 +222,8 @@ test('moving the music carries the position over and the song counts once', asyn
   // The seconds heard on both, as a single listen that isn't a skip.
   expect(listen.listened_sec).toBeGreaterThanOrEqual(19)
   expect(listen.outcome).toBe('complete')
+  // Logged as heard in a playlist, the kind of queue it moved with.
+  expect(listen.context).toBe('playlist')
   await page.waitForTimeout(1_000)
   expect(listens.filter((l) => l.video_id === song.id)).toHaveLength(1)
   expect(plays).toHaveLength(1)
