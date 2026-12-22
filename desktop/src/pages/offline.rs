@@ -597,9 +597,10 @@ impl App {
 
     // ── a saved copy following its list ──
 
-    /// The list as the server has it now: a saved copy of it takes its name
-    /// and order and lets go of the songs taken out (unliked, removed from
-    /// the playlist). Songs added to it aren't fetched: that's saving again.
+    /// The list as the server has it now: a saved copy of it takes its name,
+    /// its order and its songs' details, and lets go of the songs taken out
+    /// (unliked, removed from the playlist). Songs added to it aren't
+    /// fetched: that's saving again.
     pub fn offline_mirror(self: &Rc<Self>, id: &str, name: &str, tracks: &[Track]) {
         let Some(store) = self.offline_store() else { return };
         if !store.read(|m| m.playlists.contains_key(id)) {
@@ -613,7 +614,8 @@ impl App {
         if busy {
             return;
         }
-        let keys: Vec<String> = manifest::saveable(tracks).iter().map(manifest::key_of).collect();
+        let tracks = manifest::saveable(tracks);
+        let keys: Vec<String> = tracks.iter().map(manifest::key_of).collect();
         let (id, name) = (id.to_string(), name.to_string());
         let timer = slint::Timer::default();
         let app = Rc::downgrade(self);
@@ -621,12 +623,13 @@ impl App {
         timer.start(slint::TimerMode::SingleShot, MIRROR_WAIT, move || {
             let Some(app) = app.upgrade() else { return };
             app.offline.borrow_mut().mirrors.remove(&id);
-            let (store, id, name, keys) = (store.clone(), id.clone(), name.clone(), keys.clone());
+            let (store, id, name, keys, tracks) = (store.clone(), id.clone(), name.clone(), keys.clone(), tracks.clone());
             app.offline_blocking(
                 move || {
                     store.change_and_delete(|m| {
+                        let fresh = manifest::refresh(m, &tracks);
                         let (changed, files) = manifest::mirror(m, &id, &name, &keys);
-                        changed.then_some(files)
+                        (changed || fresh).then_some(files)
                     })
                 },
                 |app, r| {

@@ -170,6 +170,29 @@ impl Entry {
         }
     }
 
+    /// The song's details as the server has them now (a title or an artist
+    /// corrected, an album filled in). A field the row doesn't carry is left
+    /// as it was. Whether anything changed.
+    pub fn refresh(&mut self, t: &Track) -> bool {
+        let before = self.clone();
+        let text = |field: &mut Option<String>, v: &str| {
+            if !v.is_empty() {
+                *field = Some(v.to_string());
+            }
+        };
+        text(&mut self.title, &t.title);
+        text(&mut self.artist, &t.artist);
+        text(&mut self.album, &t.album);
+        text(&mut self.album_artist, &t.album_artist);
+        if t.release_year.is_some() {
+            self.release_year = t.release_year;
+        }
+        if t.duration_sec.is_some() {
+            self.duration_sec = t.duration_sec;
+        }
+        *self != before
+    }
+
     fn files(&self) -> Vec<&str> {
         let mut f = vec![self.audio_file.as_str()];
         if let Some(c) = &self.cover_file {
@@ -526,6 +549,19 @@ pub fn mirror(m: &mut Manifest, key: &str, name: &str, keys: &[String]) -> (bool
     (true, files)
 }
 
+/// The details of the saved songs in `tracks` (rows the server just sent)
+/// as those rows have them. Whether any changed.
+pub fn refresh(m: &mut Manifest, tracks: &[Track]) -> bool {
+    let rows: HashMap<String, &Track> = tracks.iter().map(|t| (key_of(t), t)).collect();
+    let mut changed = false;
+    for e in &mut m.tracks {
+        if let Some(t) = rows.get(&e.key()) {
+            changed |= e.refresh(t);
+        }
+    }
+    changed
+}
+
 // ── Reconciling with the disk ────────────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -859,6 +895,23 @@ mod tests {
         assert_eq!(crate::lists::key(&back), crate::lists::key(&src));
         e.playlist_ids.push(LIKED.into());
         assert!(e.track().is_owned);
+    }
+
+    #[test]
+    fn saved_songs_take_the_details_the_server_has_now() {
+        let mut m = with(&[("p1", &["a", "b"])], vec![entry("a", &["p1"]), entry("b", &["p1"])]);
+        m.tracks[0].album = Some("Old".into());
+        m.tracks[0].release_year = Some(2001);
+        let mut a = t("a");
+        a.artist = "Fixed".into();
+        a.album_artist = "Fixed".into();
+        a.release_year = Some(2019);
+        // a row without an album doesn't blank the one saved
+        assert!(refresh(&mut m, &[a.clone(), t("c")]));
+        let e = &m.tracks[0];
+        assert_eq!((e.artist.as_deref(), e.album_artist.as_deref(), e.album.as_deref(), e.release_year), (Some("Fixed"), Some("Fixed"), Some("Old"), Some(2019)));
+        assert_eq!(m.tracks[1], entry("b", &["p1"]));
+        assert!(!refresh(&mut m, &[a]));
     }
 
     #[test]

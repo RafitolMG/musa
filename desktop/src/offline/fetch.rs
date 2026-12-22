@@ -187,7 +187,8 @@ async fn cover_for(ctx: &Ctx, t: &Track) -> Option<String> {
 
 async fn one(ctx: &Ctx, t: &Track) -> Result<(), Fail> {
     let key = manifest::key_of(t);
-    // Already on disk (another collection pulled it in): just reference it.
+    // Already on disk (another collection pulled it in): just reference it,
+    // with the details this row has.
     let existing = ctx.store.change(|m| {
         if ctx.cancelled() {
             return Some(Err(Fail::Cancelled));
@@ -196,6 +197,7 @@ async fn one(ctx: &Ctx, t: &Track) -> Result<(), Fail> {
         if !e.playlist_ids.contains(&ctx.id) {
             e.playlist_ids.push(ctx.id.clone());
         }
+        e.refresh(t);
         Some(Ok(e.clone()))
     });
     match existing {
@@ -488,11 +490,14 @@ mod tests {
         assert_eq!(streams(&seen), 3);
         let m = store::read(&dir, 0).manifest;
         assert_eq!(m.tracks.iter().find(|e| e.video_id == "a").unwrap().playlist_ids, ["p1", "p2"]);
-        // an album keeps its YouTube Music id
-        let album = Job { id: "album:x|y".into(), name: "X".into(), tracks: vec![t("b")], ytm_id: Some("MPREb_1".into()) };
+        // the same song from a row the server corrected since: its details follow
+        let mut fixed = t("b");
+        fixed.artist = "Fixed".into();
+        let album = Job { id: "album:x|y".into(), name: "X".into(), tracks: vec![fixed], ytm_id: Some("MPREb_1".into()) };
         assert_eq!(run(store.clone(), Api::new(&base, None), album, Arc::default(), quiet()).await, Outcome::default());
         assert_eq!(streams(&seen), 3);
         let m = store::read(&dir, 0).manifest;
+        assert_eq!(m.tracks.iter().find(|e| e.video_id == "b").unwrap().artist.as_deref(), Some("Fixed"));
         assert_eq!(m.playlists["album:x|y"].ytm_id.as_deref(), Some("MPREb_1"));
         crate::offline::index_clear();
         let _ = std::fs::remove_dir_all(&dir);
