@@ -1155,6 +1155,11 @@ impl App {
         );
     }
 
+    /// Every song saved here, as the rows take them.
+    pub fn offline_saved_tracks(&self) -> Vec<Track> {
+        self.offline_store().map(|s| s.read(|m| m.tracks.iter().map(Entry::track).collect())).unwrap_or_default()
+    }
+
     // ── a saved copy's page ──
 
     /// A saved playlist, album or Me gusta as it is on the computer, with
