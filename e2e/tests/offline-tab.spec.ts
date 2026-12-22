@@ -225,3 +225,28 @@ test('a saved playlist follows its cover when it changes and when it goes', asyn
   await expect(imgs.first()).toBeVisible()
   for (const img of await imgs.all()) await expect(img).toHaveAttribute('src', /\/_capacitor_file_\/offline\/(?!list__)/)
 })
+
+test('a playlist saved before its cover was kept gets it on a later start', async ({ page, request, apiURL }) => {
+  test.setTimeout(90_000)
+  const fake = await fakeNative(page)
+  await uploadCover(request, apiURL, 'pl-gym')
+  await saveOffline(page, '/playlists/pl-gym')
+  await expect.poll(() => savedGym(fake)?.coverFile).toMatch(/^offline\/list__/)
+  // The manifest as an older version wrote it: nothing about the cover.
+  await page.goto('about:blank')
+  const f = fake.files.get('offline/manifest.json')!
+  const m = JSON.parse(f.data.toString('utf8'))
+  for (const c of Object.values(m.playlists) as SavedList[]) {
+    delete c.coverUrl
+    delete c.coverFile
+  }
+  f.data = Buffer.from(JSON.stringify(m), 'utf8')
+  for (const old of listCovers(fake)) fake.files.delete(old)
+
+  await restart(page)
+  await expect.poll(() => listCovers(fake), { timeout: 60_000 }).toHaveLength(1)
+  await expect.poll(() => savedGym(fake)?.coverFile).toBe(listCovers(fake)[0])
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expectSavedCover(gymCard(page), listCovers(fake)[0])
+})

@@ -3,13 +3,17 @@
  * device with the songs so it shows with no connection.
  *
  * It is fetched when the playlist is saved, and again whenever the list is
- * seen online with another cover (see OfflineDownloadButton's mirror).
+ * seen online with another cover (see OfflineDownloadButton's mirror). The
+ * playlists saved before covers were kept get theirs on a later start, with
+ * the same care as coverRefresh: on Wi-Fi only, one request at a time.
  *
  * Kept apart from the filesystem and React so it can be tested on plain Node.
  */
+import { FETCH_GAP_MS } from './coverRefresh.ts'
 import {
   applyListCovers,
   listCoverRel,
+  listCoversDue,
   listCoverStale,
   notFound,
   type ListCoverResult,
@@ -84,4 +88,50 @@ export async function syncListCover(io: ListCoverIO, key: string, url: string | 
   if (!listCoverStale(io.manifest(), key, url)) return
   const result = await fetchListCover(io, key, url)
   if (result) await commitListCovers(io, [result])
+}
+
+/** Every playlist the account can see and its own cover. `complete` is false
+ *  when the server cut the list short. */
+export type VisibleLists = { covers: Map<string, string | null>; complete: boolean }
+
+export type BackfillIO = ListCoverIO & {
+  user: string
+  /** One request for all of them; null when it failed. */
+  lists: () => Promise<VisibleLists | null>
+  /** Whether a request may go out now. */
+  mayFetch: () => boolean
+  sleep: (ms: number) => Promise<void>
+  /** The app is going away, or another account signed in: stop where it is. */
+  cancelled: () => boolean
+}
+
+/** Fetch the covers of `user`'s saved playlists nobody looked at yet (see
+ *  listCoversDue). Nothing at all when there are none, which is every start
+ *  once they're done. */
+export async function backfillListCovers(io: BackfillIO): Promise<void> {
+  if (listCoversDue(io.manifest(), io.user).length === 0 || !io.mayFetch()) return
+  const lists = await io.lists()
+  if (!lists) return
+  const results: ListCoverResult[] = []
+  let lastFetch: number | null = null
+  for (const key of listCoversDue(io.manifest(), io.user)) {
+    if (io.cancelled()) return
+    const id = io.manifest().playlists[key]?.id ?? key
+    // Not there: deleted, or someone else's that went private, so there's no
+    // cover to be had. Unless the list was cut short.
+    if (!lists.covers.has(id) && !lists.complete) continue
+    const url = lists.covers.get(id) ?? null
+    if (url) {
+      if (!io.mayFetch()) break
+      const wait = lastFetch === null ? 0 : lastFetch + FETCH_GAP_MS - io.now()
+      if (wait > 0) await io.sleep(wait)
+      lastFetch = io.now()
+    }
+    const result = await fetchListCover(io, key, url)
+    // The connection went, or the server said no: the rest on another start.
+    if (!result) break
+    results.push(result)
+  }
+  if (io.cancelled()) return
+  await commitListCovers(io, results)
 }

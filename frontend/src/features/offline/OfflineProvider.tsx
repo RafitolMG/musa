@@ -25,7 +25,7 @@ import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { onMeteredConnection } from '@/shared/lib/network'
 import { refreshCovers } from './coverRefresh'
-import { fetchListCover, syncListCover, type ListCoverIO } from './listCovers'
+import { backfillListCovers, fetchListCover, syncListCover, type ListCoverIO } from './listCovers'
 import { offlineIndex } from './offlineIndex'
 import {
   adoptRenamed,
@@ -139,6 +139,9 @@ function deferred() {
 /** How long after the downloads are ready the covers are looked at (see
  *  coverRefresh): the start has more urgent things to load. */
 const COVER_REFRESH_DELAY_MS = 20_000
+
+/** The most playlists the server lists in one go. */
+const LISTS_LIMIT = 500
 
 /** When this run of the app began: files written since may be on their way
  *  into the manifest (see unusedFiles). */
@@ -357,6 +360,34 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer)
     }
   }, [ready, supported, runExclusive, publish])
+
+  // Playlists saved before their own covers were kept get them as gently,
+  // from one listing of the playlists.
+  useEffect(() => {
+    if (!ready || !supported || !uid) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void backfillListCovers({
+        ...listIO,
+        user: uid,
+        lists: async () => {
+          try {
+            const { items } = await api.playlists({ limit: LISTS_LIMIT })
+            return { covers: new Map(items.map((p) => [p.id, p.cover_url])), complete: items.length < LISTS_LIMIT }
+          } catch {
+            return null
+          }
+        },
+        mayFetch: unmetered,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        cancelled: () => cancelled || uidRef.current !== uid,
+      }).catch(() => undefined)
+    }, COVER_REFRESH_DELAY_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [ready, supported, uid, listIO])
 
   const isDownloaded = useCallback(
     (videoId: string, codec: string, bitrate: string) =>

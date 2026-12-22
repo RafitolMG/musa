@@ -157,6 +157,12 @@ export function collectionKey(user: string, id: string): string {
   return `${encodeURIComponent(user)}/${id}`
 }
 
+/** A playlist, which can have a cover of its own: not Liked Songs, nor an
+ *  album, whose ids are `liked` and `album:<key>`. */
+export function isPlaylist(id: string): boolean {
+  return id !== 'liked' && !id.startsWith('album:')
+}
+
 export function hasUnowned(m: Manifest): boolean {
   return Object.values(m.playlists).some((c) => !c.user)
 }
@@ -329,6 +335,15 @@ export function listCoverStale(m: Manifest, key: string, url: string | null): bo
   return !!meta && meta.coverUrl !== url
 }
 
+/** `user`'s saved playlists whose cover nobody looked at yet. Not one left
+ *  without songs (a removal stopped half-way), which doesn't show. */
+export function listCoversDue(m: Manifest, user: string): string[] {
+  const held = new Set(m.tracks.flatMap((e) => e.playlistIds))
+  return Object.entries(m.playlists).flatMap(([key, c]) =>
+    c.user === user && c.coverUrl === undefined && isPlaylist(c.id ?? key) && held.has(key) ? [key] : [],
+  )
+}
+
 /** A cover fetched for a saved playlist: `file` is where it was saved, null
  *  when the server had no such file or the list has no cover. */
 export type ListCoverResult = { key: string; url: string | null; file: string | null }
@@ -387,8 +402,8 @@ export function adoptRenamed(m: Manifest, files: FileStat[]): boolean {
 
 /** Drop the entries whose audio isn't on disk (the app was stopped between
  *  deleting a removed collection's files and saving the manifest), and covers
- *  that are gone. A playlist's own cover that is gone is fetched again the
- *  next time its list is seen. Returns whether anything changed. */
+ *  that are gone. A playlist's own cover that is gone is fetched again (see
+ *  listCoversDue). Returns whether anything changed. */
 export function pruneMissing(m: Manifest, files: FileStat[]): boolean {
   const names = new Set(files.map((f) => f.name))
   let changed = false

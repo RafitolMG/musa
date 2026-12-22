@@ -14,6 +14,7 @@ import {
   isBrokenCopy,
   leftovers,
   listCoverRel,
+  listCoversDue,
   listCoverStale,
   listOrder,
   mergeManifest,
@@ -373,12 +374,17 @@ function savedGym(user = 'u', file?: string): Manifest {
   }
 }
 
-test('a manifest from before playlist covers were kept loads, and the next look fetches the cover', () => {
-  const k = collectionKey('u', 'gym')
-  const m = parseManifest(JSON.stringify(savedGym()))!
-  assert.equal(m.playlists[k].coverUrl, undefined)
-  assert.equal(listCoverStale(m, k, COVER), true)
-  assert.equal(listCoverStale(m, k, null), true)
+test('a manifest from before playlist covers were kept loads, and its playlists are due for one', () => {
+  const songs = ['u/gym', 'u/liked', 'u/album:x', 'v/gym'].map((k, i) => entry(`s${i}`, [k]))
+  const old = `{"tracks":${JSON.stringify(songs)},"playlists":{"u/gym":{"name":"Gym","user":"u","id":"gym"},"u/liked":{"name":"Liked","user":"u","id":"liked"},"u/album:x":{"name":"X","user":"u","id":"album:x"},"v/gym":{"name":"Gym","user":"v","id":"gym"},"u/empty":{"name":"Empty","user":"u","id":"empty"}}}`
+  const m = parseManifest(old)!
+  assert.equal(m.playlists['u/gym'].coverUrl, undefined)
+  // Liked Songs and albums have no cover of their own; another account's waits
+  // for it; one with no songs left doesn't show.
+  assert.deepEqual(listCoversDue(m, 'u'), ['u/gym'])
+  // Looked at and found without one: not due again.
+  m.playlists['u/gym'].coverUrl = null
+  assert.deepEqual(listCoversDue(m, 'u'), [])
 })
 
 test('a playlist cover is saved under a name of its own, which the sweeps keep', () => {
@@ -480,12 +486,12 @@ test('a playlist cover whose file is gone is fetched again', () => {
   const m = savedGym('u', listCoverRel(k, 1))
   assert.equal(pruneMissing(m, [{ name: 'a__mp3__320.mp3', mtime: 1 }, { name: 'a.jpg', mtime: 1 }]), true)
   assert.equal(m.playlists[k].coverFile, undefined)
-  assert.equal(listCoverStale(m, k, COVER), true)
+  assert.deepEqual(listCoversDue(m, 'u'), [k])
   // One the server had no file for stays as it is: asking again wouldn't change it.
   m.playlists[k].coverUrl = COVER
   m.playlists[k].coverFile = null
   assert.equal(pruneMissing(m, [{ name: 'a__mp3__320.mp3', mtime: 1 }, { name: 'a.jpg', mtime: 1 }]), false)
-  assert.equal(listCoverStale(m, k, COVER), false)
+  assert.deepEqual(listCoversDue(m, 'u'), [])
 })
 
 test('the downloads from before accounts keep their playlist cover when claimed', () => {
