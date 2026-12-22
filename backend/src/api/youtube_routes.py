@@ -8,9 +8,10 @@ sends the apps' browser at the end.
 from __future__ import annotations
 
 import html
+import re
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
@@ -28,6 +29,8 @@ def _require_available() -> None:
 
 class LinkStart(BaseModel):
     return_mode: Literal["web", "app"] = Field(default="web", alias="return")
+    # The app's language, for the return page; one it doesn't speak is ignored.
+    lang: str | None = Field(default=None, max_length=16)
 
 
 @router.get("/api/youtube/link")
@@ -44,7 +47,8 @@ async def link_status(background: BackgroundTasks, user: CurrentUser = Depends(c
 @router.post("/api/youtube/link")
 def link_start(body: LinkStart | None = None, user: CurrentUser = Depends(current_user)):
     """HomeAuth's page that connects the account; it goes on to Google's."""
-    url = ya.connect_url(user.user_id, (body or LinkStart()).return_mode)
+    body = body or LinkStart()
+    url = ya.connect_url(user.user_id, body.return_mode, body.lang)
     if url is None:
         raise HTTPException(status_code=404, detail="YouTube accounts are not set up on this server")
     return {"url": url}
@@ -93,23 +97,49 @@ _LYRE = (
 )
 # The app's Inter, from the web build's fonts (frontend/public/fonts, served at
 # /fonts/ beside the app; see frontend/src/fonts.css). Only the Latin file: the
-# page is in Spanish. Without the build, the system's sans takes over.
+# page is in Spanish or English. Without the build, the system's sans takes over.
 _INTER = (
     "@font-face{font-family:Inter;font-style:normal;font-weight:400 700;font-display:swap;"
     "src:url(/fonts/inter-latin.woff2) format('woff2');"
     "unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,"
     "U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}"
 )
-LINKED_TEXT = "Cuenta conectada. Ya puedes volver a MUSA."
-CANCELLED_TEXT = "No se ha conectado la cuenta. Ya puedes volver a MUSA."
-FAILED_TEXT = "No se ha podido conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo."
+_TEXTS = {
+    "es": {
+        "connected": "Cuenta conectada. Ya puedes volver a MUSA.",
+        "denied": "No se ha conectado la cuenta. Ya puedes volver a MUSA.",
+        "error": "No se ha podido conectar la cuenta. Vuelve a MUSA e inténtalo de nuevo.",
+    },
+    "en": {
+        "connected": "Account connected. You can go back to MUSA now.",
+        "denied": "The account wasn't connected. You can go back to MUSA now.",
+        "error": "The account couldn't be connected. Go back to MUSA and try again.",
+    },
+}
+_ACCEPT_RE = re.compile(r"^\s*([A-Za-z]{1,8})(?:-[A-Za-z0-9]{1,8})*\s*(?:;\s*q\s*=\s*([01](?:\.\d{0,3})?))?\s*$")
 
 
-def _page(text: str, status: int = 200) -> HTMLResponse:
+def _lang(asked: str | None, accept: str | None) -> str:
+    """The app's language when it said one (?lang=), else the browser's
+    (Accept-Language), else Spanish."""
+    if asked in ya.RETURN_LANGS:
+        return asked
+    best, best_q = ya.RETURN_LANGS[0], 0.0
+    for part in (accept or "")[:512].split(","):
+        m = _ACCEPT_RE.match(part)
+        if not m:
+            continue
+        code, q = m.group(1).lower(), float(m.group(2)) if m.group(2) else 1.0
+        if code in ya.RETURN_LANGS and q > best_q:
+            best, best_q = code, q
+    return best
+
+
+def _page(text: str, lang: str, status: int = 200) -> HTMLResponse:
     """What the app's browser shows at the end: no scripts, and nothing to
     load but the app's own font."""
     body = (
-        '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">'
+        f'<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta name="color-scheme" content="dark"><title>MUSA</title><style>'
         f"{_INTER}html,body{{margin:0;height:100%;background:#0d0420;color:#fdf4ff}}"
@@ -123,12 +153,12 @@ def _page(text: str, status: int = 200) -> HTMLResponse:
 
 
 @router.get(ya.RETURN_PATH)
-def link_return(google: str | None = None):
+def link_return(google: str | None = None, lang: str | None = None,
+                accept_language: str | None = Header(default=None)):
     """Where HomeAuth sends the phone and desktop apps' browser once it's
     done, with `?google=connected`, `denied` or `error`. It says nothing about
     whose account: the app asks the server itself when it comes back."""
-    if google == "connected":
-        return _page(LINKED_TEXT)
-    if google == "denied":
-        return _page(CANCELLED_TEXT)
-    return _page(FAILED_TEXT, 400)
+    chosen = _lang(lang, accept_language)
+    if google in ("connected", "denied"):
+        return _page(_TEXTS[chosen][google], chosen)
+    return _page(_TEXTS[chosen]["error"], chosen, 400)

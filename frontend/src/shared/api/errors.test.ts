@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { detailText, errorKey } from './errors.ts'
+import { detailText, errorKey, reasonKey } from './errors.ts'
 
 test('a validation error reads as its fields and problems', () => {
   const detail = [
@@ -26,4 +26,25 @@ test('known failures get their own message, the rest by status', () => {
   assert.deepEqual(errorKey(429, 'too many requests — slow down a moment'), { key: 'apiError.tooMany' })
   assert.deepEqual(errorKey(502, ''), { key: 'apiError.server' })
   assert.equal(errorKey(400, 'invalid url'), null)
+})
+
+test("the server's reason wins over the status, and an unknown one changes nothing", () => {
+  const cases: [string, string][] = [
+    ['private_not_yours', 'capture.privateNotYours'],
+    ['link_to_import', 'capture.linkToImport'],
+    ['relink', 'capture.relink'],
+    ['google_down', 'capture.googleDown'],
+    ['link_for_likes', 'capture.linkForLikes'],
+    ['account_list', 'capture.accountList'],
+  ]
+  for (const [reason, key] of cases) {
+    assert.deepEqual(errorKey(400, 'some English', reason), { key }, reason)
+    assert.equal(reasonKey(reason), key, reason)
+  }
+  assert.equal(reasonKey('not_music'), 'capture.notMusic')
+  assert.equal(errorKey(400, 'some English', 'from_a_newer_server'), null)
+  assert.deepEqual(errorKey(429, 'slow down', 'from_a_newer_server'), { key: 'apiError.tooMany' })
+  assert.equal(reasonKey(undefined), null)
+  assert.equal(reasonKey(null), null)
+  assert.equal(reasonKey('toString'), null)
 })

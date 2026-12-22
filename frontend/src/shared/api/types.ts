@@ -705,7 +705,11 @@ export type WsEvent =
   | {
       type: 'error'
       message: string
-      /** 'not_music': a library import of something that isn't music. */
+      /** 'not_music': a library import of something that isn't music.
+       *  A playlist the server can't list: 'private_not_yours' (private and
+       *  not on the linked YouTube account), 'link_to_import' (private, no
+       *  account linked), 'relink' (the link was revoked), 'google_down'
+       *  (Google didn't answer for the liked videos). */
       reason?: string
     }
   | { type: 'cancelled' }

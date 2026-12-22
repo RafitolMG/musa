@@ -616,10 +616,24 @@ def _check_account_list(user: CurrentUser, url: str) -> None:
     if lid == youtube_account.LIKED and youtube_account.can_read(user.user_id):
         return
     if lid == youtube_account.LIKED and youtube_account.available():
-        detail = "link your YouTube account in Settings to import your liked videos"
-    else:
-        detail = "that list belongs to the account signed in on the server; share a playlist link instead"
-    raise HTTPException(status_code=400, detail=detail)
+        raise youtube_account.PlaylistUnreadable(
+            "link your YouTube account in Settings to import your liked videos", "link_for_likes")
+    raise youtube_account.PlaylistUnreadable(
+        "that list belongs to the account signed in on the server; share a playlist link instead", "account_list")
+
+
+@app.exception_handler(youtube_account.PlaylistUnreadable)
+async def _unreadable_list(_request: Request, e: youtube_account.PlaylistUnreadable) -> JSONResponse:
+    # `detail` as before, for the apps that don't know `reason` yet.
+    return JSONResponse(status_code=400, content={"detail": safe_error(e), "reason": e.reason})
+
+
+def _error_event(e: Exception) -> dict:
+    """A playlist job's `error` event, with the reason when there is one."""
+    event = {"type": "error", "message": safe_error(e)}
+    if isinstance(e, youtube_account.PlaylistUnreadable):
+        event["reason"] = e.reason
+    return event
 
 
 # What yt-dlp says about a playlist it can't see (private, gone).
@@ -641,12 +655,12 @@ def _playlist_tracks(user: CurrentUser, url: str) -> dict:
         if not _UNREADABLE_LIST_RE.search(str(e)):
             raise
         if listing.hidden:
-            raise RuntimeError(youtube_account.NOT_YOURS) from e
+            raise youtube_account.PlaylistUnreadable(youtube_account.NOT_YOURS, "private_not_yours") from e
         if not listing.linked and youtube_account.available():
-            raise RuntimeError(youtube_account.LINK_TO_IMPORT) from e
+            raise youtube_account.PlaylistUnreadable(youtube_account.LINK_TO_IMPORT, "link_to_import") from e
         raise
     if listing.hidden and not info.get("tracks"):
-        raise RuntimeError(youtube_account.NOT_YOURS)
+        raise youtube_account.PlaylistUnreadable(youtube_account.NOT_YOURS, "private_not_yours")
     return info
 
 
@@ -736,7 +750,7 @@ async def get_resolutions(
         return await run_extraction(work, timeout=config.EXTRACTION_TIMEOUT_SEC)
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="extraction timed out")
-    except HTTPException:
+    except (HTTPException, youtube_account.PlaylistUnreadable):
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=safe_error(e))
@@ -1317,7 +1331,7 @@ def start_playlist_download(
             traceback.print_exc()
             _jobs.pop(job_id, None)
             db.fail(job_id, safe_error(e))
-            progress_queue.put({"type": "error", "message": safe_error(e)})
+            progress_queue.put(_error_event(e))
 
     def run_zip():
         # Stage every track audio file in tmp_dir, then zip them as a single
@@ -1431,7 +1445,7 @@ def start_playlist_download(
             shutil.rmtree(tmp_dir, ignore_errors=True)
             _jobs.pop(job_id, None)
             db.fail(job_id, safe_error(e))
-            progress_queue.put({"type": "error", "message": safe_error(e)})
+            progress_queue.put(_error_event(e))
 
     target = run_zip if body.as_file else run
     _submit_job(target)

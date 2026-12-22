@@ -6,6 +6,7 @@ import { updatesSupported } from '@/features/appUpdate/appUpdate'
 import { UpdateSection, useAppVersion } from '@/features/appUpdate/UpdateSection'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { openHomeAuthPage } from '@/features/auth/homeAuthPage'
+import { forUser } from '@/features/auth/homeAuthUrl'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { NativeMedia } from '@/features/player/mediaSession'
 import { API_BASE, api } from '@/shared/api/client'
@@ -144,7 +145,7 @@ function AccountDetails() {
   const cfg = useQuery({ queryKey: ['auth-config'], queryFn: api.authConfig, staleTime: Infinity })
   if (!user) return null
   const since = user.member_since ? Date.parse(user.member_since) : NaN
-  const url = cfg.data?.account_url
+  const url = cfg.data?.account_url && forUser(cfg.data.account_url, user.user_id)
   return (
     <div className="mt-4">
       {user.email && <Row label={t('settings.email')} value={user.email} />}

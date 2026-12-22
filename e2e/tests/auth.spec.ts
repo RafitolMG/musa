@@ -308,9 +308,10 @@ test('the account comes from HomeAuth, with its picture', async ({ page }) => {
   await expect(account.getByText('rafa@example.test')).toBeVisible()
   await expect(account.getByText('On', { exact: true })).toBeVisible()
   await expect(account.getByText('September 14, 2026')).toBeVisible()
-  // Editing is HomeAuth's: the button leads to its account page.
+  // Editing is HomeAuth's: the button leads to its account page, for this
+  // user (another HomeAuth session in that browser offers to switch).
   await expect(account.getByRole('link', { name: 'Manage account' })).toHaveAttribute(
-    'href', 'http://homeauth.e2e.test/account')
+    'href', 'http://homeauth.e2e.test/account?user=dev-user')
   // No photo in HomeAuth: the same identicon HomeAuth shows.
   expect(await drawnIdenticon(account.locator('.avatar').first())).toEqual(HOMEAUTH_IDENTICONS.rafa)
 })

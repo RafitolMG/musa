@@ -139,7 +139,15 @@ and the Google client lists that HomeAuth's own redirect URI,
 
 **Linking.** The client asks `POST /api/youtube/link` where to go, and opens
 it: HomeAuth's page,
-`<HOMEAUTH_PUBLIC_URL>/connect/google?app=<MUSA's name in HomeAuth>&return=<back>`.
+`<HOMEAUTH_PUBLIC_URL>/connect/google?app=<MUSA's name in HomeAuth>&return=<back>&user=<user id>`.
+
+- That browser may be signed in to HomeAuth as someone else (the phone's
+  browser, a Custom Tab or Safari view keeps whatever session it had). `user`
+  is the MUSA user's id, which is their HomeAuth id: for any other session
+  HomeAuth links nothing, says whose session it is and offers to sign out and
+  come back. «Gestionar cuenta» opens `<account_url>?user=<user id>` for the
+  same reason. Only a guard against mixing accounts up: HomeAuth's session
+  still decides who acts, and HomeAuth builds without it ignore the parameter.
 
 - HomeAuth asks the user to sign in if they aren't, says what MUSA wants
   ("leer tus suscripciones y tus «me gusta» de YouTube") and, on **Continuar
@@ -262,6 +270,21 @@ always. A private video inside the playlist can't, and is skipped like any
 other unavailable track. A user without a linked account who tries a private
 playlist is told to link theirs.
 
+Each of these failures carries a `reason` that the apps put in the user's
+language, beside the English text older apps show: the 400 of either route is
+`{"detail": "<English>", "reason": "<code>"}`, and an import that fails while
+listing ends with an `error` event that has the same `reason` next to its
+`message`. The job row's `error_message` keeps only the English.
+
+| `reason` | When |
+|---|---|
+| `link_for_likes` | liked videos, no linked account (400 before listing) |
+| `account_list` | `LM`, `WL`, or `LL` with the feature off (400 before listing) |
+| `link_to_import` | a private playlist, no linked account |
+| `private_not_yours` | a private playlist that isn't on the linked account |
+| `relink` | HomeAuth refused the token while listing the liked videos |
+| `google_down` | Google didn't answer for the liked videos |
+
 ## Endpoints
 
 All take the session cookie, except the return page.
@@ -297,20 +320,24 @@ All take the session cookie, except the return page.
 
 ### POST /api/youtube/link
 
-Body `{"return": "web" | "app"}` (`web` when left out) →
-`{"url": "https://auth.rafitolmg.dev/connect/google?app=musa&return=…"}`.
+Body `{"return": "web" | "app", "lang": "es" | "en"}` (`web` when left out;
+`lang` optional) →
+`{"url": "https://auth.rafitolmg.dev/connect/google?app=musa&return=…&user=…"}`.
 
 - `web`: the web app navigates its own tab there; it comes back to
   `/videos?google=…`.
 - `app`: the phone and desktop apps open it in a browser; it ends on the
-  return page.
-- 404 when the feature is off; 422 for another `return`.
+  return page, `?lang=` included when the app said its language.
+- 404 when the feature is off; 422 for another `return`. A `lang` the return
+  page doesn't speak is left out.
 
 ### GET /api/youtube/return
 
 `?google=connected`, `denied` or `error`, from HomeAuth. A small page in MUSA's
 colours and its Inter (`/fonts/inter-latin.woff2` from the web build; the
-system's sans without it), with no scripts:
+system's sans without it), with no scripts. In the app's language: `?lang=`
+(`es`, `en`) when the app passed it, else the browser's `Accept-Language`,
+else Spanish.
 
 - `connected`: «Cuenta conectada. Ya puedes volver a MUSA.» (200)
 - `denied`: «No se ha conectado la cuenta. Ya puedes volver a MUSA.» (200)

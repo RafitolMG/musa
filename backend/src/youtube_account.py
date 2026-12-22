@@ -106,8 +106,10 @@ _link_cache: dict[str, tuple[float, homeauth.GoogleLink | None]] = {}
 _pending: dict[str, float] = {}
 _UNKNOWN = object()
 
-# Where HomeAuth sends the phone and desktop apps' browser at the end.
+# Where HomeAuth sends the phone and desktop apps' browser at the end, and
+# the languages that page speaks (the first one when nothing says otherwise).
 RETURN_PATH = "/api/youtube/return"
+RETURN_LANGS = ("es", "en")
 _GONE = {homeauth.NOT_CONNECTED, homeauth.NOT_GRANTED, homeauth.MISSING_SCOPES, homeauth.REVOKED,
          homeauth.UNKNOWN_USER}
 
@@ -159,10 +161,11 @@ def connect_page() -> str:
     return f"{config.HOMEAUTH_PUBLIC_URL}/connect/google"
 
 
-def connect_url(user_id: str, return_mode: str) -> str | None:
+def connect_url(user_id: str, return_mode: str, lang: str | None = None) -> str | None:
     """Where to send the user to connect their account: HomeAuth's page,
     which goes on to Google's and then back to the web's Vídeos zone or, for
-    the apps, to the return page. None when the feature is off."""
+    the apps, to the return page (in the app's `lang`, when it says one).
+    None when the feature is off."""
     info = _app_info()
     if not available() or info is None:
         return None
@@ -170,7 +173,14 @@ def connect_url(user_id: str, return_mode: str) -> str | None:
     # HomeAuth only sends people back under the app_url it has for MUSA.
     # Without one, they end on HomeAuth's account page.
     if info.app_url:
-        query["return"] = info.app_url + ("/videos" if return_mode == "web" else RETURN_PATH)
+        if return_mode == "web":
+            query["return"] = info.app_url + "/videos"
+        else:
+            query["return"] = info.app_url + RETURN_PATH + (f"?lang={lang}" if lang in RETURN_LANGS else "")
+    # The page acts on whatever HomeAuth session that browser has, which can
+    # be someone else's. Told who MUSA sent (MUSA's user id is HomeAuth's),
+    # it links nothing for another session and offers to switch instead.
+    query["user"] = user_id
     now = time.monotonic()
     if len(_pending) > _LINKS_KEPT:
         for k in [k for k, until in _pending.items() if until <= now]:
@@ -613,7 +623,13 @@ GOOGLE_DOWN = "YouTube didn't answer while reading that list. Try again in a whi
 
 
 class PlaylistUnreadable(Exception):
-    """The list can't be read, for a reason the user should be told."""
+    """The list can't be read, for a reason the user should be told. `reason`
+    is a code the apps put in the user's language; the English text is for
+    the ones from before it."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass
@@ -734,18 +750,18 @@ async def _listing(user_id: str, link: dict, list_id: str) -> Listing:
         except google.GoogleError as e:
             if isinstance(e, Revoked) or e.status not in (403, 404):
                 raise
-            raise PlaylistUnreadable(NOT_YOURS) from e
+            raise PlaylistUnreadable(NOT_YOURS, "private_not_yours") from e
         return Listing(_playlist(snippet.get("title"), snippet.get("description"), snippet.get("channelTitle"),
                                  _thumb(snippet), tracks), linked=True)
     except Revoked as e:
         await _mark_revoked(user_id, link, e)
         if list_id == LIKED:
-            raise PlaylistUnreadable(RELINK) from e
+            raise PlaylistUnreadable(RELINK, "relink") from e
         return Listing()
     except google.GoogleError as e:
         log.warning("listing %s for %s: %s", list_id, user_id, _describe(e))
         if list_id == LIKED:
-            raise PlaylistUnreadable(GOOGLE_DOWN) from e
+            raise PlaylistUnreadable(GOOGLE_DOWN, "google_down") from e
         return Listing(linked=True)  # yt-dlp may still read it
 
 

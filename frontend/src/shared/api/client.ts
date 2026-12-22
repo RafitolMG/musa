@@ -161,11 +161,20 @@ export class ApiError extends Error {
   detail: string
   /** Seconds to wait before asking again, from a 429's Retry-After. */
   retryAfter: number | null
-  constructor(status: number, message: string, detail = message, retryAfter: number | null = null) {
+  /** The body's `reason`, a code for the failure the app can put in words. */
+  reason: string | null
+  constructor(
+    status: number,
+    message: string,
+    detail = message,
+    retryAfter: number | null = null,
+    reason: string | null = null,
+  ) {
     super(message)
     this.status = status
     this.detail = detail
     this.retryAfter = retryAfter
+    this.reason = reason
   }
 }
 
@@ -208,14 +217,17 @@ async function json<T>(
   if (!res.ok) {
     const body = await res.text()
     let detail: unknown = body
+    let reason: string | null = null
     try {
-      detail = JSON.parse(body).detail ?? body
+      const parsed = JSON.parse(body)
+      detail = parsed.detail ?? body
+      if (typeof parsed.reason === 'string') reason = parsed.reason
     } catch {
       // body is not JSON
     }
     const text = detailText(detail)
     const wait = Number(res.headers.get('Retry-After'))
-    throw new ApiError(res.status, `${res.status}: ${text}`, text, wait > 0 ? wait : null)
+    throw new ApiError(res.status, `${res.status}: ${text}`, text, wait > 0 ? wait : null, reason)
   }
   const data = await res.json()
   // Validate at the boundary when a schema is supplied — a contract drift then
@@ -409,9 +421,9 @@ export const api = {
 
   /** HomeAuth's page that connects the account, which goes on to Google's.
    *  `web` comes back to /videos in this tab; `app` ends on a page that says
-   *  to go back. */
-  youtubeLinkStart: (back: 'web' | 'app') =>
-    json<{ url: string }>('/api/youtube/link', { method: 'POST', body: JSON.stringify({ return: back }) }),
+   *  to go back, in `lang`. */
+  youtubeLinkStart: (back: 'web' | 'app', lang?: string) =>
+    json<{ url: string }>('/api/youtube/link', { method: 'POST', body: JSON.stringify({ return: back, lang }) }),
 
   youtubeUnlink: () => noContent('/api/youtube/link', { method: 'DELETE' }),
 
