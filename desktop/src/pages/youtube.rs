@@ -65,8 +65,10 @@ impl App {
 
     /// Nothing of the last account's link stays, nor its watch.
     pub fn yt_reset(self: &Rc<Self>) {
-        // taken out before it drops: the clock may be the one running this
+        // taken out before it drops: the clock may be the one running this;
+        // its count goes on, so an answer still on its way is known as old
         let old = std::mem::take(&mut *self.youtube.borrow_mut());
+        self.youtube.borrow_mut().gen = old.gen + 1;
         drop(old);
         let ui = self.ui();
         let g = ui.global::<YtLink>();

@@ -709,9 +709,21 @@ impl App {
         self.send_previous()
     }
 
-    /// The listen in course goes uncounted: it was someone else's.
-    pub fn forget_listen(&self) {
+    /// The listen in course was the last account's: kept for them, to go
+    /// when they sign in again, and nothing of it is sent with this one's
+    /// session.
+    pub fn owe_listen(&self) {
+        self.close_listen();
+        if let Some(left) = self.open_listen() {
+            owed::keep(&left.uid, left.listen);
+        }
         self.player.borrow_mut().prev = None;
+    }
+
+    /// A new listening session: the engine goes on from what this account
+    /// heard, not from the last one's.
+    pub fn new_listening_session(&self) {
+        self.player.borrow_mut().session = Some(Session::new());
     }
 
     /// The listen ends here because another device took over: as far as it

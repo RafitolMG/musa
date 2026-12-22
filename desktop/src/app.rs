@@ -163,6 +163,9 @@ pub struct App {
     /// In without the server's word on the session (it couldn't be reached):
     /// `signed_in` is still owed.
     signed_in_blind: Cell<bool>,
+    /// Goes up when the account changes: `fetch` drops what comes back for
+    /// the one before.
+    account_gen: Cell<u64>,
     /// While offline: the next look for the server, and how many went unanswered.
     reconnect: RefCell<Option<slint::Timer>>,
     reconnect_tries: Cell<usize>,
@@ -233,6 +236,7 @@ impl App {
             toast_actions: RefCell::default(),
             toast_clocks: RefCell::default(),
             signed_in_blind: Cell::new(false),
+            account_gen: Cell::new(0),
             reconnect: RefCell::new(None),
             reconnect_tries: Cell::new(0),
             reconnecting: Cell::new(false),
@@ -279,6 +283,7 @@ impl App {
         done: impl FnOnce(&Rc<App>, api::Result<T>) + 'static,
     ) {
         let app = self.clone();
+        let gen = self.account_gen.get();
         let _ = slint::spawn_local(async move {
             let r = match rt().spawn(fut).await {
                 Ok(r) => r,
@@ -292,6 +297,10 @@ impl App {
                 } else {
                     app.set_offline(false);
                 }
+            }
+            // the last account's: nothing of it belongs on this one's pages
+            if app.account_gen.get() != gen {
+                return;
             }
             done(&app, r);
         });
@@ -532,10 +541,10 @@ impl App {
 
     fn begin_session(self: &Rc<Self>, me: model::WhoAmI) {
         // someone else on this computer: nothing of the last one's stays
-        let last = self.settings.borrow().account.as_ref().map(|a| a.username.clone());
-        if last.is_some_and(|u| u != me.username) {
-            // what the last one was hearing isn't this one's to count
-            self.forget_listen();
+        let last = self.settings.borrow().account.clone();
+        if last.is_some_and(|a| !same_account(&a, &me)) {
+            // what the last one was hearing counts for them, when they're back
+            self.owe_listen();
             self.connect_stop();
             self.reset_account();
         }
@@ -720,7 +729,9 @@ impl App {
     /// queue, downloads, lists and pages. Gone on sign-out, and when someone
     /// else signs in.
     fn reset_account(self: &Rc<Self>) {
+        self.account_gen.set(self.account_gen.get() + 1);
         self.stop_player();
+        self.new_listening_session();
         self.save_snapshot();
         // the songs saved here stay, for when that account is back
         self.offline_close();
@@ -738,7 +749,10 @@ impl App {
         *self.import.borrow_mut() = Default::default();
         *self.stats.borrow_mut() = Default::default();
         *self.admin.borrow_mut() = Default::default();
+        *self.prefs.borrow_mut() = Default::default();
         *self.search.borrow_mut() = Default::default();
+        // the genres say how many of each are yours
+        *self.explore.borrow_mut() = None;
         // the videos zone is the account's; the videos saved here aren't
         self.videos.borrow_mut().forget_account();
         self.yt_reset();
@@ -760,6 +774,7 @@ impl App {
         h.set_activity(ModelRc::default());
         h.set_suggestions(ModelRc::default());
         h.set_suggestions_loading(true);
+        h.set_genres(ModelRc::default());
     }
 
     /// The sidebar's playlists and the liked count.
@@ -1335,6 +1350,12 @@ fn login_failure(e: &ApiError) -> Login {
     }
 }
 
+/// Accounts go by id: a username can be changed in HomeAuth. One saved
+/// before the id was kept goes by its username.
+fn same_account(last: &model::WhoAmI, me: &model::WhoAmI) -> bool {
+    if last.user_id.is_empty() || me.user_id.is_empty() { last.username == me.username } else { last.user_id == me.user_id }
+}
+
 /// One of HomeAuth's pages for this user: told who MUSA sent (MUSA's user
 /// id is HomeAuth's), it offers to switch rather than show another account
 /// the browser is signed in to (homeAuthUrl.ts). Older HomeAuth builds
@@ -1381,6 +1402,15 @@ mod tests {
         assert_eq!(login_failure(&e(0, "connection refused")), Login::Unreachable);
         assert_eq!(login_failure(&e(429, "429: too many attempts")), Login::TooMany);
         assert_eq!(login_failure(&e(400, "400: bad request")), Login::Other);
+    }
+
+    #[test]
+    fn an_account_is_told_by_its_id() {
+        let who = |id: &str, name: &str| model::WhoAmI { user_id: id.into(), username: name.into(), ..Default::default() };
+        assert!(same_account(&who("u1", "ana"), &who("u1", "ana.g")));
+        assert!(!same_account(&who("u1", "ana"), &who("u2", "ana")));
+        assert!(same_account(&who("", "ana"), &who("u1", "ana")));
+        assert!(!same_account(&who("", "ana"), &who("u2", "bea")));
     }
 
     #[test]
