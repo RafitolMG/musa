@@ -75,6 +75,11 @@ fn normalize(s: &str) -> String {
     if v.to_lowercase().starts_with("http://") || v.to_lowercase().starts_with("https://") { v.to_string() } else { format!("https://{v}") }
 }
 
+/// A link's `list=`.
+fn list_of(u: &str) -> Option<String> {
+    url::Url::parse(u).ok()?.query_pairs().find(|(k, _)| k == "list").map(|(_, v)| v.into_owned())
+}
+
 fn video_id_of(u: &str) -> Option<String> {
     let u = url::Url::parse(u).ok()?;
     if u.host_str()?.ends_with("youtu.be") {
@@ -347,7 +352,11 @@ impl App {
             let c = self.cap.borrow();
             if c.is_playlist {
                 let q = if c.zip { c.zip_quality.clone() } else { "mp3-320".into() };
-                (c.url.clone(), json!({ "url": c.url, "quality": q, "as_file": c.zip }), "/api/download-playlist")
+                let mut body = json!({ "url": c.url, "quality": q, "as_file": c.zip });
+                if let Some(k) = list_of(&c.url).and_then(|id| crate::pages::import::liked_list_name(&id)) {
+                    body["name"] = json!(self.t(k));
+                }
+                (c.url.clone(), body, "/api/download-playlist")
             } else if let Some(q) = &c.audio {
                 let code = if c.to_file { q.clone() } else { "mp3-320".into() };
                 (c.url.clone(), json!({ "url": c.url, "format_code": code, "as_file": c.to_file }), "/api/download")
@@ -628,7 +637,14 @@ async fn download_to(mut res: reqwest::Response, path: &std::path::Path) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use super::download_to;
+    use super::{download_to, list_of};
+
+    #[test]
+    fn a_links_list() {
+        assert_eq!(list_of("https://www.youtube.com/playlist?list=LL").as_deref(), Some("LL"));
+        assert_eq!(list_of("https://music.youtube.com/watch?v=abc&list=LM").as_deref(), Some("LM"));
+        assert_eq!(list_of("https://youtu.be/abc"), None);
+    }
     use std::io::{Read, Write};
 
     /// Serves one response, `head` then `body`, and hangs up.

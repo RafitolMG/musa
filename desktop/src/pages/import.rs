@@ -78,6 +78,16 @@ fn name_from_file(file: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// The likes lists, which the server would name in English: YouTube Music's
+/// (LM) and YouTube's (LL).
+pub fn liked_list_name(list_id: &str) -> Option<&'static str> {
+    match list_id {
+        "LM" => Some("import.ytmLiked"),
+        "LL" => Some("import.ytLiked"),
+        _ => None,
+    }
+}
+
 impl App {
     pub fn wire_import(self: &Rc<Self>, ui: &AppWindow) {
         let g = ui.global::<Imp>();
@@ -148,11 +158,7 @@ impl App {
     }
 
     fn ytm_title(&self, p: &YtmPlaylist) -> String {
-        if p.id == "LM" {
-            self.t("import.ytmLiked")
-        } else {
-            p.title.clone()
-        }
+        liked_list_name(&p.id).map(|k| self.t(k)).unwrap_or_else(|| p.title.clone())
     }
 
     /// Starts an import job and follows it; `title` shows until the server
@@ -405,6 +411,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_likes_lists_are_named_in_the_apps_language() {
+        assert_eq!(liked_list_name("LM"), Some("import.ytmLiked"));
+        assert_eq!(liked_list_name("LL"), Some("import.ytLiked"));
+        assert_eq!(liked_list_name("PLabc"), None);
+        assert_eq!(crate::i18n::t("es", "import.ytLiked", &[]), "Vídeos que te gustan");
+    }
 
     #[test]
     fn youtube_playlist_links_are_told_apart_from_lists() {

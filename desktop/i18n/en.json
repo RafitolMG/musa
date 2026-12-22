@@ -699,6 +699,7 @@
  "import.ytmTitle": "Your YouTube Music playlists",
  "import.ytmHint": "Importing again only adds what's new.",
  "import.ytmLiked": "YouTube Music likes",
+ "import.ytLiked": "Liked videos",
  "import.ytmUpdate": "Update",
  "import.ytmOpen": "Open",
  "import.ytmFailed": "Couldn't read your YouTube Music playlists",
