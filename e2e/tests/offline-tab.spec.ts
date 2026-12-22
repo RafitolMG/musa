@@ -385,6 +385,18 @@ test('a saved album opens with no connection from either of its pages, and is sa
   }
 })
 
+test("with no connection an artist's page has their songs saved on the phone", async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  const theirs = seedPlaylist('gym').track_ids.map(byId).filter((t) => t.artist === 'Solenne')
+  await fake.goOffline()
+  await page.goto(`/artists/${encodeURIComponent('Solenne')}`)
+  await expect(page.getByRole('heading', { level: 1, name: 'Solenne' })).toBeVisible()
+  await expect(rowTitles(page)).toHaveText(theirs.map((t) => t.title))
+  await main(page).getByRole('button', { name: `Play: ${theirs[0].title}`, exact: true }).click()
+  await expect(playerBar(page).title).toContainText(theirs[0].title)
+})
+
 // ── A playlist's own cover ───────────────────────────────────────────────────
 
 // 6×4 hot-pink PNG, as in playlists.spec.
