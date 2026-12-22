@@ -88,9 +88,6 @@ pub struct Entry {
     pub audio_file: String,
     #[serde(rename = "coverFile", default)]
     pub cover_file: Option<String>,
-    /// The cover is the biggest there was when it was saved.
-    #[serde(rename = "coverChecked", default)]
-    pub cover_checked: bool,
     #[serde(default)]
     pub bytes: u64,
     /// The collections this track was saved for; its files go when none is
@@ -122,7 +119,6 @@ impl Entry {
             thumbnail_url: opt(&t.thumbnail_url),
             source_url: opt(&t.source_url),
             audio_file,
-            cover_checked: cover_file.is_some(),
             cover_file,
             bytes,
             playlist_ids: vec![collection.to_string()],
@@ -523,7 +519,6 @@ pub fn prune_missing(m: &mut Manifest, files: &[FileStat]) -> bool {
     for e in &mut m.tracks {
         if e.cover_file.as_deref().is_some_and(|c| !names.contains(c)) {
             e.cover_file = None;
-            e.cover_checked = false;
             changed = true;
         }
     }
@@ -638,8 +633,13 @@ mod tests {
         assert!(parse(b"[1, 2]").is_none());
         // what's written reads back the same, field names and all
         let out = serde_json::to_string(&m).unwrap();
-        assert!(out.contains("\"audioFile\"") && out.contains("\"playlistIds\"") && out.contains("\"coverChecked\""));
+        assert!(out.contains("\"audioFile\"") && out.contains("\"playlistIds\""));
         assert_eq!(parse(out.as_bytes()).unwrap(), m);
+        // written by an older version, with a field no longer kept
+        let older = br#"{"tracks": [{"video_id": "a", "codec": "mp3", "bitrate": "320", "audioFile": "a.mp3", "coverChecked": true, "playlistIds": ["p1"]}], "playlists": {}}"#;
+        let m = parse(older).unwrap();
+        assert_eq!(m.tracks.len(), 1);
+        assert!(!serde_json::to_string(&m).unwrap().contains("coverChecked"));
     }
 
     #[test]
@@ -821,7 +821,6 @@ mod tests {
         src.duration_sec = Some(201.5);
         src.thumbnail_url = "https://i.ytimg.com/vi/a/maxresdefault.jpg".into();
         let e = Entry::new(&src, "f.mp3".into(), Some("a.jpg".into()), 9, "p1");
-        assert!(e.cover_checked);
         let back = e.track();
         assert_eq!((back.album.as_str(), back.album_artist.as_str(), back.release_year, back.duration_sec), ("Album", "AA", Some(2019), Some(201.5)));
         assert!(back.playable() && back.is_owned);
