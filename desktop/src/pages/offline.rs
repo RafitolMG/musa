@@ -6,7 +6,7 @@
 use crate::api::ApiError;
 use crate::app::{App, Route};
 use crate::lists::Target;
-use crate::model::Track;
+use crate::model::{PlaylistDetail, Track};
 use crate::offline::fetch::{self, Outcome, Why};
 use crate::offline::manifest::{self, CoverPlan, Entry, Job, Kind, Manifest, Pending, LIKED, SONGS};
 use crate::offline::{store, Store};
@@ -18,7 +18,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CARDS: &str = "off.cards";
 const ALBUMS: &str = "off.albums";
@@ -28,9 +28,13 @@ const SONG_ROWS: &str = "off.songs";
 const MIRROR_WAIT: Duration = Duration::from_secs(2);
 /// Progress redraws the rows and keys at most this often.
 const REDRAW: Duration = Duration::from_millis(300);
-/// Between two playlist covers fetched: the first sight of the lists after
-/// an update can find several saved without theirs.
+/// Between two requests made on their own (a playlist's cover, a saved
+/// playlist asked about): the first sight of the lists after an update can
+/// find several saved without theirs, and every start asks about them all.
 const COVER_GAP: Duration = Duration::from_secs(1);
+/// A saved playlist asked about isn't asked about again before this long,
+/// however many times the lists load.
+const CHECK_AGAIN: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 pub struct OfflineState {
@@ -57,6 +61,11 @@ pub struct OfflineState {
     /// A list seen while a save of it was under way (name, songs): its copy
     /// follows it once the save ends.
     later: HashMap<String, (String, Vec<Track>)>,
+    /// Saved playlists to ask the server about, one at a time, and when each
+    /// was last asked.
+    sync: VecDeque<String>,
+    sync_busy: bool,
+    checked: HashMap<String, Instant>,
 }
 
 struct Queued {
@@ -99,6 +108,13 @@ pub fn collage(tracks: &[Track]) -> Vec<String> {
         }
     }
     out
+}
+
+/// The server's own word that a playlist is gone or private now. Not a
+/// network failure, nor a page from a proxy in front: those say nothing of
+/// the list.
+pub fn playlist_gone(e: &ApiError) -> bool {
+    matches!(e.status, 403 | 404) && e.detail().starts_with("playlist")
 }
 
 /// A saved playlist's own cover, as a URL the covers cache reads from the
@@ -255,6 +271,9 @@ impl App {
             o.cover_busy = false;
             o.cover_failed.clear();
             o.later.clear();
+            o.sync.clear();
+            o.sync_busy = false;
+            o.checked.clear();
             o.redraw = None;
             o.unused = 0;
             o.others = 0;
@@ -380,12 +399,22 @@ impl App {
         self.offline_pump();
     }
 
-    /// The saves the connection cut short, again (the server is back), and
-    /// the playlist covers that didn't come.
+    /// The saves the connection cut short, again (the server is back), the
+    /// playlist covers that didn't come, and the saved playlists as the
+    /// server has them now. A playlist's save waits for its list: it may have
+    /// changed, or gone, meanwhile.
     pub fn offline_resume(self: &Rc<Self>) {
         self.offline.borrow_mut().cover_failed.clear();
         self.offline_covers_follow();
-        let jobs = std::mem::take(&mut self.offline.borrow_mut().waiting);
+        self.offline_sync_all();
+        // the library may have come before this account's directory opened
+        self.offline_mirror_liked();
+        let jobs = {
+            let mut o = self.offline.borrow_mut();
+            let (lists, jobs) = std::mem::take(&mut o.waiting).into_iter().partition(|j| Kind::of(&j.id) == Kind::Playlist);
+            o.waiting = lists;
+            jobs
+        };
         if jobs.is_empty() {
             return;
         }
@@ -615,6 +644,21 @@ impl App {
     pub fn offline_mirror(self: &Rc<Self>, id: &str, name: &str, tracks: &[Track]) {
         let Some(store) = self.offline_store() else { return };
         let tracks = manifest::saveable(tracks);
+        let pending = {
+            let mut o = self.offline.borrow_mut();
+            let o = &mut *o;
+            // a save waiting or in the queue starts with the list as it is now
+            let mut pending = false;
+            for job in o.waiting.iter_mut().chain(o.queue.iter_mut().map(|q| &mut q.job)).filter(|j| j.id == id) {
+                job.name = name.to_string();
+                job.tracks = tracks.clone();
+                pending = true;
+            }
+            pending
+        };
+        if pending {
+            self.offline_write_pending();
+        }
         if self.offline_later(id, name, &tracks) || !store.read(|m| m.playlists.contains_key(id)) {
             return;
         }
@@ -661,6 +705,143 @@ impl App {
         busy
     }
 
+    /// A playlist as the server sent it (its page, or asked about): its
+    /// saved copy follows it, and a save of it the connection cut short goes
+    /// on, since the server is there.
+    pub fn offline_list_seen(self: &Rc<Self>, p: &PlaylistDetail) {
+        let cut = {
+            let mut o = self.offline.borrow_mut();
+            o.checked.insert(p.id.clone(), Instant::now());
+            o.waiting.iter().any(|j| j.id == p.id)
+        };
+        if cut {
+            // the list as it is now: its name, its songs
+            let job = Job { id: p.id.clone(), name: p.name.clone(), tracks: manifest::saveable(&p.tracks), ..Default::default() };
+            self.offline_save(job, true);
+        }
+        self.offline_mirror(&p.id, &p.name, &p.tracks);
+        self.offline_list_covers([(p.id.clone(), p.cover_url.clone())]);
+    }
+
+    /// The server says the playlist is gone, or private now: its copy goes
+    /// too, and a save of it stops.
+    pub fn offline_list_gone(self: &Rc<Self>, id: &str) {
+        let Some(store) = self.offline_store().filter(|_| Kind::of(id) == Kind::Playlist) else { return };
+        let name = store.read(|m| m.playlists.get(id).map(|c| c.name.clone())).or_else(|| self.offline.borrow().waiting.iter().find(|j| j.id == id).map(|j| j.name.clone()));
+        let Some(name) = name else { return };
+        self.offline_remove(vec![id.to_string()]);
+        self.toast(&self.tp("desktop.offlineListGone", &[("name", &name)]));
+    }
+
+    // ── saved playlists asked about ──
+
+    /// Every saved playlist, asked about once the server is there (a start,
+    /// the server back), not to wait for its page to be opened.
+    fn offline_sync_all(self: &Rc<Self>) {
+        self.offline_sync_queue(|_| true);
+    }
+
+    /// The playlists loaded (the sidebar's, the library's): a saved one
+    /// that isn't among them may be gone. Asking says.
+    pub fn offline_lists_loaded(self: &Rc<Self>, ids: HashSet<String>) {
+        self.offline_sync_queue(move |id| !ids.contains(id));
+    }
+
+    fn offline_sync_queue(self: &Rc<Self>, pick: impl Fn(&str) -> bool) {
+        let Some(store) = self.offline_store() else { return };
+        let saved: Vec<String> = store.read(|m| m.playlists.keys().filter(|k| Kind::of(k) == Kind::Playlist).cloned().collect());
+        {
+            let mut o = self.offline.borrow_mut();
+            let o = &mut *o;
+            // a save cut short waits on this, however lately it was asked about
+            let cut: Vec<String> = o.waiting.iter().filter(|j| Kind::of(&j.id) == Kind::Playlist).map(|j| j.id.clone()).collect();
+            for id in cut.iter().chain(&saved) {
+                let lately = o.checked.get(id).is_some_and(|at| at.elapsed() < CHECK_AGAIN);
+                if pick(id) && !o.sync.contains(id) && (!lately || cut.contains(id)) {
+                    o.sync.push_back(id.clone());
+                }
+            }
+        }
+        self.offline_bg_next();
+    }
+
+    /// The next request of the ones made on their own, unless one is on its
+    /// way: covers first, then the playlists asked about.
+    fn offline_bg_next(self: &Rc<Self>) {
+        self.offline_cover_next();
+        self.offline_sync_next();
+    }
+
+    fn offline_sync_next(self: &Rc<Self>) {
+        let Some(store) = self.offline_store() else { return };
+        loop {
+            let (id, gen) = {
+                let mut o = self.offline.borrow_mut();
+                if o.cover_busy || o.sync_busy {
+                    return;
+                }
+                let Some(id) = o.sync.pop_front() else { return };
+                (id, o.gen)
+            };
+            // removed meanwhile: nothing to ask
+            let ours = store.read(|m| m.playlists.contains_key(&id)) || self.offline.borrow().waiting.iter().any(|j| j.id == id);
+            if !ours {
+                continue;
+            }
+            {
+                let mut o = self.offline.borrow_mut();
+                o.sync_busy = true;
+                o.checked.insert(id.clone(), Instant::now());
+            }
+            let app = Rc::downgrade(self);
+            slint::Timer::single_shot(COVER_GAP, move || {
+                if let Some(app) = app.upgrade() {
+                    app.offline_sync_fetch(gen, id);
+                }
+            });
+            return;
+        }
+    }
+
+    fn offline_sync_fetch(self: &Rc<Self>, gen: u64, id: String) {
+        if self.offline.borrow().gen != gen {
+            return;
+        }
+        let api = self.api();
+        let path = format!("/api/playlists/{}", crate::api::enc(&id));
+        self.fetch(async move { api.get::<PlaylistDetail>(&path).await }, move |app, r| app.offline_synced(gen, &id, r));
+    }
+
+    fn offline_synced(self: &Rc<Self>, gen: u64, id: &str, r: crate::api::Result<PlaylistDetail>) {
+        {
+            let mut o = self.offline.borrow_mut();
+            if o.gen != gen {
+                return;
+            }
+            o.sync_busy = false;
+        }
+        match r {
+            Ok(p) => self.offline_list_seen(&p),
+            Err(e) if playlist_gone(&e) => self.offline_list_gone(id),
+            // no answer, or no session: nothing is known of the list; the
+            // rest are asked about once the server is back
+            Err(e) if e.offline() || e.unavailable() || e.status == 401 => {
+                let mut o = self.offline.borrow_mut();
+                o.sync.clear();
+                o.checked.remove(id);
+            }
+            Err(e) => {
+                eprintln!("offline {id}: {}", e.message);
+                // a save cut short goes on with the list it had
+                let job = self.offline.borrow().waiting.iter().find(|j| j.id == id).cloned();
+                if let Some(job) = job {
+                    self.offline_save(job, true);
+                }
+            }
+        }
+        self.offline_bg_next();
+    }
+
     /// Me gusta as the library has it now, for its saved copy.
     pub fn offline_mirror_liked(self: &Rc<Self>) {
         let items = self.library.borrow().clone();
@@ -700,7 +881,7 @@ impl App {
         loop {
             let (store, id, url, gen) = {
                 let mut o = self.offline.borrow_mut();
-                if o.cover_busy {
+                if o.cover_busy || o.sync_busy {
                     return;
                 }
                 let Some(store) = o.store.clone() else { return };
@@ -777,7 +958,7 @@ impl App {
                 }
             }
         }
-        self.offline_cover_next();
+        self.offline_bg_next();
     }
 
     // ── the key in a collection's header ──
@@ -1060,6 +1241,20 @@ mod tests {
         let covers = collage(&[bare, t("ca", ""), twin, t("cd", "Dos")]);
         assert_eq!(covers.len(), 2);
         assert!(covers[0].contains("/ca/") && covers[1].contains("/cd/"));
+    }
+
+    #[test]
+    fn only_the_servers_word_counts_as_a_list_gone() {
+        use reqwest::StatusCode;
+        let answer = |code: u16, body: &str| crate::api::answer_error(StatusCode::from_u16(code).unwrap(), body);
+        assert!(playlist_gone(&answer(404, r#"{"detail": "playlist not found"}"#)));
+        assert!(playlist_gone(&answer(403, r#"{"detail": "playlist is private"}"#)));
+        // a proxy's page, the session, the server failing, no connection
+        assert!(!playlist_gone(&answer(404, "<html>Not Found</html>")));
+        assert!(!playlist_gone(&answer(401, r#"{"detail": "not authenticated"}"#)));
+        assert!(!playlist_gone(&answer(500, r#"{"detail": "playlist exploded"}"#)));
+        assert!(!playlist_gone(&answer(502, "Bad Gateway")));
+        assert!(!playlist_gone(&ApiError { status: 0, message: "error sending request".into() }));
     }
 
     #[test]

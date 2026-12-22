@@ -505,9 +505,10 @@ impl App {
     pub fn load_playlist(self: &Rc<Self>, route: &Route) {
         let gen = self.coll_begin(route);
         let id = route.arg.clone();
+        let path = format!("/api/playlists/{}", api::enc(&id));
         let api = self.api();
         self.fetch(
-            async move { api.get::<PlaylistDetail>(&format!("/api/playlists/{}", api::enc(&id))).await },
+            async move { api.get::<PlaylistDetail>(&path).await },
             move |app, r| {
                 if !app.coll_current(gen) {
                     return;
@@ -517,7 +518,13 @@ impl App {
                         app.playlist_loaded(p);
                         app.load_recs(false);
                     }
-                    Err(e) => app.coll_failed(&e),
+                    Err(e) => {
+                        // deleted or made private: its copy here goes too
+                        if crate::pages::offline::playlist_gone(&e) {
+                            app.offline_list_gone(&id);
+                        }
+                        app.coll_failed(&e);
+                    }
                 }
             },
         );
@@ -586,8 +593,7 @@ impl App {
             c.offline = Some((p.id.clone(), p.name.clone()));
         }
         // a saved copy of it follows it
-        self.offline_mirror(&p.id, &p.name, &p.tracks);
-        self.offline_list_covers([(p.id.clone(), p.cover_url.clone())]);
+        self.offline_list_seen(&p);
         self.coll.borrow_mut().playlist = Some(p);
         self.coll_render();
     }
