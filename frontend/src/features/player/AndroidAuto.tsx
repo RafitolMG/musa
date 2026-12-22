@@ -21,6 +21,7 @@ import { groupLibraryAlbums, groupLibraryArtists } from '@/features/albums/libra
 import { mixText, toPreviewItem } from '@/features/catalog/lib'
 import { dailyMixesQuery, exploreQuery, findCachedMix, recentQuery, statsQuery } from '@/features/catalog/queries'
 import { exploreTitle, ytmPlaylistPath } from '@/features/explore/lib'
+import { artistImagesFor } from '@/features/tracks/artistImages'
 import { libraryQuery } from '@/features/tracks/likes'
 import { albumPath, artistPath, splitArtists } from '@/features/tracks/links'
 import { useLocalPlayerActions, type PlayerActions } from './AudioPlayerProvider'
@@ -134,6 +135,8 @@ const SECTION_MS = 5_000
 const SEARCH_MS = 7_500
 /** Lists the snapshot gets through before it stops. */
 const SNAPSHOT_MS = 60_000
+/** How long the artists folder waits for the artists' photos. */
+const PHOTOS_MS = 2_500
 /** A cold start from the car gets here before the downloads are read. */
 const OFFLINE_WAIT_MS = 3_000
 
@@ -322,7 +325,7 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
         },
       }
     case 'alb': {
-      const album = groupLibraryAlbums(await libraryItems(deps)).find((a) => a.key === arg)
+      const album = groupLibraryAlbums(await libraryItems(deps), coverOf).find((a) => a.key === arg)
       if (!album) throw carError('notFound')
       return {
         items: album.tracks,
@@ -556,7 +559,7 @@ async function children(parentId: string, deps: Deps): Promise<CarItem[]> {
     case 'playlists':
       return playlists(deps)
     case 'albums': {
-      const albums = groupLibraryAlbums(await libraryItems(deps)).sort((a, b) => b.latest.localeCompare(a.latest))
+      const albums = groupLibraryAlbums(await libraryItems(deps), coverOf).sort((a, b) => b.latest.localeCompare(a.latest))
       return albums.slice(0, MAX_ITEMS).map((a) => ({
         id: `list|alb:${enc(a.key)}`,
         title: a.title,
@@ -566,14 +569,22 @@ async function children(parentId: string, deps: Deps): Promise<CarItem[]> {
       }))
     }
     case 'artists': {
-      const artists = groupLibraryArtists(await libraryItems(deps), splitArtists).sort((a, b) => b.count - a.count)
-      return artists.slice(0, MAX_ITEMS).map((a) => ({
-        id: `list|art:${enc(a.name)}`,
-        title: a.name,
-        subtitle: songs(t, a.count),
-        art: a.cover ? [a.cover] : undefined,
-        children: 'list',
-      }))
+      const artists = groupLibraryArtists(await libraryItems(deps), splitArtists, coverOf)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, MAX_ITEMS)
+      // Their photos, as on the app's artist cards; with no connection, or
+      // until they come, a cover of theirs.
+      const photos = offlineNow() ? new Map<string, string | null | undefined>() : await artistImagesFor(artists.map((a) => a.name), PHOTOS_MS)
+      return artists.map((a) => {
+        const photo = photos.get(a.name) ?? a.cover
+        return {
+          id: `list|art:${enc(a.name)}`,
+          title: a.name,
+          subtitle: songs(t, a.count),
+          art: photo ? [photo] : undefined,
+          children: 'list',
+        }
+      })
     }
     case 'downloads':
       return downloads(deps)
