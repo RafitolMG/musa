@@ -168,7 +168,7 @@ impl App {
         on!(on_forget, |app, text| {
             {
                 let mut s = app.settings.borrow_mut();
-                s.recent_searches.retain(|r| r != text.as_str());
+                s.mine_mut().recent_searches.retain(|r| r != text.as_str());
                 s.save();
             }
             app.sync_recent();
@@ -176,7 +176,7 @@ impl App {
         on!(on_clear_recent, |app| {
             {
                 let mut s = app.settings.borrow_mut();
-                s.recent_searches.clear();
+                s.mine_mut().recent_searches.clear();
                 s.save();
             }
             app.sync_recent();
@@ -263,7 +263,7 @@ impl App {
     }
 
     pub fn sync_recent(&self) {
-        let recent: Vec<String> = self.settings.borrow().recent_searches.iter().take(8).cloned().collect();
+        let recent: Vec<String> = self.settings.borrow().mine().recent_searches.into_iter().take(8).collect();
         self.ui().global::<Srch>().set_recent(crate::lists::strings(&recent));
     }
 
@@ -274,9 +274,10 @@ impl App {
         }
         let mut s = self.settings.borrow_mut();
         let n = norm(v);
-        s.recent_searches.retain(|r| norm(r) != n);
-        s.recent_searches.insert(0, v.to_string());
-        s.recent_searches.truncate(12);
+        let recent = &mut s.mine_mut().recent_searches;
+        recent.retain(|r| norm(r) != n);
+        recent.insert(0, v.to_string());
+        recent.truncate(12);
         s.save();
         drop(s);
         self.sync_recent();

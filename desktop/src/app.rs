@@ -470,6 +470,7 @@ impl App {
         self.go("home", "");
         // what was saved here plays with no connection
         let uid = account.map(|a| a.user_id).unwrap_or_default();
+        crate::videos::adopt_shared(&uid);
         self.offline_open(&uid);
     }
 
@@ -595,8 +596,10 @@ impl App {
                 s.session = session;
             }
             s.account = Some(me);
+            s.adopt_shared();
             s.save();
         }
+        crate::videos::adopt_shared(&uid);
         self.offline_open(&uid);
         self.report_version();
         self.send_owed();
@@ -779,7 +782,8 @@ impl App {
         *self.search.borrow_mut() = Default::default();
         // the genres say how many of each are yours
         *self.explore.borrow_mut() = None;
-        // the videos zone is the account's; the videos saved here aren't
+        // the videos zone is the account's, and so is the list of the
+        // videos saved here (the files stay)
         self.videos.borrow_mut().forget_account();
         self.yt_reset();
         let ui = self.ui();
