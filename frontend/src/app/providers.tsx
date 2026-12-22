@@ -72,8 +72,15 @@ queryClient.getQueryCache().subscribe((e) => {
  *  out (an expired session too), they wait for the same one, as the player's
  *  queue does. */
 function ForgetOnAccountChange() {
-  const id = useAuth().user?.user_id ?? null
+  const auth = useAuth()
+  const id = auth.user?.user_id ?? null
+  // The saved videos follow the account whose downloads still play, which
+  // outlives an expired session.
+  const local = auth.local?.user_id ?? null
   const last = useRef(id)
+  useEffect(() => {
+    if (local) setSavedVideosAccount(local)
+  }, [local])
   useEffect(() => {
     if (!id) {
       holdDownloads(true)
@@ -83,7 +90,6 @@ function ForgetOnAccountChange() {
       resetDownloads()
       resetVideoDownloads()
     }
-    setSavedVideosAccount(id)
     last.current = id
     holdDownloads(false)
   }, [id])
