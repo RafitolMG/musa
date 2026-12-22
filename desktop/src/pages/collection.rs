@@ -49,8 +49,10 @@ pub struct CollState {
     pub recs_adding: std::collections::HashSet<String>,
     /// The newest quiet reload of the playlist (`playlist_refresh`).
     pub refresh_gen: u64,
-    /// What its copy on this computer is (id, name), for the save key.
+    /// What its copy on this computer is (id, name), for the save key, and
+    /// an album's YouTube Music id to keep on it.
     pub offline: Option<(String, String)>,
+    pub offline_ytm: Option<String>,
 }
 
 /// Where an imported playlist came from, as the web's SourceLink names it:

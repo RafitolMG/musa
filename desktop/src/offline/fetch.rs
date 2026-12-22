@@ -268,6 +268,9 @@ pub async fn run(store: Arc<Store>, api: Api, job: Job, cancel: Arc<AtomicBool>,
         meta.order = Some(order_for(&job.id, meta.order.as_ref(), &keys));
         meta.name = job.name.clone();
         meta.id = Some(job.id.clone());
+        if job.ytm_id.is_some() {
+            meta.ytm_id = job.ytm_id.clone();
+        }
     });
     {
         let s = store.clone();
@@ -446,7 +449,7 @@ mod tests {
     }
 
     async fn save(store: &Arc<Store>, base: &str, id: &str, tracks: Vec<Track>) -> Outcome {
-        let job = Job { id: id.into(), name: id.to_uppercase(), tracks };
+        let job = Job { id: id.into(), name: id.to_uppercase(), tracks, ..Default::default() };
         run(store.clone(), Api::new(base, None), job, Arc::default(), quiet()).await
     }
 
@@ -465,7 +468,7 @@ mod tests {
         let preview = Track { video_id: "p".into(), ..Default::default() };
         let heard: Arc<Mutex<Vec<(usize, usize)>>> = Arc::default();
         let h = heard.clone();
-        let job = Job { id: "p1".into(), name: "Tren".into(), tracks: vec![t("c"), t("a"), preview, t("c"), t("b")] };
+        let job = Job { id: "p1".into(), name: "Tren".into(), tracks: vec![t("c"), t("a"), preview, t("c"), t("b")], ..Default::default() };
         let out = run(store.clone(), Api::new(&base, None), job, Arc::default(), Arc::new(move |d, n| h.lock().unwrap().push((d, n)))).await;
         assert_eq!(out, Outcome::default());
         assert_eq!(heard.lock().unwrap().last(), Some(&(3, 3)));
@@ -485,6 +488,12 @@ mod tests {
         assert_eq!(streams(&seen), 3);
         let m = store::read(&dir, 0).manifest;
         assert_eq!(m.tracks.iter().find(|e| e.video_id == "a").unwrap().playlist_ids, ["p1", "p2"]);
+        // an album keeps its YouTube Music id
+        let album = Job { id: "album:x|y".into(), name: "X".into(), tracks: vec![t("b")], ytm_id: Some("MPREb_1".into()) };
+        assert_eq!(run(store.clone(), Api::new(&base, None), album, Arc::default(), quiet()).await, Outcome::default());
+        assert_eq!(streams(&seen), 3);
+        let m = store::read(&dir, 0).manifest;
+        assert_eq!(m.playlists["album:x|y"].ytm_id.as_deref(), Some("MPREb_1"));
         crate::offline::index_clear();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -551,7 +560,7 @@ mod tests {
         let dir = scratch("cancel");
         let store = open(&dir);
         let cancel = Arc::new(AtomicBool::new(true));
-        let job = Job { id: "p1".into(), name: "x".into(), tracks: vec![t("a"), t("b")] };
+        let job = Job { id: "p1".into(), name: "x".into(), tracks: vec![t("a"), t("b")], ..Default::default() };
         let out = run(store.clone(), Api::new(&base, None), job, cancel, quiet()).await;
         assert!(out.cancelled);
         assert!(store.read(|m| m.tracks.is_empty()));

@@ -52,10 +52,34 @@ impl Kind {
     }
 }
 
-/// An album's id: its title and artist as the phone keys them (trimmed,
-/// lowercase), so another edition with the same name is another album.
+/// An album's id: its title and first artist, trimmed and lowercase, so an
+/// album by someone else with the same name is another one. Only the first
+/// artist: YouTube Music names one ("Bad Bunny") where the songs name every
+/// one on them ("Bad Bunny, Chencho Corleone"), and either way in is the
+/// same album.
 pub fn album_id(title: &str, artist: &str) -> String {
-    format!("album:{}|{}", title.trim().to_lowercase(), artist.trim().to_lowercase())
+    let first = artist.split(',').map(str::trim).find(|a| !a.is_empty()).unwrap_or_default();
+    format!("album:{}|{}", title.trim().to_lowercase(), first.to_lowercase())
+}
+
+/// The id an album saved under an older key has now (they had the whole
+/// artist in it).
+fn album_canon(id: &str) -> Option<String> {
+    let (title, artist) = id.strip_prefix("album:")?.rsplit_once('|')?;
+    Some(album_id(title, artist))
+}
+
+/// The saved album these names (title, artist) or this YouTube Music id
+/// point at, under whatever key it was saved: the id they make, one saved
+/// with that YouTube Music id, or one saved under an older key.
+pub fn find_album(m: &Manifest, names: &[(&str, &str)], ytm: Option<&str>) -> Option<String> {
+    let ids: Vec<String> = names.iter().filter(|(t, _)| !t.trim().is_empty()).map(|(t, a)| album_id(t, a)).collect();
+    let albums = || m.playlists.iter().filter(|(k, _)| Kind::of(k) == Kind::Album);
+    ids.iter()
+        .find(|id| m.playlists.contains_key(*id))
+        .cloned()
+        .or_else(|| ytm.filter(|y| !y.is_empty()).and_then(|y| albums().find(|(_, c)| c.ytm_id.as_deref() == Some(y)).map(|(k, _)| k.clone())))
+        .or_else(|| albums().find(|(k, _)| album_canon(k).is_some_and(|c| ids.contains(&c))).map(|(k, _)| k.clone()))
 }
 
 /// One saved track, with everything needed to play it with no server and to
@@ -170,6 +194,9 @@ pub struct Collection {
     pub cover_url: Option<String>,
     #[serde(rename = "coverFile", default, skip_serializing_if = "Option::is_none")]
     pub cover_file: Option<String>,
+    /// An album's id on YouTube Music, for the pages that go by it.
+    #[serde(rename = "ytmId", default, skip_serializing_if = "Option::is_none")]
+    pub ytm_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -577,6 +604,9 @@ pub struct Job {
     pub id: String,
     pub name: String,
     pub tracks: Vec<Track>,
+    /// An album's id on YouTube Music, kept on its copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ytm_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -829,6 +859,31 @@ mod tests {
         assert_eq!(crate::lists::key(&back), crate::lists::key(&src));
         e.playlist_ids.push(LIKED.into());
         assert!(e.track().is_owned);
+    }
+
+    #[test]
+    fn an_album_is_found_whichever_way_in() {
+        let mut m = Manifest::default();
+        let saved = |m: &mut Manifest, id: &str, ytm: Option<&str>| {
+            m.playlists.insert(id.into(), Collection { name: "X".into(), id: Some(id.into()), ytm_id: ytm.map(str::to_string), ..Default::default() });
+        };
+        // YouTube Music names one artist, the songs every one on them
+        assert_eq!(album_id(" Un Verano Sin Ti ", "Bad Bunny"), album_id("un verano sin ti", "Bad Bunny, Chencho Corleone"));
+        assert_ne!(album_id("Greatest Hits", "Queen"), album_id("Greatest Hits", "ABBA"));
+        saved(&mut m, &album_id("Uno", "A"), Some("MPREb_1"));
+        assert_eq!(find_album(&m, &[("uno", "a, b")], None).as_deref(), Some("album:uno|a"));
+        // by its YouTube Music id, with no names to go by
+        assert_eq!(find_album(&m, &[], Some("MPREb_1")).as_deref(), Some("album:uno|a"));
+        assert_eq!(find_album(&m, &[("", "")], Some("MPREb_2")), None);
+        // saved under the old key, with every artist in it
+        saved(&mut m, "album:dos|b, c", None);
+        assert_eq!(find_album(&m, &[("Dos", "B")], None).as_deref(), Some("album:dos|b, c"));
+        assert_eq!(find_album(&m, &[("Tres", "B")], None), None);
+        // the names go first: the second pair is the other way in
+        assert_eq!(find_album(&m, &[("Tres", "B"), ("Dos", "B, D")], None).as_deref(), Some("album:dos|b, c"));
+        // a playlist is never taken for one
+        m.playlists.insert("p1".into(), Collection { name: "X".into(), ytm_id: Some("MPREb_3".into()), ..Default::default() });
+        assert_eq!(find_album(&m, &[], Some("MPREb_3")), None);
     }
 
     const UP: &str = "/api/playlist-covers/0123456789abcdef0123456789abcdef.jpg";

@@ -82,6 +82,12 @@ impl App {
                     *app.liked.borrow_mut() = items.iter().map(crate::lists::key).collect();
                     *app.library.borrow_mut() = Some(items);
                 }
+                // no connection: its saved copy, when there is one
+                if let Err(e) = &detail {
+                    if app.offline_fallback(e) {
+                        return;
+                    }
+                }
                 let (detail, err) = match detail {
                     Ok(d) => (Some(d), None),
                     Err(e) => (None, Some(e)),
@@ -212,9 +218,27 @@ impl App {
             c.menu = menu.clone();
             c.tracks = rows.clone();
             c.shown = rows.clone();
-            // the phone's key for it: by title and artist, as YouTube Music has them
-            let by = album.map(|a| a.artist.clone()).unwrap_or_else(|| find_artist.to_string());
-            c.offline = Some((crate::offline::manifest::album_id(&title, &by), title.clone()));
+        }
+        // Its key here: by title and artist, those the page was opened with
+        // (a library album's, so it's the same before YouTube Music answers
+        // and with no connection), or YouTube Music's when it's opened by id.
+        // One saved from the other page, or under an older key, is found.
+        let by = album.map(|a| a.artist.clone()).unwrap_or_else(|| find_artist.to_string());
+        let ytm = match (&detail, by_id) {
+            (Some(_), true) => self.coll.borrow().route.as_ref().map(|r| r.arg.clone()),
+            (Some(d), false) if confident => Some(d.album.album_id.clone()),
+            _ => None,
+        }
+        .filter(|y| !y.is_empty());
+        let names: Vec<(&str, &str)> = if by_id { vec![(title.as_str(), by.as_str())] } else { vec![(find_title, find_artist), (title.as_str(), by.as_str())] };
+        let key = self.offline_album_key(&names, ytm.as_deref());
+        if let Some(y) = &ytm {
+            self.offline_album_ytm(&key, y);
+        }
+        {
+            let mut c = self.coll.borrow_mut();
+            c.offline = Some((key, title.clone()));
+            c.offline_ytm = ytm;
         }
         let from = self.coll.borrow().route.clone();
         // The rows, then the strays, so a click plays everything here.

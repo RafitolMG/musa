@@ -473,7 +473,7 @@ impl App {
     // ── one song, from its menu ──
 
     pub fn offline_save_song(self: &Rc<Self>, t: &Track) {
-        let job = Job { id: SONGS.into(), name: String::new(), tracks: vec![t.clone()] };
+        let job = Job { id: SONGS.into(), tracks: vec![t.clone()], ..Default::default() };
         self.offline_save(job, false);
     }
 
@@ -805,13 +805,13 @@ impl App {
 
     fn coll_offline_toggle(self: &Rc<Self>) {
         let state = self.ui().global::<Coll>().get_off_state();
-        let (target, tracks) = {
+        let (target, tracks, ytm_id) = {
             let c = self.coll.borrow();
-            (c.offline.clone(), manifest::saveable(c.queue.as_ref().unwrap_or(&c.tracks)))
+            (c.offline.clone(), manifest::saveable(c.queue.as_ref().unwrap_or(&c.tracks)), c.offline_ytm.clone())
         };
         let Some((id, name)) = target else { return };
         match state {
-            1 => self.offline_save(Job { id, name, tracks }, false),
+            1 => self.offline_save(Job { id, name, tracks, ytm_id }, false),
             3 => {
                 let text = self.tp("offline.removeConfirm", &[("name", &name)]);
                 self.toast_confirm(&text, &self.t("common.delete"), move |app| app.offline_remove(vec![id.clone()]));
@@ -912,6 +912,40 @@ impl App {
         }
     }
 
+    /// The id an album's page saves it under: the one it's saved under
+    /// already, whichever page it was saved from and with whatever key the
+    /// app gave it then, else the one the first names make.
+    pub fn offline_album_key(&self, names: &[(&str, &str)], ytm: Option<&str>) -> String {
+        let found = self.offline_store().and_then(|s| s.read(|m| manifest::find_album(m, names, ytm)));
+        found.unwrap_or_else(|| names.first().map(|(t, a)| manifest::album_id(t, a)).unwrap_or_default())
+    }
+
+    /// An album saved before its YouTube Music id was kept gets it, so the
+    /// pages that go by the id find it with no connection.
+    pub fn offline_album_ytm(self: &Rc<Self>, key: &str, ytm: &str) {
+        let Some(store) = self.offline_store() else { return };
+        let missing = store.read(|m| m.playlists.get(key).is_some_and(|c| c.ytm_id.is_none()));
+        if !missing || ytm.is_empty() {
+            return;
+        }
+        let (key, ytm) = (key.to_string(), ytm.to_string());
+        self.offline_blocking(
+            move || {
+                store.change(|m| {
+                    if let Some(c) = m.playlists.get_mut(&key) {
+                        c.ytm_id.get_or_insert(ytm);
+                    }
+                });
+                store.persist()
+            },
+            |_, r| {
+                if let Err(e) = r {
+                    eprintln!("offline: {e}");
+                }
+            },
+        );
+    }
+
     // ── a saved copy's page ──
 
     /// A saved playlist, album or Me gusta as it is on the computer, with
@@ -960,10 +994,21 @@ impl App {
         }
         let Some(route) = self.coll.borrow().route.clone() else { return false };
         let id = match route.page.as_str() {
-            "liked" => LIKED.to_string(),
-            "playlist" => route.arg.clone(),
-            _ => return false,
+            "liked" => Some(LIKED.to_string()),
+            "playlist" => Some(route.arg.clone()),
+            // by its names, or by its YouTube Music id
+            "album" => self.offline_store().and_then(|s| {
+                s.read(|m| match route.arg.strip_prefix("find\n") {
+                    Some(rest) => {
+                        let (title, artist) = rest.split_once('\n').unwrap_or((rest, ""));
+                        manifest::find_album(m, &[(title, artist)], None)
+                    }
+                    None => manifest::find_album(m, &[], Some(&route.arg)),
+                })
+            }),
+            _ => None,
         };
+        let Some(id) = id else { return false };
         if self.current() != route || self.offline_copy(&id).is_none() {
             return false;
         }

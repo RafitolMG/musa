@@ -347,9 +347,15 @@ mod tests {
     fn saves_cut_short_are_kept_until_they_end() {
         let dir = scratch("pending");
         assert_eq!(read_pending(&dir), Pending::default());
-        let p = Pending { jobs: vec![Job { id: "p1".into(), name: "Tren".into(), tracks: vec![crate::model::Track { video_id: "a".into(), ..Default::default() }] }] };
+        let p = Pending { jobs: vec![Job { id: "p1".into(), name: "Tren".into(), tracks: vec![crate::model::Track { video_id: "a".into(), ..Default::default() }], ..Default::default() }] };
         write_pending(&dir, &p).unwrap();
         assert_eq!(read_pending(&dir), p);
+        // an album's, with its YouTube Music id; and one written before that was kept
+        let album = Pending { jobs: vec![Job { id: "album:x|y".into(), ytm_id: Some("MPREb_1".into()), ..Default::default() }] };
+        write_pending(&dir, &album).unwrap();
+        assert_eq!(read_pending(&dir), album);
+        std::fs::write(dir.join(PENDING), br#"{"jobs": [{"id": "p1", "name": "Tren", "tracks": []}]}"#).unwrap();
+        assert_eq!(read_pending(&dir).jobs[0].ytm_id, None);
         write_pending(&dir, &Pending::default()).unwrap();
         assert!(!dir.join(PENDING).exists());
         assert_eq!(read_pending(&dir), Pending::default());
