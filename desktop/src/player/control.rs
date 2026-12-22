@@ -163,6 +163,16 @@ struct Snapshot {
     shuffle: bool,
     repeat: u8,
     position: f64,
+    /// The listen in course when it was saved: if the app closes (or is
+    /// closed) before it ends, it's sent at the next start, dated then.
+    listen: Option<LeftListen>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct LeftListen {
+    /// Whose it is.
+    uid: String,
+    listen: Owed,
 }
 
 fn snapshot_path() -> Option<std::path::PathBuf> {
@@ -741,17 +751,7 @@ impl App {
             s.id.clone()
         };
         let api = self.api();
-        let mut body = json!({
-            "video_id": t.video_id,
-            "listened_sec": heard.round() as i64,
-            "duration_sec": duration,
-            "outcome": outcome,
-            "session_id": session_id,
-        });
-        if let Some(kind) = self.listen_context() {
-            body["context"] = json!(kind);
-        }
-        let listen = Owed::post("/api/track/listen", body, crate::offline::now_ms());
+        let listen = Owed::post("/api/track/listen", self.listen_body(&t, heard, duration, outcome, &session_id), crate::offline::now_ms());
         let uid = self.account_uid();
         if t.playable() {
             return Some(rt().spawn(owed::deliver(api, uid, listen)));
@@ -767,6 +767,47 @@ impl App {
             }
             owed::deliver(api, uid, listen).await
         }))
+    }
+
+    fn listen_body(&self, t: &Track, heard: f64, duration: Option<f64>, outcome: &str, session_id: &str) -> serde_json::Value {
+        let mut body = json!({
+            "video_id": t.video_id,
+            "listened_sec": heard.round() as i64,
+            "duration_sec": duration,
+            "outcome": outcome,
+            "session_id": session_id,
+        });
+        if let Some(kind) = self.listen_context() {
+            body["context"] = json!(kind);
+        }
+        body
+    }
+
+    /// The listen open now, as it would go if the app closed here: never a
+    /// skip, since how it would have ended isn't known (the web's
+    /// pickUpListen). None for a preview, whose listen waits on its keep.
+    fn open_listen(&self) -> Option<LeftListen> {
+        let (t, heard, duration, session_id) = {
+            let p = self.player.borrow();
+            let (t, closed, dur) = p.prev.as_ref()?;
+            let heard = if p.loaded { p.heard() } else { *closed };
+            let duration = if *dur > 0.0 { Some(*dur) } else { t.duration_sec };
+            (t.clone(), heard, duration, p.session.as_ref().map(|s| s.id.clone()).unwrap_or_default())
+        };
+        let uid = self.account_uid();
+        if heard < 1.0 || !t.playable() || uid.is_empty() {
+            return None;
+        }
+        let outcome = listen_outcome(heard, duration, false, true);
+        let body = self.listen_body(&t, heard, duration, outcome, &session_id);
+        Some(LeftListen { uid, listen: Owed::post("/api/track/listen", body, crate::offline::now_ms()) })
+    }
+
+    /// The window closed: where things were, with the listen in course,
+    /// which counts at the next start.
+    pub fn save_on_close(&self) {
+        self.close_listen();
+        self.save_snapshot();
     }
 
     /// What the queue playing came from, for its listens.
@@ -1755,6 +1796,7 @@ impl App {
     pub fn save_snapshot(&self) {
         let Some(path) = snapshot_path() else { return };
         let position = self.position();
+        let listen = self.open_listen();
         let p = self.player.borrow();
         // Previews proxy a live YouTube URL: nothing stable to resume.
         let keep: Vec<usize> = (0..p.queue.tracks.len()).filter(|i| p.queue.tracks[*i].playable()).collect();
@@ -1781,6 +1823,7 @@ impl App {
                 Repeat::One => 2,
             },
             position: if cur_q.map(|q| p.queue.tracks[q].playable()).unwrap_or(false) { position } else { 0.0 },
+            listen,
         };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -1795,9 +1838,17 @@ impl App {
 
     /// Last session's queue, paused where it was left.
     fn restore_snapshot(self: &Rc<Self>) {
-        let Some(snap) = snapshot_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Snapshot>(&b).ok()) else {
+        let Some(mut snap) = snapshot_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Snapshot>(&b).ok()) else {
             return;
         };
+        // the last run's listen counts, for its account, once it can be sent;
+        // the state saved again below no longer has it
+        if let Some(left) = snap.listen.take() {
+            owed::keep(&left.uid, left.listen);
+            if snap.queue.is_empty() {
+                let _ = snapshot_path().map(std::fs::remove_file);
+            }
+        }
         if snap.queue.is_empty() {
             return;
         }
@@ -1827,6 +1878,7 @@ impl App {
             self.find_cover(&t);
         }
         self.sync_player();
+        self.save_snapshot();
     }
 }
 
@@ -1906,6 +1958,19 @@ mod tests {
         assert_eq!(context_kind(Some(&r("offline", "songs")), None), None);
         assert_eq!(context_kind(Some(&r("search", "q")), None), None);
         assert_eq!(context_kind(None, None), None);
+    }
+
+    #[test]
+    fn the_listen_left_open_is_kept_with_the_state() {
+        let snap: Snapshot = serde_json::from_str(r#"{"queue": [], "position": 12.5}"#).unwrap();
+        assert!(snap.listen.is_none());
+        let left = LeftListen { uid: "u1".into(), listen: Owed::post("/api/track/listen", json!({ "video_id": "a", "listened_sec": 40 }), 5) };
+        let s = serde_json::to_string(&Snapshot { listen: Some(left), ..Default::default() }).unwrap();
+        let back: Snapshot = serde_json::from_str(&s).unwrap();
+        let l = back.listen.unwrap();
+        assert_eq!((l.uid.as_str(), l.listen.at, &l.listen.body["listened_sec"]), ("u1", 5, &json!(40)));
+        // cut by the app closing: not a skip
+        assert_eq!(listen_outcome(5.0, Some(200.0), false, true), "partial");
     }
 
     #[test]
