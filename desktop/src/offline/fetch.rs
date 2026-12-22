@@ -181,13 +181,7 @@ async fn cover_for(ctx: &Ctx, t: &Track) -> Option<String> {
     let name = manifest::cover_name(&t.video_id);
     let dir = ctx.store.dir.clone();
     let n = name.clone();
-    let saved = blocking(move || {
-        let part = dir.join(format!("{n}{PART}"));
-        std::fs::write(&part, &jpeg).and_then(|_| store::rename_over(&part, &dir.join(&n), |a, b| std::fs::rename(a, b))).inspect_err(|_| {
-            let _ = std::fs::remove_file(&part);
-        })
-    })
-    .await;
+    let saved = blocking(move || store::write_file(&dir, &n, &jpeg)).await;
     matches!(saved, Some(Ok(()))).then_some(name)
 }
 
@@ -358,20 +352,41 @@ pub async fn run(store: Arc<Store>, api: Api, job: Job, cancel: Arc<AtomicBool>,
     if !cancelled {
         let added = std::mem::take(&mut *ctx.added.lock().unwrap_or_else(|e| e.into_inner()));
         let id = job.id.clone();
-        store.change(|m| {
+        let gone = store.change(|m| {
             let order = m.playlists.get(&id).and_then(|c| c.order.clone()).unwrap_or_default();
             manifest::list_order(m, &added, &order);
             // nothing of it made it: no empty collection left behind
-            if !m.tracks.iter().any(|e| e.playlist_ids.contains(&id)) {
-                m.playlists.remove(&id);
-            }
+            if m.tracks.iter().any(|e| e.playlist_ids.contains(&id)) { vec![] } else { manifest::remove_collection(m, &id) }
         });
+        if !gone.is_empty() {
+            let dir = store.dir.clone();
+            blocking(move || store::delete(&dir, &gone)).await;
+        }
     }
     let s = store.clone();
     let _ = blocking(move || s.persist()).await;
     let d = done.load(Ordering::Relaxed);
     let why = *why.lock().unwrap_or_else(|e| e.into_inner());
     Outcome { failed: failed.load(Ordering::Relaxed) + total.saturating_sub(d), why, cancelled, signed_out: signed_out.load(Ordering::Relaxed) }
+}
+
+/// A saved playlist's own cover (`url` on the server) onto the disk as
+/// `file`, in place of the one it had. Whether that changed anything; None
+/// when the picture didn't come or couldn't be written.
+pub async fn list_cover(store: Arc<Store>, api: Api, id: String, url: String, file: String) -> Option<bool> {
+    let jpeg = cover::list_cover(&api.http, &api.url(&url)).await?;
+    blocking(move || {
+        store::write_file(&store.dir, &file, &jpeg).inspect_err(|e| eprintln!("offline cover: {e}")).ok()?;
+        // under the lock: the collection may have gone meanwhile, and then so does the file
+        store
+            .change_and_delete(|m| {
+                let (changed, files) = manifest::set_cover(m, &id, Some((url, file)));
+                (changed || !files.is_empty()).then_some(files)
+            })
+            .ok()
+    })
+    .await
+    .flatten()
 }
 
 #[cfg(test)]
@@ -565,5 +580,69 @@ mod tests {
         assert!(matches!(on_disk(io::Error::from(io::ErrorKind::PermissionDenied)), Fail::Disk));
         assert_eq!(order_for("p1", Some(&vec!["x".into()]), &["a".into()]), ["a"]);
         assert_eq!(order_for(SONGS, Some(&vec!["x".into()]), &["a".into(), "x".into()]), ["x", "a"]);
+    }
+
+    fn jpeg() -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(8, 8, image::Rgb([200, 40, 90]));
+        let mut out = vec![];
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).encode_image(&img).unwrap();
+        out
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_playlists_own_cover_is_saved_swapped_and_never_left_behind() {
+        let _turn = crate::offline::tests::serial();
+        let (one, two) = ("/api/playlist-covers/aaaa.jpg", "/api/playlist-covers/bbbb.jpg");
+        let routes = [song("a"), (one.into(), (200, jpeg())), (two.into(), (200, jpeg())), ("/api/playlist-covers/html.jpg".into(), (200, b"<html>".to_vec()))];
+        let (base, _) = server(routes.into_iter().collect()).await;
+        let dir = scratch("listcover");
+        let store = open(&dir);
+        save(&store, &base, "p1", vec![t("a")]).await;
+        let api = || Api::new(&base, None);
+        let cover = |url: &str| list_cover(store.clone(), api(), "p1".into(), url.into(), manifest::list_cover_name(url).unwrap());
+        assert_eq!(cover(one).await, Some(true));
+        let on_disk = store::read(&dir, 0).manifest;
+        assert_eq!(on_disk.playlists["p1"].cover_url.as_deref(), Some(one));
+        assert_eq!(std::fs::read(dir.join("list__aaaa.jpg")).unwrap(), jpeg());
+        // a new upload takes the old one's place
+        assert_eq!(cover(two).await, Some(true));
+        assert!(dir.join("list__bbbb.jpg").exists() && !dir.join("list__aaaa.jpg").exists());
+        // not there, or not a picture: nothing changes
+        assert_eq!(cover("/api/playlist-covers/gone.jpg").await, None);
+        assert_eq!(cover("/api/playlist-covers/html.jpg").await, None);
+        assert!(!dir.join("list__gone.jpg").exists() && !dir.join("list__html.jpg").exists());
+        assert_eq!(store.read(|m| m.playlists["p1"].cover_file.clone()).as_deref(), Some("list__bbbb.jpg"));
+        // the sweep leaves it alone
+        assert!(!store.unused().0.contains(&"list__bbbb.jpg".to_string()));
+        // a collection that went while it was on the way doesn't keep it
+        assert_eq!(list_cover(store.clone(), api(), "p9".into(), one.into(), "list__aaaa.jpg".into()).await, Some(true));
+        assert!(!dir.join("list__aaaa.jpg").exists());
+        // removing the playlist takes it
+        assert!(store.change_and_delete(|m| Some(manifest::drop_collections(m, &["p1".to_string()]).1)).unwrap());
+        assert!(!dir.join("list__bbbb.jpg").exists());
+        crate::offline::index_clear();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_save_that_brings_nothing_takes_the_cover_with_the_collection() {
+        let _turn = crate::offline::tests::serial();
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", free.local_addr().unwrap());
+        drop(free);
+        let dir = scratch("emptycover");
+        std::fs::create_dir_all(&dir).unwrap();
+        // its songs' files went; its cover is still there
+        let mut m = manifest::Manifest::default();
+        m.playlists.insert("p1".into(), manifest::Collection { name: "Tren".into(), cover_url: Some("/api/playlist-covers/cc.jpg".into()), cover_file: Some("list__cc.jpg".into()), ..Default::default() });
+        store::write(&dir, &m).unwrap();
+        std::fs::write(dir.join("list__cc.jpg"), jpeg()).unwrap();
+        let store = open(&dir);
+        let out = save(&store, &base, "p1", vec![t("a")]).await;
+        assert_eq!(out.failed, 1);
+        assert!(store::read(&dir, 0).manifest.playlists.is_empty());
+        assert!(!dir.join("list__cc.jpg").exists());
+        crate::offline::index_clear();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

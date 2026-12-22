@@ -167,6 +167,12 @@ pub struct Collection {
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<Vec<String>>,
+    /// A playlist's own cover, the one uploaded for it: the server's URL (a
+    /// new upload gets a new one) and the copy here. Both or neither.
+    #[serde(rename = "coverUrl", default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
+    #[serde(rename = "coverFile", default, skip_serializing_if = "Option::is_none")]
+    pub cover_file: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -205,7 +211,12 @@ pub fn parse(text: &[u8]) -> Option<Manifest> {
 /// changes nothing.
 pub fn merge(into: &mut Manifest, from: Manifest) {
     for (k, c) in from.playlists {
-        into.playlists.entry(k).or_insert(c);
+        let have = into.playlists.entry(k).or_insert_with(|| c.clone());
+        // the lost copy knew its cover (dropped at open if the file went)
+        if have.cover_file.is_none() && c.cover_file.is_some() {
+            have.cover_url = c.cover_url;
+            have.cover_file = c.cover_file;
+        }
     }
     let mut have: HashMap<String, usize> = into.tracks.iter().enumerate().map(|(i, e)| (e.key(), i)).collect();
     for e in from.tracks {
@@ -264,6 +275,21 @@ pub fn audio_name(video_id: &str, codec: &str, bitrate: &str) -> String {
 
 pub fn cover_name(video_id: &str) -> String {
     format!("{}.jpg", safe_name(video_id))
+}
+
+/// Where the server keeps the covers uploaded for playlists.
+const LIST_COVERS: &str = "/api/playlist-covers/";
+
+/// The file a playlist's own cover is saved as, named after the upload so a
+/// new one never takes the old one's name (the covers cache goes by URL).
+/// None when `url` isn't an uploaded cover: none, or an old YouTube
+/// thumbnail, which the collage stands in for.
+pub fn list_cover_name(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once(LIST_COVERS)?;
+    let name = rest.split(['?', '#']).next().unwrap_or_default();
+    let stem = name.strip_suffix(".jpg").unwrap_or(name);
+    let ok = !stem.is_empty() && stem.len() <= 64 && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    ok.then(|| format!("list__{stem}.jpg"))
 }
 
 /// Names of the audio and cover files this module writes. Anything else in
@@ -340,6 +366,61 @@ pub fn total_bytes(m: &Manifest) -> u64 {
     m.tracks.iter().map(|e| e.bytes).sum()
 }
 
+// ── A playlist's own cover ───────────────────────────────────────────────────
+
+/// What a saved playlist's own cover needs, given its `cover_url` as the
+/// server has it now (empty for none).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CoverPlan {
+    /// As it should be, or nothing of ours (not saved, not a playlist).
+    Keep,
+    /// The picture at `url`, saved as `file`.
+    Fetch { url: String, file: String },
+    /// It has none of its own any more.
+    Drop,
+}
+
+pub fn cover_plan(m: &Manifest, id: &str, url: &str) -> CoverPlan {
+    // albums and Me gusta have no cover of their own
+    if Kind::of(id) != Kind::Playlist {
+        return CoverPlan::Keep;
+    }
+    let Some(c) = m.playlists.get(id) else { return CoverPlan::Keep };
+    match list_cover_name(url) {
+        Some(file) if c.cover_url.as_deref() == Some(url) && c.cover_file.as_deref() == Some(file.as_str()) => CoverPlan::Keep,
+        Some(file) => CoverPlan::Fetch { url: url.to_string(), file },
+        None if c.cover_url.is_some() || c.cover_file.is_some() => CoverPlan::Drop,
+        None => CoverPlan::Keep,
+    }
+}
+
+fn cover_used(m: &Manifest, file: &str) -> bool {
+    m.playlists.values().any(|c| c.cover_file.as_deref() == Some(file))
+}
+
+/// Record a playlist's own cover (`cover`: its URL and the file it's saved
+/// as; None: it has none). Returns whether the manifest changed and the
+/// files to delete: the one it replaced, or the new one when the collection
+/// went while it was being fetched.
+pub fn set_cover(m: &mut Manifest, id: &str, cover: Option<(String, String)>) -> (bool, Vec<String>) {
+    let (url, file) = cover.unzip();
+    let (changed, old) = match m.playlists.get_mut(id) {
+        Some(c) if c.cover_url == url && c.cover_file == file => return (false, vec![]),
+        Some(c) => {
+            c.cover_url = url;
+            (true, std::mem::replace(&mut c.cover_file, file))
+        }
+        None => (false, file),
+    };
+    (changed, old.filter(|f| !cover_used(m, f)).into_iter().collect())
+}
+
+/// Take collection `key` out. Returns the files only it used: its own cover.
+pub fn remove_collection(m: &mut Manifest, key: &str) -> Vec<String> {
+    let Some(c) = m.playlists.remove(key) else { return vec![] };
+    c.cover_file.filter(|f| !cover_used(m, f)).into_iter().collect()
+}
+
 // ── Removing ─────────────────────────────────────────────────────────────────
 
 /// The files of `gone` none of `kept` uses: a cover is per video, so another
@@ -365,10 +446,9 @@ pub fn drop_collections(m: &mut Manifest, keys: &[String]) -> (Vec<Entry>, Vec<S
         e.playlist_ids.retain(|p| !drop.contains(p.as_str()));
         if e.playlist_ids.is_empty() { gone.push(e) } else { kept.push(e) }
     }
-    for k in keys {
-        m.playlists.remove(k);
-    }
-    let files = only_theirs(&gone, &kept);
+    let covers: Vec<String> = keys.iter().flat_map(|k| remove_collection(m, k)).collect();
+    let mut files = only_theirs(&gone, &kept);
+    files.extend(covers);
     m.tracks = kept;
     (gone, files)
 }
@@ -379,10 +459,9 @@ pub fn drop_collections(m: &mut Manifest, keys: &[String]) -> (Vec<Entry>, Vec<S
 pub fn remove_track(m: &mut Manifest, key: &str) -> Vec<String> {
     let (gone, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut m.tracks).into_iter().partition(|e| e.key() == key);
     let emptied: Vec<String> = gone.iter().flat_map(|e| e.playlist_ids.iter().cloned()).filter(|p| !kept.iter().any(|k| k.playlist_ids.contains(p))).collect();
-    for p in emptied {
-        m.playlists.remove(&p);
-    }
-    let files = only_theirs(&gone, &kept);
+    let covers: Vec<String> = emptied.iter().flat_map(|p| remove_collection(m, p)).collect();
+    let mut files = only_theirs(&gone, &kept);
+    files.extend(covers);
     m.tracks = kept;
     files
 }
@@ -416,10 +495,9 @@ pub fn mirror(m: &mut Manifest, key: &str, name: &str, keys: &[String]) -> (bool
         }
         if e.playlist_ids.is_empty() { gone.push(e) } else { kept.push(e) }
     }
-    if !kept.iter().any(|e| e.playlist_ids.iter().any(|p| p == key)) {
-        m.playlists.remove(key);
-    }
-    let files = only_theirs(&gone, &kept);
+    let covers = if kept.iter().any(|e| e.playlist_ids.iter().any(|p| p == key)) { vec![] } else { remove_collection(m, key) };
+    let mut files = only_theirs(&gone, &kept);
+    files.extend(covers);
     m.tracks = kept;
     (true, files)
 }
@@ -449,6 +527,14 @@ pub fn prune_missing(m: &mut Manifest, files: &[FileStat]) -> bool {
             changed = true;
         }
     }
+    // a playlist's own cover that's gone is fetched again when it's next seen online
+    for c in m.playlists.values_mut() {
+        if c.cover_file.as_deref().is_some_and(|f| !names.contains(f)) {
+            c.cover_file = None;
+            c.cover_url = None;
+            changed = true;
+        }
+    }
     changed
 }
 
@@ -457,7 +543,7 @@ pub fn prune_missing(m: &mut Manifest, files: &[FileStat]) -> bool {
 const SAVE_SLACK_MS: i64 = 60_000;
 
 fn referenced(m: &Manifest) -> HashSet<&str> {
-    m.tracks.iter().flat_map(Entry::files).collect()
+    m.tracks.iter().flat_map(Entry::files).chain(m.playlists.values().filter_map(|c| c.cover_file.as_deref())).collect()
 }
 
 /// Files a save left behind without recording them: written after the
@@ -520,7 +606,7 @@ mod tests {
     fn with(lists: &[(&str, &[&str])], tracks: Vec<Entry>) -> Manifest {
         let mut m = Manifest { tracks, ..Default::default() };
         for (id, order) in lists {
-            m.playlists.insert(id.to_string(), Collection { name: id.to_uppercase(), id: Some(id.to_string()), order: Some(order.iter().map(|v| track_key(v, "mp3", "320")).collect()) });
+            m.playlists.insert(id.to_string(), Collection { name: id.to_uppercase(), id: Some(id.to_string()), order: Some(order.iter().map(|v| track_key(v, "mp3", "320")).collect()), ..Default::default() });
         }
         m
     }
@@ -740,5 +826,120 @@ mod tests {
         assert_eq!((back.album.as_str(), back.album_artist.as_str(), back.release_year, back.duration_sec), ("Album", "AA", Some(2019), Some(201.5)));
         assert!(back.playable() && back.is_owned);
         assert_eq!(crate::lists::key(&back), crate::lists::key(&src));
+    }
+
+    const UP: &str = "/api/playlist-covers/0123456789abcdef0123456789abcdef.jpg";
+    const UP2: &str = "/api/playlist-covers/fedcba9876543210fedcba9876543210.jpg";
+
+    fn up_file(url: &str) -> String {
+        list_cover_name(url).unwrap()
+    }
+
+    /// p1 saved with its own cover.
+    fn covered(url: &str) -> Manifest {
+        let mut m = with(&[("p1", &["a"])], vec![entry("a", &["p1"])]);
+        set_cover(&mut m, "p1", Some((url.into(), up_file(url))));
+        m
+    }
+
+    #[test]
+    fn a_playlists_cover_is_written_and_older_manifests_still_load() {
+        // written before covers were kept
+        let old = br#"{"tracks": [], "playlists": {"p1": {"name": "Tren", "id": "p1", "order": []}}}"#;
+        let m = parse(old).unwrap();
+        assert_eq!((m.playlists["p1"].cover_url.as_ref(), m.playlists["p1"].cover_file.as_ref()), (None, None));
+        // nothing written for a collection without one
+        assert!(!serde_json::to_string(&m).unwrap().contains("cover"));
+        let m = covered(UP);
+        let out = serde_json::to_string(&m).unwrap();
+        assert!(out.contains(r#""coverUrl":"/api/playlist-covers/0123456789abcdef0123456789abcdef.jpg""#));
+        assert!(out.contains(r#""coverFile":"list__0123456789abcdef0123456789abcdef.jpg""#));
+        assert_eq!(parse(out.as_bytes()).unwrap(), m);
+    }
+
+    #[test]
+    fn only_an_uploaded_cover_gets_a_file_named_after_it() {
+        assert_eq!(up_file(UP), "list__0123456789abcdef0123456789abcdef.jpg");
+        assert!(is_own_file(&up_file(UP)));
+        assert_eq!(list_cover_name("https://musa.example/api/playlist-covers/abc.jpg?v=2").as_deref(), Some("list__abc.jpg"));
+        for not in ["", "https://i.ytimg.com/vi/x/hqdefault.jpg", "/api/playlist-covers/", "/api/playlist-covers/../x.jpg", "/api/playlist-covers/a/b.jpg", "/api/playlist-covers/con.jpg\\x"] {
+            assert_eq!(list_cover_name(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_saved_cover_follows_the_lists() {
+        let fetch = |url: &str| CoverPlan::Fetch { url: url.into(), file: up_file(url) };
+        // saved before covers were kept: fetched once seen
+        let mut m = with(&[("p1", &["a"]), ("liked", &["a"]), ("album:x|y", &["a"])], vec![entry("a", &["p1", "liked", "album:x|y"])]);
+        assert_eq!(cover_plan(&m, "p1", UP), fetch(UP));
+        assert_eq!(cover_plan(&m, "p1", ""), CoverPlan::Keep);
+        // not saved here, or not a playlist: nothing to do
+        assert_eq!(cover_plan(&m, "p9", UP), CoverPlan::Keep);
+        assert_eq!(cover_plan(&m, "liked", UP), CoverPlan::Keep);
+        assert_eq!(cover_plan(&m, "album:x|y", UP), CoverPlan::Keep);
+        assert_eq!(set_cover(&mut m, "p1", Some((UP.into(), up_file(UP)))), (true, vec![]));
+        assert_eq!(cover_plan(&m, "p1", UP), CoverPlan::Keep);
+        // a new upload: the new one, and the old file goes
+        assert_eq!(cover_plan(&m, "p1", UP2), fetch(UP2));
+        assert_eq!(set_cover(&mut m, "p1", Some((UP2.into(), up_file(UP2)))), (true, vec![up_file(UP)]));
+        assert_eq!(set_cover(&mut m, "p1", Some((UP2.into(), up_file(UP2)))), (false, vec![]));
+        // removed, or swapped for a YouTube thumbnail: the file goes
+        assert_eq!(cover_plan(&m, "p1", ""), CoverPlan::Drop);
+        assert_eq!(cover_plan(&m, "p1", "https://i.ytimg.com/vi/a/hqdefault.jpg"), CoverPlan::Drop);
+        assert_eq!(set_cover(&mut m, "p1", None), (true, vec![up_file(UP2)]));
+        assert_eq!(m.playlists["p1"], Collection { name: "P1".into(), id: Some("p1".into()), order: Some(vec![track_key("a", "mp3", "320")]), ..Default::default() });
+        assert_eq!(cover_plan(&m, "p1", ""), CoverPlan::Keep);
+        // the collection went while its cover was on the way: so does the file
+        assert_eq!(set_cover(&mut m, "p9", Some((UP.into(), up_file(UP)))), (false, vec![up_file(UP)]));
+    }
+
+    #[test]
+    fn removing_a_playlist_takes_its_cover() {
+        let mut m = covered(UP);
+        let (_, files) = drop_collections(&mut m, &["p1".to_string()]);
+        assert_eq!(files, ["a__mp3__320.mp3".to_string(), "a.jpg".into(), up_file(UP)]);
+        // its last song taken off
+        let mut m = covered(UP);
+        assert_eq!(remove_track(&mut m, &track_key("a", "mp3", "320")), ["a__mp3__320.mp3".to_string(), "a.jpg".into(), up_file(UP)]);
+        // emptied on the server
+        let mut m = covered(UP);
+        assert_eq!(mirror(&mut m, "p1", "P1", &[]).1, ["a__mp3__320.mp3".to_string(), "a.jpg".into(), up_file(UP)]);
+        // still holding songs: the cover stays
+        let mut m = covered(UP);
+        assert!(mirror(&mut m, "p1", "Tren", &[track_key("a", "mp3", "320")]).1.is_empty());
+        assert_eq!(m.playlists["p1"].cover_file, Some(up_file(UP)));
+        // a file two collections point at stays for the other
+        let mut m = covered(UP);
+        m.playlists.insert("p2".into(), m.playlists["p1"].clone());
+        assert!(remove_collection(&mut m, "p1").is_empty());
+        assert_eq!(remove_collection(&mut m, "p2"), [up_file(UP)]);
+    }
+
+    #[test]
+    fn the_sweep_keeps_a_playlists_cover() {
+        let m = covered(UP);
+        let saved = 1_000_000;
+        let files = [stat("a__mp3__320.mp3", saved + 5), stat("a.jpg", saved + 5), stat(&up_file(UP), saved + 5), stat(&up_file(UP2), saved - 120_000)];
+        assert!(leftovers(&files, &m, saved).is_empty());
+        // the one it replaced, left behind by a stop, is unused
+        assert_eq!(unused_files(&files, &m, None).0, [up_file(UP2)]);
+        // its file gone: forgotten, to be fetched again
+        let mut m = covered(UP);
+        assert!(prune_missing(&mut m, &files[..2]));
+        assert_eq!((m.playlists["p1"].cover_url.as_ref(), m.playlists["p1"].cover_file.as_ref()), (None, None));
+        assert_eq!(cover_plan(&m, "p1", UP), CoverPlan::Fetch { url: UP.into(), file: up_file(UP) });
+        let mut m = covered(UP);
+        assert!(!prune_missing(&mut m, &files));
+    }
+
+    #[test]
+    fn a_copy_set_aside_brings_its_cover_back() {
+        let mut into = with(&[("p1", &["a"])], vec![entry("a", &["p1"])]);
+        merge(&mut into, covered(UP));
+        assert_eq!(into.playlists["p1"].cover_file, Some(up_file(UP)));
+        // one it has already isn't replaced
+        merge(&mut into, covered(UP2));
+        assert_eq!(into.playlists["p1"].cover_url.as_deref(), Some(UP));
     }
 }

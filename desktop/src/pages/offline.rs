@@ -8,12 +8,13 @@ use crate::app::{App, Route};
 use crate::lists::Target;
 use crate::model::Track;
 use crate::offline::fetch::{self, Outcome, Why};
-use crate::offline::manifest::{self, Entry, Job, Kind, Manifest, Pending, LIKED, SONGS};
+use crate::offline::manifest::{self, CoverPlan, Entry, Job, Kind, Manifest, Pending, LIKED, SONGS};
 use crate::offline::{store, Store};
 use crate::player::cmd::PlayerCmd;
 use crate::*;
 use slint::{ComponentHandle, ModelRc, SharedString};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -27,6 +28,9 @@ const SONG_ROWS: &str = "off.songs";
 const MIRROR_WAIT: Duration = Duration::from_secs(2);
 /// Progress redraws the rows and keys at most this often.
 const REDRAW: Duration = Duration::from_millis(300);
+/// Between two playlist covers fetched: the first sight of the lists after
+/// an update can find several saved without theirs.
+const COVER_GAP: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct OfflineState {
@@ -42,6 +46,14 @@ pub struct OfflineState {
     others: u64,
     redraw: Option<slint::Timer>,
     mirrors: HashMap<String, slint::Timer>,
+    /// Each playlist's cover_url as the server last gave it, for the saved
+    /// copies' own covers.
+    seen: HashMap<String, String>,
+    /// Saved playlists whose cover is to follow `seen`, one at a time.
+    covers: VecDeque<String>,
+    cover_busy: bool,
+    /// Covers that didn't come: not asked for again until the server is back.
+    cover_failed: HashSet<String>,
 }
 
 struct Queued {
@@ -67,6 +79,28 @@ fn collage(tracks: &[Track]) -> Vec<String> {
         .filter(|c| !c.is_empty())
         .take(4)
         .collect()
+}
+
+/// A saved playlist's own cover, as a URL the covers cache reads from the
+/// disk; empty when it has none saved (the collage stands in).
+fn own_cover(dir: &Path, m: &Manifest, id: &str) -> String {
+    m.playlists.get(id).and_then(|c| c.cover_file.as_ref()).and_then(|f| crate::offline::file_url(&dir.join(f))).unwrap_or_default()
+}
+
+/// The saved playlists whose own cover isn't the one the server last gave
+/// (`seen`: id → cover_url), leaving out a picture that already failed.
+fn covers_to_follow(m: &Manifest, seen: &HashMap<String, String>, failed: &HashSet<String>) -> Vec<String> {
+    let mut ids: Vec<String> = seen
+        .iter()
+        .filter(|(id, url)| match manifest::cover_plan(m, id, url) {
+            CoverPlan::Keep => false,
+            CoverPlan::Fetch { url, .. } => !failed.contains(&url),
+            CoverPlan::Drop => true,
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    ids.sort();
+    ids
 }
 
 /// A saved collection's songs, as the rows and the player take them.
@@ -196,6 +230,10 @@ impl App {
             o.queue.clear();
             o.waiting.clear();
             o.mirrors.clear();
+            o.seen.clear();
+            o.covers.clear();
+            o.cover_busy = false;
+            o.cover_failed.clear();
             o.redraw = None;
             o.unused = 0;
             o.others = 0;
@@ -272,6 +310,10 @@ impl App {
         } else {
             return;
         }
+        if done == 0 {
+            // the collection is in the manifest now: its cover comes along with the songs
+            self.offline_covers_follow();
+        }
         self.offline_changed();
     }
 
@@ -307,11 +349,15 @@ impl App {
         self.offline_sizes();
         self.offline_redraw();
         self.player_offline_cover();
+        self.offline_covers_follow();
         self.offline_pump();
     }
 
-    /// The saves the connection cut short, again (the server is back).
+    /// The saves the connection cut short, again (the server is back), and
+    /// the playlist covers that didn't come.
     pub fn offline_resume(self: &Rc<Self>) {
+        self.offline.borrow_mut().cover_failed.clear();
+        self.offline_covers_follow();
         let jobs = std::mem::take(&mut self.offline.borrow_mut().waiting);
         if jobs.is_empty() {
             return;
@@ -585,6 +631,117 @@ impl App {
         }
     }
 
+    // ── a saved playlist's own cover ──
+
+    /// Playlists as the server has them now (id, cover_url): a saved copy of
+    /// one gets the same cover, a new one in place of the old, or loses it.
+    pub fn offline_list_covers(self: &Rc<Self>, lists: impl IntoIterator<Item = (String, String)>) {
+        self.offline.borrow_mut().seen.extend(lists);
+        self.offline_covers_follow();
+    }
+
+    /// Queue the saved playlists whose cover isn't the one last seen. Also
+    /// what fills in those saved before covers were kept, once each.
+    fn offline_covers_follow(self: &Rc<Self>) {
+        let Some(store) = self.offline_store() else { return };
+        {
+            let mut o = self.offline.borrow_mut();
+            let o = &mut *o;
+            for id in store.read(|m| covers_to_follow(m, &o.seen, &o.cover_failed)) {
+                if !o.covers.contains(&id) {
+                    o.covers.push_back(id);
+                }
+            }
+        }
+        self.offline_cover_next();
+    }
+
+    /// The next cover in the queue, unless one is on its way. A fetch waits
+    /// COVER_GAP first, so several never go out at once.
+    fn offline_cover_next(self: &Rc<Self>) {
+        loop {
+            let (store, id, url, gen) = {
+                let mut o = self.offline.borrow_mut();
+                if o.cover_busy {
+                    return;
+                }
+                let Some(store) = o.store.clone() else { return };
+                let Some(id) = o.covers.pop_front() else { return };
+                let url = o.seen.get(&id).cloned().unwrap_or_default();
+                (store, id, url, o.gen)
+            };
+            // the manifest may have moved on since it was queued
+            match store.read(|m| manifest::cover_plan(m, &id, &url)) {
+                CoverPlan::Keep => continue,
+                CoverPlan::Fetch { url, .. } if self.offline.borrow().cover_failed.contains(&url) => continue,
+                CoverPlan::Drop => {
+                    self.offline.borrow_mut().cover_busy = true;
+                    self.offline_blocking(
+                        move || {
+                            store.change_and_delete(|m| {
+                                let (changed, files) = manifest::set_cover(m, &id, None);
+                                (changed || !files.is_empty()).then_some(files)
+                            })
+                        },
+                        move |app, r| app.offline_cover_done(gen, None, r.ok()),
+                    );
+                }
+                CoverPlan::Fetch { url, file } => {
+                    self.offline.borrow_mut().cover_busy = true;
+                    let app = Rc::downgrade(self);
+                    slint::Timer::single_shot(COVER_GAP, move || {
+                        if let Some(app) = app.upgrade() {
+                            app.offline_cover_fetch(gen, store, id, url, file);
+                        }
+                    });
+                }
+            }
+            return;
+        }
+    }
+
+    fn offline_cover_fetch(self: &Rc<Self>, gen: u64, store: Arc<Store>, id: String, url: String, file: String) {
+        if self.offline.borrow().gen != gen {
+            return;
+        }
+        // seen again or removed while it waited: the queue has what's current
+        let still = self.offline.borrow().seen.get(&id) == Some(&url) && store.read(|m| manifest::cover_plan(m, &id, &url)) == CoverPlan::Fetch { url: url.clone(), file: file.clone() };
+        if !still {
+            return self.offline_cover_done(gen, None, Some(false));
+        }
+        let task = rt().spawn(fetch::list_cover(store, self.api(), id, url.clone(), file));
+        let app = self.clone();
+        let _ = slint::spawn_local(async move {
+            let r = task.await.ok().flatten();
+            app.offline_cover_done(gen, Some(url), r);
+        });
+    }
+
+    /// One cover followed (`changed`: None when it failed).
+    fn offline_cover_done(self: &Rc<Self>, gen: u64, url: Option<String>, changed: Option<bool>) {
+        {
+            let mut o = self.offline.borrow_mut();
+            if o.gen != gen {
+                return;
+            }
+            o.cover_busy = false;
+            if let (None, Some(url)) = (changed, url) {
+                o.cover_failed.insert(url);
+            }
+        }
+        if changed == Some(true) {
+            self.offline_sizes();
+            self.offline_redraw();
+            let r = self.current();
+            if r.page == "offline" && Kind::of(&r.arg) == Kind::Playlist {
+                if let Some((_, tracks)) = self.offline_copy(&r.arg) {
+                    self.ui().global::<Coll>().set_art(self.offline_list_art(&r.arg, &tracks));
+                }
+            }
+        }
+        self.offline_cover_next();
+    }
+
     // ── the key in a collection's header ──
 
     /// The save key of the collection on screen: save it, how far its save
@@ -660,6 +817,7 @@ impl App {
             let o = self.offline.borrow();
             (o.store.clone(), o.unused, o.others)
         };
+        let dir = store.as_ref().map(|s| s.dir.clone()).unwrap_or_default();
         let m = store.map(|s| s.read(Manifest::clone)).unwrap_or_default();
         let lang = self.lang();
         let from = Some(Route { page: "library".into(), arg: "offline".into() });
@@ -675,7 +833,13 @@ impl App {
                     cover: tracks.first().map(crate::offline::cover_for).unwrap_or_default().into(),
                     ..Default::default()
                 },
-                _ => CardItem { kind: "playlist".into(), title: c.name.clone().into(), covers: crate::lists::strings(&collage(&tracks)), ..Default::default() },
+                _ => CardItem {
+                    kind: "playlist".into(),
+                    title: c.name.clone().into(),
+                    cover: own_cover(&dir, &m, &c.id).into(),
+                    covers: crate::lists::strings(&collage(&tracks)),
+                    ..Default::default()
+                },
             };
             (CardItem { id: c.id.clone().into(), sub: n.into(), playable: true, ..item }, Target::Offline(c.id.clone()))
         };
@@ -706,6 +870,12 @@ impl App {
             g.set_notice(SharedString::default());
             g.set_notice_hint(SharedString::default());
         }
+    }
+
+    /// A saved playlist's art on its page: its own cover, else the collage.
+    fn offline_list_art(&self, id: &str, tracks: &[Track]) -> CardItem {
+        let cover = self.offline_store().map(|s| s.read(|m| own_cover(&s.dir, m, id))).unwrap_or_default();
+        CardItem { kind: "playlist".into(), cover: cover.into(), covers: crate::lists::strings(&collage(tracks)), ..Default::default() }
     }
 
     /// A saved copy, by its id, and what plays it: its songs in order.
@@ -749,7 +919,7 @@ impl App {
                 let artist = tracks.first().map(|t| if t.album_artist.is_empty() { t.artist.clone() } else { t.album_artist.clone() }).unwrap_or_default();
                 g.set_artists(crate::lists::strings(&crate::menu::split_artists(&artist)));
             }
-            _ => g.set_art(CardItem { kind: "playlist".into(), covers: crate::lists::strings(&collage(&tracks)), ..Default::default() }),
+            _ => g.set_art(self.offline_list_art(&id, &tracks)),
         }
         g.set_kicker(self.t("library.offline").into());
         g.set_title(name.clone().into());
@@ -806,12 +976,49 @@ mod tests {
     fn the_tab_lists_me_gusta_first_and_albums_apart() {
         let mut m = Manifest::default();
         for (id, name) in [("p1", "Andando"), (LIKED, ""), ("album:x|y", "X"), (SONGS, ""), ("p2", "Bici")] {
-            m.playlists.insert(id.into(), manifest::Collection { name: name.into(), id: Some(id.into()), order: None });
+            m.playlists.insert(id.into(), manifest::Collection { name: name.into(), id: Some(id.into()), ..Default::default() });
             m.tracks.push(Entry::new(&t(&format!("v{}", m.tracks.len()), ""), format!("{}.mp3", m.tracks.len()), None, 1, id));
         }
         let (lists, albums) = sorted_collections(&m);
         assert_eq!(lists.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [LIKED, "p1", "p2"]);
         assert_eq!(albums.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["album:x|y"]);
+    }
+
+    #[test]
+    fn a_saved_playlist_shows_its_own_cover_from_the_disk() {
+        let dir = std::env::temp_dir().join("musa-offline-page");
+        let mut m = Manifest::default();
+        m.playlists.insert("p1".into(), manifest::Collection { name: "Tren".into(), cover_url: Some("/api/playlist-covers/aa.jpg".into()), cover_file: Some("list__aa.jpg".into()), ..Default::default() });
+        m.playlists.insert("p2".into(), manifest::Collection { name: "Bici".into(), ..Default::default() });
+        let url = own_cover(&dir, &m, "p1");
+        assert_eq!(crate::offline::url_path(&url).unwrap(), dir.join("list__aa.jpg"));
+        // none saved: the collage, as before
+        assert_eq!(own_cover(&dir, &m, "p2"), "");
+        assert_eq!(own_cover(&dir, &m, "p9"), "");
+    }
+
+    #[test]
+    fn only_the_covers_that_differ_are_followed() {
+        let mut m = Manifest::default();
+        let up = |n: &str| format!("/api/playlist-covers/{n}.jpg");
+        let col = |cover: Option<&str>| manifest::Collection {
+            name: "x".into(),
+            cover_url: cover.map(up),
+            cover_file: cover.map(|n| format!("list__{n}.jpg")),
+            ..Default::default()
+        };
+        // same, new upload, removed, never fetched, failed before, none either side
+        for (id, cover) in [("same", Some("a")), ("new", Some("a")), ("gone", Some("a")), ("old", None), ("failed", None), ("bare", None)] {
+            m.playlists.insert(id.into(), col(cover));
+        }
+        let seen: HashMap<String, String> = [("same", up("a")), ("new", up("b")), ("gone", String::new()), ("old", up("c")), ("failed", up("d")), ("bare", String::new()), ("unsaved", up("e")), (LIKED, up("f"))]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        let failed: HashSet<String> = [up("d")].into();
+        assert_eq!(covers_to_follow(&m, &seen, &failed), ["gone", "new", "old"]);
+        // the server back: the failed one too
+        assert_eq!(covers_to_follow(&m, &seen, &HashSet::new()), ["failed", "gone", "new", "old"]);
     }
 
     #[test]

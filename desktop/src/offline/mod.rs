@@ -357,7 +357,7 @@ mod tests {
         let _turn = serial();
         let dir = scratch("open");
         let mut m = Manifest::default();
-        m.playlists.insert("p1".into(), Collection { name: "Tren".into(), id: Some("p1".into()), order: None });
+        m.playlists.insert("p1".into(), Collection { name: "Tren".into(), id: Some("p1".into()), ..Default::default() });
         for id in ["a", "b"] {
             m.tracks.push(Entry::new(&track(id), audio_name(id, "mp3", "320"), Some(cover_name(id)), 4, "p1"));
         }
@@ -387,6 +387,32 @@ mod tests {
         assert_eq!(store::read(&dir, 0).manifest.tracks.len(), 1);
         index_clear();
         assert!(!is_saved(&track("a")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_keeps_a_playlists_own_cover() {
+        let _turn = serial();
+        let dir = scratch("listcover");
+        let mut m = Manifest::default();
+        let saved = |f: &str| Collection { name: f.into(), cover_url: Some(format!("/api/playlist-covers/{f}.jpg")), cover_file: Some(format!("list__{f}.jpg")), ..Default::default() };
+        m.playlists.insert("p1".into(), saved("aa"));
+        m.playlists.insert("p2".into(), saved("bb"));
+        let mut e = Entry::new(&track("a"), audio_name("a", "mp3", "320"), None, 4, "p1");
+        e.playlist_ids.push("p2".into());
+        m.tracks.push(e);
+        store::write(&dir, &m).unwrap();
+        // written after the manifest, as a stop right after a save leaves it; p2's is gone
+        for f in ["a__mp3__320.mp3", "list__aa.jpg"] {
+            std::fs::write(dir.join(f), b"data").unwrap();
+        }
+        let opened = Store::open(dir.clone());
+        assert_eq!(opened.unused, 0);
+        assert!(dir.join("list__aa.jpg").exists());
+        let m = store::read(&dir, 0).manifest;
+        assert_eq!(m.playlists["p1"].cover_file.as_deref(), Some("list__aa.jpg"));
+        assert_eq!((m.playlists["p2"].cover_url.as_ref(), m.playlists["p2"].cover_file.as_ref()), (None, None));
+        index_clear();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

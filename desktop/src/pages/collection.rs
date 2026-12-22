@@ -588,6 +588,7 @@ impl App {
         }
         // a saved copy of it follows it
         self.offline_mirror(&p.id, &p.name, &p.tracks);
+        self.offline_list_covers([(p.id.clone(), p.cover_url.clone())]);
         self.coll.borrow_mut().playlist = Some(p);
         self.coll_render();
     }

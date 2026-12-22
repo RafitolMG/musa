@@ -30,6 +30,7 @@ has no quality setting; the phone has none either.
   pending.json                         saves that were cut short
   <vid>__<codec>__<bitrate>.<ext>      audio (mp3, m4a, flac)
   <vid>.jpg                            square cover, shared by a video's copies
+  list__<name>.jpg                     a playlist's uploaded cover (`coverUrl`, `coverFile` on its collection), following the server's
   *.part                               a transfer on its way
 ```
 
