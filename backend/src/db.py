@@ -1976,8 +1976,11 @@ def add_track_to_playlist(
     playlist_id: str, video_id: str, codec: str, bitrate: str,
 ) -> bool:
     """Append a track to the end of the playlist. Returns False if the track
-    is already in the playlist."""
+    is already in the playlist, or the playlist is gone: deleted while a
+    download was on its way to it, the download still ends well."""
     with _write() as conn:
+        if conn.execute("SELECT 1 FROM playlists WHERE id = ?", (playlist_id,)).fetchone() is None:
+            return False
         existing = conn.execute(
             """
             SELECT 1 FROM playlist_tracks
