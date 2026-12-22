@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useLocation, useParams } from 'react-router-dom'
+import { useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, RotateCcw } from 'lucide-react'
 import { api } from '@/shared/api/client'
@@ -30,7 +30,10 @@ export default function RadioPage() {
   const lib = useLibrary()
   const qc = useQueryClient()
   const toast = useToast()
-  const [roll, setRoll] = useState(0)
+  // The batch is in the address, so "Playing from" opens the one that plays.
+  const [params, setParams] = useSearchParams()
+  const asked = Number(params.get('roll'))
+  const roll = Number.isInteger(asked) && asked > 0 ? asked : 0
   const [rolling, setRolling] = useState(false)
   const feed = useQuery({ ...radioQuery(videoId, roll), placeholderData: (p) => p })
   // The new batch replaces the list only once it's here: a failed one leaves
@@ -39,7 +42,7 @@ export default function RadioPage() {
     setRolling(true)
     try {
       await qc.fetchQuery(radioQuery(videoId, roll + 1))
-      setRoll(roll + 1)
+      setParams({ roll: String(roll + 1) }, { replace: true, state: location.state })
     } catch (e) {
       toast({ message: errorText(e), variant: 'err' })
     } finally {
