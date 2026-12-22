@@ -10,9 +10,11 @@ import { AudioPlayerProvider } from '@/features/player/AudioPlayerProvider'
 import { AndroidAuto } from '@/features/player/AndroidAuto'
 import { OfflineProvider } from '@/features/offline/OfflineProvider'
 import { holdDownloads, resetDownloads, scheduleRefresh } from '@/features/tracks/downloads'
+import { FreshLibrary } from '@/features/tracks/likes'
 import { setJobsChangedHandler } from '@/shared/api/client'
 import { finishedJobs } from '@/shared/api/jobWatch'
 import type { JobRow } from '@/shared/api/types'
+import { SendKept } from './SendKept'
 import { ToastProvider } from '@/shared/ui/ToastProvider'
 
 const queryClient = new QueryClient({
@@ -92,6 +94,8 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <BrowserRouter>
         <AuthProvider>
           <ForgetOnAccountChange />
+          <SendKept />
+          <FreshLibrary />
           <OfflineProvider>
             {/* ToastProvider wraps the player so the player can surface toasts
                 (e.g. a track that fails to load). Children get both contexts. */}

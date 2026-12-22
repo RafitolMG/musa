@@ -657,6 +657,9 @@ export type AdminSystem = {
       min_expiry: number | null
       days_remaining: number | null
     } | null
+    /** Listings YouTube turned away without a session and that went again
+     *  with the cookies, since the server started; `last_at` in unix time. */
+    listing_fallbacks?: { count: number; last_at: number | null }
   }
   extraction: {
     ok: boolean | null

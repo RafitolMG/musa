@@ -390,8 +390,9 @@ export const api = {
 
   /** Where the user is in a video. A bare fetch like reportClient: nobody
    *  waits for it, and offline (a saved video) it just fails. `keepalive`
-   *  lets the last one out while the page goes away. */
-  videoProgress: (videoId: string, body: VideoProgress) =>
+   *  lets the last one out while the page goes away. Resolves to the HTTP
+   *  status, 0 when it didn't reach the server. */
+  videoProgress: (videoId: string, body: VideoProgress): Promise<number> =>
     fetch(apiUrl(`/api/video/history/${encodeURIComponent(videoId)}`), {
       method: 'PUT',
       credentials: 'include',
@@ -399,8 +400,8 @@ export const api = {
       body: JSON.stringify(body),
       keepalive: true,
     }).then(
-      () => undefined,
-      () => undefined,
+      (r) => r.status,
+      () => 0,
     ),
 
   forgetVideo: (videoId: string) => noContent(`/api/video/history/${encodeURIComponent(videoId)}`, { method: 'DELETE' }),
@@ -572,7 +573,13 @@ export const api = {
   },
 
   // ── browse: play history, explore, daily mixes ──
-  recordPlay: (key: { video_id: string; codec: string; bitrate: string }) =>
+  recordPlay: (key: {
+    video_id: string
+    codec: string
+    bitrate: string
+    /** For a play sent late: how long ago it was heard. */
+    ago_sec?: number
+  }) =>
     json<{ ok: true }>('/api/track/play', {
       method: 'POST',
       body: JSON.stringify(key),

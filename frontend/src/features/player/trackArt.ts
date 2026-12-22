@@ -3,18 +3,21 @@ import { api } from '@/shared/api/client'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { resolveArtworkUrl } from '@/shared/lib/thumbnail'
 import { saveArt, savedArt } from './artStore'
-import { localCoverDataUrl, remoteCoverDataUrl, resizeLimited } from './nativeCover'
+import { isSquareCover } from './coverCrop'
+import { localCoverDataUrl, remoteCoverDataUrl, resizeLimited, squareCoverDataUrl } from './nativeCover'
 
 /** A track's cover: `url` for the app and the web session, `native` (a data:
- *  URL, native only) for the plugin's notification and lock screen. `partial`:
+ *  URL, native only) for the plugin's notification and lock screen, and on
+ *  iOS for the lock screen when `url` isn't square. `partial`:
  *  the 544 px copy, standing in while Google won't resize the full one. */
 export type TrackArt = { url: string | null; native: string | null; local?: boolean; partial?: boolean }
 type Track = { video_id: string; thumbnail_url: string | null }
 type Pending = { art: Promise<TrackArt>; preview?: TrackArt; listeners: ((a: TrackArt) => void)[] }
 
 // The data: copies are for the Android media-session plugin; iOS loads the
-// cover from its URL like the web.
+// cover from its URL like the web, but needs it square.
 const isAndroid = Capacitor.getPlatform() === 'android'
+const isIos = Capacitor.getPlatform() === 'ios'
 // From scratch a cover takes a server request plus the image download, one to
 // three seconds on the phone. So covers are kept on disk (artStore) and the
 // player asks for the neighbouring songs' while one plays.
@@ -83,6 +86,13 @@ async function resolve(t: Track, preview: (a: TrackArt) => void): Promise<TrackA
   }
   if (!url) url = await resolveArtworkUrl(t.thumbnail_url)
   url ??= null
+
+  // The lock screen shows a YouTube frame whole, bars and all: its centre,
+  // cut square, instead.
+  if (isIos) {
+    const art = { url, native: url && !isSquareCover(url) ? await squareCoverDataUrl(url) : null }
+    return reached ? remember(vid, art) : art
+  }
 
   // The smaller copy comes back in a fraction of the time, so it goes up first.
   let finished = false

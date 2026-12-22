@@ -101,6 +101,40 @@ test('a play is recorded after 20 seconds of listening', async ({ page }) => {
   await expect(reading(page, 'listens')).toHaveText(String(seeded.length + 1))
 })
 
+test('a play that could not be sent counts once the network is back, dated when it was heard', async ({ page }) => {
+  await page.clock.install()
+  const out: { ago_sec?: number }[] = []
+  await page.route('**/api/track/play', (route) => route.abort('internetdisconnected'))
+  await openFullCatalog(page)
+  await page.getByRole('textbox', { name: 'Filter' }).fill('weathervane')
+  await catalogRow(page, 'Weathervane').click()
+  await expectNowPlaying(page, 'Weathervane')
+  await expectAudible(page)
+  const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/track/play'))
+  await page.clock.fastForward(21_000)
+  await failed
+  await playerBar(page).pause.click()
+  await page.clock.fastForward(30_000)
+
+  await page.unroute('**/api/track/play')
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/api/track/play')) out.push(r.postDataJSON())
+  })
+  const sent = page.waitForResponse((r) => r.url().endsWith('/api/track/play') && r.ok())
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await sent
+  expect(out).toHaveLength(1)
+  expect(out[0].ago_sec).toBeGreaterThanOrEqual(30)
+
+  await openStats(page)
+  await chip(page, 'All time').click()
+  await expect(reading(page, 'listens')).toHaveText(String(seeded.length + 1))
+  // Gone once sent: a later round sends nothing.
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await page.clock.fastForward(61_000)
+  expect(out).toHaveLength(1)
+})
+
 async function previewHarborLights(page: Page) {
   // Harbor Lights is only on YouTube Music: the Indie genre offers it as a preview.
   await page.goto('/explore/indie-alternative')

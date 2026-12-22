@@ -40,8 +40,9 @@ import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { keepPreview, onPreviewKept } from './previewKeep'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
-import { getPlayContext, restorePlayContext, setPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
+import { getPlayContext, restorePlayContext, setPlayContext, setPlayingDevice, setSentPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
 import { mergeContinuation } from './continuation'
+import { keptListens, keptPlays, sendLater } from './statsOutbox'
 import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
 import { afterLoadError, ResumeGuard } from './resumeGuard'
 import {
@@ -54,7 +55,7 @@ import {
   type PlayerState,
 } from '@/features/connect/client'
 import { afterWelcome, isRepeat, nextRepeat, shownPosition } from '@/features/connect/logic'
-import { fitQueue, fitSnapshot, parseSnapshot, toTrack, toTracks, type Snapshot } from '@/features/connect/snapshot'
+import { contextOut, fitQueue, fitSnapshot, parseSnapshot, playContextOf, toTrack, toTracks, type Snapshot } from '@/features/connect/snapshot'
 
 // Skip past this many consecutive unplayable tracks before giving up, so a
 // systemic failure (expired media token, offline, deleted files) stops the
@@ -375,7 +376,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // and stalls add nothing), where the last timeupdate left it (`mark`, with
   // the clock then), whether it started at all, and `cut` when it was carried
   // over a reload. Started again with every new play of a song.
-  const heardRef = useRef({ sec: 0, mark: null as number | null, wall: 0, started: false, cut: false })
+  const heardRef = useRef({ sec: 0, mark: null as number | null, wall: 0, started: false, cut: false, kind: undefined as string | undefined })
   // Has this play of the song been counted? Feeds "recently played" and the
   // daily mixes. `listenedMsRef` is the time it has been playing (not paused),
   // toward the 20 s that count it.
@@ -403,7 +404,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   /** `carried.cut`: what came before isn't known exactly (a reload), so it
    *  can't end as a skip. A transfer's is. */
   function startListen(carried?: { sec: number; played: boolean; cut?: boolean }) {
-    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried && carried.cut !== false }
+    // The listen is logged with the kind of queue it was heard in.
+    heardRef.current = { sec: carried?.sec ?? 0, mark: null, wall: 0, started: false, cut: !!carried && carried.cut !== false, kind: getPlayContext()?.kind }
     playRecordedRef.current = carried?.played ?? false
     listenedMsRef.current = (carried?.sec ?? 0) * 1000
     listenGenRef.current += 1
@@ -428,30 +430,34 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const outcome = classifyListen(h.sec, dur, !!how.ended, !!how.interrupted || h.cut)
     sessionRef.current.record(t.video_id, outcome)
     if (t.codec !== 'preview') {
-      sendListen(t.video_id, h.sec, dur, outcome)
+      sendListen(t.video_id, h.sec, dur, outcome, undefined, h.kind)
       return
     }
     const kept = keptRef.current
     if (!kept || kept.gen !== listenGenRef.current || kept.videoId !== t.video_id) return
     const sec = h.sec
+    const kind = h.kind
     const endedAt = Date.now()
     void kept.accepted.then((ok) => {
       const ago = (Date.now() - endedAt) / 1000
-      if (ok) sendListen(t.video_id, sec, dur, outcome, ago >= 1 ? Math.round(ago) : undefined)
+      if (ok) sendListen(t.video_id, sec, dur, outcome, ago >= 1 ? Math.round(ago) : undefined, kind)
     })
   }
 
-  function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number) {
-    void api
-      .recordListen({
-        video_id: videoId,
-        listened_sec: Math.round(sec),
-        duration_sec: dur,
-        outcome,
-        session_id: sessionRef.current.id,
-        ago_sec: agoSec,
-      })
-      .catch(() => {})
+  function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number, context?: string) {
+    const body = {
+      video_id: videoId,
+      listened_sec: Math.round(sec),
+      duration_sec: dur,
+      outcome,
+      session_id: sessionRef.current.id,
+      context,
+    }
+    const user = userIdRef.current
+    void api.recordListen({ ...body, ago_sec: agoSec }).catch((e: unknown) => {
+      // Kept to go out with the network: what's heard offline counts too.
+      if (user && sendLater(e)) keptListens.add(user, body, Date.now() - (agoSec ?? 0) * 1000)
+    })
   }
 
   /** On every timeupdate: add what played since the last one. */
@@ -649,19 +655,18 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (!track.no_keep) keptRef.current = { gen, videoId: track.video_id, accepted: keepPreview(track.video_id) }
       return
     }
+    const key = { video_id: track.video_id, codec: track.codec, bitrate: track.bitrate }
+    const user = userIdRef.current
     void api
-      .recordPlay({
-        video_id: track.video_id,
-        codec: track.codec,
-        bitrate: track.bitrate,
-      })
+      .recordPlay(key)
       .then(() => {
         // Daily mixes are deliberately not refreshed per play: they are a
         // day's lineup, and rebuilding one every track cost a heavy request.
         queryClient.invalidateQueries({ queryKey: ['recent'] })
       })
-      .catch(() => {
-        /* losing a play event is harmless */
+      .catch((e: unknown) => {
+        // Kept to go out with the network, dated when it was heard.
+        if (user && sendLater(e)) keptPlays.add(user, key)
       })
   }
 
@@ -1400,11 +1405,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void) {
+  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void, onOk?: () => void) {
     const to = remoteRef.current
     if (!to) return
     void connect.command(to.id, action, arg).then((a) => {
-      if (a.ok) return
+      if (a.ok) return onOk?.()
       // Gone without a word (the server holds it a few seconds in case it
       // comes back): what was asked for plays here instead.
       if (a.error === 'offline' && orElse) return orElse()
@@ -1447,10 +1452,17 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       const ctx = takeRemotePlayContext()
       if (q.length === 0) return
       const fit = fitQueue(q, Math.max(0, Math.min(startAt, q.length - 1)))
-      remoteSend('load', { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}) }, () => {
-        setPlayContext(ctx)
-        localActions.play(q, startAt)
-      })
+      const context = contextOut(ctx)
+      const to = remoteRef.current?.id ?? null
+      remoteSend(
+        'load',
+        { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}), ...(context ? { context } : {}) },
+        () => {
+          setPlayContext(ctx)
+          localActions.play(q, startAt)
+        },
+        () => setSentPlayContext(to, ctx),
+      )
     },
     // Never a toggle on the wire: late or twice, it mustn't flip back.
     togglePlay: () => remoteSend(remoteState?.playing ? 'pause' : 'play'),
@@ -1578,7 +1590,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         const queue = toTracks(arg.queue)
         const start = arg.start ?? 0
         if (!queue || typeof start !== 'number' || !Number.isInteger(start) || start < 0 || start >= queue.length) return bad
-        setPlayContext(typeof arg.label === 'string' && arg.label ? { label: arg.label } : null)
+        setPlayContext(playContextOf(arg.label, arg.context))
         localActions.play(queue, start)
         return ok
       }
@@ -1616,6 +1628,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       shuffle: shuffleRef.current,
       repeat: repeatRef.current,
       label: getPlayContext()?.label ?? null,
+      context: contextOut(getPlayContext()),
       listen: heard ? { sec: h.sec, played: playRecordedRef.current, session: sessionRef.current.snapshot() } : null,
     })
   }
@@ -1669,7 +1682,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     pendingSeekRef.current = at > 0 ? at : null
     // Not just the metadata: the song itself, so it starts at once.
     el.preload = 'auto'
-    restorePlayContext(snap.label ? { label: snap.label } : null)
+    restorePlayContext(playContextOf(snap.label, snap.context))
+    heardRef.current.kind = snap.context?.kind
     setQueue(snap.queue)
     setOrder(snap.order)
     setPos(snap.pos)
@@ -1718,6 +1732,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (x.role === 'source') {
       window.clearTimeout(x.timer)
       x.switching = true
+      // This queue plays on the device the switch makes active.
+      setSentPlayContext(null, getPlayContext())
       window.setTimeout(() => {
         if (xferRef.current !== x) return
         xferRef.current = null
@@ -1815,6 +1831,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (!x.switching) {
         window.clearTimeout(x.timer)
         xferRef.current = null
+        setSentPlayContext(active.device, getPlayContext())
         pause()
         startListen()
       }
@@ -2212,6 +2229,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     setNowPlaying(shown ? nowPlayingKey(shown.video_id, shown.codec, shown.bitrate) : null, value.isPlaying)
   }, [shown, value.isPlaying])
+  const playingOn = cx.active.device === cx.device ? 'here' : (remote?.id ?? null)
+  useLayoutEffect(() => setPlayingDevice(playingOn), [playingOn])
 
   /** Load `url` again where the song was. */
   const reloadAt = (url: string, at: number, play: boolean) => {

@@ -272,7 +272,7 @@ From any connection, addressed to a device:
 | `volume` | `{"volume": 0..1}` and/or `{"muted": bool}` | set it (only if `caps.volume`) |
 | `shuffle` | `{"on": bool}` | set shuffle |
 | `repeat` | `{"mode": "off" \| "all" \| "one"}` | set repeat |
-| `load` | `{"queue": [track, …], "start": i, "label": "…"}` | replace the queue and play it from `start`, as `play(queue, startAt)`: the device applies its own shuffle and repeat |
+| `load` | `{"queue": [track, …], "start": i, "label": "…", "context": {…}}` | replace the queue and play it from `start`, as `play(queue, startAt)`: the device applies its own shuffle and repeat. `label` and `context` as in the snapshot |
 | `play_next` / `enqueue` | `{"track": track}` | as the local actions |
 
 There is no remote `toggle`. Controllers send `play` or `pause` from the state
@@ -352,6 +352,7 @@ The format of `handoff` and `prepare`:
  "position": 83.25, "at": 1797600001234, "playing": true,
  "shuffle": false, "repeat": "off",
  "label": "Daily Mix 1",
+ "context": {"kind": "mix", "to": "/mixes/cluster-3"},
  "listen": {"sec": 81.9, "played": true,
             "session": {"id": "4e9…", "history": [{"video_id": "…", "skipped": false}]}}}
 ```
@@ -362,6 +363,10 @@ The format of `handoff` and `prepare`:
 
   Receivers validate `queue`, `order` and `pos`: `order` must be a permutation of the queue indices, and `pos` must be in range. If not, they ack `bad_arg`.
 - **`label`** is what the queue is, if the client has it. It is shown, never parsed.
+- **`context`** is where the queue came from, if the client knows. Every field is optional, and so is `context` itself: without it the queue has only its label, as with clients from before it.
+  - **`kind`:** what started it: `playlist`, `playlist-recs`, `liked`, `album`, `artist`, `mix`, `radio`, `stats`, or another word the receiver doesn't need to know. The receiver treats an unknown kind as none.
+  - **`id`:** what that kind needs to go on: the artist's YouTube Music channel for `artist`, and the playlist for `playlist-recs`. The radio after the queue keeps to that artist, or goes on with more of that playlist's recommendations. For `artist` without an `id`, the label names the artist.
+  - **`to`:** the web app's path for the page it came from, such as `/playlists/<id>` or `/artists/<name>?id=<channel>`. "Playing from" links to it, and that page's play button shows the queue as its own. Receivers keep it only if it starts with a single `/`. The desktop maps it to its own page, and leaves it out for a page it doesn't have.
 - **`listen`** belongs to the current track, and is null if nothing of it was heard yet. It carries:
   - **`sec`:** seconds actually heard so far;
   - **`played`:** whether the 20 s play has already been recorded;
@@ -391,6 +396,7 @@ The format of `handoff` and `prepare`:
   - a target that can't load the song answers `ready` with `unsupported`; one still buffering after 6 s answers `ready` all the same;
   - a source with nothing loaded answers `handoff` with `ok: false` and `nothing_loaded`.
 - **Connection id on the web:** taken out of `sessionStorage` while the tab is open and written back on `pagehide`, so a reload keeps it but a duplicated tab, which copies `sessionStorage`, makes its own.
+- **A queue sent elsewhere:** after a `load` it sent is acked, or a transfer of its own queue, a client keeps that queue's context for the device it went to. While that device plays, the page the queue came from shows it as playing.
 
 **Desktop** (`desktop/`):
 - The same behaviour, in Slint, and the web client's choices above: what the OS media controls (MPRIS, media keys) do stays local, a `load` answered `offline` plays here, and transfers hold back the 20 s play, carry the source's last seconds, and answer `ready` by 6 s.

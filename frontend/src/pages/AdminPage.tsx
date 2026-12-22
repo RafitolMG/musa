@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, Cookie, Database, HardDrive, Inbox, MonitorSmartphone, Sparkles, Tags, UserRound, Wand2 } from 'lucide-react'
 import { api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { AdminDevice, AdminDevicesResponse, AdminSystem, AdminTrack, AdminTrackSort, AdminUser } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { JobItem } from '@/features/queue/JobItem'
@@ -48,12 +49,12 @@ export default function AdminPage() {
 
 function LoadError({ error }: { error: unknown }) {
   const t = useT()
-  return <Notice tone="error" title={t('common.loadError')} hint={error instanceof Error ? error.message : undefined} />
+  return <Notice tone="error" title={t('common.loadError')} hint={error ? errorText(error) : undefined} />
 }
 
 function useErrorToast() {
   const toast = useToast()
-  return (e: unknown) => toast({ message: e instanceof Error ? e.message : String(e), variant: 'err' })
+  return (e: unknown) => toast({ message: errorText(e), variant: 'err' })
 }
 
 // ── Overview ─────────────────────────────────────────────────────────────────
@@ -447,6 +448,16 @@ function SystemView() {
           value={s.cookies.source === 'none' ? <span className="text-ink-lo">—</span> : (COOKIE_SOURCES[s.cookies.source] ?? s.cookies.source)}
         />
         {s.cookies.expiry && <InfoRow label={t('admin.expiry')} value={<CookieExpiry expiry={s.cookies.expiry} />} />}
+        {s.cookies.listing_fallbacks && (
+          <InfoRow
+            label={t('admin.listingFallbacks')}
+            value={
+              s.cookies.listing_fallbacks.last_at
+                ? `${fmtNumber(s.cookies.listing_fallbacks.count)} · ${fmtRelative(new Date(s.cookies.listing_fallbacks.last_at * 1000).toISOString())}`
+                : fmtNumber(s.cookies.listing_fallbacks.count)
+            }
+          />
+        )}
         {s.cookies.error && <p className="mt-2 break-words text-sm text-crit">{s.cookies.error}</p>}
       </div>
 

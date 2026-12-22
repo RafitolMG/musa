@@ -230,6 +230,18 @@ test.describe('liked songs', () => {
     await expectAudible(page)
   })
 
+  test('a song liked on another device shows up once this one is back in front', async ({ page, request, apiURL }) => {
+    await page.clock.install()
+    await page.goto('/playlists/liked')
+    await expect(main(page).getByText(`${liked.length} songs`, { exact: true })).toBeVisible()
+    const other = library.find((t) => !liked.some((l) => l.id === t.id))!
+    expect((await request.post(`${apiURL}/api/catalog/tracks/${other.id}/mp3/320/own`)).ok()).toBe(true)
+    await page.clock.fastForward(31_000)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(main(page).getByText(`${liked.length + 1} songs`, { exact: true })).toBeVisible()
+    await expect(catalogRow(page, other.title)).toBeVisible()
+  })
+
   test('clicking a row plays that track', async ({ page }) => {
     await page.goto('/playlists/liked')
     await catalogRow(page, 'Night Runner').click()

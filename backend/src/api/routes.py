@@ -2044,6 +2044,9 @@ class PlayEvent(BaseModel):
     video_id: str
     codec: str
     bitrate: str
+    # Sent late: it couldn't be sent when it was heard (no network), as a
+    # listen's ago_sec.
+    ago_sec: float | None = Field(default=None, ge=0, le=30 * 86400)
 
 
 @app.post("/api/track/play")
@@ -2051,8 +2054,11 @@ def track_play(body: PlayEvent, user: CurrentUser = Depends(current_user)):
     """Record a playback. Fire-and-forget from the client after ~20s of
     listening. Swallows failures (e.g. a track removed mid-play) — losing a
     play event must never break playback."""
+    at = None
+    if body.ago_sec:
+        at = (datetime.now(timezone.utc) - timedelta(seconds=body.ago_sec)).isoformat(timespec="seconds")
     try:
-        db.record_play(user.user_id, body.video_id, body.codec, body.bitrate)
+        db.record_play(user.user_id, body.video_id, body.codec, body.bitrate, at=at)
     except Exception:
         traceback.print_exc()
     return {"ok": True}

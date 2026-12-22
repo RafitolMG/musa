@@ -202,6 +202,19 @@ test.describe('YouTube Music', () => {
     await expect(page.getByRole('main').getByRole('link', { name: new RegExp(`^Private ${pl.title} \\d+ songs?$`) })).toHaveCount(1)
   })
 
+  test('a pasted link to the YouTube likes names the copy in the app language', async ({ page }) => {
+    const asked: { name: string | null }[] = []
+    await page.route('**/api/download-playlist', (route) => {
+      asked.push(route.request().postDataJSON())
+      return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ detail: 'stop here' }) })
+    })
+    await openImport(page)
+    await source(page).fill('https://www.youtube.com/playlist?list=LL')
+    await importButton(page).click()
+    await expect.poll(() => asked.length).toBe(1)
+    expect(asked[0].name).toBe('Liked videos')
+  })
+
   test('liked songs come in as a playlist of their own', async ({ page }) => {
     await openImport(page)
     await yours(page).getByRole('button', { name: 'Import YouTube Music likes' }).click()

@@ -235,3 +235,29 @@ def test_deleting_the_retry_lets_the_job_be_retried_again(monkeypatch):
     assert db.get(jid)["retried_as"] is None
     monkeypatch.setattr(routes, "start_download", lambda body, user: {"job_id": "new-2"})
     assert routes.retry_job(jid, user=user, _rl=user) == {"job_id": "new-2"}
+
+
+def test_a_song_on_its_way_to_a_playlist_deleted_meanwhile_still_lands(monkeypatch):
+    owner = f"user-{uuid.uuid4()}"
+    user = _user(owner)
+    vid = "p9Track0001"
+    db.register_track(
+        video_id=vid, codec="mp3", bitrate="320", title="song", artist="a", album=None,
+        duration_sec=200, thumbnail_url=None, source_url="u", file_path=__file__, file_size=1, sha256=None,
+    )
+    pid = f"pl-{uuid.uuid4().hex[:8]}"
+    db.create_playlist(playlist_id=pid, owner_id=owner, name="Gone")
+    monkeypatch.setattr(routes.ytDownloaderFunctions, "get_single_video_info",
+                        lambda url: {"id": vid, "title": "song", "is_music": True})
+
+    def run_after_delete(fn):
+        # The list is deleted from another device while the job starts.
+        db.delete_playlist(pid)
+        fn()
+
+    monkeypatch.setattr(routes, "_submit_job", run_after_delete)
+    body = routes.DownloadRequest(url=f"https://www.youtube.com/watch?v={vid}", format_code="mp3-320", playlist_id=pid)
+    jid = routes.start_download(body, user=user, _rl=user)["job_id"]
+    assert db.get(jid)["status"] == db.DONE
+    assert db.add_track_to_playlist(pid, vid, "mp3", "320") is False
+    routes._jobs.pop(jid, None)

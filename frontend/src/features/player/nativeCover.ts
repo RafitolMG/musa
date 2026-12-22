@@ -45,6 +45,17 @@ export async function localCoverDataUrl(videoId: string): Promise<string | null>
  *  still load when it's reachable. */
 export async function remoteCoverDataUrl(url: string | null): Promise<string | null> {
   if (Capacitor.getPlatform() !== 'android' || !url) return null
+  return fetchFit(url)
+}
+
+/** A remote cover's centre as a square `data:` URL, on either phone; null on
+ *  the web or on any failure. */
+export async function squareCoverDataUrl(url: string): Promise<string | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  return fetchFit(url)
+}
+
+async function fetchFit(url: string): Promise<string | null> {
   if (url.startsWith('data:')) return fit(url)
   try {
     const resp = await fetch(url)
