@@ -122,6 +122,13 @@ enum When {
 const API_ERRORS: &[(When, &str)] = &[
     (When::Reason("not_music"), "capture.notMusic"),
     (When::Reason("no_match"), "import.noMatchOne"),
+    // a list read with the person's YouTube account (400s and job errors)
+    (When::Reason("private_not_yours"), "capture.privateNotYours"),
+    (When::Reason("relink"), "capture.relink"),
+    (When::Reason("link_to_import"), "capture.linkToImport"),
+    (When::Reason("google_down"), "capture.googleDown"),
+    (When::Reason("link_for_likes"), "capture.linkForLikes"),
+    (When::Reason("account_list"), "capture.accountList"),
     (When::Detail(409, "playlist limit reached"), "apiError.playlistLimit"),
     (When::Detail(409, "paste the list again"), "apiError.cantRetry"),
     (When::Status(409), "apiError.conflict"),
@@ -421,6 +428,19 @@ mod tests {
         assert_eq!(limit.says("en"), t_en("apiError.playlistLimit").replace("{n}", "50"));
         assert_eq!(ApiError { status: 0, message: "connection refused".into() }.says("es"), "No hay conexión con el servidor");
         assert_eq!(answer_error(StatusCode::BAD_REQUEST, r#"{"detail": "invalid url"}"#).says("es"), "invalid url");
+    }
+
+    #[test]
+    fn youtube_account_failures_by_their_reason() {
+        let e = answer_error(StatusCode::BAD_REQUEST, r#"{"detail": "That playlist is private. Link your YouTube account in Settings to import your own private playlists.", "reason": "link_to_import"}"#);
+        assert_eq!(e.says("es"), "Esa lista es privada. Conecta tu cuenta de YouTube en Ajustes para importar las tuyas.");
+        for code in ["private_not_yours", "relink", "link_to_import", "google_down", "link_for_likes", "account_list"] {
+            let k = error_key(400, "", code).unwrap().key;
+            for lang in ["es", "en"] {
+                assert_ne!(crate::i18n::t(lang, k, &[]), k, "{lang} {code}");
+            }
+        }
+        assert_eq!(event_says("en", "google_down", "YouTube didn't answer while reading that list. Try again in a while."), "YouTube didn't answer while reading the list. Try again later.");
     }
 
     #[test]
