@@ -103,26 +103,35 @@ const coverCache = new Map<string, string | null>()
 /** Fetch + cache the media token, refreshing when near expiry. Returns null
  *  (and does nothing) on the web, where the cookie rides along same-origin. */
 let mediaTokenInflight: Promise<string | null> | null = null
+// Bumped when the token held stops counting (signed out, another account): an
+// answer still on its way for the old session is dropped.
+let mediaTokenGen = 0
 
 export async function ensureMediaToken(force = false): Promise<string | null> {
   if (!IS_REMOTE) return null
+  // One on its way wins over the one held: a sign-in forces it, and the one
+  // held may be the last session's.
+  if (mediaTokenInflight && !force) return mediaTokenInflight
   const fresh = mediaToken && Date.now() < mediaTokenExpiresAt - MEDIA_TOKEN_REFRESH_MARGIN_MS
   if (fresh && !force) return mediaToken
-  if (mediaTokenInflight && !force) return mediaTokenInflight
-  mediaTokenInflight = (async () => {
+  const gen = ++mediaTokenGen
+  const p: Promise<string | null> = (async () => {
     try {
       const r = await json('/api/auth/media-token', undefined, mediaTokenSchema)
+      if (gen !== mediaTokenGen) return mediaToken
       mediaToken = r.token
       mediaTokenExpiresAt = Date.now() + (r.expires_in ?? 3600) * 1000
     } catch {
+      if (gen !== mediaTokenGen) return mediaToken
       mediaToken = null
       mediaTokenExpiresAt = 0
     }
     return mediaToken
   })().finally(() => {
-    mediaTokenInflight = null
+    if (mediaTokenInflight === p) mediaTokenInflight = null
   })
-  return mediaTokenInflight
+  mediaTokenInflight = p
+  return p
 }
 
 /** One-shot token for /api/file. Not cached: it is used immediately and expires
@@ -137,10 +146,12 @@ async function mintFileToken(): Promise<string | null> {
   }
 }
 
-/** Drop the cached media token (call on logout). */
+/** Drop the cached media token: on sign-out, on a 401 and on another account. */
 export function clearMediaToken(): void {
   mediaToken = null
   mediaTokenExpiresAt = 0
+  mediaTokenGen += 1
+  mediaTokenInflight = null
 }
 
 /** Append the media token to a media URL in the native build. */

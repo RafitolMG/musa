@@ -119,6 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // shared device would briefly see the first user's library/playlists/etc.
       queryClient.clear()
       forgetCarLists()
+      clearMediaToken()
       setUser(u as AuthedUser)
       reportClient(true)
       await ensureMediaToken(true)
@@ -151,6 +152,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUnauthorizedHandler(() => {
       // Only when it signs us out: every list the car reloads then 401s again.
       if (readCachedUser()) forgetCarLists()
+      // The media token was this session's: the next sign-in gets its own.
+      clearMediaToken()
       setUser(null)
       queryClient.clear()
       const here = window.location.pathname + window.location.search

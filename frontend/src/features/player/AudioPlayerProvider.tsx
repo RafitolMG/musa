@@ -1492,8 +1492,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // Open while someone is signed in. A session the server finds gone is
   // checked here too, so the app signs out instead of sitting disconnected.
   useEffect(() => {
+    // Another account gets a socket of its own, not the last one's.
+    connect.stop()
     if (userId) connect.start()
-    else connect.stop()
   }, [userId])
   useEffect(() => {
     connect.onAuthLost = () => void sessionAlive()
