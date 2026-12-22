@@ -1017,11 +1017,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }, TAB_ANSWER_MS)
   }
 
-  /** Drop the last account's queue without reporting its listen as this one's. */
+  /** Drop the last account's queue without reporting its listen as this one's,
+   *  nor continuing from what it heard. */
   function forgetQueue() {
     prevTrackRef.current = null
     startListen()
     setPlayContext(null)
+    sessionRef.current = new ListeningSession()
   }
 
   // Computed outside any state updater: StrictMode runs updaters twice, and a

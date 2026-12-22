@@ -123,3 +123,28 @@ test('a song refused because the session ended goes to the login instead of skip
   await login(page, 'rafa')
   await expectNowPlaying(page, byId(lateNight.track_ids[1]).title)
 })
+
+test('the next account starts a listening session of its own', async ({ page }) => {
+  const sessions: string[] = []
+  await page.route('**/api/track/listen', async (route) => {
+    sessions.push(JSON.parse(route.request().postData() ?? '{}').session_id)
+    await route.continue()
+  })
+  await login(page, 'rafa')
+  await playLateNight(page)
+  await playerBar(page).next.click()
+  await expect.poll(() => sessions.length).toBe(1)
+  await page.getByRole('button', { name: 'Profile' }).click()
+  await page.getByRole('menu', { name: 'Profile' }).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+
+  // Within the app: a reload would start a session of its own anyway.
+  await login(page, 'lola')
+  await page.getByRole('link', { name: 'Library' }).first().click()
+  await page.getByRole('main').getByRole('link', { name: /Gym Rotation/ }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Play', exact: true }).click()
+  await expectAudible(page)
+  await playerBar(page).next.click()
+  await expect.poll(() => sessions.length).toBe(2)
+  expect(sessions[1]).not.toBe(sessions[0])
+})
