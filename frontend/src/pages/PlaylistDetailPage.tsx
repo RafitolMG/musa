@@ -6,7 +6,7 @@ import { API_BASE, api } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { PlaylistDetail, PlaylistTrackRow, PlaylistVisibility } from '@/shared/api/types'
 import { useOffline } from '@/features/offline/OfflineProvider'
-import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
+import { OfflineDownloadButton, useOfflineMirror } from '@/features/offline/OfflineDownloadButton'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { VisibilityPicker } from '@/features/playlists/CreatePlaylistSheet'
 import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
@@ -151,6 +151,10 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
     reorder.mutate(next)
   }
 
+  // Here and not in the button, which goes with the last song: an emptied list
+  // takes its copy with it.
+  useOfflineMirror(id, playlist.name, order, playlist.cover_url)
+
   const shareUrl = `${API_BASE || window.location.origin}/playlists/${id}`
   const covers = useMemo(() => collageCovers(order, localCover), [order])
   // The copy on the phone when it's the same one: it still shows once the
@@ -185,7 +189,7 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
         actions={
           <>
             {order.length > 0 && !reordering && (
-              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id={id} name={playlist.name} tracks={order} cover={playlist.cover_url} mirror />} />
+              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id={id} name={playlist.name} tracks={order} cover={playlist.cover_url} />} />
             )}
             {reordering ? (
               <Button variant="primary" icon={<Check className="size-4" />} onClick={() => setReordering(false)}>

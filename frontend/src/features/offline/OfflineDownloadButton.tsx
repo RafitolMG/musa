@@ -19,6 +19,24 @@ const withReason = (t: TFn, message: string, reason: SaveFailure | null) => (rea
 // undo, or a reorder made in steps, isn't followed half-way.
 const MIRROR_DELAY_MS = 2_000
 
+/** Keep the copy saved on the device of a list in step with it (see the
+ *  provider's mirror). `tracks` is the list as the server has it, null while
+ *  it isn't known; an empty one is a list emptied, whose copy goes. */
+export function useOfflineMirror(id: string, name: string, tracks: PlaylistTrackRow[] | null, cover?: string | null) {
+  const off = useOffline()
+  const list = tracks && off.supported ? tracks.map((x) => trackKey(x.video_id, x.codec, x.bitrate)).join() : null
+  // A like or a removal shows before the server takes it, and goes back if it
+  // fails: the copy waits for the list to settle.
+  const settling = useIsMutating() > 0
+  useEffect(() => {
+    if (list === null || settling) return
+    const timer = setTimeout(() => void off.mirror(id, name, tracks!, cover).catch(() => undefined), MIRROR_DELAY_MS)
+    return () => clearTimeout(timer)
+    // The list's songs, not each new array of them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, id, name, cover, settling])
+}
+
 /** Save a playlist or album on the device (phone apps only). Removing asks
  *  through an undo-style toast rather than a second button. Done means saved
  *  for this one: the same songs saved for another playlist don't count. */
@@ -38,24 +56,15 @@ export function OfflineDownloadButton({
   cover?: string | null
   onRemoved?: () => void
   /** `tracks` is the list as the server has it: a saved copy follows it, and
-   *  a song taken out of the list leaves the device. Not for an album, whose
-   *  songs depend on what YouTube Music matched this time. */
+   *  a song taken out of the list leaves the device (see useOfflineMirror).
+   *  Not for an album, whose songs depend on what YouTube Music matched this
+   *  time. */
   mirror?: boolean
 }) {
   const t = useT()
   const off = useOffline()
   const toast = useToast()
-  const list = mirror && off.supported ? tracks.map((x) => trackKey(x.video_id, x.codec, x.bitrate)).join() : ''
-  // A like or a removal shows before the server takes it, and goes back if it
-  // fails: the copy waits for the list to settle.
-  const settling = useIsMutating() > 0
-  useEffect(() => {
-    if (!list || settling) return
-    const timer = setTimeout(() => void off.mirror(id, name, tracks, cover).catch(() => undefined), MIRROR_DELAY_MS)
-    return () => clearTimeout(timer)
-    // The list's songs, not each new array of them.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list, id, name, cover, settling])
+  useOfflineMirror(id, name, mirror ? tracks : null, cover)
   if (!off.supported) return null
 
   const real = tracks.filter((x) => x.codec !== 'preview')

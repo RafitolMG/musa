@@ -93,6 +93,19 @@ test('a song taken out of a saved playlist leaves the copy on the phone', async 
   await expect(rowTitles(page)).toHaveText(gym.filter((t) => t !== gone))
 })
 
+test('a saved playlist emptied elsewhere leaves the phone', async ({ page, request, apiURL }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  // From another device: the seed's songs are all mp3 at 320.
+  for (const id of seedPlaylist('gym').track_ids) {
+    expect((await request.delete(`${apiURL}/api/playlists/pl-gym/tracks/${id}/mp3/320`)).ok()).toBeTruthy()
+  }
+  await page.goto('/playlists/pl-gym')
+  await expect(main(page).getByText('This playlist is empty')).toBeVisible()
+  await expect.poll(() => savedGym(fake), { timeout: 15_000 }).toBeUndefined()
+  await expect.poll(() => [...fake.files.keys()].filter((f) => f.endsWith('.mp3'))).toEqual([])
+})
+
 test('the now-playing cover survives the saved cover being swapped for a bigger one', async ({ page }) => {
   test.setTimeout(90_000)
   const fake = await fakeNative(page)
