@@ -2,6 +2,7 @@
 // auth.spec.ts for the fake HomeAuth's users.
 import type { Page } from '@playwright/test'
 import { audioState, byId, expect, expectAudible, expectNowPlaying, playerBar, seedPlaylist, test } from './fixtures'
+import { fakeNative } from './nativeFake'
 
 // rafa has the second factor on (auth.spec.ts)
 const USERS = {
@@ -150,4 +151,66 @@ test('the next account starts a listening session of its own', async ({ page }) 
   await playerBar(page).next.click()
   await expect.poll(() => sessions.length).toBe(2)
   expect(sessions[1]).not.toBe(sessions[0])
+})
+
+// The phone app (nativeFake): what it saved outlives the session, not a sign-out.
+const gym = seedPlaylist('gym').track_ids.map((id) => byId(id).title)
+
+async function saveGym(page: Page) {
+  await page.goto('/playlists/pl-gym')
+  await page.getByRole('main').getByRole('button', { name: /^Save offline/ }).click()
+  await expect(page.getByRole('main').getByRole('button', { name: 'Remove offline copy' })).toBeVisible({ timeout: 20_000 })
+}
+
+test('an expired session leaves the phone its downloads, and the rest asks to sign in', async ({ page, context }) => {
+  const fake = await fakeNative(page)
+  await login(page, 'rafa')
+  await saveGym(page)
+  for (const url of ['**/api/artists/images**', '**/api/track/*/cover', '**/api/preview/warm']) {
+    await page.route(url, (route) => route.abort())
+  }
+  await context.clearCookies()
+  await page.goto('/stats')
+  await expect(page).toHaveURL(/\/login$/)
+  // The account whose session ended is the one asked for.
+  await expect(page.getByLabel('Username or email')).toHaveValue('rafa')
+  await expect(page.getByLabel('Password')).toBeFocused()
+
+  await page.getByRole('link', { name: 'Listen offline' }).click()
+  await expect(page).toHaveURL(/\/library\?tab=offline$/)
+  await page.getByRole('main').getByRole('button', { name: `Play: ${gym[0]}`, exact: true }).click()
+  await expectNowPlaying(page, gym[0])
+  await expectAudible(page)
+  expect((await audioState(page)).src).toContain('/_capacitor_file_/')
+
+  await page.getByRole('link', { name: 'Home' }).first().click()
+  await expect(page).toHaveURL(/\/login$/)
+  // A start with no connection still finds them.
+  await fake.goOffline()
+  await page.reload()
+  await page.getByRole('link', { name: 'Listen offline' }).click()
+  await expect(page.getByRole('main').getByRole('button', { name: `Play: ${gym[0]}`, exact: true })).toBeVisible()
+})
+
+test('signing out by hand on the phone ends it all, with no connection too', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await login(page, 'rafa')
+  await saveGym(page)
+  await page.goto('/library?tab=offline')
+  await page.getByRole('main').getByRole('button', { name: `Play: ${gym[0]}`, exact: true }).click()
+  await expectAudible(page)
+  await expect.poll(() => fake.sessionArt()).not.toBeNull()
+
+  await page.route('**/api/auth/logout', (route) => route.abort('internetdisconnected'))
+  await page.getByRole('button', { name: 'Profile' }).click()
+  await page.getByRole('menu', { name: 'Profile' }).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+  await expect.poll(() => fake.sessionArt()).toBeNull()
+  // The app's own jar drops the cookie, whatever the server heard.
+  expect(fake.cookiesDeleted).toContain('ytdl_session')
+  expect((await page.context().cookies()).map((c) => c.name)).not.toContain('ytdl_session')
+  await expect(page.getByRole('link', { name: 'Listen offline' })).toHaveCount(0)
+  await page.goto('/library?tab=offline')
+  await expect(page).toHaveURL(/\/login$/)
 })

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowUpRight, LogIn } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { openHomeAuthPage } from '@/features/auth/homeAuthPage'
 import { loginFailure, type LoginFailure } from '@/features/auth/loginError'
 import { returnTo } from '@/features/auth/session'
+import { useOffline } from '@/features/offline/OfflineProvider'
 import { Logo } from '@/app/shell/Sidebar'
 import { Button } from '@/shared/ui/Button'
 import { setLangPref, useLang, useT } from '@/shared/i18n'
@@ -13,15 +14,19 @@ import { ApiError, api } from '@/shared/api/client'
 
 export default function LoginPage() {
   const t = useT()
-  const { user, login, loading } = useAuth()
+  const { user, local, login, loading } = useAuth()
+  const off = useOffline()
   const navigate = useNavigate()
   const location = useLocation()
+  // The session ended: what the account saved on the phone still plays.
+  const canListen = !!local && off.supported && off.ready && off.downloadedTracks().length > 0
 
   // All hooks must run unconditionally and in a stable order — keep them above
   // the early return below, or React crashes the whole tree with "rendered
   // fewer hooks than expected" the moment `user` flips truthy (e.g. right after
   // a successful login, or when an authenticated user opens /login).
-  const [usernameOrEmail, setUsernameOrEmail] = useState('')
+  // Its session ended: the same account is the one likely to sign in again.
+  const [usernameOrEmail, setUsernameOrEmail] = useState(() => local?.username ?? '')
   const [password, setPassword] = useState('')
   // Set once HomeAuth says the account has a second factor: the form then
   // asks for the code and sends it along with the same credentials.
@@ -30,12 +35,14 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const userInput = useRef<HTMLInputElement>(null)
+  const passwordInput = useRef<HTMLInputElement>(null)
   const codeInput = useRef<HTMLInputElement>(null)
+  const prefilled = useRef(!!local?.username)
 
   // The field of each step takes the focus once it's painted: an autoFocus on
   // a field that replaces the focused button is lost.
   useEffect(() => {
-    ;(mfa ? codeInput : userInput).current?.focus()
+    ;(mfa ? codeInput : prefilled.current ? passwordInput : userInput).current?.focus()
   }, [mfa])
 
   const authConfig = useQuery({
@@ -88,6 +95,7 @@ export default function LoginPage() {
   }
 
   const otherAccount = () => {
+    prefilled.current = false
     setMfa(false)
     setCode('')
     setPassword('')
@@ -131,7 +139,7 @@ export default function LoginPage() {
                 value={usernameOrEmail}
                 onChange={(e) => setUsernameOrEmail(e.target.value)}
                 autoComplete="username"
-                autoFocus
+                autoFocus={!prefilled.current}
                 spellCheck={false}
                 autoCapitalize="none"
                 className="login-input"
@@ -139,6 +147,7 @@ export default function LoginPage() {
             </LoginField>
             <LoginField label={t('login.password')}>
               <input
+                ref={passwordInput}
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -188,6 +197,15 @@ export default function LoginPage() {
           >
             {t('login.otherAccount')}
           </button>
+        )}
+
+        {!mfa && canListen && (
+          <Link
+            to="/library?tab=offline"
+            className="focus-vis mx-auto mt-5 flex w-fit rounded-sm text-sm font-semibold text-cool hover:underline"
+          >
+            {t('login.listenOffline')}
+          </Link>
         )}
 
         {!mfa && authConfig.data?.register_url && (

@@ -23,12 +23,15 @@ import {
 import type { Whoami } from '@/shared/api/schemas'
 import { reportClient } from '@/features/appUpdate/clientReport'
 import { NativeMedia } from '@/features/player/mediaSession'
-import { sessionChange } from './session'
+import { lastAccountOf, sessionChange, type LastAccount } from './session'
 
 export type AuthedUser = Whoami
 
 type AuthState = {
   user: AuthedUser | null
+  /** Whose downloads this device plays: the account signed in, or, with its
+   *  session gone (expired, refused), the one signed in last. */
+  local: LastAccount | null
   loading: boolean
   login: (usernameOrEmail: string, password: string, mfaCode?: string) => Promise<AuthedUser>
   logout: () => Promise<void>
@@ -43,6 +46,8 @@ const AuthContext = createContext<AuthState | null>(null)
 // Persist the last signed-in user so a cold start with no network (airplane
 // mode, offline playback) keeps the session instead of bouncing to /login.
 const AUTH_USER_KEY = 'ytdl.auth.user'
+// Outlives the session, not a sign-out by hand: see `local`.
+const LAST_ACCOUNT_KEY = 'ytdl.auth.last'
 // A sign-out the server never heard (no connection). Its cookie is still good
 // there, and the next start would sign back in with it.
 const LOGOUT_PENDING_KEY = 'ytdl.auth.logoutPending'
@@ -52,27 +57,30 @@ const SESSION_COOKIE = 'ytdl_session'
 // Back in front: ask the server again, at most this often.
 const RECHECK_MS = 60_000
 
-function readCachedUser(): AuthedUser | null {
+function readJson<T>(key: string): T | null {
   try {
-    const raw = localStorage.getItem(AUTH_USER_KEY)
-    return raw ? (JSON.parse(raw) as AuthedUser) : null
+    const raw = localStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : null
   } catch {
     return null
   }
 }
 
-/** What Android Auto keeps of the tree belongs to the account that built it. */
-function forgetCarLists(): void {
-  if (Capacitor.getPlatform() === 'android') void NativeMedia.clearBrowse().catch(() => undefined)
-}
-
-function writeCachedUser(u: AuthedUser | null): void {
+function writeJson(key: string, v: unknown): void {
   try {
-    if (u) localStorage.setItem(AUTH_USER_KEY, JSON.stringify(u))
-    else localStorage.removeItem(AUTH_USER_KEY)
+    if (v) localStorage.setItem(key, JSON.stringify(v))
+    else localStorage.removeItem(key)
   } catch {
     // storage unavailable — non-fatal
   }
+}
+
+const readCachedUser = () => readJson<AuthedUser>(AUTH_USER_KEY)
+const readLastAccount = () => readJson<LastAccount>(LAST_ACCOUNT_KEY)
+
+/** What Android Auto keeps of the tree belongs to the account that built it. */
+function forgetCarLists(): void {
+  if (Capacitor.getPlatform() === 'android') void NativeMedia.clearBrowse().catch(() => undefined)
 }
 
 function setLogoutPending(on: boolean): void {
@@ -142,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Seed from cache so we render signed-in immediately, even offline. whoami
   // below reconciles against the server once (if) the network answers.
   const [user, setUserState] = useState<AuthedUser | null>(readCachedUser)
+  const [local, setLocalState] = useState<LastAccount | null>(() => readCachedUser() ?? readLastAccount())
   // With a cached user the app renders at once and whoami only reconciles
   // (a rejected session still lands on /login via the 401 handler). Blocking
   // on it cost a full round-trip before the first paint on every cold start.
@@ -149,21 +158,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const userRef = useRef(user)
+  const localRef = useRef(local)
   // Bumped whenever the session ends here: a whoami that left before that
   // answers for a session that's gone.
   const epochRef = useRef(0)
 
-  // Keep the persisted copy in lockstep with in-memory user.
-  const setUser = useCallback((u: AuthedUser | null) => {
-    writeCachedUser(u)
-    userRef.current = u
-    setUserState(u)
+  const setLocal = useCallback((a: LastAccount | null) => {
+    writeJson(LAST_ACCOUNT_KEY, a)
+    localRef.current = a
+    setLocalState(a)
   }, [])
 
+  // Keep the persisted copy in lockstep with in-memory user.
+  const setUser = useCallback(
+    (u: AuthedUser | null) => {
+      writeJson(AUTH_USER_KEY, u)
+      userRef.current = u
+      setUserState(u)
+      if (u) setLocal(lastAccountOf(u))
+    },
+    [setLocal],
+  )
+
   /** The session ended (refused by the server, or signed out in another tab):
-   *  back to the login, which brings this account back where it was. */
+   *  back to the login, which brings this account back where it was. `keep`:
+   *  its downloads still play here; another tab decides that for itself. */
   const endSession = useCallback(
-    (was: AuthedUser) => {
+    (was: AuthedUser, keep = true) => {
       epochRef.current += 1
       forgetCarLists()
       clearMediaToken()
@@ -175,17 +196,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // otherwise send the page signed out to the login, with no account.
       startTransition(() => {
         setUser(null)
+        // Written now if it never was (signed in before it existed).
+        if (keep) setLocal(lastAccountOf(was))
         queryClient.clear()
       })
     },
-    [navigate, setUser, queryClient],
+    [navigate, setUser, setLocal, queryClient],
   )
 
   /** Who the server (or another tab) says is signed in now. */
   const adopt = useCallback(
     (next: AuthedUser) => {
       const cur = userRef.current
-      if (!cur || cur.user_id === next.user_id) {
+      const before = cur ?? localRef.current
+      if (!before || before.user_id === next.user_id) {
         setUser(next)
         return
       }
@@ -193,11 +217,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // car lists, and not its page either.
       clearMediaToken()
       forgetCarLists()
-      navigate('/', { replace: true })
-      startTransition(() => {
-        setUser(next)
+      if (cur) {
+        navigate('/', { replace: true })
+        startTransition(() => {
+          setUser(next)
+          queryClient.clear()
+        })
+      } else {
         queryClient.clear()
-      })
+        setUser(next)
+      }
       void ensureMediaToken(true)
     },
     [navigate, setUser, queryClient],
@@ -238,7 +267,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         reportClient()
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) {
-          // Session genuinely rejected by the server — drop it.
+          // Session genuinely rejected by the server — drop it. The account
+          // stays as `local`: its downloads still play.
           setUser(null)
         } else {
           // Network unreachable (offline): keep the cached session so downloaded
@@ -272,12 +302,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.storageArea !== localStorage) return
-      if (e.key !== null && e.key !== AUTH_USER_KEY) return
+      if (e.key !== null && e.key !== AUTH_USER_KEY && e.key !== LAST_ACCOUNT_KEY) return
       const next = readCachedUser()
       const cur = userRef.current
       switch (sessionChange(cur, next)) {
         case 'out':
-          endSession(cur!)
+          endSession(cur!, false)
           break
         case 'in':
         case 'other':
@@ -285,6 +315,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           break
         case 'same':
           if (next && JSON.stringify(next) !== JSON.stringify(cur)) setUser(next)
+      }
+      // Signed out by hand there: the account is forgotten here too.
+      const last = readLastAccount()
+      if (!userRef.current && JSON.stringify(last) !== JSON.stringify(localRef.current)) {
+        localRef.current = last
+        setLocalState(last)
       }
     }
     window.addEventListener('storage', onStorage)
@@ -340,14 +376,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // page to the login as where to go back: the next account landed there.
     startTransition(() => {
       setUser(null)
+      // Signed out by hand, the downloads go quiet too.
+      setLocal(null)
       queryClient.clear()
     })
-  }, [navigate, setUser, queryClient])
+  }, [navigate, setUser, setLocal, queryClient])
 
   // Wire the global 401 handler — when any API call gets a 401, redirect to
   // /login, remembering where the user was. Only when it signs us out: with
-  // no session every request the car makes 401s too, and clearing the cache
-  // each time would fetch it all again.
+  // no session every request the car or the downloads make 401s too, and
+  // clearing the cache each time would fetch it all again.
   useEffect(() => {
     setUnauthorizedHandler(() => {
       const was = userRef.current
@@ -357,8 +395,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [endSession])
 
   const value = useMemo<AuthState>(
-    () => ({ user, loading, login, logout, confirm }),
-    [user, loading, login, logout, confirm],
+    () => ({ user, local, loading, login, logout, confirm }),
+    [user, local, loading, login, logout, confirm],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

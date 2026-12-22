@@ -571,6 +571,7 @@ export const en: Dict = {
   'common.open': 'Open',
   'login.unreachable': 'The sign-in service is unreachable',
   'login.register': 'Create an account',
+  'login.listenOffline': 'Listen offline',
   'playlist.exported': 'Saved to {where}',
   'device.downloads': 'Downloads',
   'device.iosFiles': 'Files › MUSA',

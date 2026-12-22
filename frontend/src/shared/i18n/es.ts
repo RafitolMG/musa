@@ -583,6 +583,7 @@ export const es = {
   'common.open': 'Abrir',
   'login.unreachable': 'El servicio de acceso no responde',
   'login.register': 'Crear una cuenta',
+  'login.listenOffline': 'Escuchar sin conexión',
   'playlist.exported': 'Guardada en {where}',
   'device.downloads': 'Descargas',
   'device.iosFiles': 'Archivos › MUSA',

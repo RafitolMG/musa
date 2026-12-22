@@ -60,14 +60,17 @@ import { setPlayContext, type PlayContext } from './playContext'
 type Collection = { items: LibraryItem[]; context: PlayContext | null }
 type Offline = ReturnType<typeof useOffline>
 /** `signedIn` is also true while the session is still being checked.
- *  `flags.degraded` is set when a list is built from the downloads for lack
- *  of a connection. */
+ *  `localOnly`: not signed in, but the session that ended left its downloads,
+ *  which still play. `flags.degraded` is set when a list is built from the
+ *  downloads for lack of a connection. */
 type Deps = {
   qc: QueryClient
   t: TFn
   offline: Offline
   player: PlayerActions
   signedIn: boolean
+  localOnly: boolean
+  /** Whose lists these are. */
   userId: string | undefined
   flags?: { degraded: boolean }
 }
@@ -521,12 +524,19 @@ async function playlists(deps: Deps): Promise<CarItem[]> {
   }
 }
 
+/** The lists that are only the downloads: they open without a session. */
+const isDownloadsList = (id: string) => id === 'downloads' || id.startsWith('list|off:') || id.startsWith('off:')
+
 async function children(parentId: string, deps: Deps): Promise<CarItem[]> {
   const { t } = deps
-  if (!deps.signedIn && parentId !== 'root') {
+  if (!deps.signedIn && parentId !== 'root' && !(deps.localOnly && isDownloadsList(parentId))) {
     // An empty folder only to say so; playing anything shows the sign-in error.
     const tab = ['home', 'explore', 'library'].includes(parentId)
-    return tab ? [{ id: 'signin', title: t('car.signIn'), children: 'list' }] : []
+    if (!tab) return []
+    const signIn: CarItem = { id: 'signin', title: t('car.signIn'), children: 'list' }
+    return parentId === 'library' && deps.localOnly
+      ? [signIn, ...libraryRows(deps).filter((r) => r.id === 'downloads')]
+      : [signIn]
   }
   switch (parentId) {
     case 'root':
@@ -592,6 +602,9 @@ async function search(query: string, deps: Deps): Promise<CarItem[]> {
   return [...named, ...rows]
 }
 
+/** The account the car shows, or its downloads alone once its session has ended. */
+const whose = ({ signedIn, localOnly, userId }: Deps) => (signedIn ? userId : localOnly ? `local:${userId}` : undefined)
+
 /** `current` turns false once the car asks for something else. */
 type Current = () => boolean
 
@@ -613,7 +626,7 @@ async function findSong(videoId: string, { qc, offline }: Deps): Promise<Library
 async function playFromId(mediaId: string, deps: Deps, current: Current): Promise<void> {
   const target = parseMediaId(mediaId)
   if (!target) throw carError('notFound')
-  if (!deps.signedIn) throw carError('auth')
+  if (!deps.signedIn && !(deps.localOnly && isDownloadsList(target.list))) throw carError('auth')
   await offlineReady(deps)
   if (target.kind === 'list') {
     const { items, context } = await collection(target.list, deps)
@@ -728,21 +741,23 @@ export function AndroidAuto() {
   const offline = useOffline()
   // The car is plugged into this phone: it plays here, whatever plays elsewhere.
   const player = useLocalPlayerActions()
-  const { user, loading } = useAuth()
+  const { user, local, loading } = useAuth()
   const signedIn = !!user || loading
-  const userId = user?.user_id
-  const deps = useRef<Deps>({ qc, t, offline, player, signedIn, userId })
-  deps.current = { qc, t, offline, player, signedIn, userId }
+  const localOnly = !signedIn && !!local
+  const userId = user?.user_id ?? (localOnly ? local!.user_id : undefined)
+  const deps = useRef<Deps>({ qc, t, offline, player, signedIn, localOnly, userId })
+  deps.current = { qc, t, offline, player, signedIn, localOnly, userId }
 
   // Signed in, out or as someone else: the tabs again, once this render is in
   // (clearBrowse can reach the car first), and a fresh search memory.
-  const lastUser = useRef(userId)
+  const who = whose(deps.current)
+  const lastUser = useRef(who)
   useEffect(() => {
-    if (lastUser.current === userId) return
-    lastUser.current = userId
+    if (lastUser.current === who) return
+    lastUser.current = who
     searches.clear()
     changed(['home', 'explore', 'library'])
-  }, [userId])
+  }, [who])
 
   useEffect(() => {
     // Data the car may be showing, changed in the app: a like, a new playlist, a download.
@@ -823,15 +838,15 @@ export function AndroidAuto() {
     let lastUser: string | undefined
     let running = false
     const sync = async () => {
-      const who = deps.current.userId
-      if (running || !deps.current.signedIn || (who === lastUser && Date.now() - last < SYNC_GAP_MS)) return
+      const who = whose(deps.current)
+      if (running || who === undefined || (who === lastUser && Date.now() - last < SYNC_GAP_MS)) return
       running = true
       try {
         await offlineReady(deps.current)
         const lists = await snapshot(deps.current)
         // Signed out or another account meanwhile: the car's copy was cleared
         // for it, and these lists are the old account's.
-        if (!deps.current.signedIn || deps.current.userId !== who) return
+        if (whose(deps.current) !== who) return
         if (Object.keys(lists).length) {
           await NativeMedia.cacheBrowse({ lists })
           last = Date.now()
