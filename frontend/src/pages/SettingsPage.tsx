@@ -11,6 +11,8 @@ import { NativeMedia } from '@/features/player/mediaSession'
 import { API_BASE, api } from '@/shared/api/client'
 import type { YtmSync } from '@/shared/api/types'
 import { fmtNumber, fmtRelative, setLangPref, useLang, useLangPref, useT, type LangPref, type MsgKey } from '@/shared/i18n'
+import { setBackgroundNet, useBackgroundNet } from '@/shared/lib/backgroundData'
+import type { BackgroundNet } from '@/shared/lib/metered'
 import { setVoice, useVoice, VOICES, type Voice } from '@/shared/lib/voice'
 import { openShortcuts } from '@/app/shell/Shortcuts'
 import { Avatar, Identity } from '@/app/shell/ProfileMenu'
@@ -415,6 +417,7 @@ function StorageSection() {
       <Row label={t('offline.mine')} value={mb(off.totalBytes)} />
       {others && <Row label={t('offline.others')} value={mb(off.otherBytes)} />}
       {unused && <Row label={t('offline.unused')} value={mb(off.unusedBytes)} />}
+      <BackgroundNetRow />
       {(mine || others || unused) && (
         <div className="mt-4 flex flex-wrap gap-2">
           {mine && (
@@ -435,6 +438,36 @@ function StorageSection() {
         </div>
       )}
     </section>
+  )
+}
+
+const BACKGROUND_NETS: { value: BackgroundNet; label: MsgKey }[] = [
+  { value: 'wifi', label: 'offline.backgroundWifi' },
+  { value: 'any', label: 'offline.backgroundAny' },
+]
+
+/** Which connections the downloads the app makes on its own may use. */
+function BackgroundNetRow() {
+  const t = useT()
+  const pref = useBackgroundNet()
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/40 py-2 last:border-0">
+      <span className="text-sm text-ink-lo">{t('offline.background')}</span>
+      <div role="radiogroup" aria-label={t('offline.background')} className="flex flex-wrap gap-2">
+        {BACKGROUND_NETS.map((o) => (
+          <label key={o.value} className="chip relative cursor-pointer">
+            <input
+              type="radio"
+              name="background-net"
+              checked={pref === o.value}
+              onChange={() => setBackgroundNet(o.value)}
+              className="absolute inset-0 cursor-pointer appearance-none"
+            />
+            <span>{t(o.label)}</span>
+          </label>
+        ))}
+      </div>
+    </div>
   )
 }
 

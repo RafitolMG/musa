@@ -5,7 +5,8 @@
  * It is fetched when the playlist is saved, and again whenever the list is
  * seen online with another cover (see OfflineDownloadButton's mirror). The
  * playlists saved before covers were kept get theirs on a later start, with
- * the same care as coverRefresh: on Wi-Fi only, one request at a time.
+ * the same care as coverRefresh: on the connections the user allows for it
+ * (Wi-Fi only unless told otherwise), one request at a time.
  *
  * Kept apart from the filesystem and React so it can be tested on plain Node.
  */

@@ -25,7 +25,7 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { api, ensureMediaToken } from '@/shared/api/client'
 import type { LibraryResponse, PlaylistTrackRow } from '@/shared/api/types'
 import { libraryToPlaylistRow } from '@/shared/lib/libraryItem'
-import { onMeteredConnection } from '@/shared/lib/network'
+import { mayDownloadInBackground } from '@/shared/lib/backgroundData'
 import { limitResize, resizeLimited } from '@/features/player/nativeCover'
 import { coverCandidates, refreshCovers, saveFirstCover, type CoverIO } from './coverRefresh'
 import { backfillListCovers, fetchListCover, syncListCover, type ListCoverIO } from './listCovers'
@@ -155,12 +155,6 @@ const LISTS_LIMIT = 500
 /** When this run of the app began: files written since may be on their way
  *  into the manifest (see unusedFiles). */
 const startedAt = Date.now()
-
-/** A connection a background download may use: there is one, and it isn't
- *  mobile data or one the user asked to go easy on. */
-function unmetered(): boolean {
-  return navigator.onLine !== false && !onMeteredConnection()
-}
 
 const toRow = (e: ManifestEntry, i: number): PlaylistTrackRow => ({
   video_id: e.video_id,
@@ -379,7 +373,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         ...coverIO,
         manifest: () => manifestRef.current,
         squareArt: async (videoId) => (await api.trackCover(videoId)).cover_url,
-        mayFetch: unmetered,
+        mayFetch: mayDownloadInBackground,
         exclusive: runExclusive,
         save: () => storage.writeManifest(manifestRef.current),
         changed: publish,
@@ -411,7 +405,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
             return null
           }
         },
-        mayFetch: unmetered,
+        mayFetch: mayDownloadInBackground,
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
         cancelled: () => cancelled || uidRef.current !== uid,
       }).catch(() => undefined)

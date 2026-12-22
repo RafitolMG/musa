@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { coverSource, frameUrl, sharpCards } from './coverSource.ts'
-import { isMetered, trackConnection, type ConnectionType } from './metered.ts'
+import { backgroundAllowed, isMetered, parseBackgroundNet, trackConnection, type ConnectionType } from './metered.ts'
 
 test('iOS on mobile data is metered, though its WebView says nothing', () => {
   assert.equal(isMetered('cellular', undefined), true)
@@ -99,4 +99,16 @@ test('a plugin that fails leaves it to navigator.connection', async () => {
   await settle()
   assert.equal(t.type(), undefined)
   assert.equal(isMetered(t.type(), { type: 'cellular' }), true)
+})
+
+test('downloads made on their own wait for Wi-Fi unless mobile data is allowed too', () => {
+  assert.equal(parseBackgroundNet(null), 'wifi')
+  assert.equal(parseBackgroundNet('something old'), 'wifi')
+  assert.equal(parseBackgroundNet('any'), 'any')
+  assert.equal(backgroundAllowed('wifi', true, false), true)
+  assert.equal(backgroundAllowed('wifi', true, true), false)
+  assert.equal(backgroundAllowed('any', true, true), true)
+  // Nothing at all with no connection.
+  assert.equal(backgroundAllowed('any', false, false), false)
+  assert.equal(backgroundAllowed('wifi', false, false), false)
 })
