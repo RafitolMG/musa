@@ -543,13 +543,16 @@ impl App {
         self.show_account(&me);
         let ui = self.ui();
         let g = ui.global::<Session>();
-        // Where the account is edited: HomeAuth's own page.
+        // Where the account is edited: HomeAuth's own page, for this user
+        // (the browser may be signed in to HomeAuth as someone else).
         let api = self.api();
         let w = self.ui.clone();
+        let uid = me.user_id.clone();
         let _ = slint::spawn_local(async move {
             if let Ok(Ok(cfg)) = rt().spawn(async move { api.auth_config().await }).await {
                 if let Some(u) = w.upgrade() {
-                    u.global::<Session>().set_account_url(cfg.account_url.unwrap_or_default().into());
+                    let url = cfg.account_url.map(|a| for_user(&a, &uid)).unwrap_or_default();
+                    u.global::<Session>().set_account_url(url.into());
                 }
             }
         });
@@ -1330,6 +1333,20 @@ fn login_failure(e: &ApiError) -> Login {
     }
 }
 
+/// One of HomeAuth's pages for this user: told who MUSA sent (MUSA's user
+/// id is HomeAuth's), it offers to switch rather than show another account
+/// the browser is signed in to (homeAuthUrl.ts). Older HomeAuth builds
+/// ignore it.
+fn for_user(url: &str, user_id: &str) -> String {
+    let Ok(mut u) = url::Url::parse(url) else { return url.to_string() };
+    if user_id.is_empty() {
+        return url.to_string();
+    }
+    let rest: Vec<(String, String)> = u.query_pairs().filter(|(k, _)| k != "user").map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    u.query_pairs_mut().clear().extend_pairs(rest).append_pair("user", user_id);
+    u.to_string()
+}
+
 pub fn playlist_card(p: &model::PlaylistSummary) -> PlaylistCard {
     PlaylistCard {
         id: p.id.clone().into(),
@@ -1362,6 +1379,14 @@ mod tests {
         assert_eq!(login_failure(&e(0, "connection refused")), Login::Unreachable);
         assert_eq!(login_failure(&e(429, "429: too many attempts")), Login::TooMany);
         assert_eq!(login_failure(&e(400, "400: bad request")), Login::Other);
+    }
+
+    #[test]
+    fn homeauths_pages_name_the_user() {
+        assert_eq!(for_user("https://auth.example/account", "u-1"), "https://auth.example/account?user=u-1");
+        assert_eq!(for_user("https://auth.example/account?tab=x&user=old", "u 2"), "https://auth.example/account?tab=x&user=u+2");
+        assert_eq!(for_user("not a url", "u-1"), "not a url");
+        assert_eq!(for_user("https://auth.example/account", ""), "https://auth.example/account");
     }
 
     #[test]
