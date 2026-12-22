@@ -173,6 +173,10 @@ pub struct App {
     /// When coming back last reloaded the page: a page whose own load
     /// takes the server down again isn't reloaded over and over.
     reconnect_reload: Cell<Option<std::time::Instant>>,
+    /// When the library was last asked for, and the clock that asks again
+    /// while the window has the focus: likes made on another device show.
+    library_at: Cell<Option<std::time::Instant>>,
+    library_clock: RefCell<Option<slint::Timer>>,
     /// Home's sources that failed last time: recent, mixes.
     pub home_failed: Cell<[bool; 2]>,
 }
@@ -241,6 +245,8 @@ impl App {
             reconnect_tries: Cell::new(0),
             reconnecting: Cell::new(false),
             reconnect_reload: Cell::new(None),
+            library_at: Cell::new(None),
+            library_clock: RefCell::default(),
             home_failed: Cell::new([false; 2]),
         });
         ui.global::<T>().set_lang(lang.into());
@@ -631,6 +637,7 @@ impl App {
 
     /// Your library: what's liked.
     pub fn refresh_library(self: &Rc<Self>) {
+        self.library_at.set(Some(std::time::Instant::now()));
         let api = self.api();
         self.fetch(async move { api.library().await }, |app, r| {
             if let Ok(lib) = r {
@@ -647,6 +654,34 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The window has the focus (or lost it): the library is asked for
+    /// again on coming back, and every few minutes while it's here, never
+    /// closer together than a minute.
+    fn focus_changed(self: &Rc<Self>, focused: bool) {
+        if !focused {
+            self.library_clock.borrow_mut().take();
+            return;
+        }
+        self.yt_focused();
+        self.library_if_due();
+        let timer = slint::Timer::default();
+        let app = Rc::downgrade(self);
+        timer.start(slint::TimerMode::Repeated, LIBRARY_EVERY, move || {
+            if let Some(app) = app.upgrade() {
+                app.library_if_due();
+            }
+        });
+        *self.library_clock.borrow_mut() = Some(timer);
+    }
+
+    fn library_if_due(self: &Rc<Self>) {
+        let ui = self.ui();
+        let ready = ui.global::<Session>().get_signed_in() && !ui.global::<Lists>().get_offline() && !self.signed_in_blind.get();
+        if ready && library_due(self.library_at.get(), std::time::Instant::now()) {
+            self.refresh_library();
+        }
     }
 
     pub fn is_liked(&self, t: &Track) -> bool {
@@ -908,11 +943,11 @@ impl App {
         ui.window().on_winit_window_event(move |_, ev| {
             // back in the window: from the browser, maybe, with a YouTube
             // account just linked (asked after this event is through)
-            if let WindowEvent::Focused(true) = ev {
+            if let WindowEvent::Focused(focused) = *ev {
                 let app = app.clone();
                 slint::Timer::single_shot(std::time::Duration::ZERO, move || {
                     if let Some(app) = app.upgrade() {
-                        app.yt_focused();
+                        app.focus_changed(focused);
                     }
                 });
                 return EventResult::Propagate;
@@ -1380,6 +1415,15 @@ fn login_failure(e: &ApiError) -> Login {
     }
 }
 
+/// How often the library is asked for while the window has the focus, and
+/// the least time between two asks.
+const LIBRARY_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+const LIBRARY_GAP: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn library_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= LIBRARY_GAP)
+}
+
 /// Accounts go by id: a username can be changed in HomeAuth. One saved
 /// before the id was kept goes by its username.
 fn same_account(last: &model::WhoAmI, me: &model::WhoAmI) -> bool {
@@ -1432,6 +1476,15 @@ mod tests {
         assert_eq!(login_failure(&e(0, "connection refused")), Login::Unreachable);
         assert_eq!(login_failure(&e(429, "429: too many attempts")), Login::TooMany);
         assert_eq!(login_failure(&e(400, "400: bad request")), Login::Other);
+    }
+
+    #[test]
+    fn the_library_isnt_asked_for_in_bursts() {
+        let t0 = std::time::Instant::now();
+        assert!(library_due(None, t0));
+        assert!(!library_due(Some(t0), t0 + std::time::Duration::from_secs(20)));
+        assert!(library_due(Some(t0), t0 + LIBRARY_GAP));
+        assert!(library_due(Some(t0), t0 + LIBRARY_EVERY));
     }
 
     #[test]
