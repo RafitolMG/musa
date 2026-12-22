@@ -309,12 +309,17 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
       }
     }
     case 'off':
+      // Where the app shows them, so the player can lead back there.
       if (arg === '*') {
-        return { items: offline.downloadedTracks().map(rowToItem), context: { label: t('car.allDownloads') } }
+        return { items: offline.downloadedTracks().map(rowToItem), context: { label: t('car.allDownloads'), to: '/library?tab=offline' } }
       }
       return {
         items: offline.offlineTracksFor(arg).map(rowToItem),
-        context: { label: offline.playlistName(arg) ?? '', kind: 'playlist' },
+        context: {
+          label: offline.playlistName(arg) ?? '',
+          to: `/playlists/${enc(arg)}`,
+          kind: arg === 'liked' ? 'liked' : arg.startsWith('album:') ? 'album' : 'playlist',
+        },
       }
     case 'alb': {
       const album = groupLibraryAlbums(await libraryItems(deps)).find((a) => a.key === arg)
