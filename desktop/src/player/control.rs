@@ -651,6 +651,11 @@ impl App {
         }
         let i = i.min(tracks.len() - 1);
         let same = self.player.borrow().queue.current().map(crate::lists::key) == Some(crate::lists::key(&tracks[i]));
+        if !(same && self.player.borrow().loaded) {
+            // the song that was playing counts as part of the queue it came from
+            self.close_listen();
+            self.report_previous();
+        }
         {
             let mut p = self.player.borrow_mut();
             p.seen.clear();
@@ -736,13 +741,16 @@ impl App {
             s.id.clone()
         };
         let api = self.api();
-        let body = json!({
+        let mut body = json!({
             "video_id": t.video_id,
             "listened_sec": heard.round() as i64,
             "duration_sec": duration,
             "outcome": outcome,
             "session_id": session_id,
         });
+        if let Some(kind) = self.listen_context() {
+            body["context"] = json!(kind);
+        }
         let listen = Owed::post("/api/track/listen", body, crate::offline::now_ms());
         let uid = self.account_uid();
         if t.playable() {
@@ -759,6 +767,12 @@ impl App {
             }
             owed::deliver(api, uid, listen).await
         }))
+    }
+
+    /// What the queue playing came from, for its listens.
+    fn listen_context(&self) -> Option<&'static str> {
+        let p = self.player.borrow();
+        context_kind(p.from.as_ref(), p.playlist_id.as_deref())
     }
 
     /// Whose the plays and listens are: the account signed in, or the last
@@ -1816,6 +1830,33 @@ impl App {
     }
 }
 
+/// The kind of queue a listen came from, by the names the web gives its
+/// play context (playContext.ts and its callers). None for a queue with
+/// no context of its own there (home, search, the library's lists).
+fn context_kind(from: Option<&Route>, playlist_id: Option<&str>) -> Option<&'static str> {
+    if playlist_id.is_some() {
+        return Some("playlist-recs");
+    }
+    let r = from?;
+    Some(match r.page.as_str() {
+        "liked" => "liked",
+        "playlist" | "explore-playlist" => "playlist",
+        "album" => "album",
+        "artist" => "artist",
+        "mix" => "mix",
+        "radio" => "radio",
+        "stats" => "stats",
+        // a saved copy plays as what it's a copy of
+        "offline" => match crate::offline::manifest::Kind::of(&r.arg) {
+            crate::offline::manifest::Kind::Liked => "liked",
+            crate::offline::manifest::Kind::Album => "album",
+            crate::offline::manifest::Kind::Playlist => "playlist",
+            crate::offline::manifest::Kind::Songs => return None,
+        },
+        _ => return None,
+    })
+}
+
 /// How a listen went, by the seconds heard of it: one cut by another
 /// device taking over is never a skip.
 fn listen_outcome(heard: f64, duration: Option<f64>, ended: bool, interrupted: bool) -> &'static str {
@@ -1849,6 +1890,22 @@ mod tests {
         let broken = ApiError { status: 500, message: "500: boom".into() };
         assert_eq!(tail_word::<model::QueueNext>(&Err(broken)), Tail::Failed);
         assert_eq!(tail_word(&Ok(model::QueueNext::default())), Tail::End);
+    }
+
+    #[test]
+    fn a_listen_says_what_its_queue_came_from() {
+        let r = |page: &str, arg: &str| Route { page: page.into(), arg: arg.into() };
+        assert_eq!(context_kind(Some(&r("playlist", "p1")), None), Some("playlist"));
+        assert_eq!(context_kind(Some(&r("playlist", "p1")), Some("p1")), Some("playlist-recs"));
+        assert_eq!(context_kind(Some(&r("album", "find\nX\nY")), None), Some("album"));
+        assert_eq!(context_kind(Some(&r("artist", "Rosalía")), None), Some("artist"));
+        assert_eq!(context_kind(Some(&r("mix", "m1")), None), Some("mix"));
+        assert_eq!(context_kind(Some(&r("liked", "")), None), Some("liked"));
+        assert_eq!(context_kind(Some(&r("offline", "liked")), None), Some("liked"));
+        assert_eq!(context_kind(Some(&r("offline", "album:x|y")), None), Some("album"));
+        assert_eq!(context_kind(Some(&r("offline", "songs")), None), None);
+        assert_eq!(context_kind(Some(&r("search", "q")), None), None);
+        assert_eq!(context_kind(None, None), None);
     }
 
     #[test]
