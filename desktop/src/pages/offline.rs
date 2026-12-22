@@ -639,8 +639,8 @@ impl App {
 
     /// The list as the server has it now: a saved copy of it takes its name,
     /// its order and its songs' details, and lets go of the songs taken out
-    /// (unliked, removed from the playlist). Songs added to it aren't
-    /// fetched: that's saving again.
+    /// (unliked, removed from the playlist). A copy that was whole gets the
+    /// songs added since, saved in the usual queue.
     pub fn offline_mirror(self: &Rc<Self>, id: &str, name: &str, tracks: &[Track]) {
         let Some(store) = self.offline_store() else { return };
         let tracks = manifest::saveable(tracks);
@@ -675,18 +675,25 @@ impl App {
                 return;
             }
             let (store, id, name, keys, tracks) = (store.clone(), id.clone(), name.clone(), keys.clone(), tracks.clone());
+            let job = Job { id: id.clone(), name: name.clone(), tracks: tracks.clone(), ..Default::default() };
             app.offline_blocking(
                 move || {
-                    store.change_and_delete(|m| {
+                    let mut grew = false;
+                    let r = store.change_and_delete(|m| {
+                        grew = manifest::grown(m, &id, &keys);
                         let fresh = manifest::refresh(m, &tracks);
                         let (changed, files) = manifest::mirror(m, &id, &name, &keys);
                         (changed || fresh).then_some(files)
-                    })
+                    });
+                    (r, grew)
                 },
-                |app, r| {
+                move |app, (r, grew)| {
                     if matches!(r, Ok(true)) {
                         app.offline_sizes();
                         app.offline_redraw();
+                    }
+                    if grew {
+                        app.offline_save(job, true);
                     }
                 },
             );

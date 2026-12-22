@@ -562,6 +562,17 @@ pub fn refresh(m: &mut Manifest, tracks: &[Track]) -> bool {
     changed
 }
 
+/// A saved list that was whole when last seen and has songs in it now that
+/// aren't here: those are new, and get saved. One saved without some of its
+/// songs (one taken off by hand, one that failed) is left as it is.
+pub fn grown(m: &Manifest, key: &str, keys: &[String]) -> bool {
+    if !matches!(Kind::of(key), Kind::Playlist | Kind::Liked) {
+        return false;
+    }
+    let (Some(before), Some(saved)) = (m.playlists.get(key).and_then(|c| c.order.as_ref()), saved_keys(m, key)) else { return false };
+    before.iter().all(|k| saved.contains(k)) && keys.iter().any(|k| !saved.contains(k))
+}
+
 // ── Reconciling with the disk ────────────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -912,6 +923,28 @@ mod tests {
         assert_eq!((e.artist.as_deref(), e.album_artist.as_deref(), e.album.as_deref(), e.release_year), (Some("Fixed"), Some("Fixed"), Some("Old"), Some(2019)));
         assert_eq!(m.tracks[1], entry("b", &["p1"]));
         assert!(!refresh(&mut m, &[a]));
+    }
+
+    #[test]
+    fn only_a_whole_copy_takes_the_new_songs() {
+        let keys = |v: &[&str]| v.iter().map(|x| track_key(x, "mp3", "320")).collect::<Vec<_>>();
+        let m = with(&[("p1", &["a", "b"]), (LIKED, &["a"]), ("album:x|y", &["a"])], vec![entry("a", &["p1", LIKED, "album:x|y"]), entry("b", &["p1"])]);
+        // a song added on the server
+        assert!(grown(&m, "p1", &keys(&["a", "b", "c"])));
+        assert!(grown(&m, LIKED, &keys(&["c", "a"])));
+        // nothing new, only taken out or reordered
+        assert!(!grown(&m, "p1", &keys(&["b", "a"])));
+        assert!(!grown(&m, "p1", &keys(&["a"])));
+        // albums don't follow their list; a list not saved here has nothing
+        assert!(!grown(&m, "album:x|y", &keys(&["a", "c"])));
+        assert!(!grown(&m, "p9", &keys(&["c"])));
+        // b taken off by hand, or never saved: the copy is partial on purpose
+        let mut part = m.clone();
+        remove_track(&mut part, &track_key("b", "mp3", "320"));
+        assert!(!grown(&part, "p1", &keys(&["a", "b", "c"])));
+        let mut part = m.clone();
+        part.playlists.get_mut("p1").unwrap().order = Some(keys(&["a", "b", "z"]));
+        assert!(!grown(&part, "p1", &keys(&["a", "b", "z", "c"])));
     }
 
     #[test]
