@@ -619,7 +619,8 @@ impl App {
         if self.library.borrow().is_some() {
             self.liked.borrow().contains(&crate::lists::key(t))
         } else {
-            t.is_owned
+            // no library (no connection): Me gusta as saved here, when it is
+            crate::offline::liked(t).unwrap_or(t.is_owned)
         }
     }
 

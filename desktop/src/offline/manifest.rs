@@ -140,7 +140,8 @@ impl Entry {
             duration_sec: self.duration_sec,
             thumbnail_url: s(&self.thumbnail_url),
             source_url: s(&self.source_url),
-            is_owned: true,
+            // owned is liked: only what Me gusta holds here
+            is_owned: self.playlist_ids.iter().any(|p| p == LIKED),
             ..Default::default()
         }
     }
@@ -820,11 +821,14 @@ mod tests {
         src.release_year = Some(2019);
         src.duration_sec = Some(201.5);
         src.thumbnail_url = "https://i.ytimg.com/vi/a/maxresdefault.jpg".into();
-        let e = Entry::new(&src, "f.mp3".into(), Some("a.jpg".into()), 9, "p1");
+        let mut e = Entry::new(&src, "f.mp3".into(), Some("a.jpg".into()), 9, "p1");
         let back = e.track();
         assert_eq!((back.album.as_str(), back.album_artist.as_str(), back.release_year, back.duration_sec), ("Album", "AA", Some(2019), Some(201.5)));
-        assert!(back.playable() && back.is_owned);
+        // saved for a playlist: not a liked song for that
+        assert!(back.playable() && !back.is_owned);
         assert_eq!(crate::lists::key(&back), crate::lists::key(&src));
+        e.playlist_ids.push(LIKED.into());
+        assert!(e.track().is_owned);
     }
 
     const UP: &str = "/api/playlist-covers/0123456789abcdef0123456789abcdef.jpg";
