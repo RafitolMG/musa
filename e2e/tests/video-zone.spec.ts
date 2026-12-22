@@ -2,6 +2,7 @@
 // downloads and the history, and where Library › Videos went.
 import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test, video, world } from './fixtures'
+import { fakeNative } from './nativeFake'
 
 const bike = video(/Bike Chain/)
 const lisbon = video(/Lisbon \(Travel/)
@@ -113,6 +114,36 @@ test('Library › Videos is now the Videos tab', async ({ page }) => {
   await sidebar.getByRole('link', { name: 'Videos', exact: true }).click()
   await expect(page).toHaveURL('/videos')
   await expect(sidebar.getByRole('link', { name: 'Videos', exact: true })).toHaveAttribute('aria-current', 'page')
+})
+
+test('the videos this phone saved before are the first account\'s to sign in, kept as theirs', async ({ page }) => {
+  const fake = await fakeNative(page, 'ios')
+  fake.files.set('MUSA/Bike Chain.mp4', { data: Buffer.from('mp4'), mtime: Date.now() })
+  // The list as the app kept it before, one for the device.
+  await page.addInitScript((entry) => {
+    if (sessionStorage.getItem('seeded')) return
+    sessionStorage.setItem('seeded', '1')
+    localStorage.setItem('ytdl.videos.saved', JSON.stringify([entry]))
+  }, {
+    id: 'v1',
+    video_id: bike.id,
+    title: bike.title,
+    channel: bike.channel,
+    thumbnail: null,
+    duration_sec: bike.duration,
+    filename: 'Bike Chain.mp4',
+    file: { platform: 'ios', path: 'MUSA/Bike Chain.mp4' },
+    size: null,
+    saved_at: '2026-12-01T10:00:00Z',
+  })
+  await page.goto('/videos')
+  const saved = page.getByRole('region', { name: 'Downloaded' })
+  await expect(saved.getByText(bike.title)).toBeVisible()
+  const keys = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('ytdl.videos.saved')))
+  expect(keys).toHaveLength(1)
+  expect(keys[0]).toMatch(/^ytdl\.videos\.saved\./)
+  await page.reload()
+  await expect(saved.getByText(bike.title)).toBeVisible()
 })
 
 test('a video opened cold goes back to Videos @mobile', async ({ page }) => {

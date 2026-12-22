@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addSaved, applyChecks, fileKey, parseSaved, removeSaved, type FileCheck, type SavedVideo } from './savedList.ts'
+import { SHARED_KEY, addSaved, applyChecks, fileKey, parseSaved, removeSaved, savedKey, storedFor, type FileCheck, type SavedVideo } from './savedList.ts'
 
 const entry = (id: string, savedAt: string, over: Partial<SavedVideo> = {}): SavedVideo => ({
   id,
@@ -82,4 +82,16 @@ test('nothing new: the same list comes back', () => {
   const list = [a]
   assert.equal(applyChecks(list, new Map([['a1', { state: 'done', uri: 'content://x/1', size: 10 }]])), list)
   assert.equal(applyChecks(list, new Map()), list)
+})
+
+test("each account has its own list; the one from before goes to the first to sign in", () => {
+  const store = new Map<string, string>([[SHARED_KEY, '[1]']])
+  const read = (k: string) => store.get(k) ?? null
+  assert.deepEqual(storedFor(read, 'ana'), { raw: '[1]', shared: true })
+  store.set(savedKey('ana'), '[1]')
+  store.delete(SHARED_KEY)
+  assert.deepEqual(storedFor(read, 'ana'), { raw: '[1]', shared: false })
+  // Someone else on the same phone starts with theirs, empty.
+  assert.deepEqual(storedFor(read, 'bea'), { raw: null, shared: false })
+  assert.notEqual(savedKey('a/b'), savedKey('a'))
 })
