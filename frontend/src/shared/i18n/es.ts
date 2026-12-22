@@ -650,6 +650,7 @@ export const es = {
   'import.ytmTitle': 'Tus playlists de YouTube Music',
   'import.ytmHint': 'Si la reimportas, solo se añade lo nuevo.',
   'import.ytmLiked': 'Me gusta de YouTube Music',
+  'import.ytLiked': 'Vídeos que te gustan',
   'import.ytmUpdate': 'Actualizar',
   'import.ytmOpen': 'Abrir',
   'import.ytmFailed': 'No se han podido leer tus playlists de YouTube Music',

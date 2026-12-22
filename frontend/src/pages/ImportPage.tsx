@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheck, Download, FileUp, ListMusic, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { likedListName, listIdOf } from '@/features/capture/likedLists'
 import { slimTrackListCsv } from '@/features/capture/trackListCsv'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
@@ -191,7 +192,7 @@ export default function ImportPage() {
       // A pasted list has no name of its own, and the server's stand-in is English.
       const unnamed = /^https?:\/\/\S+$/.test(source.trim()) ? '' : t('import.defaultName')
       const { job_id } = ytUrl
-        ? await api.downloadPlaylist(ytUrl, { name: name.trim() })
+        ? await api.downloadPlaylist(ytUrl, { name: name.trim() || likedListName(listIdOf(ytUrl)) || '' })
         : await api.importTracklist(slimTrackListCsv(source.trim()), name.trim() || unnamed)
       subscribe(job_id)
     } catch (e) {
@@ -203,7 +204,7 @@ export default function ImportPage() {
   const importYtm = useCallback(
     async (p: YtmPlaylist) => {
       if (phase === 'running') return
-      const title = p.id === 'LM' ? t('import.ytmLiked') : p.title
+      const title = likedListName(p.id) ?? p.title
       reset()
       setPlaylistName(title)
       setPhase('running')
@@ -355,7 +356,7 @@ function YtmAccountPlaylists({ busy, onImport }: { busy: boolean; onImport: (p: 
     <Section title={t('import.ytmTitle')} note={t('import.ytmHint')}>
       <ul className="settings-card divide-y divide-border/60 !py-1">
         {q.data.map((p) => {
-          const title = p.id === 'LM' ? t('import.ytmLiked') : p.title
+          const title = likedListName(p.id) ?? p.title
           const action = p.playlist_id ? t('import.ytmUpdate') : t('import.start')
           return (
             <li key={p.id} className="flex items-center gap-3 py-2">
