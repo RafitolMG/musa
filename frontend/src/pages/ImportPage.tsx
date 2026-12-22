@@ -4,7 +4,7 @@ import { CircleCheck, Download, FileUp, ListMusic, RefreshCw, TriangleAlert } fr
 import { useAuth } from '@/features/auth/AuthProvider'
 import { slimTrackListCsv } from '@/features/capture/trackListCsv'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
-import { errorText } from '@/shared/api/errorText'
+import { errorText, jobErrorText } from '@/shared/api/errorText'
 import type { YtmPlaylist } from '@/shared/api/types'
 import { useT } from '@/shared/i18n'
 import { Button, ButtonLink } from '@/shared/ui/Button'
@@ -134,7 +134,10 @@ export default function ImportPage() {
           ws.close()
           break
         case 'error':
-          setErrorMsg((d.message as string) ?? t('import.failed'))
+          setErrorMsg(jobErrorText({
+            message: (d.message as string) ?? t('import.failed'),
+            reason: d.reason as string | undefined,
+          }))
           setPhase('error')
           terminated = true
           ws.close()
