@@ -421,9 +421,9 @@ export const api = {
 
   /** HomeAuth's page that connects the account, which goes on to Google's.
    *  `web` comes back to /videos in this tab; `app` ends on a page that says
-   *  to go back. */
-  youtubeLinkStart: (back: 'web' | 'app') =>
-    json<{ url: string }>('/api/youtube/link', { method: 'POST', body: JSON.stringify({ return: back }) }),
+   *  to go back, in `lang`. */
+  youtubeLinkStart: (back: 'web' | 'app', lang?: string) =>
+    json<{ url: string }>('/api/youtube/link', { method: 'POST', body: JSON.stringify({ return: back, lang }) }),
 
   youtubeUnlink: () => noContent('/api/youtube/link', { method: 'DELETE' }),
 
