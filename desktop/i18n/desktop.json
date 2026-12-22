@@ -78,7 +78,8 @@
   "desktop.videos.undismissed": "Los vídeos que no te interesaban pueden volver a salir",
   "videos.undismissFailed": "No se han podido recuperar",
   "desktop.player.offlineStopped": "Sin conexión: la cola termina aquí",
-  "desktop.playlist.coverFiles": "Imágenes"
+  "desktop.playlist.coverFiles": "Imágenes",
+  "desktop.admin.listingFallbacks": "Listados repetidos con cookies"
  },
  "en": {
   "player.noOutput": "There's no audio output on this computer",
@@ -159,6 +160,7 @@
   "desktop.videos.undismissed": "Videos you weren't interested in can show up again",
   "videos.undismissFailed": "Couldn't bring them back",
   "desktop.player.offlineStopped": "Offline: the queue ends here",
-  "desktop.playlist.coverFiles": "Images"
+  "desktop.playlist.coverFiles": "Images",
+  "desktop.admin.listingFallbacks": "Listings retried with cookies"
  }
 }
