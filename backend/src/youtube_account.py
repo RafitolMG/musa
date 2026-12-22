@@ -171,6 +171,10 @@ def connect_url(user_id: str, return_mode: str) -> str | None:
     # Without one, they end on HomeAuth's account page.
     if info.app_url:
         query["return"] = info.app_url + ("/videos" if return_mode == "web" else RETURN_PATH)
+    # The page acts on whatever HomeAuth session that browser has, which can
+    # be someone else's. Told who MUSA sent (MUSA's user id is HomeAuth's),
+    # it links nothing for another session and offers to switch instead.
+    query["user"] = user_id
     now = time.monotonic()
     if len(_pending) > _LINKS_KEPT:
         for k in [k for k, until in _pending.items() if until <= now]:

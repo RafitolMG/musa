@@ -457,19 +457,29 @@ def test_connect_goes_to_homeauths_page(user, ha):
     for mode, back in (("web", f"{APP_URL}/videos"), ("app", f"{APP_URL}/api/youtube/return")):
         parsed = urlparse(start(u, mode))
         assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == f"{HOMEAUTH_PUBLIC}/connect/google"
-        assert parse_qs(parsed.query) == {"app": ["musa"], "return": [back]}
+        assert parse_qs(parsed.query) == {"app": ["musa"], "return": [back], "user": [u["uid"]]}
     # Nothing to send back to: HomeAuth keeps them on its account page.
     ha.app["appUrl"] = None
     ya._app_cache.clear()
-    assert parse_qs(urlparse(start(u, "app")).query) == {"app": ["musa"]}
+    assert parse_qs(urlparse(start(u, "app")).query) == {"app": ["musa"], "user": [u["uid"]]}
     # Nothing about it is kept but that the user is on their way.
     assert ha.calls("GET", r"/api/apps/me/google/.+") == 0
+
+
+def test_connect_names_the_user_it_is_for(user):
+    # A2: the browser HomeAuth's page opens in may be signed in as someone
+    # else; each user's link says who MUSA sent, so that page can tell.
+    u, v = user(), user()
+    assert u["uid"] != v["uid"]
+    for who in (u, v):
+        assert parse_qs(urlparse(start(who, "app")).query)["user"] == [who["uid"]]
 
 
 def test_link_body_is_checked(user):
     u = user()
     assert u["c"].post("/api/youtube/link", json={"return": "tv"}).status_code == 422
-    assert u["c"].post("/api/youtube/link").json()["url"].endswith("%2Fvideos")  # web by default
+    url = u["c"].post("/api/youtube/link").json()["url"]
+    assert parse_qs(urlparse(url).query)["return"] == [f"{APP_URL}/videos"]  # web by default
 
 
 def test_connecting_shows_the_account_and_syncs(user, g):
