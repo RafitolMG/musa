@@ -333,3 +333,23 @@ test('a HomeAuth photo replaces the identicon, which comes back if it fails', as
   await expect(avatar.locator('img')).toHaveCount(0)
   expect(await drawnIdenticon(avatar)).toEqual(HOMEAUTH_IDENTICONS.lola)
 })
+
+test('after an expired session, only the same account goes back where it was', async ({ page, context }) => {
+  await login(page, 'rafa')
+  await page.route('**/api/artists/images**', (route) => route.abort())
+  await page.goto('/playlists/pl-gym')
+  await expect(page.getByRole('heading', { name: 'Gym Rotation', level: 1 })).toBeVisible()
+  await context.clearCookies()
+  await page.reload()
+  await expect(page).toHaveURL(/\/login$/)
+  await fillLogin(page, 'rafa', USERS.rafa.password)
+  await fillCode(page, USERS.rafa.code)
+  await expect(page).toHaveURL(/\/playlists\/pl-gym$/)
+
+  await context.clearCookies()
+  await page.reload()
+  await expect(page).toHaveURL(/\/login$/)
+  await fillLogin(page, 'lola', USERS.lola.password)
+  await expect(page).toHaveURL(/\/$/)
+  await expect(greeting(page, USERS.lola.first)).toBeVisible()
+})

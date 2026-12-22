@@ -1,23 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { Navigate, useLocation, useNavigate, type Location } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowUpRight, LogIn } from 'lucide-react'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { openHomeAuthPage } from '@/features/auth/homeAuthPage'
 import { loginFailure, type LoginFailure } from '@/features/auth/loginError'
+import { returnTo } from '@/features/auth/session'
 import { Logo } from '@/app/shell/Sidebar'
 import { Button } from '@/shared/ui/Button'
 import { setLangPref, useLang, useT } from '@/shared/i18n'
 import { ApiError, api } from '@/shared/api/client'
 
-type LocationState = { from?: string }
-
 export default function LoginPage() {
   const t = useT()
   const { user, login, loading } = useAuth()
   const navigate = useNavigate()
-  const location = useLocation() as Location & { state: LocationState | null }
-  const redirectTo = location.state?.from ?? '/'
+  const location = useLocation()
 
   // All hooks must run unconditionally and in a stable order — keep them above
   // the early return below, or React crashes the whole tree with "rendered
@@ -47,7 +45,7 @@ export default function LoginPage() {
   })
 
   // Already authenticated? Skip the form.
-  if (!loading && user) return <Navigate to={redirectTo} replace />
+  if (!loading && user) return <Navigate to={returnTo(location.state, user.user_id)} replace />
 
   const ready = mfa ? Boolean(code.trim()) : Boolean(usernameOrEmail.trim() && password)
 
@@ -57,8 +55,8 @@ export default function LoginPage() {
     setBusy(true)
     setErr(null)
     try {
-      await login(usernameOrEmail.trim(), password, mfa ? code.trim() : undefined)
-      navigate(redirectTo, { replace: true })
+      const u = await login(usernameOrEmail.trim(), password, mfa ? code.trim() : undefined)
+      navigate(returnTo(location.state, u.user_id), { replace: true })
     } catch (e) {
       const failure: LoginFailure =
         e instanceof ApiError ? loginFailure(e.status, e.message) : e instanceof TypeError ? 'unreachable' : 'other'

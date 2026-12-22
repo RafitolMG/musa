@@ -27,7 +27,7 @@ export type AuthedUser = Whoami
 type AuthState = {
   user: AuthedUser | null
   loading: boolean
-  login: (usernameOrEmail: string, password: string, mfaCode?: string) => Promise<void>
+  login: (usernameOrEmail: string, password: string, mfaCode?: string) => Promise<AuthedUser>
   logout: () => Promise<void>
 }
 
@@ -113,16 +113,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (usernameOrEmail: string, password: string, mfaCode?: string) => {
-      const u = await api.login(usernameOrEmail, password, mfaCode)
+      const u = (await api.login(usernameOrEmail, password, mfaCode)) as AuthedUser
       // Drop any cached queries from a previous account before showing this one —
       // React Query keys aren't user-scoped, so without this a second user on a
       // shared device would briefly see the first user's library/playlists/etc.
       queryClient.clear()
       forgetCarLists()
       clearMediaToken()
-      setUser(u as AuthedUser)
+      setUser(u)
       reportClient(true)
       await ensureMediaToken(true)
+      return u
     },
     [setUser, queryClient],
   )
@@ -146,20 +147,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [navigate, setUser, queryClient])
 
   // Wire the global 401 handler — when any API call gets a 401, redirect to
-  // /login, remembering where the user was (the startup session check 401s
-  // too, and would otherwise drop a deep link that RequireAuth preserved).
+  // /login, remembering where the user was and who: only that account goes
+  // back there.
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      const was = readCachedUser()
       // Only when it signs us out: every list the car reloads then 401s again.
-      if (readCachedUser()) forgetCarLists()
+      if (was) forgetCarLists()
       // The media token was this session's: the next sign-in gets its own.
       clearMediaToken()
-      setUser(null)
-      queryClient.clear()
       const here = window.location.pathname + window.location.search
       if (!here.startsWith('/login')) {
-        navigate('/login', { replace: true, state: { from: here } })
+        navigate('/login', { replace: true, state: { from: here, uid: was?.user_id } })
       }
+      // In the router's transition, as on a sign-out: RequireAuth would
+      // otherwise send the page signed out to the login, with no account.
+      startTransition(() => {
+        setUser(null)
+        queryClient.clear()
+      })
     })
     return () => setUnauthorizedHandler(null)
   }, [navigate, setUser, queryClient])
