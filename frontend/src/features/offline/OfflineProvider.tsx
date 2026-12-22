@@ -71,6 +71,13 @@ type Progress = { done: number; total: number }
  *  about it. */
 export type DownloadResult = { failed: number; reason: SaveFailure | null }
 
+export type SaveOptions = {
+  /** The app saving on its own the songs a list saved whole gained: what it
+   *  can't save now waits for another time, and the copy stays one saved
+   *  whole. */
+  background?: boolean
+}
+
 type OfflineCtx = {
   supported: boolean
   ready: boolean
@@ -96,6 +103,7 @@ type OfflineCtx = {
     playlistName: string,
     tracks: PlaylistTrackRow[],
     cover?: string | null,
+    opts?: SaveOptions,
   ) => Promise<DownloadResult>
   removePlaylist: (playlistId: string) => Promise<void>
   /** Keep a saved playlist as its list is now (see mirrorCollection): name,
@@ -433,6 +441,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       playlistName: string,
       tracks: PlaylistTrackRow[],
       cover?: string | null,
+      opts: SaveOptions = {},
     ) => runExclusive(async (): Promise<DownloadResult> => {
       const user = uidRef.current
       if (!supported || !user) return { failed: 0, reason: null }
@@ -482,8 +491,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
               existing.playlistIds.push(key)
             }
             refreshFacts(manifestRef.current, [t])
-            // Saved with no cover: saving it again is another try.
-            if (!existing.coverFile) {
+            // Saved with no cover: saving it again is another try. Not on
+            // the app's own, which would ask for every one at once: the cover
+            // refresh gives them theirs, spaced out.
+            if (!existing.coverFile && !opts.background) {
               const file = refreshedCoverRel(t.video_id, Date.now())
               if (await saveTrackCover(t, file).catch(() => false)) existing.coverFile = file
             }
@@ -549,6 +560,11 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         listOrder(manifestRef.current, added, order)
 
         let unused: string[] = []
+        const left = failed + real.length - done
+        const meta = manifestRef.current.playlists[key]
+        // Asked for by the user, the copy is saved whole when nothing was left
+        // out; on its own the app only ever adds to one that is.
+        if (meta && !opts.background) meta.whole = left === 0
         if (collectionTracks(manifestRef.current, key).length === 0) {
           unused = dropCollections(manifestRef.current, [key]).files
         } else if (cover !== undefined && listCoverStale(manifestRef.current, key, cover)) {
@@ -559,7 +575,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         await storage.writeManifest(manifestRef.current)
         await storage.deleteFiles(unused)
         // Not tried once stopped: not saved either.
-        return { failed: failed + real.length - done, reason }
+        return { failed: left, reason }
       } finally {
         recomputeBytes()
         setActive((a) => {
@@ -596,26 +612,32 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
 
   const mirror = useCallback(
     async (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[], cover?: string | null) => {
-      await runExclusive(async () => {
+      const missing = await runExclusive(async () => {
         const user = uidRef.current
-        if (!supported || !user) return
+        if (!supported || !user) return 0
         const rows = saveable(tracks)
         const keys = rows.map((t) => trackKey(t.video_id, t.codec, t.bitrate))
         const key = collectionKey(user, playlistId)
-        const { changed, files } = mirrorCollection(manifestRef.current, key, playlistName, keys)
+        const { changed, files, missing } = mirrorCollection(manifestRef.current, key, playlistName, keys)
         // Only a copy still saved: the songs it holds are what the rows are for.
         const facts = !!manifestRef.current.playlists[key] && refreshFacts(manifestRef.current, rows)
-        if (!changed && !facts) return
+        if (!changed && !facts) return missing.length
         publish()
         // Files first, as when removing a playlist.
         await storage.deleteFiles(files)
         await storage.writeManifest(manifestRef.current).catch(() => undefined)
+        return missing.length
       })
       const user = uidRef.current
       // The fetch outside the lock: the rest of the app needn't wait on it.
       if (supported && user && cover !== undefined) await syncListCover(listIO, collectionKey(user, playlistId), cover)
+      // The songs a list saved whole gained, saved too when the connection is
+      // one the user allows for it; else another time the list is seen.
+      if (missing > 0 && uidRef.current === user && mayDownloadInBackground()) {
+        await downloadPlaylist(playlistId, playlistName, tracks, undefined, { background: true })
+      }
     },
-    [supported, publish, runExclusive, listIO],
+    [supported, publish, runExclusive, listIO, downloadPlaylist],
   )
 
   // The saved Liked Songs follow the likes wherever they change, not only

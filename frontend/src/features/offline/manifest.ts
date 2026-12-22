@@ -58,6 +58,10 @@ export type CollectionMeta = {
   coverUrl?: string | null
   /** Where that cover is saved; null when the server had no such file. */
   coverFile?: string | null
+  /** Saved whole: every song of the list was saved the last time it was asked
+   *  for, so the songs added to it later are saved too. False after a save
+   *  that left some out; missing on the copies saved before this was kept. */
+  whole?: boolean
 }
 
 export type Manifest = {
@@ -295,15 +299,39 @@ function unusedListCovers(m: Manifest, files: (string | null | undefined)[]): st
   return [...new Set(files.filter((f): f is string => !!f && !used.has(f)))]
 }
 
+/** Whether a saved copy is one saved whole (see CollectionMeta.whole). A copy
+ *  from before that was kept is, when it holds every song of its order. */
+function isWhole(m: Manifest, key: string): boolean {
+  const meta = m.playlists[key]
+  if (!meta) return false
+  if (meta.whole !== undefined) return meta.whole
+  const have = new Set(collectionTracks(m, key).map((e) => trackKey(e.video_id, e.codec, e.bitrate)))
+  return !!meta.order && meta.order.length > 0 && meta.order.every((k) => have.has(k))
+}
+
+export type Mirrored = {
+  changed: boolean
+  /** The files only the songs taken out used. */
+  files: string[]
+  /** The songs of the list a copy saved whole doesn't hold yet: to save. */
+  missing: string[]
+}
+
 /** Bring a saved collection in line with its list as it is now: its name, its
  *  order, and without the songs taken out of the list since (unliked, removed
- *  from the playlist). Returns whether anything changed and the files only
- *  those songs used. Songs added to the list aren't fetched here: that is
- *  saving it again. A collection that was never saved is left alone. */
-export function mirrorCollection(m: Manifest, key: string, name: string, keys: string[]): { changed: boolean; files: string[] } {
+ *  from the playlist). Songs added to the list aren't fetched here; when the
+ *  copy was saved whole they come back as `missing`, for saving it again. A
+ *  collection that was never saved is left alone. */
+export function mirrorCollection(m: Manifest, key: string, name: string, keys: string[]): Mirrored {
   const meta = m.playlists[key]
-  if (!meta) return { changed: false, files: [] }
+  if (!meta) return { changed: false, files: [], missing: [] }
   let changed = false
+  // Told before the order changes, which is what an old copy is judged by.
+  const whole = isWhole(m, key)
+  if (whole && meta.whole === undefined) {
+    meta.whole = true
+    changed = true
+  }
   if (meta.name !== name) {
     meta.name = name
     changed = true
@@ -313,17 +341,20 @@ export function mirrorCollection(m: Manifest, key: string, name: string, keys: s
     changed = true
   }
   const want = new Set(keys)
-  const out = collectionTracks(m, key).filter((e) => !want.has(trackKey(e.video_id, e.codec, e.bitrate)))
-  if (out.length === 0) return { changed, files: [] }
+  const held = collectionTracks(m, key)
+  const heldKeys = new Set(held.map((e) => trackKey(e.video_id, e.codec, e.bitrate)))
+  const missing = whole ? keys.filter((k) => !heldKeys.has(k)) : []
+  const out = held.filter((e) => !want.has(trackKey(e.video_id, e.codec, e.bitrate)))
+  if (out.length === 0) return { changed, files: [], missing }
   const gone: ManifestEntry[] = []
   for (const e of out) {
     e.playlistIds = e.playlistIds.filter((p) => p !== key)
     if (e.playlistIds.length === 0) gone.push(e)
   }
   m.tracks = m.tracks.filter((e) => !gone.includes(e))
-  if (collectionTracks(m, key).length > 0) return { changed: true, files: onlyTheirs(gone, m.tracks) }
+  if (collectionTracks(m, key).length > 0) return { changed: true, files: onlyTheirs(gone, m.tracks), missing }
   delete m.playlists[key]
-  return { changed: true, files: [...onlyTheirs(gone, m.tracks), ...unusedListCovers(m, [meta.coverFile])] }
+  return { changed: true, files: [...onlyTheirs(gone, m.tracks), ...unusedListCovers(m, [meta.coverFile])], missing: [] }
 }
 
 /** What a song's row from the server says about it. A field left out isn't

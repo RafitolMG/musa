@@ -326,7 +326,8 @@ test('a saved list follows its list: songs taken out leave it, and the files onl
   assert.deepEqual(m.tracks.find((e) => e.video_id === 'b')?.playlistIds, [liked])
   assert.deepEqual(files, [])
   // Nothing new: nothing to save.
-  assert.deepEqual(mirrorCollection(m, k, 'Gym (2026)', wanted), { changed: false, files: [] })
+  // The song added is for saving: the copy held every song of its list.
+  assert.deepEqual(mirrorCollection(m, k, 'Gym (2026)', wanted), { changed: false, files: [], missing: [trackKey('new', 'mp3', '320')] })
 
   const out = mirrorCollection(m, k, 'Gym (2026)', [trackKey('c', 'mp3', '320')])
   assert.equal(out.changed, true)
@@ -354,10 +355,45 @@ test('a saved song takes what the server says about it now', () => {
   assert.equal(refreshFacts(m, [{ ...row, codec: 'flac', artist: 'X' }]), false)
 })
 
+test('the songs added to a list saved whole are for saving, and only then', () => {
+  const k = collectionKey('u', 'gym')
+  const key = (v: string) => trackKey(v, 'mp3', '320')
+  const whole: Manifest = {
+    tracks: [entry('a', [k]), entry('b', [k])],
+    playlists: { [k]: { name: 'Gym', user: 'u', id: 'gym', order: [key('a'), key('b')], whole: true } },
+  }
+  assert.deepEqual(mirrorCollection(whole, k, 'Gym', [key('a'), key('n'), key('b')]).missing, [key('n')])
+  // Still to save the next time, whatever the order says by then.
+  assert.deepEqual(mirrorCollection(whole, k, 'Gym', [key('n'), key('a'), key('b')]).missing, [key('n')])
+
+  // A save that left songs out: what the list gains stays out too.
+  const partial: Manifest = {
+    tracks: [entry('a', [k])],
+    playlists: { [k]: { name: 'Gym', user: 'u', id: 'gym', order: [key('a'), key('b')], whole: false } },
+  }
+  assert.deepEqual(mirrorCollection(partial, k, 'Gym', [key('a'), key('b'), key('n')]).missing, [])
+
+  // A copy from before this was kept counts as whole when it holds its order.
+  const old: Manifest = {
+    tracks: [entry('a', [k]), entry('b', [k])],
+    playlists: { [k]: { name: 'Gym', user: 'u', id: 'gym', order: [key('a'), key('b')] } },
+  }
+  const out = mirrorCollection(old, k, 'Gym', [key('a'), key('b'), key('n')])
+  assert.deepEqual(out.missing, [key('n')])
+  assert.equal(out.changed, true)
+  assert.equal(old.playlists[k].whole, true)
+  const unsure: Manifest = {
+    tracks: [entry('a', [k])],
+    playlists: { [k]: { name: 'Gym', user: 'u', id: 'gym', order: [key('a'), key('b')] } },
+  }
+  assert.deepEqual(mirrorCollection(unsure, k, 'Gym', [key('a'), key('b'), key('n')]).missing, [])
+  assert.equal(unsure.playlists[k].whole, undefined)
+})
+
 test('a list never saved, or another account\'s, is not touched by following one', () => {
   const mine = collectionKey('u', 'gym')
   const m: Manifest = { tracks: [entry('a', [collectionKey('v', 'gym')])], playlists: { [collectionKey('v', 'gym')]: { name: 'Gym', user: 'v', id: 'gym' } } }
-  assert.deepEqual(mirrorCollection(m, mine, 'Gym', []), { changed: false, files: [] })
+  assert.deepEqual(mirrorCollection(m, mine, 'Gym', []), { changed: false, files: [], missing: [] })
   assert.equal(m.tracks.length, 1)
 })
 

@@ -2,7 +2,7 @@
 // nativeFake): what the tab lists, and what it shows and plays once the
 // connection is gone.
 import type { APIRequestContext, Locator, Page } from '@playwright/test'
-import { byId, expect, liked, nowPlaying, openTrackMenu, playerBar, seedPlaylist, test, trackMenu, trackRow, world } from './fixtures'
+import { byId, expect, library, liked, nowPlaying, openTrackMenu, playerBar, seedPlaylist, test, trackMenu, trackRow, world } from './fixtures'
 import { fakeNative, type NativeFake } from './nativeFake'
 
 const main = (page: Page) => page.getByRole('main')
@@ -103,6 +103,51 @@ test('a song unliked away from Liked Songs leaves their saved copy', async ({ pa
   await trackRow(page, song.title).getByRole('button', { name: 'Remove from Liked Songs' }).click()
   await expect(trackRow(page, song.title).getByRole('button', { name: 'Save to Liked Songs' })).toBeVisible()
   await expect.poll(inLiked, { timeout: 15_000 }).toBe(false)
+})
+
+/** A song of the library that isn't in Gym. */
+const newcomer = () => library.find((t) => !seedPlaylist('gym').track_ids.includes(t.id))!
+
+async function addToGym(request: APIRequestContext, apiURL: string, id: string) {
+  // The seed's songs are all mp3 at 320.
+  const res = await request.post(`${apiURL}/api/playlists/pl-gym/tracks`, { data: { video_id: id, codec: 'mp3', bitrate: '320' } })
+  expect(res.ok()).toBeTruthy()
+}
+
+const inGym = (fake: NativeFake, id: string) => savedTracks(fake).some((e) => e.video_id === id && e.playlistIds.some((p) => p.endsWith('/pl-gym')))
+
+test('a song added to a playlist saved whole is saved on the phone too', async ({ page, request, apiURL }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  const song = newcomer()
+  await addToGym(request, apiURL, song.id)
+  await page.goto('/playlists/pl-gym')
+  await expect(trackRow(page, song.title)).toBeVisible()
+  await expect.poll(() => inGym(fake, song.id), { timeout: 20_000 }).toBe(true)
+  await expect(main(page).getByRole('button', { name: 'Remove offline copy' })).toBeVisible()
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(trackRow(page, song.title)).toBeVisible()
+})
+
+test('on mobile data the new songs wait, unless the setting lets them through', async ({ page, request, apiURL }) => {
+  const fake = await fakeNative(page)
+  // The phone on mobile data (the Network plugin isn't there: the WebView's word goes).
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { configurable: true, get: () => ({ type: 'cellular' }) }))
+  await saveOffline(page, '/playlists/pl-gym')
+  const song = newcomer()
+  await addToGym(request, apiURL, song.id)
+  await page.goto('/playlists/pl-gym')
+  await expect(trackRow(page, song.title)).toBeVisible()
+  // The copy follows the list (2 s), and leaves the new song for later.
+  await expect.poll(() => savedTracks(fake).filter((e) => e.playlistIds.some((p) => p.endsWith('/pl-gym'))).length).toBe(gym.length)
+  await page.waitForTimeout(4_000)
+  expect(inGym(fake, song.id)).toBe(false)
+
+  await page.goto('/settings')
+  await main(page).getByRole('radio', { name: 'Wi-Fi and mobile data' }).check()
+  await page.goto('/playlists/pl-gym')
+  await expect.poll(() => inGym(fake, song.id), { timeout: 20_000 }).toBe(true)
 })
 
 test('a saved playlist emptied elsewhere leaves the phone', async ({ page, request, apiURL }) => {
