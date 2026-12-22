@@ -118,4 +118,5 @@ test('library and own playlists map to the car lists built from them', () => {
   assert.deepEqual(carListsFor(['playlists', 'mine']), ['home', 'playlists'])
   assert.equal(carListsFor(['playlists', 'public']), null)
   assert.equal(carListsFor(['recent']), null)
+  assert.deepEqual(carListsFor(['playlist', 'pl 1']), ['list|pl:pl%201'])
 })
