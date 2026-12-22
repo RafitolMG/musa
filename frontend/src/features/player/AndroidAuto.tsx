@@ -744,6 +744,10 @@ const FAILURE_TEXT: Record<CarFailure, MsgKey> = {
  *  within a minute (switching apps back and forth). */
 const SYNC_DELAY_MS = 8_000
 const SYNC_GAP_MS = 60_000
+/** After the downloads change (a list saved, covers swapped for bigger ones,
+ *  which deletes the old files the car's copy points to), once they've been
+ *  still this long. */
+const RESYNC_MS = 30_000
 
 export function AndroidAuto() {
   const qc = useQueryClient()
@@ -845,12 +849,17 @@ export function AndroidAuto() {
     let last = 0
     let lastUser: string | undefined
     let running = false
+    // Changes to the downloads, and how many the car's copy has seen: one
+    // that hasn't seen them all is synced again even within the minute.
+    let changes = 0
+    let synced = 0
     const sync = async () => {
       const who = deps.current.userId
       if (running || !deps.current.signedIn || (who === lastUser && Date.now() - last < SYNC_GAP_MS)) return
       running = true
       try {
         await offlineReady(deps.current)
+        const seen = changes
         const lists = await snapshot(deps.current)
         // Signed out or another account meanwhile: the car's copy was cleared
         // for it, and these lists are the old account's.
@@ -859,6 +868,9 @@ export function AndroidAuto() {
           await NativeMedia.cacheBrowse({ lists })
           last = Date.now()
           lastUser = who
+          synced = seen
+          // Changed again while this one went.
+          if (synced !== changes) later()
         }
       } catch {
         // Next time.
@@ -866,14 +878,30 @@ export function AndroidAuto() {
         running = false
       }
     }
+    // A copy that hasn't seen every change isn't fresh, however recent.
+    const syncUnseen = () => {
+      if (synced !== changes) last = 0
+      void sync()
+    }
     const timer = window.setTimeout(() => void sync(), SYNC_DELAY_MS)
+    let resync: ReturnType<typeof setTimeout> | undefined
+    function later() {
+      clearTimeout(resync)
+      resync = setTimeout(syncUnseen, Math.max(RESYNC_MS, last + SYNC_GAP_MS - Date.now()))
+    }
+    const offOffline = offlineIndex.subscribe(() => {
+      changes++
+      later()
+    })
     // Leaving the app, not the page going hidden: the plugin shows the page
     // for a moment to wake it for each command from the car.
     const sub = App.addListener('appStateChange', ({ isActive }) => {
-      if (!isActive) void sync()
+      if (!isActive) syncUnseen()
     })
     return () => {
       window.clearTimeout(timer)
+      clearTimeout(resync)
+      offOffline()
       void sub.then((h) => h.remove())
     }
   }, [])
