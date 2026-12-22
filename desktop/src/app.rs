@@ -136,6 +136,9 @@ pub struct App {
     /// What the OS controls last got (track key | cover), to send it once.
     pub media_key: RefCell<String>,
     pub media_cover: RefCell<String>,
+    /// A video frame's art for the system's controls, cut square: the
+    /// frame's URL and the file's (empty while it's made).
+    pub media_square: RefCell<(String, String)>,
     pub menu: RefCell<crate::menu::MenuState>,
     pub downloads: RefCell<crate::downloads::Downloads>,
     pub coll: RefCell<crate::pages::collection::CollState>,
@@ -218,6 +221,7 @@ impl App {
             media: RefCell::new(None),
             media_key: RefCell::default(),
             media_cover: RefCell::default(),
+            media_square: RefCell::default(),
             menu: RefCell::default(),
             downloads: RefCell::default(),
             coll: RefCell::default(),
