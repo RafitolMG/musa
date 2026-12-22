@@ -726,6 +726,18 @@ impl App {
         self.player.borrow_mut().session = Some(Session::new());
     }
 
+    /// Whether what's saved on this computer may play: signed in, or with
+    /// the session run out, the last account's own downloads (they play from
+    /// their files). Signed out by hand, or with no account known, nothing.
+    pub fn can_play_local(&self) -> bool {
+        self.ui().global::<crate::Session>().get_signed_in() || self.settings.borrow().account.is_some()
+    }
+
+    /// The song loaded plays from its file here: no session needed.
+    pub fn playing_from_disk(&self) -> bool {
+        self.player.borrow().queue.current().is_some_and(|t| crate::offline::audio(t).is_some())
+    }
+
     /// The listen ends here because another device took over: as far as it
     /// got, never a skip.
     pub(crate) fn end_listen_interrupted(self: &Rc<Self>) {

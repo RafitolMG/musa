@@ -434,8 +434,25 @@ impl App {
             // was known of the account; pages say they can't load, and the
             // server is asked again until it answers.
             Err(e) if has_session && (e.offline() || e.unavailable()) => app.signed_in_offline(),
+            Err(e) if e.status == 401 => app.session_expired(),
             Err(_) => app.signed_out(),
         });
+    }
+
+    /// The server no longer takes the session (it ran out or was revoked):
+    /// it's dropped, so the next start with no connection doesn't open as
+    /// that account, and the login comes up. The account stays the last one
+    /// here: its downloads still play from their files.
+    fn session_expired(self: &Rc<Self>) {
+        let had = self.settings.borrow_mut().session.take().is_some();
+        if had {
+            self.settings.borrow().save();
+        }
+        let server = self.settings.borrow().server.clone();
+        let api = Api::new(&server, None);
+        self.covers.set_api(api.clone());
+        *self.api.borrow_mut() = api;
+        self.signed_out();
     }
 
     fn signed_in_offline(self: &Rc<Self>) {
@@ -514,7 +531,7 @@ impl App {
                         }
                     }
                 }
-                Err(e) if e.status == 401 => app.signed_out(),
+                Err(e) if e.status == 401 => app.session_expired(),
                 // the session is still to be filled in: whatever the
                 // answer, it's asked again in a while
                 Err(e) if e.offline() || e.unavailable() || app.signed_in_blind.get() => {
@@ -649,11 +666,20 @@ impl App {
         self.set_offline(false);
         self.yt_reset();
         // Nothing to ask the server for until someone signs in. The queue
-        // stays, paused where it was, for when the session comes back.
+        // stays, paused where it was, for when the session comes back; a
+        // song from its file plays on, the last account's own.
         self.downloads.borrow_mut().stop_polling();
-        if was_in {
+        if was_in && !(self.can_play_local() && self.playing_from_disk()) {
             self.pause_for_login();
+        } else if was_in {
+            self.save_snapshot();
         }
+        // the last account's downloads, which play without a session
+        let last = self.settings.borrow().account.as_ref().map(|a| a.user_id.clone());
+        if let Some(uid) = last {
+            self.offline_open(&uid);
+        }
+        self.media_sync();
         self.connect_stop();
         let api = self.api();
         let w = self.ui.clone();
@@ -835,7 +861,7 @@ impl App {
             self.set_offline(true);
         } else if e.status == 401 {
             if self.ui().global::<Session>().get_signed_in() {
-                self.signed_out();
+                self.session_expired();
             }
         } else if e.status == api::UNREADABLE {
             self.toast_error(&self.t("common.loadError"));

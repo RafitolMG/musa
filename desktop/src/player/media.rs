@@ -49,6 +49,10 @@ impl App {
     }
 
     fn media_event(self: &Rc<Self>, event: MediaControlEvent) {
+        // signed out: the keys don't bring back the last account's queue
+        if !self.can_play_local() && starts_sound(&event) {
+            return;
+        }
         let cmd = match event {
             MediaControlEvent::Play => PlayerCmd::Play,
             MediaControlEvent::Pause => PlayerCmd::Pause,
@@ -75,7 +79,12 @@ impl App {
         let mut media = self.media.borrow_mut();
         let Some(Media(controls)) = media.as_mut() else { return };
         let p = self.player.borrow();
-        let Some(t) = p.queue.current() else {
+        let Some(t) = p.queue.current().filter(|_| self.can_play_local()) else {
+            // nothing of the last song stays on the system's controls
+            if !self.media_key.borrow().is_empty() {
+                let _ = controls.set_metadata(MediaMetadata::default());
+                self.media_key.borrow_mut().clear();
+            }
             let _ = controls.set_playback(MediaPlayback::Stopped);
             return;
         };
@@ -100,5 +109,27 @@ impl App {
         let progress = Some(MediaPosition(Duration::from_secs_f64(self.position())));
         let state = if self.player.borrow().is_playing() { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } };
         let _ = controls.set_playback(state);
+    }
+}
+
+/// What would make the player sound (or move in what it plays).
+fn starts_sound(event: &MediaControlEvent) -> bool {
+    use MediaControlEvent::*;
+    matches!(event, Play | Toggle | Next | Previous | Seek(_) | SeekBy(..) | SetPosition(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_out_the_keys_only_quiet_it() {
+        assert!(starts_sound(&MediaControlEvent::Play));
+        assert!(starts_sound(&MediaControlEvent::Toggle));
+        assert!(starts_sound(&MediaControlEvent::Next));
+        assert!(starts_sound(&MediaControlEvent::SetPosition(MediaPosition(Duration::from_secs(3)))));
+        assert!(!starts_sound(&MediaControlEvent::Pause));
+        assert!(!starts_sound(&MediaControlEvent::Stop));
+        assert!(!starts_sound(&MediaControlEvent::Raise));
     }
 }
