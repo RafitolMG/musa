@@ -7,8 +7,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { infiniteQueryOptions, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query'
 import { api } from '@/shared/api/client'
-import type { VideoHistoryEntry, VideoHistoryPage } from '@/shared/api/types'
+import type { VideoHistoryEntry, VideoHistoryPage, VideoProgress } from '@/shared/api/types'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { createOutbox } from '@/shared/lib/outbox'
 import type { HintProgress } from './hint'
 import { addMark, isFinished, newer, parseMarks, startAt, type LocalMark } from './history'
 
@@ -48,6 +49,26 @@ function writeMarks(userId: string | undefined, marks: Record<string, LocalMark>
   } catch {
     /* not kept */
   }
+}
+
+// ── what didn't reach the server ────────────────────────────────────────────
+
+// The last position of each video watched with no network, for when there is.
+const keptProgress = createOutbox<{ id: string; body: VideoProgress }>({ name: 'video-progress', max: 200, maxAgeMs: 30 * 86_400_000 })
+
+/** Worth sending again: it didn't arrive, the server failed or was busy, or
+ *  the session is gone for now. */
+const sendAgain = (status: number) => status === 0 || status >= 500 || status === 408 || status === 429 || status === 401
+
+/** Send the positions kept for `user`, unless the video was watched since on
+ *  another device: that one stands. */
+export function sendKeptProgress(user: string): Promise<number> {
+  return keptProgress.flush(user, async ({ id, body }, ago) => {
+    const there = await api.videoHistoryEntry(id)
+    if (there && Date.parse(there.watched_at) > Date.now() - ago * 1000) return 'drop'
+    const status = await api.videoProgress(id, body)
+    return status >= 200 && status < 300 ? 'sent' : sendAgain(status) ? 'retry' : 'drop'
+  })
 }
 
 // ── the list ────────────────────────────────────────────────────────────────
@@ -167,12 +188,13 @@ export function useProgressReport(meta: WatchMeta | null) {
       // A saved video's poster is a file on this device: the server keeps
       // YouTube's, as other devices would show.
       const thumb = m.thumbnail?.startsWith('https://') ? m.thumbnail : null
-      void api.videoProgress(m.videoId, {
-        title: m.title,
-        channel: m.channel,
-        thumbnail: thumb,
-        duration_sec: durSec,
-        position_sec: pos,
+      const body = { title: m.title, channel: m.channel, thumbnail: thumb, duration_sec: durSec, position_sec: pos }
+      const videoId = m.videoId
+      void api.videoProgress(videoId, body).then((status) => {
+        if (!userId) return
+        // Watched with no network: the last position goes once there is.
+        if (sendAgain(status)) keptProgress.add(userId, { id: videoId, body }, undefined, videoId)
+        else keptProgress.drop(userId, videoId)
       })
       const finished = isFinished(pos, durSec)
       writeMarks(userId, addMark(readMarks(userId), m.videoId, { position_sec: pos, finished, at: Date.now() }))

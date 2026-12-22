@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { sendKeptStats } from '@/features/player/statsOutbox'
+import { sendKeptProgress } from '@/features/video/watchHistory'
 
 // The Android WebView may never say it's online again: ask now and then.
 const EVERY_MS = 60_000
@@ -16,6 +17,9 @@ export function SendKept() {
     const send = () => {
       void sendKeptStats(user).then((plays) => {
         if (plays > 0) void qc.invalidateQueries({ queryKey: ['recent'] })
+      })
+      void sendKeptProgress(user).then((n) => {
+        if (n > 0) void qc.invalidateQueries({ queryKey: ['video-history'] })
       })
     }
     const onVisible = () => {
