@@ -678,7 +678,7 @@ impl App {
                     Login::Unreachable => app.t("login.unreachable"),
                     Login::TooMany => app.t("desktop.login.tooMany"),
                     Login::Other if e.detail().is_empty() => app.t("login.error"),
-                    Login::Other => e.detail().to_string(),
+                    Login::Other => app.error_text(&e),
                 };
                 g.set_error(msg.into());
             }
@@ -818,8 +818,19 @@ impl App {
         } else if e.status == api::UNREADABLE {
             self.toast_error(&self.t("common.loadError"));
         } else {
-            self.toast_error(&e.message);
+            self.toast_error(&self.error_text(e));
         }
+    }
+
+    /// A failed request in the person's words (`ApiError::says`).
+    pub fn error_text(&self, e: &ApiError) -> String {
+        e.says(&self.lang())
+    }
+
+    /// The line under a page that couldn't load: none when it would only
+    /// say the title again.
+    pub fn error_hint(&self, e: &ApiError) -> String {
+        if e.status == 404 { String::new() } else { self.error_text(e) }
     }
 
     // ── navigation ──

@@ -158,7 +158,7 @@ impl App {
             let api = app.api();
             app.fetch(async move { api.call(reqwest::Method::POST, &format!("/api/jobs/{}/cancel", api::enc(&id)), None).await }, |app, r| {
                 if let Err(e) = r {
-                    app.cap.borrow_mut().error = e.message;
+                    app.cap.borrow_mut().error = app.error_text(&e);
                 }
             });
         });
@@ -223,7 +223,7 @@ impl App {
                         c.phase = "error";
                     }
                     Err(e) => {
-                        c.error = e.message;
+                        c.error = app.error_text(&e);
                         c.phase = "error";
                     }
                 }
@@ -379,7 +379,7 @@ impl App {
                     app.poll_jobs();
                 }
                 Ok(None) => app.cap_failed(gen, app.t("common.error")),
-                Err(e) => app.cap_failed(gen, e.message),
+                Err(e) => app.cap_failed(gen, app.error_text(&e)),
             }
         });
     }
@@ -510,7 +510,7 @@ impl App {
                     end = true;
                     c.status = "error".into();
                     // the server's message is in English only
-                    c.error = if s(ev, "reason").as_deref() == Some("not_music") { self.t("capture.notMusic") } else { s(ev, "message").unwrap_or_default() };
+                    c.error = api::event_says(&self.lang(), &s(ev, "reason").unwrap_or_default(), &s(ev, "message").unwrap_or_default());
                     c.phase = "error";
                 }
                 "cancelled" => {

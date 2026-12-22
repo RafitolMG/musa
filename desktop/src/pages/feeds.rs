@@ -204,7 +204,7 @@ impl App {
                     let missing = e.status == 404;
                     g.set_loading(false);
                     g.set_error(app.t(if missing { "common.notFound" } else { "common.loadError" }).into());
-                    g.set_error_hint(if missing { String::new() } else { e.message }.into());
+                    g.set_error_hint(app.error_hint(&e).into());
                     return;
                 }
             };
@@ -264,7 +264,7 @@ impl App {
                         app.poll_jobs();
                         app.toast_action(&app.tp("explore.importing", &[("title", &title)]), &app.t("nav.downloads"), |app| app.go("downloads", ""));
                     }
-                    Err(e) => app.toast_error(&if e.message.is_empty() { app.t("common.error") } else { e.message }),
+                    Err(e) => app.toast_error(&app.error_text(&e)),
                 }
             },
         );

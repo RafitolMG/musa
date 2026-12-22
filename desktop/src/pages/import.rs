@@ -184,7 +184,7 @@ impl App {
                     app.poll_jobs();
                 }
                 Ok(None) => app.import_failed(gen, String::new()),
-                Err(e) => app.import_failed(gen, e.message),
+                Err(e) => app.import_failed(gen, app.error_text(&e)),
             }
         });
     }
@@ -294,7 +294,7 @@ impl App {
                     end = true;
                 }
                 "error" => {
-                    s.error = str_of("message").unwrap_or_else(|| self.t("import.failed"));
+                    s.error = str_of("message").map(|m| api::event_says(&self.lang(), &str_of("reason").unwrap_or_default(), &m)).unwrap_or_else(|| self.t("import.failed"));
                     s.phase = "error";
                     end = true;
                 }
@@ -352,7 +352,7 @@ impl App {
                     }
                     Err(e) => {
                         s.ytm.clear();
-                        s.ytm_error = e.message;
+                        s.ytm_error = app.error_text(&e);
                     }
                 }
             }

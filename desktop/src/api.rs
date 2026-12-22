@@ -48,15 +48,33 @@ impl ApiError {
         self.status == 503 && self.detail() == "auth service unreachable"
     }
 
-    /// What a failed action tells the person: what the server said, or
-    /// `fallback`. Never the network library's own text (English, with the
-    /// URL in it), which is all there is when the server can't be reached.
-    pub fn words(&self, fallback: String) -> String {
+    /// What a failed action tells the person: a known failure in their
+    /// language, else what the server said, else `fallback`. Never the
+    /// network library's own text (English, with the URL in it), which is
+    /// all there is when the server can't be reached.
+    pub fn words(&self, lang: &str, fallback: String) -> String {
         if self.offline() || self.unavailable() || self.message.is_empty() {
-            fallback
-        } else {
-            self.message.clone()
+            return fallback;
         }
+        self.known(lang).unwrap_or_else(|| Some(self.detail_text()).filter(|d| !d.is_empty()).unwrap_or(fallback))
+    }
+
+    /// What to tell the person about it, as the web's errorText: in their
+    /// language when it's a known kind, the server's own words otherwise.
+    pub fn says(&self, lang: &str) -> String {
+        if self.offline() || self.unavailable() {
+            return crate::i18n::t(lang, "apiError.network", &[]);
+        }
+        if self.status == UNREADABLE {
+            return crate::i18n::t(lang, "common.error", &[]);
+        }
+        self.known(lang).unwrap_or_else(|| Some(self.detail_text()).filter(|d| !d.is_empty()).unwrap_or_else(|| crate::i18n::t(lang, "common.error", &[])))
+    }
+
+    fn known(&self, lang: &str) -> Option<String> {
+        let k = error_key(self.status, &self.detail_text(), &self.reason())?;
+        let n = k.n.map(|n| n.to_string());
+        Some(crate::i18n::t(lang, k.key, &n.as_deref().map(|n| [("n", n)]).unwrap_or_default()[..]))
     }
 
     /// The server's own word for it (`{"detail": "mfa_required"}`).
@@ -64,6 +82,91 @@ impl ApiError {
         let prefix = format!("{}: ", self.status);
         self.message.strip_prefix(&prefix).unwrap_or("")
     }
+
+    /// The `reason` code of a failure that comes with one, in its detail
+    /// (`{"detail": {"reason": …, "message": …}}`) or beside it.
+    pub fn reason(&self) -> String {
+        detail_object(self.detail()).and_then(|o| o.get("reason")?.as_str().map(str::to_string)).unwrap_or_default()
+    }
+
+    /// The detail as words: a detail object's message, else the detail.
+    pub fn detail_text(&self) -> String {
+        let d = self.detail();
+        match detail_object(d) {
+            Some(o) => ["message", "msg", "detail"].iter().find_map(|k| o.get(*k)?.as_str()).unwrap_or_default().to_string(),
+            None => d.to_string(),
+        }
+    }
+}
+
+fn detail_object(d: &str) -> Option<serde_json::Map<String, Value>> {
+    if !d.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str::<Value>(d).ok()?.as_object().cloned()
+}
+
+/// When a failure has words of its own.
+enum When {
+    /// The server's `reason` code.
+    Reason(&'static str),
+    /// That status with these words in its detail.
+    Detail(u16, &'static str),
+    Status(u16),
+    /// Any 5xx.
+    Server,
+}
+
+/// Known failures and their message, the first that matches. A new reason
+/// code is one more line, above the bare statuses.
+const API_ERRORS: &[(When, &str)] = &[
+    (When::Reason("not_music"), "capture.notMusic"),
+    (When::Detail(409, "playlist limit reached"), "apiError.playlistLimit"),
+    (When::Detail(409, "paste the list again"), "apiError.cantRetry"),
+    (When::Status(409), "apiError.conflict"),
+    (When::Status(403), "apiError.forbidden"),
+    (When::Status(404), "apiError.notFound"),
+    (When::Status(413), "apiError.tooLarge"),
+    (When::Status(422), "apiError.invalid"),
+    (When::Status(429), "apiError.tooMany"),
+    (When::Server, "apiError.server"),
+];
+
+/// A known failure's message key, and the number in its detail (the
+/// playlist limit's).
+#[derive(Debug, PartialEq)]
+pub struct Known {
+    pub key: &'static str,
+    pub n: Option<i64>,
+}
+
+/// errorKey (frontend/src/shared/api/errors.ts), by status, detail and reason.
+pub fn error_key(status: u16, detail: &str, reason: &str) -> Option<Known> {
+    API_ERRORS.iter().find_map(|(when, key)| {
+        let hit = match when {
+            When::Reason(r) => !reason.is_empty() && reason == *r,
+            When::Detail(s, words) => status == *s && detail.contains(words),
+            When::Status(s) => status == *s,
+            When::Server => (500..600).contains(&status),
+        };
+        let n = matches!(when, When::Detail(..)).then(|| first_number(detail)).flatten();
+        hit.then_some(Known { key, n })
+    })
+}
+
+/// A job event's message (an error, a skipped track): in the app's words
+/// when its `reason` is known, the server's English otherwise.
+pub fn event_says(lang: &str, reason: &str, message: &str) -> String {
+    match error_key(0, "", reason) {
+        Some(k) => crate::i18n::t(lang, k.key, &[]),
+        None => message.to_string(),
+    }
+}
+
+fn first_number(s: &str) -> Option<i64> {
+    let start = s.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = s[start..].chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
 }
 
 pub type Result<T> = std::result::Result<T, ApiError>;
@@ -221,9 +324,15 @@ impl Api {
 /// the proxy in front of it: the server isn't there, as with no network.
 /// The server's own (YouTube Music slow or down) are errors like any other.
 pub fn answer_error(status: StatusCode, body: &str) -> ApiError {
-    let own = serde_json::from_str::<Value>(body).ok().is_some_and(|v| v.get("detail").is_some());
+    let json = serde_json::from_str::<Value>(body).ok();
+    let own = json.as_ref().is_some_and(|v| v.get("detail").is_some());
     let code = status.as_u16();
-    let message = format!("{code}: {}", detail(status, body));
+    let mut said = detail(status, body);
+    // a reason beside a plain detail goes with it, as a detail object's would
+    if let Some(reason) = json.as_ref().and_then(|v| v.get("reason")?.as_str()).filter(|_| !said.starts_with('{')) {
+        said = json!({ "reason": reason, "message": said }).to_string();
+    }
+    let message = format!("{code}: {said}");
     if matches!(code, 502..=504) && !own {
         return ApiError { status: 0, message };
     }
@@ -282,14 +391,57 @@ mod tests {
     fn offline_a_failure_says_it_in_the_apps_words() {
         let fallback = || "No se ha podido descargar".to_string();
         let net = ApiError { status: 0, message: "error sending request for url (https://musa.example/api/download)".into() };
-        assert_eq!(net.words(fallback()), fallback());
+        assert_eq!(net.words("es", fallback()), fallback());
         let proxy = answer_error(StatusCode::BAD_GATEWAY, "<html><h1>502 Bad Gateway</h1></html>");
-        assert_eq!(proxy.words(fallback()), fallback());
+        assert_eq!(proxy.words("es", fallback()), fallback());
         let auth = answer_error(StatusCode::SERVICE_UNAVAILABLE, r#"{"detail": "auth service unreachable"}"#);
-        assert_eq!(auth.words(fallback()), fallback());
-        // what the server itself said stays
+        assert_eq!(auth.words("es", fallback()), fallback());
+        // a known failure in the app's words; what else the server said stays
         let busy = answer_error(StatusCode::TOO_MANY_REQUESTS, r#"{"detail": "too many downloads"}"#);
-        assert_eq!(busy.words(fallback()), "429: too many downloads");
-        assert_eq!(ApiError { status: 500, message: String::new() }.words(fallback()), fallback());
+        assert_eq!(busy.words("es", fallback()), "Demasiadas peticiones seguidas. Espera un momento.");
+        let odd = answer_error(StatusCode::BAD_REQUEST, r#"{"detail": "invalid url"}"#);
+        assert_eq!(odd.words("es", fallback()), "invalid url");
+        assert_eq!(ApiError { status: 500, message: String::new() }.words("es", fallback()), fallback());
+    }
+
+    #[test]
+    fn known_failures_get_their_own_words() {
+        let k = |status, detail: &str| error_key(status, detail, "");
+        assert_eq!(k(409, "playlist limit reached (500)"), Some(Known { key: "apiError.playlistLimit", n: Some(500) }));
+        assert_eq!(k(409, "this import can't be retried — paste the list again").map(|k| k.key), Some("apiError.cantRetry"));
+        assert_eq!(k(409, "Job is not active (status=done).").map(|k| k.key), Some("apiError.conflict"));
+        assert_eq!(k(429, "too many requests").map(|k| k.key), Some("apiError.tooMany"));
+        assert_eq!(k(502, "").map(|k| k.key), Some("apiError.server"));
+        assert_eq!(k(400, "invalid url"), None);
+        // a reason goes before the status
+        assert_eq!(error_key(422, "That isn't music", "not_music").map(|k| k.key), Some("capture.notMusic"));
+        let limit = answer_error(StatusCode::CONFLICT, r#"{"detail": "playlist limit reached (50)"}"#);
+        assert_eq!(limit.says("es"), "Ya tienes el máximo de 50 playlists");
+        assert_eq!(limit.says("en"), t_en("apiError.playlistLimit").replace("{n}", "50"));
+        assert_eq!(ApiError { status: 0, message: "connection refused".into() }.says("es"), "No hay conexión con el servidor");
+        assert_eq!(answer_error(StatusCode::BAD_REQUEST, r#"{"detail": "invalid url"}"#).says("es"), "invalid url");
+    }
+
+    #[test]
+    fn job_events_by_their_reason() {
+        assert_eq!(event_says("es", "not_music", "not music"), "No parece música: solo se puede descargar como archivo.");
+        assert_eq!(event_says("es", "", "boom"), "boom");
+        assert_eq!(event_says("es", "later_code", "boom"), "boom");
+    }
+
+    fn t_en(key: &str) -> String {
+        crate::i18n::t("en", key, &[])
+    }
+
+    #[test]
+    fn a_reason_is_read_in_the_detail_or_beside_it() {
+        let inside = answer_error(StatusCode::BAD_REQUEST, r#"{"detail": {"reason": "some_code", "message": "Something in English"}}"#);
+        assert_eq!((inside.reason().as_str(), inside.detail_text().as_str()), ("some_code", "Something in English"));
+        let beside = answer_error(StatusCode::BAD_REQUEST, r#"{"detail": "Something in English", "reason": "some_code"}"#);
+        assert_eq!((beside.reason().as_str(), beside.detail_text().as_str()), ("some_code", "Something in English"));
+        // an unknown reason falls back to what the server said
+        assert_eq!(beside.says("es"), "Something in English");
+        let plain = answer_error(StatusCode::BAD_REQUEST, r#"{"detail": "mfa_required"}"#);
+        assert_eq!((plain.reason().as_str(), plain.detail()), ("", "mfa_required"));
     }
 }

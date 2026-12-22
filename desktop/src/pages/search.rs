@@ -719,7 +719,7 @@ impl App {
                 }
                 Ok(_) => app.video_failed(&id, String::new()),
                 Err(e) => {
-                    let error = e.words(app.t("track.downloadFailed"));
+                    let error = e.words(&app.lang(), app.t("track.downloadFailed"));
                     app.video_failed(&id, error.clone());
                     app.toast_error(&error);
                     if e.offline() || e.unavailable() {

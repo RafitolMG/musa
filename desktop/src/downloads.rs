@@ -143,7 +143,7 @@ impl App {
                     app.poll_jobs();
                 }
                 Err(e) => {
-                    let error = e.words(app.t("track.downloadFailed"));
+                    let error = e.words(&app.lang(), app.t("track.downloadFailed"));
                     app.set_dl(&id, Dl { phase: 3, error: error.clone(), ..Default::default() });
                     app.toast_error(&error);
                     if e.offline() || e.unavailable() {

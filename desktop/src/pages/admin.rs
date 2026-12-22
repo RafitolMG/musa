@@ -273,7 +273,7 @@ impl App {
                         app.admin_reload();
                     }
                     Err(e) => {
-                        app.toast_error(&e.message);
+                        app.toast_error(&app.error_text(&e));
                         app.admin_render();
                     }
                 }
@@ -303,7 +303,7 @@ impl App {
                         app.admin_reload();
                     }
                     Err(e) => {
-                        app.toast_error(&e.message);
+                        app.toast_error(&app.error_text(&e));
                         app.admin_render();
                     }
                 }
@@ -400,7 +400,7 @@ impl App {
                         "system" => s.system = serde_json::from_value(v).ok(),
                         _ => s.overview = serde_json::from_value(v).ok(),
                     },
-                    Err(e) => s.error = e.message,
+                    Err(e) => s.error = app.error_text(&e),
                 }
             }
             if tab == "jobs" {

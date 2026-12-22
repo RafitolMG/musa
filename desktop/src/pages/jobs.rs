@@ -260,7 +260,7 @@ impl App {
         if kind == "retry" && e.status == 409 && e.message.contains("already retried") {
             return;
         }
-        self.toast_error(&e.message);
+        self.toast_error(&self.error_text(e));
     }
 
     /// The live state of a job, for the admin's rows.
