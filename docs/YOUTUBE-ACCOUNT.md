@@ -139,7 +139,15 @@ and the Google client lists that HomeAuth's own redirect URI,
 
 **Linking.** The client asks `POST /api/youtube/link` where to go, and opens
 it: HomeAuth's page,
-`<HOMEAUTH_PUBLIC_URL>/connect/google?app=<MUSA's name in HomeAuth>&return=<back>`.
+`<HOMEAUTH_PUBLIC_URL>/connect/google?app=<MUSA's name in HomeAuth>&return=<back>&user=<user id>`.
+
+- That browser may be signed in to HomeAuth as someone else (the phone's
+  browser, a Custom Tab or Safari view keeps whatever session it had). `user`
+  is the MUSA user's id, which is their HomeAuth id: for any other session
+  HomeAuth links nothing, says whose session it is and offers to sign out and
+  come back. «Gestionar cuenta» opens `<account_url>?user=<user id>` for the
+  same reason. Only a guard against mixing accounts up: HomeAuth's session
+  still decides who acts, and HomeAuth builds without it ignore the parameter.
 
 - HomeAuth asks the user to sign in if they aren't, says what MUSA wants
   ("leer tus suscripciones y tus «me gusta» de YouTube") and, on **Continuar
@@ -314,7 +322,7 @@ All take the session cookie, except the return page.
 
 Body `{"return": "web" | "app", "lang": "es" | "en"}` (`web` when left out;
 `lang` optional) →
-`{"url": "https://auth.rafitolmg.dev/connect/google?app=musa&return=…"}`.
+`{"url": "https://auth.rafitolmg.dev/connect/google?app=musa&return=…&user=…"}`.
 
 - `web`: the web app navigates its own tab there; it comes back to
   `/videos?google=…`.
