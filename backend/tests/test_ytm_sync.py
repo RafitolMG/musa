@@ -3,7 +3,7 @@ admin endpoints around it."""
 import pytest
 from fastapi import HTTPException
 
-from src import db, ytm_sync
+from src import db, youtube_account, ytm_sync
 from src.api import routes
 from src.auth import CurrentUser
 
@@ -195,9 +195,10 @@ def test_account_playlists_point_at_the_copy_already_imported(monkeypatch):
 ])
 def test_only_the_admin_reads_the_server_accounts_own_lists(url):
     member = CurrentUser(session_id="s", user_id="u-member", username="m", role=db.ROLE_USER)
-    with pytest.raises(HTTPException) as e:
+    # A 400 with this reason, through the app's handler.
+    with pytest.raises(youtube_account.PlaylistUnreadable) as e:
         routes.start_playlist_download(routes.PlaylistDownloadRequest(url=url), user=member, _rl=member)
-    assert e.value.status_code == 400
+    assert e.value.reason == "account_list"
 
 
 def test_importing_the_same_playlist_again_adds_to_the_first_copy(monkeypatch, tmp_path):

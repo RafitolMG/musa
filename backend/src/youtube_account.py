@@ -613,7 +613,13 @@ GOOGLE_DOWN = "YouTube didn't answer while reading that list. Try again in a whi
 
 
 class PlaylistUnreadable(Exception):
-    """The list can't be read, for a reason the user should be told."""
+    """The list can't be read, for a reason the user should be told. `reason`
+    is a code the apps put in the user's language; the English text is for
+    the ones from before it."""
+
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass
@@ -734,18 +740,18 @@ async def _listing(user_id: str, link: dict, list_id: str) -> Listing:
         except google.GoogleError as e:
             if isinstance(e, Revoked) or e.status not in (403, 404):
                 raise
-            raise PlaylistUnreadable(NOT_YOURS) from e
+            raise PlaylistUnreadable(NOT_YOURS, "private_not_yours") from e
         return Listing(_playlist(snippet.get("title"), snippet.get("description"), snippet.get("channelTitle"),
                                  _thumb(snippet), tracks), linked=True)
     except Revoked as e:
         await _mark_revoked(user_id, link, e)
         if list_id == LIKED:
-            raise PlaylistUnreadable(RELINK) from e
+            raise PlaylistUnreadable(RELINK, "relink") from e
         return Listing()
     except google.GoogleError as e:
         log.warning("listing %s for %s: %s", list_id, user_id, _describe(e))
         if list_id == LIKED:
-            raise PlaylistUnreadable(GOOGLE_DOWN) from e
+            raise PlaylistUnreadable(GOOGLE_DOWN, "google_down") from e
         return Listing(linked=True)  # yt-dlp may still read it
 
 
