@@ -40,7 +40,7 @@ import { notePreviewLoading, warmPreviews } from './previewWarm'
 import { keepPreview, onPreviewKept } from './previewKeep'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
-import { getPlayContext, restorePlayContext, setPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
+import { getPlayContext, restorePlayContext, setPlayContext, setPlayingDevice, setSentPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
 import { mergeContinuation } from './continuation'
 import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
 import { afterLoadError, ResumeGuard } from './resumeGuard'
@@ -1400,11 +1400,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void) {
+  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void, onOk?: () => void) {
     const to = remoteRef.current
     if (!to) return
     void connect.command(to.id, action, arg).then((a) => {
-      if (a.ok) return
+      if (a.ok) return onOk?.()
       // Gone without a word (the server holds it a few seconds in case it
       // comes back): what was asked for plays here instead.
       if (a.error === 'offline' && orElse) return orElse()
@@ -1448,10 +1448,16 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (q.length === 0) return
       const fit = fitQueue(q, Math.max(0, Math.min(startAt, q.length - 1)))
       const context = contextOut(ctx)
-      remoteSend('load', { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}), ...(context ? { context } : {}) }, () => {
-        setPlayContext(ctx)
-        localActions.play(q, startAt)
-      })
+      const to = remoteRef.current?.id ?? null
+      remoteSend(
+        'load',
+        { queue: fit.queue, start: fit.start, ...(ctx?.label ? { label: ctx.label } : {}), ...(context ? { context } : {}) },
+        () => {
+          setPlayContext(ctx)
+          localActions.play(q, startAt)
+        },
+        () => setSentPlayContext(to, ctx),
+      )
     },
     // Never a toggle on the wire: late or twice, it mustn't flip back.
     togglePlay: () => remoteSend(remoteState?.playing ? 'pause' : 'play'),
@@ -1720,6 +1726,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (x.role === 'source') {
       window.clearTimeout(x.timer)
       x.switching = true
+      // This queue plays on the device the switch makes active.
+      setSentPlayContext(null, getPlayContext())
       window.setTimeout(() => {
         if (xferRef.current !== x) return
         xferRef.current = null
@@ -1817,6 +1825,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (!x.switching) {
         window.clearTimeout(x.timer)
         xferRef.current = null
+        setSentPlayContext(active.device, getPlayContext())
         pause()
         startListen()
       }
@@ -2214,6 +2223,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     setNowPlaying(shown ? nowPlayingKey(shown.video_id, shown.codec, shown.bitrate) : null, value.isPlaying)
   }, [shown, value.isPlaying])
+  const playingOn = cx.active.device === cx.device ? 'here' : (remote?.id ?? null)
+  useLayoutEffect(() => setPlayingDevice(playingOn), [playingOn])
 
   /** Load `url` again where the song was. */
   const reloadAt = (url: string, at: number, play: boolean) => {

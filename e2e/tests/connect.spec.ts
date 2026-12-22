@@ -5,6 +5,7 @@ import {
   expect,
   expectAudible,
   expectNowPlaying,
+  nowPlaying,
   playerBar,
   seedPlaylist,
   seekNearEnd,
@@ -149,6 +150,16 @@ test('a list played on the controller plays on the device that plays', async ({ 
   expect((await audioState(page)).src).toContain(`/api/track/${first.id}/stream`)
   await expectNowPlaying(other, first.title)
   expect((await audioState(other)).src).toBe('')
+  // The page knows its list plays over there.
+  await expect(other.getByRole('main').getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
+
+  // Where it came from went along: "Playing from" there links to the list.
+  await playerBar(page).open.click()
+  const np = nowPlaying(page)
+  await expect(np.root.getByText('Playing from')).toBeVisible()
+  await np.root.getByRole('link', { name: gym.name }).click()
+  await expect(page).toHaveURL(/\/playlists\/pl-gym$/)
+  await expect(page.getByRole('main').getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
 
   // Its queue is over there.
   await playerBar(other).queueButton.click()

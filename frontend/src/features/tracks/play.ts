@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom'
 import type { LibraryItem } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { nowPlayingKey, useNowPlayingState } from '@/features/player/nowPlayingStore'
-import { setPlayContext, usePlayContext, type PlayContext } from '@/features/player/playContext'
+import { setPlayContext, useShownPlayContext, type PlayContext } from '@/features/player/playContext'
 import { useT } from '@/shared/i18n'
 import { totalDuration } from '@/shared/ui/EntityHeader'
 
@@ -30,7 +30,7 @@ export function usePlayFrom() {
  *  playing? Matches on the play context and on the loaded track. */
 export function useCollectionPlayback(items: LibraryItem[]) {
   const np = useNowPlayingState()
-  const ctx = usePlayContext()
+  const ctx = useShownPlayContext()
   const here = useLocation()
   const keys = useMemo(() => new Set(items.map((i) => nowPlayingKey(i.video_id, i.codec, i.bitrate))), [items])
   const isCurrent = !!np.key && keys.has(np.key) && ctx?.to === `${here.pathname}${here.search}`
