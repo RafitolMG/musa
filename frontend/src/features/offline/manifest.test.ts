@@ -25,6 +25,7 @@ import {
   misnamed,
   parseManifest,
   pruneMissing,
+  refreshFacts,
   refreshedCoverRel,
   saveable,
   serverRefused,
@@ -331,6 +332,26 @@ test('a saved list follows its list: songs taken out leave it, and the files onl
   assert.equal(out.changed, true)
   assert.deepEqual(out.files.sort(), ['offline/a.jpg', audioRel('a', 'mp3', '320')])
   assert.deepEqual(m.tracks.map(keyOf), ['b', 'c', 'd'].map((v) => trackKey(v, 'mp3', '320')))
+})
+
+test('a saved song takes what the server says about it now', () => {
+  const m: Manifest = {
+    tracks: [entry('a', ['k'], { artist: 'Wrong', album: null }), entry('b', ['k'], { title: 'B', release_year: 2001 })],
+    playlists: { k: { name: 'K' } },
+  }
+  const row = { video_id: 'a', codec: 'mp3', bitrate: '320', title: 'A', artist: 'Right', album: 'Album', album_artist: 'Right', release_year: 2020, duration_sec: 200 }
+  // b's row leaves its year out: the saved one stays.
+  assert.equal(refreshFacts(m, [row, { video_id: 'b', codec: 'mp3', bitrate: '320', title: 'B' }]), true)
+  assert.deepEqual(
+    m.tracks.map((e) => [e.title, e.artist, e.album, e.album_artist, e.release_year, e.duration_sec]),
+    [
+      ['A', 'Right', 'Album', 'Right', 2020, 200],
+      ['B', null, undefined, undefined, 2001, null],
+    ],
+  )
+  assert.equal(refreshFacts(m, [row]), false)
+  // Another copy of the song (another codec) is another row.
+  assert.equal(refreshFacts(m, [{ ...row, codec: 'flac', artist: 'X' }]), false)
 })
 
 test('a list never saved, or another account\'s, is not touched by following one', () => {

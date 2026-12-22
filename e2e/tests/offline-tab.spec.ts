@@ -124,13 +124,16 @@ test('the now-playing cover survives the saved cover being swapped for a bigger 
   await expect.poll(() => art.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1280)
 })
 
-/** The cover files of the songs saved on the phone, by video id. */
-function trackCovers(fake: NativeFake): Map<string, string | null> {
+type SavedTrack = { video_id: string; artist: string | null; coverFile: string | null; playlistIds: string[] }
+
+/** The songs in the manifest on disk. */
+function savedTracks(fake: NativeFake): SavedTrack[] {
   const f = fake.files.get('offline/manifest.json')
-  if (!f) return new Map()
-  const { tracks } = JSON.parse(f.data.toString('utf8')) as { tracks: { video_id: string; coverFile: string | null }[] }
-  return new Map(tracks.map((e) => [e.video_id, e.coverFile]))
+  return f ? (JSON.parse(f.data.toString('utf8')) as { tracks: SavedTrack[] }).tracks : []
 }
+
+/** The cover files of the songs saved on the phone, by video id. */
+const trackCovers = (fake: NativeFake) => new Map(savedTracks(fake).map((e) => [e.video_id, e.coverFile]))
 
 test('a song saved while Google refuses its art gets the biggest frame instead', async ({ page }) => {
   const fake = await fakeNative(page)
@@ -167,6 +170,24 @@ test('a song saved with no cover gets one on a later start', async ({ page }) =>
   for (const img of await rows(page).locator('.cover img').all()) {
     await expect(img).toHaveAttribute('src', /\/_capacitor_file_\/offline\//)
   }
+})
+
+test('a saved song takes what the server says about it now', async ({ page }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  const id = seedPlaylist('gym').track_ids[0]
+  // The artist corrected on the server since.
+  await page.route(/\/api\/playlists\/pl-gym$/, async (route) => {
+    const res = await route.fetch()
+    const body = await res.json()
+    for (const t of body.tracks) if (t.video_id === id) t.artist = 'Corrected Artist'
+    await route.fulfill({ response: res, json: body })
+  })
+  await page.goto('/playlists/pl-gym')
+  await expect.poll(() => savedTracks(fake).find((e) => e.video_id === id)?.artist, { timeout: 15_000 }).toBe('Corrected Artist')
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(trackRow(page, byId(id).title)).toContainText('Corrected Artist')
 })
 
 test('a song saved on the phone keeps its album', async ({ page }) => {

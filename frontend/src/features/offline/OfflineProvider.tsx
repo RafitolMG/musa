@@ -47,6 +47,7 @@ import {
   otherBytes as othersSize,
   otherKeys,
   pruneMissing,
+  refreshFacts,
   refreshedCoverRel,
   saveable,
   serverRefused,
@@ -96,8 +97,8 @@ type OfflineCtx = {
   ) => Promise<DownloadResult>
   removePlaylist: (playlistId: string) => Promise<void>
   /** Keep a saved playlist as its list is now (see mirrorCollection): name,
-   *  order, without the songs taken out of it, and with its cover as `cover`
-   *  says. Nothing when it isn't saved. */
+   *  order, without the songs taken out of it, what the rows say about its
+   *  songs, and with its cover as `cover` says. Nothing when it isn't saved. */
   mirror: (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[], cover?: string | null) => Promise<void>
   /** Remove every download of the signed-in account. */
   removeAll: () => Promise<void>
@@ -475,10 +476,12 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
               e.bitrate === t.bitrate,
           )
           if (existing) {
-            // Already on disk (another playlist pulled it in) — just ref it.
+            // Already on disk (another playlist pulled it in) — just ref it,
+            // with what the server says about the song now.
             if (!existing.playlistIds.includes(key)) {
               existing.playlistIds.push(key)
             }
+            refreshFacts(manifestRef.current, [t])
             // Saved with no cover: saving it again is another try.
             if (!existing.coverFile) {
               const file = refreshedCoverRel(t.video_id, Date.now())
@@ -596,9 +599,13 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       await runExclusive(async () => {
         const user = uidRef.current
         if (!supported || !user) return
-        const keys = saveable(tracks).map((t) => trackKey(t.video_id, t.codec, t.bitrate))
-        const { changed, files } = mirrorCollection(manifestRef.current, collectionKey(user, playlistId), playlistName, keys)
-        if (!changed) return
+        const rows = saveable(tracks)
+        const keys = rows.map((t) => trackKey(t.video_id, t.codec, t.bitrate))
+        const key = collectionKey(user, playlistId)
+        const { changed, files } = mirrorCollection(manifestRef.current, key, playlistName, keys)
+        // Only a copy still saved: the songs it holds are what the rows are for.
+        const facts = !!manifestRef.current.playlists[key] && refreshFacts(manifestRef.current, rows)
+        if (!changed && !facts) return
         publish()
         // Files first, as when removing a playlist.
         await storage.deleteFiles(files)

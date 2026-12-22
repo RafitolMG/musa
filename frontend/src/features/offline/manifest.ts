@@ -326,6 +326,41 @@ export function mirrorCollection(m: Manifest, key: string, name: string, keys: s
   return { changed: true, files: [...onlyTheirs(gone, m.tracks), ...unusedListCovers(m, [meta.coverFile])] }
 }
 
+/** What a song's row from the server says about it. A field left out isn't
+ *  known there, and stays as saved. */
+export type TrackFacts = {
+  video_id: string
+  codec: string
+  bitrate: string
+  title?: string | null
+  artist?: string | null
+  album?: string | null
+  album_artist?: string | null
+  release_year?: number | null
+  duration_sec?: number | null
+}
+
+const FACTS = ['title', 'artist', 'album', 'album_artist', 'release_year', 'duration_sec'] as const
+
+/** Bring what the saved songs say (title, artist, album, its artist, year and
+ *  length) in line with the rows the server gives now: an artist corrected,
+ *  an album filled in later. Returns whether anything changed. */
+export function refreshFacts(m: Manifest, rows: readonly TrackFacts[]): boolean {
+  const byKey = new Map(rows.map((r) => [trackKey(r.video_id, r.codec, r.bitrate), r]))
+  let changed = false
+  for (const e of m.tracks) {
+    const r = byKey.get(trackKey(e.video_id, e.codec, e.bitrate))
+    if (!r) continue
+    for (const f of FACTS) {
+      const v = r[f]
+      if (v === undefined || e[f] === v) continue
+      ;(e as Record<(typeof FACTS)[number], unknown>)[f] = v
+      changed = true
+    }
+  }
+  return changed
+}
+
 // ── A playlist's own cover ───────────────────────────────────────────────────
 
 /** Whether a saved playlist's cover has to change to `url`, its own cover as
