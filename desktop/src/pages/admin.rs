@@ -148,7 +148,9 @@ pub struct AdminState {
 }
 
 const MAINT: [(&str, &str); 3] = [
-    ("/api/admin/tracks/backfill-metadata?only_missing=true&overwrite_artist=true", "admin.backfill"),
+    // as the web: the artists tidied or fetched again aren't put back as the
+    // file's tags have them
+    ("/api/admin/tracks/backfill-metadata?only_missing=true", "admin.backfill"),
     ("/api/admin/tracks/normalize-artists", "admin.tidyArtists"),
     ("/api/admin/tracks/refetch-artists", "admin.refetchArtists"),
 ];
@@ -639,6 +641,12 @@ mod tests {
         assert!(!outdated(&device(Some("desktop"), None), &latest));
         assert!(!outdated(&device(None, Some("1.0.0")), &latest));
         assert!(!outdated(&device(Some("desktop"), Some("1.0.0")), &Latest::default()));
+    }
+
+    #[test]
+    fn backfill_leaves_the_artists_alone() {
+        assert!(MAINT.iter().all(|(path, _)| !path.contains("overwrite_artist")));
+        assert!(MAINT[0].0.contains("only_missing=true"));
     }
 
     #[test]
