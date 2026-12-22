@@ -42,6 +42,7 @@ import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
 import { getPlayContext, restorePlayContext, setPlayContext, setPlayingDevice, setSentPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
 import { mergeContinuation } from './continuation'
+import { keptListens, keptPlays, sendLater } from './statsOutbox'
 import { readQueuePos, restoreQueue, resumePoint, trackKey } from './restore'
 import { afterLoadError, ResumeGuard } from './resumeGuard'
 import {
@@ -442,16 +443,18 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   }
 
   function sendListen(videoId: string, sec: number, dur: number | null, outcome: ListenOutcome, agoSec?: number) {
-    void api
-      .recordListen({
-        video_id: videoId,
-        listened_sec: Math.round(sec),
-        duration_sec: dur,
-        outcome,
-        session_id: sessionRef.current.id,
-        ago_sec: agoSec,
-      })
-      .catch(() => {})
+    const body = {
+      video_id: videoId,
+      listened_sec: Math.round(sec),
+      duration_sec: dur,
+      outcome,
+      session_id: sessionRef.current.id,
+    }
+    const user = userIdRef.current
+    void api.recordListen({ ...body, ago_sec: agoSec }).catch((e: unknown) => {
+      // Kept to go out with the network: what's heard offline counts too.
+      if (user && sendLater(e)) keptListens.add(user, body, Date.now() - (agoSec ?? 0) * 1000)
+    })
   }
 
   /** On every timeupdate: add what played since the last one. */
@@ -649,19 +652,18 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
       if (!track.no_keep) keptRef.current = { gen, videoId: track.video_id, accepted: keepPreview(track.video_id) }
       return
     }
+    const key = { video_id: track.video_id, codec: track.codec, bitrate: track.bitrate }
+    const user = userIdRef.current
     void api
-      .recordPlay({
-        video_id: track.video_id,
-        codec: track.codec,
-        bitrate: track.bitrate,
-      })
+      .recordPlay(key)
       .then(() => {
         // Daily mixes are deliberately not refreshed per play: they are a
         // day's lineup, and rebuilding one every track cost a heavy request.
         queryClient.invalidateQueries({ queryKey: ['recent'] })
       })
-      .catch(() => {
-        /* losing a play event is harmless */
+      .catch((e: unknown) => {
+        // Kept to go out with the network, dated when it was heard.
+        if (user && sendLater(e)) keptPlays.add(user, key)
       })
   }
 

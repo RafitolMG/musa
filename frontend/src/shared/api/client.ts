@@ -560,7 +560,13 @@ export const api = {
   },
 
   // ── browse: play history, explore, daily mixes ──
-  recordPlay: (key: { video_id: string; codec: string; bitrate: string }) =>
+  recordPlay: (key: {
+    video_id: string
+    codec: string
+    bitrate: string
+    /** For a play sent late: how long ago it was heard. */
+    ago_sec?: number
+  }) =>
     json<{ ok: true }>('/api/track/play', {
       method: 'POST',
       body: JSON.stringify(key),
