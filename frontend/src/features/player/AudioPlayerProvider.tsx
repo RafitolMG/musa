@@ -976,7 +976,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // Signed out, by hand or because the session expired (a 401): pause and
   // keep the queue and where it was, so signing in again picks it up. Another
   // account signing in on this device gets none of it.
-  const { user } = useAuth()
+  const { user, confirm: confirmSession } = useAuth()
   const userId = user?.user_id ?? null
   userIdRef.current = userId
   useEffect(() => {
@@ -1497,11 +1497,11 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     if (userId) connect.start()
   }, [userId])
   useEffect(() => {
-    connect.onAuthLost = () => void sessionAlive()
+    connect.onAuthLost = () => void sessionAlive(confirmSession)
     return () => {
       connect.onAuthLost = null
     }
-  }, [])
+  }, [confirmSession])
 
   /** Another device or tab plays now: stop here, as a tab does when another
    *  takes over. What was heard is a listen of its own. */
@@ -2292,7 +2292,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const el = audioRef.current
     if (fromServer && el && navigator.onLine !== false) {
       const src = el.currentSrc
-      void sessionAlive().then((alive) => {
+      void sessionAlive(confirmSession).then((alive) => {
         const now = currentRef.current
         if (!alive || !userIdRef.current || !now || trackKey(now) !== trackKey(cur) || el.currentSrc !== src) return
         failedForGood(cur, at)
@@ -2561,11 +2561,13 @@ function serverReachable(): Promise<boolean> {
   )
 }
 
-/** Is the session still good? A 401 here signs out, as any API call's would. */
-function sessionAlive(): Promise<boolean> {
-  return withTimeout(api.whoami(), CHECK_TIMEOUT_MS).then(
+/** Is the session still good, and still this account's? A 401 signs out, as
+ *  any API call's would, and another account is a change of account (see
+ *  AuthProvider's confirm). No answer counts as good. */
+function sessionAlive(confirm: () => Promise<boolean | null>): Promise<boolean> {
+  return withTimeout(confirm(), CHECK_TIMEOUT_MS).then(
+    (same) => same !== false,
     () => true,
-    (e) => !(e instanceof ApiError && e.status === 401),
   )
 }
 

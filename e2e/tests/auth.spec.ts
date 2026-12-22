@@ -382,3 +382,33 @@ test('a sign-out made with no connection reaches the server once it is back', as
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await expect.poll(() => sessionCookie(page)).toBe(false)
 })
+
+test('another tab signing out, then in as someone else, is followed here', async ({ page, context }) => {
+  await login(page, 'rafa')
+  await page.goto('/playlists/pl-gym')
+  await expect(page.getByRole('heading', { name: 'Gym Rotation', level: 1 })).toBeVisible()
+
+  const other = await context.newPage()
+  await other.goto('/')
+  await expect(greeting(other, USERS.rafa.first)).toBeVisible()
+  await (await openProfileMenu(other)).getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(other).toHaveURL(/\/login$/)
+  await expect(page).toHaveURL(/\/login$/)
+
+  await fillLogin(other, 'lola', USERS.lola.password)
+  await expect(greeting(other, USERS.lola.first)).toBeVisible()
+  // Rafa's playlist was his: lola's home instead.
+  await expect(page).toHaveURL(/\/$/)
+  await expect(greeting(page, USERS.lola.first)).toBeVisible()
+})
+
+test('back in front, a session that ended meanwhile goes to the login', async ({ page, context }) => {
+  await login(page, 'rafa')
+  await page.route('**/api/artists/images**', (route) => route.abort())
+  await context.clearCookies()
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(page).toHaveURL(/\/login$/)
+})
