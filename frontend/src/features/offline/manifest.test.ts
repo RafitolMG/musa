@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   adoptRenamed,
+  albumCopy,
+  albumCopyIds,
   applyListCovers,
   audioRel,
   brokenCopy,
@@ -556,4 +558,28 @@ test('the downloads from before accounts keep their playlist cover when claimed'
   const m: Manifest = { tracks: [entry('a', ['gym'])], playlists: { gym: { name: 'Gym', coverUrl: COVER, coverFile: file } } }
   claimUnowned(m, 'u')
   assert.deepEqual(m.playlists[collectionKey('u', 'gym')], { name: 'Gym', user: 'u', id: 'gym', coverUrl: COVER, coverFile: file })
+})
+
+test("an album's copy is found by its title and first artist, or by its YouTube Music id", () => {
+  assert.deepEqual(albumCopyIds(' Midnight Interstate ', 'Neon Rider'), ['album:midnight interstate|neon rider'])
+  // YouTube Music credits two: the first is what the copy goes by, and the
+  // name copies were saved under before still counts.
+  assert.deepEqual(albumCopyIds('Midnight Interstate', 'Neon Rider, Guest'), [
+    'album:midnight interstate|neon rider',
+    'album:midnight interstate|neon rider, guest',
+  ])
+  const k = (id: string) => collectionKey('u', id)
+  const m: Manifest = {
+    tracks: [],
+    playlists: {
+      [k('album:a|x, y')]: { name: 'A', user: 'u', id: 'album:a|x, y' },
+      [k('album:b|z')]: { name: 'B', user: 'u', id: 'album:b|z', ytmId: 'MPREb_b' },
+      [collectionKey('v', 'album:c|z')]: { name: 'C', user: 'v', id: 'album:c|z', ytmId: 'MPREb_c' },
+    },
+  }
+  assert.equal(albumCopy(m, 'u', albumCopyIds('A', 'X, Y')), 'album:a|x, y')
+  assert.equal(albumCopy(m, 'u', albumCopyIds('', null), 'MPREb_b'), 'album:b|z')
+  // Another account's copy isn't this one's.
+  assert.equal(albumCopy(m, 'u', [], 'MPREb_c'), null)
+  assert.equal(albumCopy(m, 'u', albumCopyIds('Nope', 'X')), null)
 })

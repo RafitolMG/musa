@@ -58,6 +58,9 @@ export type CollectionMeta = {
   coverUrl?: string | null
   /** Where that cover is saved; null when the server had no such file. */
   coverFile?: string | null
+  /** An album's id on YouTube Music, for finding its copy from /albums/:id,
+   *  where neither its title nor its artist is known with no connection. */
+  ytmId?: string
   /** Saved whole: every song of the list was saved the last time it was asked
    *  for, so the songs added to it later are saved too. False after a save
    *  that left some out; missing on the copies saved before this was kept. */
@@ -165,6 +168,26 @@ export function collectionKey(user: string, id: string): string {
  *  album, whose ids are `liked` and `album:<key>`. */
 export function isPlaylist(id: string): boolean {
   return id !== 'liked' && !id.startsWith('album:')
+}
+
+/** The ids an album's copy can be under, the one a new copy takes first:
+ *  `album:<title>|<first artist>`, the same from the library's album page
+ *  and from YouTube Music's, which may credit more artists; then all of them,
+ *  as the copies saved before were named. Lowercase and trimmed, as albumKey
+ *  in libraryAlbums. */
+export function albumCopyIds(title: string, artist: string | null | undefined): string[] {
+  const norm = (s: string) => s.trim().toLowerCase()
+  const first = norm((artist ?? '').split(',')[0])
+  return [...new Set([`album:${norm(title)}|${first}`, `album:${norm(title)}|${norm(artist ?? '')}`])]
+}
+
+/** The id `user` saved this album under: the first of `ids` saved, else the
+ *  copy saved with its YouTube Music id (`ytmId`). Null when there is none. */
+export function albumCopy(m: Manifest, user: string, ids: string[], ytmId?: string | null): string | null {
+  const mine = Object.values(m.playlists).filter((c) => c.user === user && c.id)
+  const byId = ids.find((id) => mine.some((c) => c.id === id))
+  if (byId) return byId
+  return (ytmId && mine.find((c) => c.ytmId === ytmId && !isPlaylist(c.id!))?.id) || null
 }
 
 export function hasUnowned(m: Manifest): boolean {

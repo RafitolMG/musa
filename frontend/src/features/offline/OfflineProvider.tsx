@@ -34,6 +34,7 @@ import { syncDue, syncLists } from './listSync'
 import { offlineIndex } from './offlineIndex'
 import {
   adoptRenamed,
+  albumCopy,
   applyListCovers,
   basename,
   claimUnowned,
@@ -78,6 +79,8 @@ export type SaveOptions = {
    *  can't save now waits for another time, and the copy stays one saved
    *  whole. */
   background?: boolean
+  /** An album's id on YouTube Music (see CollectionMeta.ytmId). */
+  ytmId?: string | null
 }
 
 type OfflineCtx = {
@@ -122,6 +125,12 @@ type OfflineCtx = {
   offlineTracksFor: (playlistId: string) => PlaylistTrackRow[]
   /** Saved name of a downloaded playlist, or null. */
   playlistName: (playlistId: string) => string | null
+  /** The id an album's copy is saved under (see albumCopy in manifest), or
+   *  null when it isn't saved. */
+  albumCopy: (ids: string[], ytmId?: string | null) => string | null
+  /** Record an album copy's YouTube Music id, so it's found from that page
+   *  with no connection. */
+  noteAlbumId: (id: string, ytmId: string) => Promise<void>
   /** The playlist's own cover saved on the device, or null. With `from`, only
    *  if it was saved from that URL: the list may have another one by now. */
   savedCover: (playlistId: string, from?: string | null) => string | null
@@ -440,6 +449,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       // Saving again keeps the cover saved before.
       const was = manifestRef.current.playlists[key]
       manifestRef.current.playlists[key] = { ...was, name: playlistName, user, id: playlistId, order }
+      if (opts.ytmId) manifestRef.current.playlists[key].ytmId = opts.ytmId
       const added = manifestRef.current.tracks.length
       setActive((a) => ({ ...a, [key]: { done: 0, total: real.length } }))
 
@@ -791,6 +801,22 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [uid],
   )
 
+  const albumCopyOf = useCallback(
+    (ids: string[], ytmId?: string | null): string | null => (uid ? albumCopy(manifestRef.current, uid, ids, ytmId) : null),
+    [uid],
+  )
+
+  const noteAlbumId = useCallback(
+    (id: string, ytmId: string) => runExclusive(async () => {
+      const user = uidRef.current
+      const meta = user ? manifestRef.current.playlists[collectionKey(user, id)] : undefined
+      if (!supported || !meta || meta.ytmId === ytmId) return
+      meta.ytmId = ytmId
+      await storage.writeManifest(manifestRef.current).catch(() => undefined)
+    }),
+    [supported, runExclusive],
+  )
+
   const savedCover = useCallback(
     (playlistId: string, from?: string | null): string | null => {
       const c = uid ? manifestRef.current.playlists[collectionKey(uid, playlistId)] : undefined
@@ -839,6 +865,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       savedTracks,
       offlineTracksFor,
       playlistName,
+      albumCopy: albumCopyOf,
+      noteAlbumId,
       savedCover,
       downloadedCollections,
       downloadedTracks,
@@ -862,6 +890,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       savedTracks,
       offlineTracksFor,
       playlistName,
+      albumCopyOf,
+      noteAlbumId,
       savedCover,
       downloadedCollections,
       downloadedTracks,

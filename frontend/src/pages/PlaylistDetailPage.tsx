@@ -6,6 +6,7 @@ import { API_BASE, ApiError, api } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { PlaylistDetail, PlaylistTrackRow, PlaylistVisibility } from '@/shared/api/types'
 import { useOffline } from '@/features/offline/OfflineProvider'
+import { OfflineCollection } from '@/features/offline/OfflineCollection'
 import { OfflineDownloadButton, useOfflineMirror } from '@/features/offline/OfflineDownloadButton'
 import { isPlaylist } from '@/features/offline/manifest'
 import { offlineIndex } from '@/features/offline/offlineIndex'
@@ -62,7 +63,9 @@ function PlaylistView({ id }: { id: string }) {
   if (!q.data) {
     // Offline: a downloaded playlist still opens from its on-device copy.
     const tracks = gone ? [] : off.offlineTracksFor(id)
-    if (tracks.length > 0) return <OfflinePlaylist id={id} name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />
+    if (tracks.length > 0) {
+      return <OfflineCollection id={id} name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} album={!isPlaylist(id) && id !== 'liked'} />
+    }
     return (
       <Notice tone="error" icon={<ListMusic className="size-6" />} title={t('common.loadError')} hint={q.error ? errorText(q.error) : undefined}>
         <ButtonLink to="/library">{t('nav.library')}</ButtonLink>
@@ -534,44 +537,6 @@ function exportJson(
       if (savesNatively()) toast({ message: t('playlist.exported', { where: t(SAVE_LOCATION) }), variant: 'success' })
     })
     .catch((e) => toast({ message: e instanceof Error ? e.message : t('common.error'), variant: 'err' }))
-}
-
-function OfflinePlaylist({ id, name, tracks }: { id: string; name: string; tracks: PlaylistTrackRow[] }) {
-  const t = useT()
-  const off = useOffline()
-  const navigate = useNavigate()
-  const playFrom = usePlayFrom()
-  const items = useMemo(() => tracks.map(playlistRowToLibrary), [tracks])
-  const pb = useCollectionPlayback(items)
-  const ctx = { label: name, kind: 'playlist' }
-  return (
-    <div>
-      <EntityHeader
-        accent="cool"
-        art={
-          <PlaylistArt
-            cover={off.savedCover(id)}
-            covers={collageCovers(tracks, localCover)}
-            size="lg"
-            eager
-            fallback={<Cover src={null} size="lg" />}
-          />
-        }
-        kicker={t('library.offline')}
-        title={name}
-        meta={[t('common.tracks', { n: tracks.length })]}
-        actions={
-          <CollectionActions
-            local={items}
-            external={[]}
-            ctx={ctx}
-            extra={<OfflineDownloadButton id={id} name={name} tracks={tracks} onRemoved={() => navigate('/library?tab=offline', { replace: true })} />}
-          />
-        }
-      />
-      <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, { ...ctx, to: pb.here })} />
-    </div>
-  )
 }
 
 const SOURCES: [RegExp, string][] = [

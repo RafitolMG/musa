@@ -45,12 +45,15 @@ export function OfflineDownloadButton({
   name,
   tracks,
   cover,
+  ytmId,
   onRemoved,
   mirror = false,
 }: {
   id: string
   name: string
   tracks: PlaylistTrackRow[]
+  /** An album's id on YouTube Music, kept with its copy. */
+  ytmId?: string | null
   /** The playlist's own cover as the server has it, saved with the songs.
    *  Undefined where there's none to be had: Liked Songs, albums, offline. */
   cover?: string | null
@@ -108,7 +111,7 @@ export function OfflineDownloadButton({
 
   const save = async () => {
     try {
-      const { failed, reason } = await off.downloadPlaylist(id, name, tracks, cover)
+      const { failed, reason } = await off.downloadPlaylist(id, name, tracks, cover, { ytmId })
       if (failed > 0) toast({ message: withReason(t, t('offline.notSaved', { n: failed }), reason), variant: 'err' })
     } catch (e) {
       const why = failureOf(e) ?? (navigator.onLine === false ? 'network' : null)

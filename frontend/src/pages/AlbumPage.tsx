@@ -1,4 +1,4 @@
-import { Fragment, useMemo } from 'react'
+import { Fragment, useEffect, useMemo } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Disc3, RotateCcw, Shuffle } from 'lucide-react'
@@ -6,7 +6,10 @@ import { ApiError, api } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { AlbumDetailResponse, CatalogItem, ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { albumKey, normalizeTitle } from '@/features/albums/libraryAlbums'
+import { albumCopyIds } from '@/features/offline/manifest'
+import { OfflineCollection } from '@/features/offline/OfflineCollection'
 import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
+import { useOffline } from '@/features/offline/OfflineProvider'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { DownloadManyButton } from '@/features/tracks/DownloadManyButton'
 import { useLibrary } from '@/features/tracks/likes'
@@ -52,7 +55,18 @@ export default function AlbumPage() {
     return (lib.data?.items ?? []).filter((x) => (x.album && albumKey(x.album) === k) || ids.has(x.video_id))
   }, [lib.data, title, findTitle, detail.data])
 
-  return <AlbumView detail={detail.data} loading={detail.isLoading} error={detail.error} owned={owned} byId={!!id} fallbackTitle={findTitle} fallbackArtist={findArtist} onRetry={() => detail.refetch()} />
+  return (
+    <AlbumView
+      detail={detail.data}
+      loading={detail.isLoading}
+      error={detail.error}
+      owned={owned}
+      routeId={id ?? null}
+      fallbackTitle={findTitle}
+      fallbackArtist={findArtist}
+      onRetry={() => detail.refetch()}
+    />
+  )
 }
 
 function AlbumView({
@@ -60,7 +74,7 @@ function AlbumView({
   loading,
   error,
   owned,
-  byId,
+  routeId,
   fallbackTitle,
   fallbackArtist,
   onRetry,
@@ -69,14 +83,17 @@ function AlbumView({
   loading: boolean
   error: Error | null
   owned: LibraryItem[]
-  byId: boolean
+  /** /albums/:id's id; null for /albums/find. */
+  routeId: string | null
   fallbackTitle: string
   fallbackArtist: string | null
   onRetry: () => void
 }) {
   const t = useT()
+  const off = useOffline()
   const player = usePlayerActions()
   const duration = useDurationText()
+  const byId = routeId !== null
 
   const remote = useMemo(() => detail?.tracks ?? [], [detail])
   const dbById = useMemo(() => new Map<string, CatalogItem>((detail?.db ?? []).map((d) => [d.video_id, d])), [detail])
@@ -135,9 +152,17 @@ function AlbumView({
   const list = useListPlay(queue, { label: title, kind: 'album' })
   // The same from the first render on: /albums/find goes by its URL, since the
   // edition it finds can be titled otherwise. The artist too, as titles repeat.
-  const offlineKey = byId
-    ? `album:${albumKey(title)}|${albumKey(album?.artist ?? '')}`
-    : `album:${albumKey(fallbackTitle)}|${albumKey(fallbackArtist ?? '')}`
+  // A copy saved from the other page of the same album is this one's too: by
+  // its first artist, or by its YouTube Music id, which is all /albums/:id
+  // knows with no connection.
+  const copyIds = byId ? albumCopyIds(title, album?.artist) : albumCopyIds(fallbackTitle, fallbackArtist)
+  const ytmId = album?.album_id ?? routeId
+  const saved = off.albumCopy(copyIds, ytmId)
+  const offlineKey = saved ?? copyIds[0]
+  useEffect(() => {
+    if (saved && album?.album_id) void off.noteAlbumId(saved, album.album_id).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved, album?.album_id])
 
   if (loading && owned.length === 0)
     return (
@@ -153,6 +178,14 @@ function AlbumView({
         <RowSkeletons count={10} />
       </>
     )
+
+  // No answer from the server: the copy on the device, when there is one,
+  // rather than library rows that may not play without a connection. Not for
+  // an album YouTube Music doesn't have, which the library rows stand for.
+  if (!loading && !detail && saved && (owned.length === 0 || !(error instanceof ApiError))) {
+    const tracks = off.offlineTracksFor(saved)
+    if (tracks.length > 0) return <OfflineCollection id={saved} name={off.playlistName(saved) ?? title} tracks={tracks} album />
+  }
 
   if (!loading && !detail && owned.length === 0)
     return <Notice tone="error" icon={<Disc3 className="size-6" />} title={t('common.notFound')} hint={error && !(error instanceof ApiError && error.status === 404) ? errorText(error) : undefined} />
@@ -194,7 +227,7 @@ function AlbumView({
             <IconButton label={t('common.shuffle')} size="lg" disabled={queue.length < 2} onClick={() => list.playAt(0, true)}>
               <Shuffle className="size-6" />
             </IconButton>
-            <OfflineDownloadButton id={offlineKey} name={title} tracks={playable.map((p, i) => libraryToPlaylistRow(p, i))} />
+            <OfflineDownloadButton id={offlineKey} name={title} ytmId={album?.album_id} tracks={playable.map((p, i) => libraryToPlaylistRow(p, i))} />
             <DownloadManyButton items={missing} label={owned.length > 0 ? t('entity.downloadMissing', { n: missing.length }) : undefined} />
           </>
         }

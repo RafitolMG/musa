@@ -354,6 +354,37 @@ test('the Offline tab sorts saved playlists and albums apart, with their saved c
   expect(await main(page).locator('section a img').count()).toBeGreaterThan(1)
 })
 
+test('a saved album opens with no connection from either of its pages, and is saved once', async ({ page }) => {
+  const fake = await fakeNative(page)
+  const album = world.albums.find((a) => a.title === 'Midnight Interstate')!
+  const songs = world.tracks.filter((t) => t.album === album.title && t.in_library).length
+  const find = `/albums/find?${new URLSearchParams({ title: album.title, artist: album.artist })}`
+  await saveOffline(page, find)
+  // YouTube Music's page of it credits one more artist.
+  await page.route(new RegExp(`/api/albums/${album.id}$`), async (route) => {
+    const res = await route.fetch()
+    const body = await res.json()
+    body.album.artist = `${album.artist}, Guest`
+    await route.fulfill({ response: res, json: body })
+  })
+  await page.goto(`/albums/${album.id}`)
+  await expect(page.getByRole('heading', { level: 1, name: album.title })).toBeVisible()
+  await expect(main(page).getByRole('button', { name: 'Remove offline copy' })).toBeVisible()
+  const saved = () => {
+    const { playlists } = JSON.parse(fake.files.get('offline/manifest.json')!.data.toString('utf8')) as { playlists: Record<string, { id: string }> }
+    return Object.values(playlists).filter((c) => c.id.startsWith('album:'))
+  }
+  expect(saved()).toHaveLength(1)
+
+  await fake.goOffline()
+  for (const path of [`/albums/${album.id}`, find]) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { level: 1, name: album.title })).toBeVisible()
+    await expect(rows(page)).toHaveCount(songs)
+    await expect(main(page).getByText('Not found')).toHaveCount(0)
+  }
+})
+
 // ── A playlist's own cover ───────────────────────────────────────────────────
 
 // 6×4 hot-pink PNG, as in playlists.spec.
