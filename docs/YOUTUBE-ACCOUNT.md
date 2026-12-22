@@ -312,20 +312,24 @@ All take the session cookie, except the return page.
 
 ### POST /api/youtube/link
 
-Body `{"return": "web" | "app"}` (`web` when left out) →
+Body `{"return": "web" | "app", "lang": "es" | "en"}` (`web` when left out;
+`lang` optional) →
 `{"url": "https://auth.rafitolmg.dev/connect/google?app=musa&return=…"}`.
 
 - `web`: the web app navigates its own tab there; it comes back to
   `/videos?google=…`.
 - `app`: the phone and desktop apps open it in a browser; it ends on the
-  return page.
-- 404 when the feature is off; 422 for another `return`.
+  return page, `?lang=` included when the app said its language.
+- 404 when the feature is off; 422 for another `return`. A `lang` the return
+  page doesn't speak is left out.
 
 ### GET /api/youtube/return
 
 `?google=connected`, `denied` or `error`, from HomeAuth. A small page in MUSA's
 colours and its Inter (`/fonts/inter-latin.woff2` from the web build; the
-system's sans without it), with no scripts:
+system's sans without it), with no scripts. In the app's language: `?lang=`
+(`es`, `en`) when the app passed it, else the browser's `Accept-Language`,
+else Spanish.
 
 - `connected`: «Cuenta conectada. Ya puedes volver a MUSA.» (200)
 - `denied`: «No se ha conectado la cuenta. Ya puedes volver a MUSA.» (200)
