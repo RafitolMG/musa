@@ -601,6 +601,38 @@ def test_the_return_page(user):
     assert TestClient(app).get("/api/youtube/oauth/callback").status_code == 404
 
 
+def test_the_return_page_speaks_the_apps_language(user):
+    # C10: the app says its language when it starts the link; without it, the
+    # browser's Accept-Language decides, and Spanish when neither helps.
+    c = TestClient(app)
+
+    def page(params: dict, accept: str | None = None):
+        r = c.get("/api/youtube/return", params=params, headers={"Accept-Language": accept} if accept else {})
+        return r.status_code, r.text
+
+    code, text = page({"google": "connected", "lang": "en"}, "es-ES,es;q=0.9")
+    assert code == 200 and "Account connected. You can go back to MUSA now." in text and '<html lang="en">' in text
+    code, text = page({"google": "denied"}, "en-GB,en;q=0.9,es;q=0.8")
+    assert "The account wasn&#x27;t connected." in text and '<html lang="en">' in text
+    code, text = page({"google": "error", "lang": "es"}, "en-US")
+    assert code == 400 and "No se ha podido conectar la cuenta." in text and '<html lang="es">' in text
+    assert "Cuenta conectada." in page({"google": "connected"}, "fr-FR,es;q=0.5,en;q=0.4")[1]
+    assert "Account connected." in page({"google": "connected"}, "fr-FR, en;q=0.5")[1]
+    for junk in ({"lang": "de"}, {"lang": "<script>"}):
+        code, text = page({"google": "connected", **junk}, "x" * 2000)
+        assert "Cuenta conectada." in text and "<script>" not in text
+
+    # The app's language rides on the return URL HomeAuth sends the browser to.
+    u = user()
+    for lang, back in (("en", f"{APP_URL}/api/youtube/return?lang=en"), ("de", f"{APP_URL}/api/youtube/return"),
+                       (None, f"{APP_URL}/api/youtube/return")):
+        body = {"return": "app"} | ({"lang": lang} if lang else {})
+        url = u["c"].post("/api/youtube/link", json=body).json()["url"]
+        assert parse_qs(urlparse(url).query)["return"] == [back]
+    web = u["c"].post("/api/youtube/link", json={"return": "web", "lang": "en"}).json()["url"]
+    assert parse_qs(urlparse(web).query)["return"] == [f"{APP_URL}/videos"]
+
+
 # ── Tokens ─────────────────────────────────────────────────────────────────────
 
 
