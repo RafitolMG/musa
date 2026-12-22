@@ -47,7 +47,18 @@ export type ManifestEntry = {
  *  saved before downloads belonged to an account. `order`: its songs (see
  *  trackKey) in the order of the list, missing on the ones saved before it was
  *  kept. */
-export type CollectionMeta = { name: string; user?: string; id?: string; order?: string[] }
+export type CollectionMeta = {
+  name: string
+  user?: string
+  id?: string
+  order?: string[]
+  /** The playlist's own cover as the server gave it, null when it has none.
+   *  Missing when nobody looked yet: saved before these were kept, or its file
+   *  went missing. */
+  coverUrl?: string | null
+  /** Where that cover is saved; null when the server had no such file. */
+  coverFile?: string | null
+}
 
 export type Manifest = {
   tracks: ManifestEntry[]
@@ -121,6 +132,13 @@ export function coverRel(videoId: string): string {
  *  WebView, Android Auto's covers) keeps showing it. */
 export function refreshedCoverRel(videoId: string, at: number): string {
   return `${ROOT}/${safe(videoId)}__${at.toString(36)}.jpg`
+}
+
+/** A playlist's own cover. Named after the collection, so two accounts that
+ *  saved the same list each keep their own, and after the time, so a new
+ *  cover never takes the name the WebView may have cached the old one under. */
+export function listCoverRel(key: string, at: number): string {
+  return `${ROOT}/list__${safe(key)}__${at.toString(36)}.jpg`
 }
 
 export function basename(relPath: string): string {
@@ -251,9 +269,10 @@ export function dropCollections(m: Manifest, keys: Iterable<string>): { gone: Ma
     if (ids.length > 0) kept.push({ ...e, playlistIds: ids })
     else gone.push(e)
   }
+  const covers = [...drop].map((k) => m.playlists[k]?.coverFile)
   for (const k of drop) delete m.playlists[k]
   m.tracks = kept
-  return { gone, files: onlyTheirs(gone, kept) }
+  return { gone, files: [...onlyTheirs(gone, kept), ...unusedListCovers(m, covers)] }
 }
 
 const filesOf = (e: ManifestEntry) => (e.coverFile ? [e.audioFile, e.coverFile] : [e.audioFile])
@@ -262,6 +281,12 @@ const filesOf = (e: ManifestEntry) => (e.coverFile ? [e.audioFile, e.coverFile] 
 function onlyTheirs(gone: ManifestEntry[], kept: ManifestEntry[]): string[] {
   const used = new Set(kept.flatMap(filesOf))
   return [...new Set(gone.flatMap(filesOf).filter((f) => !used.has(f)))]
+}
+
+/** Of these playlist cover files, the ones no collection in `m` uses. */
+function unusedListCovers(m: Manifest, files: (string | null | undefined)[]): string[] {
+  const used = new Set(Object.values(m.playlists).flatMap((c) => (c.coverFile ? [c.coverFile] : [])))
+  return [...new Set(files.filter((f): f is string => !!f && !used.has(f)))]
 }
 
 /** Bring a saved collection in line with its list as it is now: its name, its
@@ -290,8 +315,42 @@ export function mirrorCollection(m: Manifest, key: string, name: string, keys: s
     if (e.playlistIds.length === 0) gone.push(e)
   }
   m.tracks = m.tracks.filter((e) => !gone.includes(e))
-  if (collectionTracks(m, key).length === 0) delete m.playlists[key]
-  return { changed: true, files: onlyTheirs(gone, m.tracks) }
+  if (collectionTracks(m, key).length > 0) return { changed: true, files: onlyTheirs(gone, m.tracks) }
+  delete m.playlists[key]
+  return { changed: true, files: [...onlyTheirs(gone, m.tracks), ...unusedListCovers(m, [meta.coverFile])] }
+}
+
+// ── A playlist's own cover ───────────────────────────────────────────────────
+
+/** Whether a saved playlist's cover has to change to `url`, its own cover as
+ *  the server has it now (null: it has none). Not when it isn't saved. */
+export function listCoverStale(m: Manifest, key: string, url: string | null): boolean {
+  const meta = m.playlists[key]
+  return !!meta && meta.coverUrl !== url
+}
+
+/** A cover fetched for a saved playlist: `file` is where it was saved, null
+ *  when the server had no such file or the list has no cover. */
+export type ListCoverResult = { key: string; url: string | null; file: string | null }
+
+/** Record what was fetched. A result the collection no longer wants (removed,
+ *  or brought up to date by another fetch meanwhile) is dropped. Returns
+ *  whether anything changed and the files no collection uses any more, to
+ *  delete once the manifest is saved: the covers replaced, and the new ones
+ *  nobody took. */
+export function applyListCovers(m: Manifest, results: ListCoverResult[]): { changed: boolean; files: string[] } {
+  const touched: (string | null | undefined)[] = []
+  let changed = false
+  for (const r of results) {
+    touched.push(r.file)
+    if (!listCoverStale(m, r.key, r.url)) continue
+    const meta = m.playlists[r.key]
+    touched.push(meta.coverFile)
+    meta.coverUrl = r.url
+    meta.coverFile = r.file
+    changed = true
+  }
+  return { changed, files: unusedListCovers(m, touched) }
 }
 
 // ── Reconciling with the disk ────────────────────────────────────────────────
@@ -328,10 +387,17 @@ export function adoptRenamed(m: Manifest, files: FileStat[]): boolean {
 
 /** Drop the entries whose audio isn't on disk (the app was stopped between
  *  deleting a removed collection's files and saving the manifest), and covers
- *  that are gone. Returns whether anything changed. */
+ *  that are gone. A playlist's own cover that is gone is fetched again the
+ *  next time its list is seen. Returns whether anything changed. */
 export function pruneMissing(m: Manifest, files: FileStat[]): boolean {
   const names = new Set(files.map((f) => f.name))
   let changed = false
+  for (const c of Object.values(m.playlists)) {
+    if (!c.coverFile || names.has(basename(c.coverFile))) continue
+    delete c.coverUrl
+    delete c.coverFile
+    changed = true
+  }
   m.tracks = m.tracks.filter((e) => {
     if (names.has(basename(e.audioFile))) {
       if (e.coverFile && !names.has(basename(e.coverFile))) {
@@ -368,6 +434,7 @@ function referenced(m: Manifest): Set<string> {
     names.add(basename(e.audioFile))
     if (e.coverFile) names.add(basename(e.coverFile))
   }
+  for (const c of Object.values(m.playlists)) if (c.coverFile) names.add(basename(c.coverFile))
   return names
 }
 

@@ -26,12 +26,16 @@ export function OfflineDownloadButton({
   id,
   name,
   tracks,
+  cover,
   onRemoved,
   mirror = false,
 }: {
   id: string
   name: string
   tracks: PlaylistTrackRow[]
+  /** The playlist's own cover as the server has it, saved with the songs.
+   *  Undefined where there's none to be had: Liked Songs, albums, offline. */
+  cover?: string | null
   onRemoved?: () => void
   /** `tracks` is the list as the server has it: a saved copy follows it, and
    *  a song taken out of the list leaves the device. Not for an album, whose
@@ -47,11 +51,11 @@ export function OfflineDownloadButton({
   const settling = useIsMutating() > 0
   useEffect(() => {
     if (!list || settling) return
-    const timer = setTimeout(() => void off.mirror(id, name, tracks).catch(() => undefined), MIRROR_DELAY_MS)
+    const timer = setTimeout(() => void off.mirror(id, name, tracks, cover).catch(() => undefined), MIRROR_DELAY_MS)
     return () => clearTimeout(timer)
     // The list's songs, not each new array of them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list, id, name, settling])
+  }, [list, id, name, cover, settling])
   if (!off.supported) return null
 
   const real = tracks.filter((x) => x.codec !== 'preview')
@@ -95,7 +99,7 @@ export function OfflineDownloadButton({
 
   const save = async () => {
     try {
-      const { failed, reason } = await off.downloadPlaylist(id, name, tracks)
+      const { failed, reason } = await off.downloadPlaylist(id, name, tracks, cover)
       if (failed > 0) toast({ message: withReason(t, t('offline.notSaved', { n: failed }), reason), variant: 'err' })
     } catch (e) {
       const why = failureOf(e) ?? (navigator.onLine === false ? 'network' : null)

@@ -1,9 +1,9 @@
 // Library → Offline, the phone app's downloads, with the plugins faked (see
 // nativeFake): what the tab lists, and what it shows and plays once the
 // connection is gone.
-import type { Page } from '@playwright/test'
+import type { APIRequestContext, Locator, Page } from '@playwright/test'
 import { byId, expect, liked, nowPlaying, openTrackMenu, playerBar, seedPlaylist, test, trackMenu, trackRow, world } from './fixtures'
-import { fakeNative } from './nativeFake'
+import { fakeNative, type NativeFake } from './nativeFake'
 
 const main = (page: Page) => page.getByRole('main')
 const gym = seedPlaylist('gym').track_ids.map((id) => byId(id).title)
@@ -146,4 +146,82 @@ test('the Offline tab sorts saved playlists and albums apart, with their saved c
     await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(1)
   }
   expect(await main(page).locator('section a img').count()).toBeGreaterThan(1)
+})
+
+// ── A playlist's own cover ───────────────────────────────────────────────────
+
+// 6×4 hot-pink PNG, as in playlists.spec.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAYAAAAECAIAAAAiZtkUAAAAFElEQVR4nGP8r1nKgAqY0PhECwEAeWgBpSOHYGsAAAAASUVORK5CYII='
+
+async function uploadCover(request: APIRequestContext, apiURL: string, id: string): Promise<string> {
+  const res = await request.put(`${apiURL}/api/playlists/${id}/cover`, { data: { image: `data:image/png;base64,${PNG}` } })
+  expect(res.ok()).toBeTruthy()
+  return (await res.json()).cover_url
+}
+
+/** The playlist covers saved on the phone. */
+const listCovers = (fake: NativeFake) => [...fake.files.keys()].filter((f) => /^offline\/list__/.test(f))
+
+type SavedList = { id?: string; coverUrl?: string | null; coverFile?: string | null }
+
+/** Gym's entry in the manifest on disk. */
+function savedGym(fake: NativeFake): SavedList | undefined {
+  const f = fake.files.get('offline/manifest.json')
+  if (!f) return undefined
+  const { playlists } = JSON.parse(f.data.toString('utf8')) as { playlists: Record<string, SavedList> }
+  return Object.values(playlists).find((c) => c.id === 'pl-gym')
+}
+
+const gymCard = (page: Page) => main(page).getByRole('region', { name: 'Playlists' }).getByRole('link', { name: /Gym Rotation/ })
+
+async function expectSavedCover(scope: Locator, file: string) {
+  const img = scope.locator('img')
+  await expect(img).toHaveCount(1)
+  await expect(img).toHaveAttribute('src', new RegExp(`/_capacitor_file_/${file}$`))
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 1)).toBe(true)
+}
+
+test("a playlist's own cover shows on the phone once the connection is gone", async ({ page, request, apiURL }) => {
+  const fake = await fakeNative(page)
+  const url = await uploadCover(request, apiURL, 'pl-gym')
+  await saveOffline(page, '/playlists/pl-gym')
+  await expect.poll(() => savedGym(fake)?.coverFile).toMatch(/^offline\/list__/)
+  expect(savedGym(fake)?.coverUrl).toBe(url)
+  const file = savedGym(fake)!.coverFile!
+  expect(listCovers(fake)).toEqual([file])
+  await fake.goOffline()
+  await restart(page)
+  await openOfflineTab(page)
+  await expectSavedCover(gymCard(page), file)
+  await gymCard(page).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Gym Rotation' })).toBeVisible()
+  await expectSavedCover(main(page).locator('header'), file)
+})
+
+test('a saved playlist follows its cover when it changes and when it goes', async ({ page, request, apiURL }) => {
+  const fake = await fakeNative(page)
+  await uploadCover(request, apiURL, 'pl-gym')
+  await saveOffline(page, '/playlists/pl-gym')
+  await expect.poll(() => savedGym(fake)?.coverFile).toMatch(/^offline\/list__/)
+  const first = savedGym(fake)!.coverFile!
+
+  const next = await uploadCover(request, apiURL, 'pl-gym')
+  await page.goto('/playlists/pl-gym')
+  await expect.poll(() => savedGym(fake)?.coverUrl, { timeout: 15_000 }).toBe(next)
+  const second = savedGym(fake)!.coverFile!
+  expect(second).not.toBe(first)
+  expect(listCovers(fake)).toEqual([second])
+  // Online too the page shows the copy on the phone.
+  await expectSavedCover(main(page).locator('header'), second)
+
+  expect((await request.delete(`${apiURL}/api/playlists/pl-gym/cover`)).ok()).toBeTruthy()
+  await page.goto('/playlists/pl-gym')
+  await expect.poll(() => savedGym(fake)?.coverUrl, { timeout: 15_000 }).toBeNull()
+  expect(listCovers(fake)).toEqual([])
+  await fake.goOffline()
+  await openOfflineTab(page)
+  // Back to the songs' covers.
+  const imgs = gymCard(page).locator('img')
+  await expect(imgs.first()).toBeVisible()
+  for (const img of await imgs.all()) await expect(img).toHaveAttribute('src', /\/_capacitor_file_\/offline\/(?!list__)/)
 })

@@ -25,9 +25,11 @@ import { api, ensureMediaToken } from '@/shared/api/client'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { onMeteredConnection } from '@/shared/lib/network'
 import { refreshCovers } from './coverRefresh'
+import { fetchListCover, syncListCover, type ListCoverIO } from './listCovers'
 import { offlineIndex } from './offlineIndex'
 import {
   adoptRenamed,
+  applyListCovers,
   basename,
   claimUnowned,
   collectionKey,
@@ -37,6 +39,7 @@ import {
   failureOf,
   isMisnamed,
   leftovers,
+  listCoverStale,
   listOrder,
   mirrorCollection,
   misnamed,
@@ -81,16 +84,19 @@ type OfflineCtx = {
   isDownloaded: (videoId: string, codec: string, bitrate: string) => boolean
   /** Active download progress for a playlist, or null when idle. */
   progressFor: (playlistId: string) => Progress | null
+  /** `cover`: the playlist's own cover, saved with it; undefined for Liked
+   *  Songs and albums, and where it isn't known. */
   downloadPlaylist: (
     playlistId: string,
     playlistName: string,
     tracks: PlaylistTrackRow[],
+    cover?: string | null,
   ) => Promise<DownloadResult>
   removePlaylist: (playlistId: string) => Promise<void>
   /** Keep a saved playlist as its list is now (see mirrorCollection): name,
-   *  order, and without the songs taken out of it. Nothing when it isn't
-   *  saved. */
-  mirror: (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[]) => Promise<void>
+   *  order, without the songs taken out of it, and with its cover as `cover`
+   *  says. Nothing when it isn't saved. */
+  mirror: (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[], cover?: string | null) => Promise<void>
   /** Remove every download of the signed-in account. */
   removeAll: () => Promise<void>
   /** The tracks (see trackKey) saved for this playlist or album, or null when
@@ -101,6 +107,9 @@ type OfflineCtx = {
   offlineTracksFor: (playlistId: string) => PlaylistTrackRow[]
   /** Saved name of a downloaded playlist, or null. */
   playlistName: (playlistId: string) => string | null
+  /** The playlist's own cover saved on the device, or null. With `from`, only
+   *  if it was saved from that URL: the list may have another one by now. */
+  savedCover: (playlistId: string, from?: string | null) => string | null
   /** Everything on disk, for browsing with no network. Ids are playlist ids or
    *  the synthetic `album:<key>` used for downloaded albums. */
   downloadedCollections: () => DownloadedCollection[]
@@ -115,6 +124,8 @@ export type DownloadedCollection = {
   name: string
   trackCount: number
   isAlbum: boolean
+  /** The playlist's own cover, saved on the device. */
+  cover: string | null
 }
 
 const Ctx = createContext<OfflineCtx | null>(null)
@@ -239,6 +250,19 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     return result
   }, [])
 
+  const listIO = useMemo<ListCoverIO>(
+    () => ({
+      manifest: () => manifestRef.current,
+      download: storage.saveCover,
+      remove: storage.deleteFiles,
+      exclusive: runExclusive,
+      save: () => storage.writeManifest(manifestRef.current),
+      changed: publish,
+      now: Date.now,
+    }),
+    [runExclusive, publish],
+  )
+
   // Load the manifest from disk once on native.
   useEffect(() => {
     if (!supported) return
@@ -350,6 +374,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       playlistId: string,
       playlistName: string,
       tracks: PlaylistTrackRow[],
+      cover?: string | null,
     ) => runExclusive(async (): Promise<DownloadResult> => {
       const user = uidRef.current
       if (!supported || !user) return { failed: 0, reason: null }
@@ -359,7 +384,9 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       await ensureMediaToken() // so trackStreamUrl carries the media token
       const real = saveable(tracks)
       const order = real.map((t) => trackKey(t.video_id, t.codec, t.bitrate))
-      manifestRef.current.playlists[key] = { name: playlistName, user, id: playlistId, order }
+      // Saving again keeps the cover saved before.
+      const was = manifestRef.current.playlists[key]
+      manifestRef.current.playlists[key] = { ...was, name: playlistName, user, id: playlistId, order }
       const added = manifestRef.current.tracks.length
       setActive((a) => ({ ...a, [key]: { done: 0, total: real.length } }))
 
@@ -462,8 +489,16 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         await saving
         listOrder(manifestRef.current, added, order)
 
-        if (collectionTracks(manifestRef.current, key).length === 0) delete manifestRef.current.playlists[key]
+        let unused: string[] = []
+        if (collectionTracks(manifestRef.current, key).length === 0) {
+          unused = dropCollections(manifestRef.current, [key]).files
+        } else if (cover !== undefined && listCoverStale(manifestRef.current, key, cover)) {
+          // After the songs: the list's cover alone is no use offline.
+          const fetched = await fetchListCover(listIO, key, cover)
+          if (fetched) unused = applyListCovers(manifestRef.current, [fetched]).files
+        }
         await storage.writeManifest(manifestRef.current)
+        await storage.deleteFiles(unused)
         // Not tried once stopped: not saved either.
         return { failed: failed + real.length - done, reason }
       } finally {
@@ -475,7 +510,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
         })
       }
     }),
-    [supported, recomputeBytes, runExclusive],
+    [supported, recomputeBytes, runExclusive, listIO],
   )
 
   const removeKeys = useCallback(
@@ -501,18 +536,23 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   )
 
   const mirror = useCallback(
-    (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[]) => runExclusive(async () => {
+    async (playlistId: string, playlistName: string, tracks: PlaylistTrackRow[], cover?: string | null) => {
+      await runExclusive(async () => {
+        const user = uidRef.current
+        if (!supported || !user) return
+        const keys = saveable(tracks).map((t) => trackKey(t.video_id, t.codec, t.bitrate))
+        const { changed, files } = mirrorCollection(manifestRef.current, collectionKey(user, playlistId), playlistName, keys)
+        if (!changed) return
+        publish()
+        // Files first, as when removing a playlist.
+        await storage.deleteFiles(files)
+        await storage.writeManifest(manifestRef.current).catch(() => undefined)
+      })
       const user = uidRef.current
-      if (!supported || !user) return
-      const keys = saveable(tracks).map((t) => trackKey(t.video_id, t.codec, t.bitrate))
-      const { changed, files } = mirrorCollection(manifestRef.current, collectionKey(user, playlistId), playlistName, keys)
-      if (!changed) return
-      publish()
-      // Files first, as when removing a playlist.
-      await storage.deleteFiles(files)
-      await storage.writeManifest(manifestRef.current).catch(() => undefined)
-    }),
-    [supported, publish, runExclusive],
+      // The fetch outside the lock: the rest of the app needn't wait on it.
+      if (supported && user && cover !== undefined) await syncListCover(listIO, collectionKey(user, playlistId), cover)
+    },
+    [supported, publish, runExclusive, listIO],
   )
 
   const removeAll = useCallback(
@@ -577,16 +617,32 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     [uid],
   )
 
+  const savedCover = useCallback(
+    (playlistId: string, from?: string | null): string | null => {
+      const c = uid ? manifestRef.current.playlists[collectionKey(uid, playlistId)] : undefined
+      if (!c?.coverFile || !urlOfRef.current || (from !== undefined && c.coverUrl !== from)) return null
+      return urlOfRef.current(c.coverFile)
+    },
+    [uid],
+  )
+
   const downloadedCollections = useCallback(
-    (): DownloadedCollection[] =>
-      uid
-        ? userCollections(manifestRef.current, uid).map((c) => ({
-            id: c.id,
-            name: c.name,
-            trackCount: c.trackCount,
-            isAlbum: c.id.startsWith('album:'),
-          }))
-        : [],
+    (): DownloadedCollection[] => {
+      const m = manifestRef.current
+      const urlOf = urlOfRef.current
+      return uid
+        ? userCollections(m, uid).map((c) => {
+            const file = m.playlists[c.key]?.coverFile
+            return {
+              id: c.id,
+              name: c.name,
+              trackCount: c.trackCount,
+              isAlbum: c.id.startsWith('album:'),
+              cover: file && urlOf ? urlOf(file) : null,
+            }
+          })
+        : []
+    },
     [uid],
   )
 
@@ -609,6 +665,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       savedTracks,
       offlineTracksFor,
       playlistName,
+      savedCover,
       downloadedCollections,
       downloadedTracks,
     }),
@@ -631,6 +688,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       savedTracks,
       offlineTracksFor,
       playlistName,
+      savedCover,
       downloadedCollections,
       downloadedTracks,
       version,

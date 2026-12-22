@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   adoptRenamed,
+  applyListCovers,
   audioRel,
   brokenCopy,
   claimUnowned,
@@ -12,6 +13,8 @@ import {
   hasUnowned,
   isBrokenCopy,
   leftovers,
+  listCoverRel,
+  listCoverStale,
   listOrder,
   mergeManifest,
   mirrorCollection,
@@ -354,4 +357,140 @@ test('a file written since this start is not unused: it can be a cover on its wa
   ]
   assert.deepEqual(unusedFiles(files, m, 5_000), { paths: ['offline/old.jpg', 'offline/unknown.jpg'], bytes: 40 })
   assert.deepEqual(unusedFiles(files, m).bytes, 60)
+})
+
+// ── A playlist's own cover ───────────────────────────────────────────────────
+
+const COVER = 'https://musa.example/api/playlist-covers/0123456789abcdef0123456789abcdef.jpg'
+const NEWER = 'https://musa.example/api/playlist-covers/fedcba9876543210fedcba9876543210.jpg'
+
+/** Gym saved by `user`, with its cover saved as `file` when given. */
+function savedGym(user = 'u', file?: string): Manifest {
+  const k = collectionKey(user, 'gym')
+  return {
+    tracks: [entry('a', [k])],
+    playlists: { [k]: { name: 'Gym', user, id: 'gym', ...(file ? { coverUrl: COVER, coverFile: file } : {}) } },
+  }
+}
+
+test('a manifest from before playlist covers were kept loads, and the next look fetches the cover', () => {
+  const k = collectionKey('u', 'gym')
+  const m = parseManifest(JSON.stringify(savedGym()))!
+  assert.equal(m.playlists[k].coverUrl, undefined)
+  assert.equal(listCoverStale(m, k, COVER), true)
+  assert.equal(listCoverStale(m, k, null), true)
+})
+
+test('a playlist cover is saved under a name of its own, which the sweeps keep', () => {
+  const k = collectionKey('u', 'gym')
+  const file = listCoverRel(k, 1_000)
+  assert.notEqual(listCoverRel(k, 1_001), file)
+  assert.notEqual(listCoverRel(collectionKey('v', 'gym'), 1_000), file)
+  const m = savedGym('u', file)
+  const name = file.split('/').pop()!
+  const files = [
+    { name: 'a__mp3__320.mp3', mtime: 5_000, size: 1 },
+    { name: 'a.jpg', mtime: 5_000, size: 1 },
+    { name, mtime: 5_000, size: 7 },
+  ]
+  assert.deepEqual(leftovers(files, m, 5_000), [])
+  assert.deepEqual(unusedFiles(files, m), { paths: [], bytes: 0 })
+  // Written but never recorded (the app was stopped first): a leftover.
+  assert.deepEqual(leftovers(files, savedGym(), 5_000), [file])
+  assert.deepEqual(unusedFiles(files, savedGym()).paths, [file])
+})
+
+test('a saved playlist cover is fetched again when it changes or goes, and not otherwise', () => {
+  const k = collectionKey('u', 'gym')
+  const m = savedGym('u', listCoverRel(k, 1))
+  assert.equal(listCoverStale(m, k, COVER), false)
+  assert.equal(listCoverStale(m, k, NEWER), true)
+  assert.equal(listCoverStale(m, k, null), true)
+  // Not saved: nothing to keep up to date.
+  assert.equal(listCoverStale(m, collectionKey('v', 'gym'), COVER), false)
+})
+
+test('a new playlist cover takes the place of the old one, whose file goes', () => {
+  const k = collectionKey('u', 'gym')
+  const old = listCoverRel(k, 1)
+  const m = savedGym('u', old)
+  const next = listCoverRel(k, 2)
+  assert.deepEqual(applyListCovers(m, [{ key: k, url: NEWER, file: next }]), { changed: true, files: [old] })
+  assert.deepEqual([m.playlists[k].coverUrl, m.playlists[k].coverFile], [NEWER, next])
+  // The same again (a second fetch that got there late): only its file goes.
+  const dup = listCoverRel(k, 3)
+  assert.deepEqual(applyListCovers(m, [{ key: k, url: NEWER, file: dup }]), { changed: false, files: [dup] })
+  // Removed from the list: no cover, no file.
+  assert.deepEqual(applyListCovers(m, [{ key: k, url: null, file: null }]), { changed: true, files: [next] })
+  assert.deepEqual([m.playlists[k].coverUrl, m.playlists[k].coverFile], [null, null])
+})
+
+test('a playlist cover fetched for a list removed meanwhile is not kept', () => {
+  const k = collectionKey('u', 'gym')
+  const m: Manifest = { tracks: [], playlists: {} }
+  const file = listCoverRel(k, 1)
+  assert.deepEqual(applyListCovers(m, [{ key: k, url: COVER, file }]), { changed: false, files: [file] })
+  assert.deepEqual(m.playlists, {})
+})
+
+test('removing a saved playlist, or all of one account, removes its cover', () => {
+  const k = collectionKey('u', 'gym')
+  const file = listCoverRel(k, 1)
+  const one = savedGym('u', file)
+  assert.equal(dropCollections(one, [k]).files.includes(file), true)
+  const all = savedGym('u', file)
+  assert.equal(dropCollections(all, userKeys(all, 'u')).files.includes(file), true)
+  // Every song taken out of the list on the server: the copy goes, cover and all.
+  const mirrored = savedGym('u', file)
+  assert.equal(mirrorCollection(mirrored, k, 'Gym', []).files.includes(file), true)
+  // Songs taken out but some left: the cover stays.
+  const kept = savedGym('u', file)
+  kept.tracks.push(entry('b', [k]))
+  assert.equal(mirrorCollection(kept, k, 'Gym', [trackKey('b', 'mp3', '320')]).files.includes(file), false)
+})
+
+test('two accounts that saved the same playlist keep each their own cover', () => {
+  const a = collectionKey('a', 'gym')
+  const b = collectionKey('b', 'gym')
+  const fileA = listCoverRel(a, 1)
+  const fileB = listCoverRel(b, 1)
+  const m: Manifest = {
+    tracks: [entry('x', [a, b])],
+    playlists: {
+      [a]: { name: 'Gym', user: 'a', id: 'gym', coverUrl: COVER, coverFile: fileA },
+      [b]: { name: 'Gym', user: 'b', id: 'gym', coverUrl: COVER, coverFile: fileB },
+    },
+  }
+  assert.deepEqual(dropCollections(m, otherKeys(m, 'a')).files, [fileB])
+  assert.equal(m.playlists[a].coverFile, fileA)
+  // Even pointed at one file (a copy set aside read back), it goes only with the last of them.
+  const shared: Manifest = {
+    tracks: [],
+    playlists: {
+      [a]: { name: 'Gym', user: 'a', id: 'gym', coverUrl: COVER, coverFile: fileA },
+      [b]: { name: 'Gym', user: 'b', id: 'gym', coverUrl: COVER, coverFile: fileA },
+    },
+  }
+  assert.deepEqual(dropCollections(shared, [b]).files, [])
+  assert.deepEqual(applyListCovers(shared, [{ key: a, url: null, file: null }]).files, [fileA])
+})
+
+test('a playlist cover whose file is gone is fetched again', () => {
+  const k = collectionKey('u', 'gym')
+  const m = savedGym('u', listCoverRel(k, 1))
+  assert.equal(pruneMissing(m, [{ name: 'a__mp3__320.mp3', mtime: 1 }, { name: 'a.jpg', mtime: 1 }]), true)
+  assert.equal(m.playlists[k].coverFile, undefined)
+  assert.equal(listCoverStale(m, k, COVER), true)
+  // One the server had no file for stays as it is: asking again wouldn't change it.
+  m.playlists[k].coverUrl = COVER
+  m.playlists[k].coverFile = null
+  assert.equal(pruneMissing(m, [{ name: 'a__mp3__320.mp3', mtime: 1 }, { name: 'a.jpg', mtime: 1 }]), false)
+  assert.equal(listCoverStale(m, k, COVER), false)
+})
+
+test('the downloads from before accounts keep their playlist cover when claimed', () => {
+  const file = listCoverRel('gym', 1)
+  const m: Manifest = { tracks: [entry('a', ['gym'])], playlists: { gym: { name: 'Gym', coverUrl: COVER, coverFile: file } } }
+  claimUnowned(m, 'u')
+  assert.deepEqual(m.playlists[collectionKey('u', 'gym')], { name: 'Gym', user: 'u', id: 'gym', coverUrl: COVER, coverFile: file })
 })

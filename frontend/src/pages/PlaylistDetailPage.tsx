@@ -22,7 +22,7 @@ import { useDebounced } from '@/shared/lib/useDebounced'
 import { useT } from '@/shared/i18n'
 import { FilterField } from '@/shared/ui/FilterField'
 import { Button, ButtonLink, IconButton } from '@/shared/ui/Button'
-import { Cover, CoverCollage } from '@/shared/ui/Cover'
+import { Cover } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
 import { MenuDivider, MenuItem, Popover, Sheet, useIsDesktop, type Anchor } from '@/shared/ui/Overlay'
 import { Notice, RowSkeletons } from '@/shared/ui/Section'
@@ -65,6 +65,7 @@ function PlaylistView({ id }: { id: string }) {
 
 function Loaded({ playlist }: { playlist: PlaylistDetail }) {
   const t = useT()
+  const off = useOffline()
   const qc = useQueryClient()
   const toast = useToast()
   const playFrom = usePlayFrom()
@@ -152,9 +153,11 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
 
   const shareUrl = `${API_BASE || window.location.origin}/playlists/${id}`
   const covers = useMemo(() => collageCovers(order, localCover), [order])
+  // The copy on the phone when it's the same one: it still shows once the
+  // connection goes.
   const cover = (
     <PlaylistArt
-      cover={playlist.cover_url}
+      cover={off.savedCover(id, playlist.cover_url) ?? playlist.cover_url}
       covers={covers}
       size="lg"
       eager
@@ -182,7 +185,7 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
         actions={
           <>
             {order.length > 0 && !reordering && (
-              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id={id} name={playlist.name} tracks={order} mirror />} />
+              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id={id} name={playlist.name} tracks={order} cover={playlist.cover_url} mirror />} />
             )}
             {reordering ? (
               <Button variant="primary" icon={<Check className="size-4" />} onClick={() => setReordering(false)}>
@@ -522,6 +525,7 @@ function exportJson(
 
 function OfflinePlaylist({ id, name, tracks }: { id: string; name: string; tracks: PlaylistTrackRow[] }) {
   const t = useT()
+  const off = useOffline()
   const navigate = useNavigate()
   const playFrom = usePlayFrom()
   const items = useMemo(() => tracks.map(playlistRowToLibrary), [tracks])
@@ -531,7 +535,15 @@ function OfflinePlaylist({ id, name, tracks }: { id: string; name: string; track
     <div>
       <EntityHeader
         accent="cool"
-        art={<CoverCollage urls={collageCovers(tracks, localCover)} size="lg" />}
+        art={
+          <PlaylistArt
+            cover={off.savedCover(id)}
+            covers={collageCovers(tracks, localCover)}
+            size="lg"
+            eager
+            fallback={<Cover src={null} size="lg" />}
+          />
+        }
         kicker={t('library.offline')}
         title={name}
         meta={[t('common.tracks', { n: tracks.length })]}

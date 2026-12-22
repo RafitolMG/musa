@@ -392,7 +392,7 @@ function downloads({ t, offline }: Deps): CarItem[] {
       id: `list|off:${enc(c.id)}`,
       title: c.name,
       subtitle: songs(t, c.trackCount),
-      art: art(collageCovers(offline.offlineTracksFor(c.id), coverOf)),
+      art: c.cover ? [c.cover] : art(collageCovers(offline.offlineTracksFor(c.id), coverOf)),
       children: 'list' as const,
     })),
   ]
