@@ -1338,7 +1338,7 @@ impl App {
             };
             if ended {
                 self.ui().global::<Player>().set_loading(false);
-                self.toast_info(&self.t("player.offlineStopped"));
+                self.toast_info(&self.t("desktop.player.offlineStopped"));
                 self.player_changed();
                 self.tick();
             }

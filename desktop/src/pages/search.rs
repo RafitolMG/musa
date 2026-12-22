@@ -193,7 +193,7 @@ impl App {
             let t = app.search.borrow().video_tracks.get(i as usize).cloned();
             // with no length, it's live or a premiere: the server won't play it
             if t.as_ref().is_some_and(|t| t.duration_sec.is_none()) {
-                return app.toast_info(&app.t("video.live"));
+                return app.toast_info(&app.t("desktop.video.live"));
             }
             if let Some(t) = t {
                 let card = VideoCard { video_id: t.video_id, title: t.title, channel: t.artist, duration_sec: t.duration_sec, thumbnail: t.thumbnail_url };

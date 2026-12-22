@@ -300,7 +300,7 @@ impl App {
                 Err(e) if e.offline() || e.unavailable() || e.status == 401 => app.api_error(&e),
                 Err(e) => {
                     eprintln!("youtube sync: {e}");
-                    app.toast_error(&app.t("youtube.syncFailed"));
+                    app.toast_error(&app.t("desktop.youtube.syncFailed"));
                     // 409, 404: not linked, or not set up, any more
                     app.yt_load();
                 }

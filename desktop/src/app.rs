@@ -676,7 +676,7 @@ impl App {
                         app.t("login.failed")
                     }
                     Login::Unreachable => app.t("login.unreachable"),
-                    Login::TooMany => app.t("login.tooMany"),
+                    Login::TooMany => app.t("desktop.login.tooMany"),
                     Login::Other if e.detail().is_empty() => app.t("login.error"),
                     Login::Other => e.detail().to_string(),
                 };

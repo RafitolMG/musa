@@ -650,7 +650,7 @@ impl App {
         }
         let key = match e.status {
             404 => "video.unavailable",
-            422 => "video.live",
+            422 => "desktop.video.live",
             429 | 503 => "video.busy",
             _ => "video.openFailed",
         };
@@ -924,7 +924,7 @@ impl App {
                 Err(e) => {
                     eprintln!("video dismiss: {e}");
                     app.videos.borrow_mut().for_you.undo(undo);
-                    app.toast_error(&app.t("videos.dismissFailed"));
+                    app.toast_error(&app.t("desktop.videos.dismissFailed"));
                 }
             }
             if app.current().page == "videos" {
@@ -960,7 +960,7 @@ impl App {
             match r {
                 Ok(_) => {
                     app.videos_forgot_dismissals();
-                    app.toast(&app.t("videos.undismissed"));
+                    app.toast(&app.t("desktop.videos.undismissed"));
                     if app.current().page == "videos" {
                         app.zone_feeds();
                     }
