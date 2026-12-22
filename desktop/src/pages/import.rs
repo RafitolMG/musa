@@ -276,12 +276,14 @@ impl App {
                 "progress" => s.pct = ev.get("value").and_then(Value::as_f64).unwrap_or(0.0),
                 "track_skipped" => {
                     let message = str_of("message").unwrap_or_default();
-                    if message.contains("no match") {
+                    // a server from before `reason` only said so in English
+                    let reason = str_of("reason").unwrap_or_else(|| if message.contains("no match") { "no_match".into() } else { String::new() });
+                    if reason == "no_match" {
                         s.no_match += 1;
                     } else {
                         s.skipped += 1;
                     }
-                    s.skips.push((str_of("title").unwrap_or_else(|| "?".into()), message));
+                    s.skips.push((str_of("title").unwrap_or_else(|| "?".into()), api::event_says(&self.lang(), &reason, &message)));
                 }
                 "done" => {
                     s.imported = num("imported");

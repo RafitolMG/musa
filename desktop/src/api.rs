@@ -121,6 +121,7 @@ enum When {
 /// code is one more line, above the bare statuses.
 const API_ERRORS: &[(When, &str)] = &[
     (When::Reason("not_music"), "capture.notMusic"),
+    (When::Reason("no_match"), "import.noMatchOne"),
     (When::Detail(409, "playlist limit reached"), "apiError.playlistLimit"),
     (When::Detail(409, "paste the list again"), "apiError.cantRetry"),
     (When::Status(409), "apiError.conflict"),
@@ -424,7 +425,7 @@ mod tests {
 
     #[test]
     fn job_events_by_their_reason() {
-        assert_eq!(event_says("es", "not_music", "not music"), "No parece música: solo se puede descargar como archivo.");
+        assert_eq!(event_says("es", "no_match", "no match on YouTube Music"), "Sin coincidencia en YouTube Music");
         assert_eq!(event_says("es", "", "boom"), "boom");
         assert_eq!(event_says("es", "later_code", "boom"), "boom");
     }
