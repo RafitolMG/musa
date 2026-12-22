@@ -8,6 +8,7 @@ import {
   carListsFor,
   failureOf,
   findTrack,
+  isGone,
   latest,
   mixSlot,
   parseMediaId,
@@ -32,6 +33,15 @@ test('failures: 401 is auth, 404 not found, 5xx and no connection network', () =
   assert.equal(failureOf(new TimeoutError()), 'network')
   assert.equal(failureOf(new CarError('notFound')), 'notFound')
   assert.equal(failureOf(undefined), 'other')
+})
+
+test('a list is gone for a 404 or a 403, never for a lost connection', () => {
+  assert.equal(isGone(Object.assign(new Error('404'), { status: 404 })), true)
+  assert.equal(isGone(Object.assign(new Error('403'), { status: 403 })), true)
+  assert.equal(isGone(new CarError('notFound')), true)
+  for (const e of [Object.assign(new Error('401'), { status: 401 }), Object.assign(new Error('502'), { status: 502 }), new TypeError('Failed to fetch'), new TimeoutError(), undefined]) {
+    assert.equal(isGone(e), false)
+  }
 })
 
 test('only the last request from the car stays current', () => {

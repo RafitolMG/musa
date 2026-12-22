@@ -32,6 +32,7 @@ import {
   carListsFor,
   failureOf,
   findTrack,
+  isGone,
   mixSlot,
   parseMediaId,
   pickIndex,
@@ -295,6 +296,11 @@ async function collection(list: string, deps: Deps): Promise<Collection> {
         const p = await carFetch(qc, { queryKey: ['playlist', arg], queryFn: () => api.playlist(arg), staleTime: 60_000 })
         return { items: p.tracks.map(rowToItem), context: { label: p.name, to, kind: 'playlist' } }
       } catch (e) {
+        // Deleted or made private: its copy on the phone goes too.
+        if (isGone(e)) {
+          await offline.removePlaylist(arg).catch(() => undefined)
+          throw e
+        }
         const rows = offline.offlineTracksFor(arg)
         if (!rows.length) throw e
         degrade(deps)

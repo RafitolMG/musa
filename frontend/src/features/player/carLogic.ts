@@ -53,6 +53,14 @@ export function failureOf(e: unknown): Failure {
   return e instanceof TimeoutError || isNetworkError(e) ? 'network' : 'other'
 }
 
+/** The server says the list isn't there for us any more: deleted (404), or
+ *  someone else's made private (403). Never a lost connection. */
+export function isGone(e: unknown): boolean {
+  if (e instanceof CarError) return e.reason === 'notFound'
+  const status = (e as { status?: unknown } | null)?.status
+  return status === 404 || status === 403
+}
+
 /** Each call starts a request and returns a check that stays true until the
  *  next call: whatever the car asked for last is what plays. */
 export function latest(): () => () => boolean {

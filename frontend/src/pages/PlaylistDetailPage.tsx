@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Ellipsis, FileDown, GripVertical, ImageOff, ImagePlus, ListMusic, Pencil, Search, Share2, Trash2 } from 'lucide-react'
-import { API_BASE, api } from '@/shared/api/client'
+import { API_BASE, ApiError, api } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { PlaylistDetail, PlaylistTrackRow, PlaylistVisibility } from '@/shared/api/types'
 import { useOffline } from '@/features/offline/OfflineProvider'
 import { OfflineDownloadButton, useOfflineMirror } from '@/features/offline/OfflineDownloadButton'
+import { isPlaylist } from '@/features/offline/manifest'
 import { offlineIndex } from '@/features/offline/offlineIndex'
 import { VisibilityPicker } from '@/features/playlists/CreatePlaylistSheet'
 import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
@@ -47,12 +48,20 @@ function PlaylistView({ id }: { id: string }) {
   const t = useT()
   const off = useOffline()
   const q = useQuery({ queryKey: ['playlist', id], queryFn: () => api.playlist(id), enabled: !!id })
+  // Deleted, or someone else's made private: its copy on this device goes too.
+  // Not for a lost connection, nor for a saved album, which has no list here.
+  const gone = isPlaylist(id) && q.error instanceof ApiError && (q.error.status === 404 || q.error.status === 403)
+  const saved = !!off.savedTracks(id)
+  useEffect(() => {
+    if (gone && saved) void off.removePlaylist(id).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone, saved, id])
 
   if (q.isLoading) return <RowSkeletons count={10} />
   // A failed refetch keeps what was there.
   if (!q.data) {
     // Offline: a downloaded playlist still opens from its on-device copy.
-    const tracks = off.offlineTracksFor(id)
+    const tracks = gone ? [] : off.offlineTracksFor(id)
     if (tracks.length > 0) return <OfflinePlaylist id={id} name={off.playlistName(id) ?? t('entity.playlist')} tracks={tracks} />
     return (
       <Notice tone="error" icon={<ListMusic className="size-6" />} title={t('common.loadError')} hint={q.error ? errorText(q.error) : undefined}>

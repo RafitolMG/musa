@@ -118,6 +118,18 @@ test('a saved playlist emptied elsewhere leaves the phone', async ({ page, reque
   await expect.poll(() => [...fake.files.keys()].filter((f) => f.endsWith('.mp3'))).toEqual([])
 })
 
+test('a saved playlist deleted elsewhere leaves the phone once the server says so', async ({ page, request, apiURL }) => {
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  // Deleted from another device: the server answers 404.
+  expect((await request.delete(`${apiURL}/api/playlists/pl-gym`)).ok()).toBeTruthy()
+  await page.goto('/playlists/pl-gym')
+  await expect(main(page).getByText("Couldn't load")).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Gym Rotation' })).toHaveCount(0)
+  await expect.poll(() => savedGym(fake), { timeout: 15_000 }).toBeUndefined()
+  await expect.poll(() => [...fake.files.keys()].filter((f) => f.endsWith('.mp3'))).toEqual([])
+})
+
 test('the now-playing cover survives the saved cover being swapped for a bigger one', async ({ page }) => {
   test.setTimeout(90_000)
   const fake = await fakeNative(page)
