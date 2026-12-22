@@ -22,13 +22,15 @@ import {
 } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { api, ensureMediaToken } from '@/shared/api/client'
+import { ApiError, api, ensureMediaToken } from '@/shared/api/client'
+import { libraryQuery } from '@/features/tracks/likes'
 import type { LibraryResponse, PlaylistTrackRow } from '@/shared/api/types'
 import { libraryToPlaylistRow } from '@/shared/lib/libraryItem'
 import { mayDownloadInBackground } from '@/shared/lib/backgroundData'
 import { limitResize, resizeLimited } from '@/features/player/nativeCover'
 import { coverCandidates, refreshCovers, saveFirstCover, type CoverIO } from './coverRefresh'
 import { backfillListCovers, fetchListCover, syncListCover, type ListCoverIO } from './listCovers'
+import { syncDue, syncLists } from './listSync'
 import { offlineIndex } from './offlineIndex'
 import {
   adoptRenamed,
@@ -156,6 +158,10 @@ const COVER_REFRESH_DELAY_MS = 20_000
 /** The saved Liked Songs follow the likes this long after they last
  *  changed, as a saved list follows its page (see useOfflineMirror). */
 const LIKED_MIRROR_DELAY_MS = 2_000
+
+/** When the saved playlists were last brought in line with the server, per
+ *  account (see listSync). */
+const LISTS_SYNCED_KEY = 'ytdl.offline.listsSyncedAt'
 
 /** The most playlists the server lists in one go. */
 const LISTS_LIMIT = 500
@@ -395,34 +401,6 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer)
     }
   }, [ready, supported, runExclusive, publish, coverIO])
-
-  // Playlists saved before their own covers were kept get them as gently,
-  // from one listing of the playlists.
-  useEffect(() => {
-    if (!ready || !supported || !uid) return
-    let cancelled = false
-    const timer = setTimeout(() => {
-      void backfillListCovers({
-        ...listIO,
-        user: uid,
-        lists: async () => {
-          try {
-            const { items } = await api.playlists({ limit: LISTS_LIMIT })
-            return { covers: new Map(items.map((p) => [p.id, p.cover_url])), complete: items.length < LISTS_LIMIT }
-          } catch {
-            return null
-          }
-        },
-        mayFetch: mayDownloadInBackground,
-        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        cancelled: () => cancelled || uidRef.current !== uid,
-      }).catch(() => undefined)
-    }, COVER_REFRESH_DELAY_MS)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [ready, supported, uid, listIO])
 
   const isDownloaded = useCallback(
     (videoId: string, codec: string, bitrate: string) =>
@@ -669,6 +647,78 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer)
     }
   }, [ready, supported, qc, mirror])
+
+  // Once per start with a connection, and not again for a while: the saved
+  // playlists are brought in line with the server one by one (see listSync),
+  // then the covers of the ones saved before those were kept.
+  useEffect(() => {
+    if (!ready || !supported || !uid) return
+    let cancelled = false
+    const stop = () => cancelled || uidRef.current !== uid
+    const syncedKey = `${LISTS_SYNCED_KEY}.${uid}`
+    const timer = setTimeout(() => {
+      void (async () => {
+        const last = Number(localStorage.getItem(syncedKey)) || null
+        if (mayDownloadInBackground() && syncDue(last, Date.now())) {
+          // Liked Songs follow the library (see above): asking for it is enough.
+          if (manifestRef.current.playlists[collectionKey(uid, 'liked')]) {
+            await qc.fetchQuery({ ...libraryQuery, networkMode: 'always', retry: false }).catch(() => undefined)
+          }
+          const run = await syncLists<PlaylistTrackRow>({
+            manifest: () => manifestRef.current,
+            user: uid,
+            fetch: async (id) => {
+              try {
+                const p = await qc.fetchQuery({
+                  queryKey: ['playlist', id],
+                  queryFn: () => api.playlist(id),
+                  staleTime: 60_000,
+                  networkMode: 'always',
+                  retry: false,
+                })
+                return { name: p.name, tracks: p.tracks, cover: p.cover_url }
+              } catch (e) {
+                return e instanceof ApiError && (e.status === 404 || e.status === 403) ? 'gone' : 'stop'
+              }
+            },
+            apply: (id, list) => mirror(id, list.name, list.tracks, list.cover).catch(() => undefined),
+            drop: (id) => removePlaylist(id).catch(() => undefined),
+            mayFetch: mayDownloadInBackground,
+            sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+            now: Date.now,
+            cancelled: stop,
+          })
+          if (!run.stopped && !stop()) {
+            try {
+              localStorage.setItem(syncedKey, String(Date.now()))
+            } catch {
+              // asked again next start
+            }
+          }
+        }
+        if (stop()) return
+        await backfillListCovers({
+          ...listIO,
+          user: uid,
+          lists: async () => {
+            try {
+              const { items } = await api.playlists({ limit: LISTS_LIMIT })
+              return { covers: new Map(items.map((p) => [p.id, p.cover_url])), complete: items.length < LISTS_LIMIT }
+            } catch {
+              return null
+            }
+          },
+          mayFetch: mayDownloadInBackground,
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          cancelled: stop,
+        })
+      })().catch(() => undefined)
+    }, COVER_REFRESH_DELAY_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [ready, supported, uid, listIO, qc, mirror, removePlaylist])
 
   const removeAll = useCallback(
     () => runExclusive(async () => {

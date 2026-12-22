@@ -150,6 +150,44 @@ test('on mobile data the new songs wait, unless the setting lets them through', 
   await expect.poll(() => inGym(fake, song.id), { timeout: 20_000 }).toBe(true)
 })
 
+type SavedCollection = { id?: string; name: string; order?: string[] }
+
+const savedList = (fake: NativeFake, id: string): SavedCollection | undefined => {
+  const f = fake.files.get('offline/manifest.json')
+  if (!f) return undefined
+  const { playlists } = JSON.parse(f.data.toString('utf8')) as { playlists: Record<string, SavedCollection> }
+  return Object.values(playlists).find((c) => c.id === id)
+}
+
+test('what changed elsewhere in the saved playlists reaches them on the next start', async ({ page, request, apiURL }) => {
+  test.setTimeout(90_000)
+  const fake = await fakeNative(page)
+  await saveOffline(page, '/playlists/pl-gym')
+  await saveOffline(page, '/playlists/pl-sunday')
+  // From another device: Gym renamed, reordered and a song out; Sunday deleted.
+  const ids = seedPlaylist('gym').track_ids
+  const order = [...ids.slice(1)].reverse()
+  expect((await request.patch(`${apiURL}/api/playlists/pl-gym`, { data: { name: 'Gym Rotation II' } })).ok()).toBeTruthy()
+  expect((await request.delete(`${apiURL}/api/playlists/pl-gym/tracks/${ids[0]}/mp3/320`)).ok()).toBeTruthy()
+  const reorder = await request.patch(`${apiURL}/api/playlists/pl-gym/order`, {
+    data: { order: order.map((id) => ({ video_id: id, codec: 'mp3', bitrate: '320' })) },
+  })
+  expect(reorder.ok()).toBeTruthy()
+  expect((await request.delete(`${apiURL}/api/playlists/pl-sunday`)).ok()).toBeTruthy()
+
+  // A start that opens neither.
+  await restart(page)
+  await expect.poll(() => savedList(fake, 'pl-sunday'), { timeout: 60_000 }).toBeUndefined()
+  await expect.poll(() => savedList(fake, 'pl-gym')?.name, { timeout: 30_000 }).toBe('Gym Rotation II')
+  expect(savedList(fake, 'pl-gym')?.order).toEqual(order.map((id) => `${id}|mp3|320`))
+  expect(inGym(fake, ids[0])).toBe(false)
+  await fake.goOffline()
+  await openOfflineTab(page)
+  await expect(main(page).getByRole('link', { name: /Sunday Chill/ })).toHaveCount(0)
+  await main(page).getByRole('link', { name: /Gym Rotation II/ }).click()
+  await expect(rowTitles(page)).toHaveText(order.map((id) => byId(id).title))
+})
+
 test('a saved playlist emptied elsewhere leaves the phone', async ({ page, request, apiURL }) => {
   const fake = await fakeNative(page)
   await saveOffline(page, '/playlists/pl-gym')
