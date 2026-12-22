@@ -703,6 +703,7 @@ export const en: Dict = {
   'admin.no': 'No',
   'admin.source': 'Source',
   'admin.expiry': 'Expiry',
+  'admin.listingFallbacks': 'Retried with cookies',
   'admin.expired': 'Expired',
   'admin.expiredCount': { one: '{n} expired', other: '{n} expired' },
   'admin.sessionOnly': 'Session only',

@@ -207,6 +207,8 @@ test('system tab shows extraction, cookies, database and disk', async ({ page })
   }
   await expect(infoValue(page, 'yt-dlp')).not.toBeEmpty()
   await expect(infoValue(page, 'Configured')).toHaveText('No')
+  // Without cookies nothing is asked again with them.
+  await expect(infoValue(page, 'Retried with cookies')).toHaveText('0')
   for (const label of ['Size', 'Used', 'Free', 'Total']) {
     await expect(infoValue(page, label)).toHaveText(/^\d+(\.\d+)? (B|KB|MB|GB|TB)$/)
   }

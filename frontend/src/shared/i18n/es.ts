@@ -715,6 +715,7 @@ export const es = {
   'admin.no': 'No',
   'admin.source': 'Origen',
   'admin.expiry': 'Caducidad',
+  'admin.listingFallbacks': 'Reintentos con cookies',
   'admin.expired': 'Caducadas',
   'admin.expiredCount': { one: '{n} caducada', other: '{n} caducadas' },
   'admin.sessionOnly': 'Solo de sesión',

@@ -447,6 +447,16 @@ function SystemView() {
           value={s.cookies.source === 'none' ? <span className="text-ink-lo">—</span> : (COOKIE_SOURCES[s.cookies.source] ?? s.cookies.source)}
         />
         {s.cookies.expiry && <InfoRow label={t('admin.expiry')} value={<CookieExpiry expiry={s.cookies.expiry} />} />}
+        {s.cookies.listing_fallbacks && (
+          <InfoRow
+            label={t('admin.listingFallbacks')}
+            value={
+              s.cookies.listing_fallbacks.last_at
+                ? `${fmtNumber(s.cookies.listing_fallbacks.count)} · ${fmtRelative(new Date(s.cookies.listing_fallbacks.last_at * 1000).toISOString())}`
+                : fmtNumber(s.cookies.listing_fallbacks.count)
+            }
+          />
+        )}
         {s.cookies.error && <p className="mt-2 break-words text-sm text-crit">{s.cookies.error}</p>}
       </div>
 
