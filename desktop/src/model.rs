@@ -210,6 +210,10 @@ pub struct Job {
     pub owner_id: String,
     /// The job a Retry of this one started: it can't be retried again.
     pub retried_as: Option<String>,
+    /// A finished file job's file, while the server still has it waiting
+    /// (/api/jobs only).
+    #[serde(deserialize_with = "null_default")]
+    pub file_name: String,
 }
 
 impl Job {
@@ -570,8 +574,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(j.retried_as.as_deref(), Some("j3"));
-        let j: Job = serde_json::from_value(serde_json::json!({ "id": "j1", "retried_as": null })).unwrap();
-        assert_eq!(j.retried_as, None);
+        // its file, still waiting on the server
+        assert_eq!(j.file_name, "x.mp3");
+        let j: Job = serde_json::from_value(serde_json::json!({ "id": "j1", "retried_as": null, "file_name": null })).unwrap();
+        assert_eq!((j.retried_as, j.file_name.as_str()), (None, ""));
     }
 
     #[test]

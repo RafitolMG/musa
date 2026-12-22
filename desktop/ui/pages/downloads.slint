@@ -23,6 +23,9 @@ export struct JobItem {
     error: string,
     can-play: bool,
     can-retry: bool,
+    // its file still waits on the server: the page that started it may
+    // have closed before the end
+    can-save: bool,
 }
 
 export global Dls {
@@ -43,6 +46,7 @@ export global Dls {
     callback retry(int);
     callback delete(int);
     callback play(int);
+    callback save(int);
 }
 
 component StatusTag inherits Rectangle {
@@ -94,6 +98,7 @@ export component JobRow inherits Rectangle {
     callback retry();
     callback delete();
     callback play();
+    callback save();
     height: row.preferred-height;
     border-radius: 6px;
     background: #24124080;
@@ -169,6 +174,7 @@ export component JobRow inherits Rectangle {
             spacing: 4px;
             alignment: end;
             if root.job.active: VerticalLayout { alignment: center; IconButton { icon: Icons.x; label: T.tr("downloads.cancel"); clicked => { root.cancel(); } } }
+            if !root.job.active && root.job.can-save: VerticalLayout { alignment: center; IconButton { icon: Icons.download; label: T.tr("downloads.save"); clicked => { root.save(); } } }
             if !root.job.active && root.job.can-play: VerticalLayout { alignment: center; IconButton { icon: Icons.play-filled; label: T.tr("common.play"); clicked => { root.play(); } } }
             if !root.job.active && root.job.can-retry: VerticalLayout { alignment: center; IconButton { icon: Icons.rotate-ccw; label: T.tr("downloads.retry"); clicked => { root.retry(); } } }
             if !root.job.active: VerticalLayout { alignment: center; IconButton { icon: Icons.trash-2; icon-size: 18px; label: T.tr("downloads.delete"); clicked => { root.delete(); } } }
@@ -207,6 +213,7 @@ export component DownloadsPage inherits Page {
             retry => { Dls.retry(i); }
             delete => { Dls.delete(i); }
             play => { Dls.play(i); }
+            save => { Dls.save(i); }
         }
     }
 }
