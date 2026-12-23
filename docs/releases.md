@@ -25,8 +25,12 @@ build; only tags get published.
 2. Merge to main as usual.
 3. Tag that commit `desktop-vX.Y.Z` or `mobile-vX.Y.Z` and push the tag. The
    build checks that the tag matches the version.
-4. Follow it with `gh run list -R RafitolMG/musa-releases`. A macOS job that is
-   cancelled without running any step means GitHub had no runner for it:
+4. Follow it with `gh run list -R RafitolMG/musa-releases`. When GitHub has no
+   Apple Silicon Mac for the iOS or macOS job it cancels it after ~15 minutes,
+   and the same build runs again on an Intel Mac (`build · ios (intel)`,
+   `build · macos (intel)`, about twice as slow). The release goes out all the
+   same, but the run shows as cancelled: check `gh release list` rather than
+   its colour. Only if the Intel one is cancelled too:
    `gh run rerun <id> --failed -R RafitolMG/musa-releases`.
 
 Desktop releases are marked Latest (the site links to `latest/download/`), phone
