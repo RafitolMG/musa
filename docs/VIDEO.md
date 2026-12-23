@@ -446,6 +446,54 @@ page n deep makes n calls to YouTube (about 1 s each) unless it is cached
 first one always has. In the results, a `duration_seconds` of `null` is a live
 stream or a premiere, which the player refuses.
 
+## In the background (phone apps)
+
+A video goes on with the app out of sight or the screen locked, and the lock
+screen, the notification and media keys drive it (play, pause, seek, previous
+= back to the start, next = what "Up next" would play).
+
+**The lock screen.** From its first play a video borrows the media session
+from the music (`msLendSession` in `mediaSession.ts`): web and native. What
+the music sets meanwhile is kept and goes back when the player closes, or as
+soon as the music plays again. On Android the car's queue is emptied while the
+video has it. Going to the next video, the session passes straight from one
+player to the other: if the music had it back for the moment the next one
+loads, the playback service could leave the foreground and Android wouldn't let
+it back from the background.
+
+**Android: the same `<video>`, kept on.** The WebView pauses media when its
+window is hidden (home, screen off). `PlayerWebView` (the WebView in
+`res/layout/capacitor_bridge_layout_main.xml`, which replaces Capacitor's)
+keeps telling Chromium it is shown while a video plays or the next one is on its
+way; it goes back to what the window really is when that ends. The playback
+service is in the foreground meanwhile, as it is for the music. No gap, no
+second download, and the picture is there on the way back. Handing the sound
+to an `<audio>` element (iPhone's way, below) works too, but every switch
+costs a moment of silence and a rebuffer of the video.
+
+**Android: picture in picture.** `MainActivity` supports it. The page tells
+`VideoScreen.setPlaying` whether a video plays (the user's intent: a pause
+they didn't ask for, like the WebView's own when hidden, doesn't count), its
+size and where the picture is on screen. With that the activity enters the small
+window on home or recents (auto-enter on Android 12+, `onUserLeaveHint`
+before), and the player's PiP button calls `VideoScreen.enterPip`. The
+`pip` event tells the page, which then shows the video alone (`body.video-pip`).
+The window's buttons are the media session's. Closing the window pauses the
+video. Without PiP (an old phone, or turned off in the system settings) the
+button doesn't show, and the video still plays on with the sound only.
+
+**iPhone: the sound alone.** WebKit stops a video with sound when the app goes
+to the background (unless it is in picture in picture) and when the screen
+locks (even then), but not an `<audio>`. So once the page is hidden and the
+video paused, `useHandoff` plays the stream's audio rendition (the master's
+`#EXT-X-MEDIA` audio of the best variant, `masterAudio` in `quality.ts`) in
+an `<audio>` from the same position, and hands back to the video, where the
+audio got to, when the app shows again. The master names the audio, so the
+server needs nothing new. Capacitor's WKWebView already plays inline and
+allows picture in picture; the player's PiP button is WebKit's own.
+`autopictureinpicture` is set on the video, which iOS honours (if at all) only
+coming out of its own full-screen player.
+
 ## Security
 
 - `video_id` is checked against the YouTube id pattern before it reaches

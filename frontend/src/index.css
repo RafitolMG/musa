@@ -2439,6 +2439,24 @@ body.video-open::after {
 .video-stage.is-idle {
   cursor: none;
 }
+/* Android's small window: the picture alone, the system draws the buttons. */
+body.video-pip .video-stage {
+  position: fixed;
+  z-index: 75;
+  inset: 0;
+  width: auto;
+  height: auto;
+  aspect-ratio: auto;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+body.video-pip .video-stage > :not(video, img) {
+  display: none;
+}
+body.video-pip::after {
+  display: none;
+}
 .video-center {
   position: absolute;
   z-index: 1;

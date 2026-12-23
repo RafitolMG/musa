@@ -26,6 +26,12 @@ export function usePlayFrom() {
   )
 }
 
+/** Where the page is right now, for the queue's "Playing from" link. Read when
+ *  the play starts, not from the last render: the router commits a new URL
+ *  (a radio's next batch, say) in a transition, so a tap right after it would
+ *  otherwise save the address it had before. */
+export const pageNow = () => `${window.location.pathname}${window.location.search}`
+
 /** The header play button of a collection page: is this page's queue the one
  *  playing? Matches on the play context and on the loaded track. */
 export function useCollectionPlayback(items: LibraryItem[]) {
@@ -43,7 +49,7 @@ export function useCollectionPlayback(items: LibraryItem[]) {
 export function useListPlay(queue: LibraryItem[], ctx: Omit<PlayContext, 'to'>) {
   const playFrom = usePlayFrom()
   const pb = useCollectionPlayback(queue)
-  const playAt = (at: number, shuffle = false) => playFrom(queue, at, { ...ctx, to: pb.here }, shuffle)
+  const playAt = (at: number, shuffle = false) => playFrom(queue, at, { ...ctx, to: pageNow() }, shuffle)
   return { ...pb, playAt }
 }
 

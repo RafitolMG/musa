@@ -1,9 +1,13 @@
 package com.rafitol.ytdownloader;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
 
+import androidx.annotation.Nullable;
+
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.PluginHandle;
 import com.rafitol.ytdownloader.media.MediaSessionPlugin;
 
 public class MainActivity extends BridgeActivity {
@@ -28,6 +32,27 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (created) stayBehind(intent);
+    }
+
+    /** Home or recents with a video playing: it goes on in a small window. */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        VideoScreenPlugin video = videoScreen();
+        if (video != null) video.userLeaving();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean active, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(active, newConfig);
+        VideoScreenPlugin video = videoScreen();
+        if (video != null) video.pipChanged(active);
+    }
+
+    @Nullable
+    private VideoScreenPlugin videoScreen() {
+        PluginHandle handle = getBridge() == null ? null : getBridge().getPlugin("VideoScreen");
+        return handle == null ? null : (VideoScreenPlugin) handle.getInstance();
     }
 
     /** Started by Android Auto so the WebView can play: stay out of sight. */

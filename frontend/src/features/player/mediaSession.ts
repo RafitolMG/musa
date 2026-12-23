@@ -127,27 +127,46 @@ export const isIOS =
     (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
       (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)))
 
-// While the video player is open it has the browser's session (the lock screen
-// on iOS, media keys, the OS media controls): what the music sets meanwhile is
-// kept here and goes back when the player lets go. Android's native session
-// stays the music's.
-let lent = false
+// While a video plays it has the session (the lock screen, the notification,
+// media keys, the OS media controls): what the music sets meanwhile is kept
+// here and goes back when the video lets go, or when the music plays again.
+let lease: VideoSession | null = null
 const kept: {
   metadata: MediaMetadata | null
   state: MediaSessionPlaybackState
   position: MediaPositionState | null
-  handlers: Map<Action, MediaSessionActionHandler | null>
+  handlers: Map<Action, ((details: MediaActionDetails) => void) | null>
 } = { metadata: null, state: 'none', position: null, handlers: new Map() }
+// The same for Android's session, as the plugin was (or would have been) told.
+type NativeMeta = Parameters<NativeMediaSession['setMetadata']>[0]
+type NativeState = Parameters<NativeMediaSession['setPlaybackState']>[0]['playbackState']
+type NativePosition = Parameters<NativeMediaSession['setPositionState']>[0]
+const keptNative: {
+  metadata: NativeMeta
+  state: NativeState
+  position: NativePosition | null
+  queue: { items: CarQueueItem[]; activeId: number | null }
+} = {
+  metadata: { title: '', artist: '', album: '', artwork: [] },
+  state: 'none',
+  position: null,
+  queue: { items: [], activeId: null },
+}
 
 const ALL_ACTIONS: Action[] = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto', 'seekbackward', 'seekforward', 'stop']
 
-function webHandler(action: Action, handler: MediaSessionActionHandler | null) {
+function webHandler(action: Action, handler: ((details: MediaActionDetails) => void) | null) {
   try {
-    navigator.mediaSession.setActionHandler(action, handler)
+    navigator.mediaSession.setActionHandler(action, handler as MediaSessionActionHandler | null)
   } catch {
     // Some browsers throw NotSupportedError for actions they don't implement
     // (e.g. seekto on older Safari) — degrade gracefully rather than crash.
   }
+}
+
+function nativeHandler(action: Action, handler: ((details: MediaActionDetails) => void) | null) {
+  if (handler) void NativeMedia.setActionHandler({ action }, (d) => handler(d))
+  else void NativeMedia.removeActionHandler({ action })
 }
 
 function webPosition(state: MediaPositionState | null) {
@@ -159,19 +178,94 @@ function webPosition(state: MediaPositionState | null) {
   }
 }
 
-/** Hand the browser's media session to the video player until the returned
- *  function is called, which puts the music's back. */
-export function msLendWebSession(): () => void {
-  if (!hasWebMS || lent) return () => {}
-  lent = true
-  for (const action of ALL_ACTIONS) webHandler(action, null)
-  return () => {
-    if (!lent) return
-    lent = false
+/** What a video shows and does on the lock screen while it has the session. */
+export type VideoSession = {
+  /** False once the music has taken the session back, or after release(). */
+  readonly active: boolean
+  /** `artwork` is a URL for the browser's session; `nativeArtwork` a data:
+   *  URL for Android's, which can't fetch one. */
+  setMetadata(m: { title: string; artist: string; artwork: string | null; artworkSizes: string; nativeArtwork: string | null }): void
+  setPlaybackState(state: 'playing' | 'paused' | 'buffering' | 'none'): void
+  setPosition(duration: number, position: number, playbackRate: number): void
+  setActionHandler(action: Action, handler: ((details: MediaActionDetails) => void) | null): void
+  /** The music's session back, unless another video has it by then. */
+  release(): void
+}
+
+/** Hand the session to a video until it lets go, or the music plays. A video
+ *  after another takes it straight from that one. */
+export function msLendSession(): VideoSession {
+  const previous = lease
+  let live = true
+  const session: VideoSession = {
+    get active() {
+      return live
+    },
+    setMetadata(m) {
+      if (!live) return
+      if (hasWebMS) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: m.title,
+          artist: m.artist,
+          artwork: m.artwork ? [{ src: m.artwork, sizes: m.artworkSizes, type: 'image/jpeg' }] : [],
+        })
+      }
+      if (isAndroid) {
+        void NativeMedia.setMetadata({ title: m.title, artist: m.artist, album: '', artwork: artworkOf(nativeSafeArtwork(m.nativeArtwork)) })
+      }
+    },
+    setPlaybackState(state) {
+      if (!live) return
+      if (hasWebMS) navigator.mediaSession.playbackState = state === 'buffering' ? 'playing' : state
+      if (isAndroid) void NativeMedia.setPlaybackState({ playbackState: state })
+    },
+    setPosition(duration, position, playbackRate) {
+      if (!live || !(Number.isFinite(duration) && duration > 0)) return
+      const state = { duration, position: Math.max(0, Math.min(position, duration)), playbackRate: playbackRate || 1 }
+      if (hasWebMS) webPosition(state)
+      if (isAndroid) void NativeMedia.setPositionState(state)
+    },
+    setActionHandler(action, handler) {
+      if (!live) return
+      // As for the music: next on an iPhone's lock screen, and the bar to seek.
+      if (isIOS && (action === 'seekbackward' || action === 'seekforward')) handler = null
+      if (hasWebMS) webHandler(action, handler)
+      if (isAndroid) nativeHandler(action, handler)
+    },
+    release() {
+      if (!live) return
+      live = false
+      if (lease !== session) return
+      lease = null
+      giveBack()
+    },
+  }
+  lease = session
+  previous?.release()
+  for (const action of ALL_ACTIONS) {
+    if (hasWebMS) webHandler(action, null)
+    if (isAndroid) nativeHandler(action, null)
+  }
+  // Android Auto's queue is the music's.
+  if (isAndroid) void NativeMedia.setQueue({ items: [], activeId: null })
+  return session
+}
+
+/** What the music had, back where it shows. */
+function giveBack() {
+  if (hasWebMS) {
     navigator.mediaSession.metadata = kept.metadata
     navigator.mediaSession.playbackState = kept.state
     for (const action of ALL_ACTIONS) webHandler(action, kept.handlers.get(action) ?? null)
     webPosition(kept.position)
+  }
+  if (isAndroid) {
+    void NativeMedia.setMetadata(keptNative.metadata)
+    // The position before the state: native republishes it with each state.
+    if (keptNative.position) void NativeMedia.setPositionState(keptNative.position)
+    void NativeMedia.setPlaybackState({ playbackState: keptNative.state })
+    for (const action of ALL_ACTIONS) nativeHandler(action, kept.handlers.get(action) ?? null)
+    void NativeMedia.setQueue(keptNative.queue)
   }
 }
 
@@ -185,30 +279,39 @@ export function msSetMetadata(m: Meta | null): void {
           artwork: artworkOf(m.artworkUrl),
         })
       : null
-    if (!lent) navigator.mediaSession.metadata = kept.metadata
+    if (!lease) navigator.mediaSession.metadata = kept.metadata
   }
   if (isAndroid) {
-    void NativeMedia.setMetadata(
-      m
-        ? {
-            title: m.title,
-            artist: m.artist,
-            album: m.album,
-            artwork: artworkOf(nativeSafeArtwork(m.artworkUrl)),
-          }
-        : { title: '', artist: '', album: '', artwork: [] },
-    )
+    keptNative.metadata = m
+      ? {
+          title: m.title,
+          artist: m.artist,
+          album: m.album,
+          artwork: artworkOf(nativeSafeArtwork(m.artworkUrl)),
+        }
+      : { title: '', artist: '', album: '', artwork: [] }
+    if (!lease) void NativeMedia.setMetadata(keptNative.metadata)
   }
 }
 
 /** 'buffering': meant to be playing, but no sound yet (loading, network, seek). */
 export function msSetPlaybackState(state: 'playing' | 'paused' | 'buffering' | 'none'): void {
+  // The music playing again takes the session back from a video.
+  if (lease && (state === 'playing' || state === 'buffering')) {
+    if (hasWebMS) kept.state = 'playing'
+    if (isAndroid) keptNative.state = state
+    lease.release()
+    return
+  }
   // The web session has no such state: there it stays "playing".
   if (hasWebMS) {
     kept.state = state === 'buffering' ? 'playing' : state
-    if (!lent) navigator.mediaSession.playbackState = kept.state
+    if (!lease) navigator.mediaSession.playbackState = kept.state
   }
-  if (isAndroid) void NativeMedia.setPlaybackState({ playbackState: state })
+  if (isAndroid) {
+    keptNative.state = state
+    if (!lease) void NativeMedia.setPlaybackState({ playbackState: state })
+  }
 }
 
 /** Native forgets the action handlers a previous page left: a reload keeps the
@@ -222,14 +325,10 @@ export function msSetActionHandler(
   handler: ((details: MediaActionDetails) => void) | null,
 ): void {
   if (isIOS && (action === 'seekbackward' || action === 'seekforward')) handler = null
-  if (hasWebMS) {
-    kept.handlers.set(action, handler)
-    if (!lent) webHandler(action, handler)
-  }
-  if (isAndroid) {
-    if (handler) void NativeMedia.setActionHandler({ action }, (d) => handler(d))
-    else void NativeMedia.removeActionHandler({ action })
-  }
+  kept.handlers.set(action, handler)
+  if (lease) return
+  if (hasWebMS) webHandler(action, handler)
+  if (isAndroid) nativeHandler(action, handler)
 }
 
 /** A duration of 0 (or NaN) is not known yet: the native session then shows
@@ -247,9 +346,12 @@ export function msSetPosition(durationSec: number, positionSec: number): void {
   const state = { duration, position, playbackRate: 1 }
   if (known && hasWebMS && navigator.mediaSession.setPositionState) {
     kept.position = state
-    if (!lent) navigator.mediaSession.setPositionState(state)
+    if (!lease) navigator.mediaSession.setPositionState(state)
   }
-  if (isAndroid) void NativeMedia.setPositionState(state)
+  if (isAndroid) {
+    keptNative.position = state
+    if (!lease) void NativeMedia.setPositionState(state)
+  }
 }
 
 /** Something asked for couldn't play: the car shows `message`. Native only. */
@@ -259,5 +361,7 @@ export function msPlayFailed(message: string, reason: CarFailure): void {
 
 /** What's coming up, for Android Auto's queue view. Native only. */
 export function msSetQueue(items: CarQueueItem[], activeId: number | null): void {
-  if (isAndroid) void NativeMedia.setQueue({ items, activeId })
+  if (!isAndroid) return
+  keptNative.queue = { items, activeId }
+  if (!lease) void NativeMedia.setQueue(keptNative.queue)
 }

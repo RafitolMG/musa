@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
-import { useCollectionPlayback, usePlayFrom } from '@/features/tracks/play'
+import { pageNow, usePlayFrom } from '@/features/tracks/play'
 import { VirtualTrackList } from '@/features/tracks/VirtualTrackList'
 import { playlistRowToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
@@ -24,7 +24,6 @@ export function OfflineCollection({ id, name, tracks, album = false }: { id: str
   const navigate = useNavigate()
   const playFrom = usePlayFrom()
   const items = useMemo(() => tracks.map(playlistRowToLibrary), [tracks])
-  const pb = useCollectionPlayback(items)
   const ctx = { label: name, kind: album ? 'album' : 'playlist' }
   const covers = collageCovers(tracks, localCover)
   return (
@@ -50,7 +49,7 @@ export function OfflineCollection({ id, name, tracks, album = false }: { id: str
           />
         }
       />
-      <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, { ...ctx, to: pb.here })} />
+      <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, { ...ctx, to: pageNow() })} />
     </div>
   )
 }

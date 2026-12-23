@@ -6971,7 +6971,7 @@ dependencies = [
 
 [[package]]
 name = "ytdl-desktop"
-version = "1.0.25"
+version = "1.1.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",

@@ -57,6 +57,28 @@ export function masterLevels(text: string): Level[] {
   return out
 }
 
+/** The audio the best rendition plays with, as the master names it (relative
+ *  to it): what an iPhone goes on playing alone with the app in the
+ *  background, where WebKit stops a video's sound. */
+export function masterAudio(text: string): string | null {
+  const lines = text.split(/\r?\n/)
+  const groups = new Map<string, string>()
+  let best: { group: string; bandwidth: number } | null = null
+  for (const line of lines) {
+    if (line.startsWith('#EXT-X-MEDIA:') && /[:,]TYPE=AUDIO(,|$)/.test(line)) {
+      const uri = /[:,]URI="([^"]+)"/.exec(line)?.[1]
+      const group = /[:,]GROUP-ID="([^"]+)"/.exec(line)?.[1]
+      // The default one of a group, else its first.
+      if (uri && group && (!groups.has(group) || /[:,]DEFAULT=YES/.test(line))) groups.set(group, uri)
+    } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      const group = /[:,]AUDIO="([^"]+)"/.exec(line)?.[1]
+      const bandwidth = Number(/[:,]BANDWIDTH=(\d+)/.exec(line)?.[1] ?? 0)
+      if (group && (!best || bandwidth > best.bandwidth)) best = { group, bandwidth }
+    }
+  }
+  return (best && groups.get(best.group)) ?? null
+}
+
 /** The master playlist cut down to a quality, for WebKit's player: the
  *  server drops what's taller (see docs/VIDEO.md, `max_height`). */
 export function withMaxHeight(url: string, quality: number | null): string {
