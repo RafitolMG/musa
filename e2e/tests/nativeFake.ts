@@ -3,6 +3,8 @@
 // from here. Files live in this process, so they outlive a reload as they
 // outlive a restart on the phone, and the page reads them back through
 // https://<origin>/_capacitor_file_/…, the same shape of URL the app gets there.
+// The lock screen and the video's own screen plugin answer too, and a test can
+// press their buttons.
 import type { Page, Route } from '@playwright/test'
 import { crc32, deflateSync } from 'node:zlib'
 
@@ -20,6 +22,8 @@ const FRAMES: Record<string, Size> = {
   mqdefault: { w: 320, h: 180 },
   default: { w: 120, h: 90 },
 }
+
+export type NativeCall = { plugin: string; method: string; options: Record<string, unknown> }
 
 export type NativeFake = {
   /** Files by their path in the app's data directory (`offline/…`). */
@@ -40,6 +44,13 @@ export type NativeFake = {
    *  flight mode, while the app's own files still load. A reload after it is
    *  a start with no connection. */
   goOffline: () => Promise<void>
+  /** What the page asked of MediaSession and VideoScreen, in order. */
+  calls: NativeCall[]
+  /** The lock screen, the notification or a media key: false when nobody
+   *  handles `action`. */
+  mediaAction: (action: string, details?: Record<string, unknown>) => Promise<boolean>
+  /** The app's window goes into picture in picture, or out of it. */
+  pip: (e: { active: boolean; closed?: boolean }) => Promise<void>
 }
 
 function png({ w, h }: Size, rgb: [number, number, number]): Buffer {
@@ -94,6 +105,7 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
   const refusals = new Map<string, number>()
   let offline = false
   let art: string | null = null
+  const calls: NativeCall[] = []
 
   const rel = (p: string) => (p.startsWith(ROOT) ? p.slice(ROOT.length) : p).replace(/^\/+/, '')
   const put = (path: string, data: Buffer) => files.set(path, { data, mtime: Date.now() })
@@ -125,6 +137,12 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
   }
 
   async function native(plugin: string, method: string, o: Record<string, unknown>): Promise<unknown> {
+    if (plugin === 'MediaSession' || plugin === 'VideoScreen') calls.push({ plugin, method, options: o })
+    if (plugin === 'VideoScreen') {
+      if (method === 'pipInfo') return { available: true }
+      if (method === 'enterPip') return { entered: true }
+      return undefined
+    }
     if (plugin === 'MediaSession') {
       if (method === 'setMetadata') {
         const list = (o.artwork as { src: string }[] | undefined) ?? []
@@ -198,6 +216,21 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
     ({ platform, root, filePath }) => {
       const promise = (names: string[]) => names.map((name) => ({ name, rtype: 'promise' }))
       const call = (window as unknown as { __musaNative: (p: string, m: string, o: unknown) => Promise<unknown> }).__musaNative
+      type Callback = (data: unknown) => void
+      // What native code would call back: listeners and the media buttons.
+      const listeners = new Map<string, { plugin: string; event: string; cb: Callback }>()
+      const actions = new Map<string, Callback>()
+      let ids = 0
+      Object.assign(window, {
+        __musaFire: (plugin: string, event: string, data: unknown) => {
+          for (const l of [...listeners.values()]) if (l.plugin === plugin && l.event === event) l.cb(data)
+        },
+        __musaAction: (action: string, details: object) => {
+          const cb = actions.get(action)
+          cb?.({ action, ...details })
+          return !!cb
+        },
+      })
       ;(window as unknown as Record<string, unknown>).CapacitorCustomPlatform = { name: platform, plugins: {} }
       ;(window as unknown as Record<string, unknown>).Capacitor = {
         PluginHeaders: [
@@ -205,6 +238,13 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
           { name: 'FileTransfer', methods: [...promise(['downloadFile', 'removeAllListeners']), { name: 'addListener', rtype: 'callback' }] },
           { name: 'AppUpdater', methods: [...promise(['download', 'install', 'removeAllListeners']), { name: 'addListener', rtype: 'callback' }] },
           { name: 'CapacitorCookies', methods: promise(['getCookies', 'setCookie', 'deleteCookie', 'clearCookies', 'clearAllCookies']) },
+          {
+            name: 'VideoScreen',
+            methods: [
+              ...promise(['enter', 'exit', 'pipInfo', 'setPlaying', 'enterPip', 'removeListener', 'removeAllListeners']),
+              { name: 'addListener', rtype: 'callback' },
+            ],
+          },
           {
             name: 'MediaSession',
             methods: [
@@ -218,12 +258,24 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
             ],
           },
         ],
-        nativePromise: (plugin: string, method: string, options: unknown) =>
-          call(plugin, method, options ?? {}).then((r) => {
+        nativePromise: (plugin: string, method: string, options: Record<string, unknown> | undefined) => {
+          if (method === 'removeListener') listeners.delete(String(options?.callbackId))
+          if (method === 'removeAllListeners') for (const [id, l] of listeners) if (l.plugin === plugin) listeners.delete(id)
+          if (plugin === 'MediaSession' && method === 'removeActionHandler') actions.delete(String(options?.action))
+          return call(plugin, method, options ?? {}).then((r) => {
             if (r && typeof r === 'object' && '__error' in r) throw (r as { __error: unknown }).__error
             return r
-          }),
-        nativeCallback: () => `cb-${Math.random().toString(36).slice(2)}`,
+          })
+        },
+        nativeCallback: (plugin: string, method: string, options: Record<string, unknown> | undefined, cb: Callback) => {
+          const id = `cb-${++ids}`
+          if (method === 'addListener') listeners.set(id, { plugin, event: String(options?.eventName), cb })
+          if (plugin === 'MediaSession' && method === 'setActionHandler') {
+            actions.set(String(options?.action), cb)
+            void call(plugin, method, options ?? {})
+          }
+          return id
+        },
         convertFileSrc: (p: string) => (p.startsWith(root) ? `${location.origin}${filePath}${p.slice(root.length)}` : p),
       }
     },
@@ -244,6 +296,14 @@ export async function fakeNative(page: Page, platform: 'android' | 'ios' = 'andr
     imageRequests,
     sessionArt: () => art,
     cookiesDeleted,
+    calls,
+    mediaAction: (action, details = {}) =>
+      page.evaluate(([a, d]) => (window as unknown as { __musaAction: (a: string, d: object) => boolean }).__musaAction(a, d), [action, details] as const),
+    pip: (e) =>
+      page.evaluate(
+        (e) => (window as unknown as { __musaFire: (p: string, ev: string, d: unknown) => void }).__musaFire('VideoScreen', 'pip', e),
+        { active: e.active, closed: !!e.closed },
+      ),
     delay: (part, ms) => delays.push([part, ms]),
     refuse: (part, status) => (status === null ? refusals.delete(part) : refusals.set(part, status)),
     goOffline: async () => {

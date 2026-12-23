@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type HlsType from 'hls.js'
 import { Capacitor } from '@capacitor/core'
 import { Check, ChevronsLeft, ChevronsRight, Maximize, Minimize, PictureInPicture2, Play, RotateCcw, Settings, Volume1, Volume2, VolumeX } from 'lucide-react'
 import { apiUrl } from '@/shared/api/client'
 import type { VideoCard } from '@/shared/api/types'
 import { useAudioPlayer, useLocalPlayerActions } from '@/features/player/AudioPlayerProvider'
-import { msLendWebSession } from '@/features/player/mediaSession'
+import { msLendSession, type VideoSession } from '@/features/player/mediaSession'
+import { remoteCoverDataUrl } from '@/features/player/nativeCover'
 import { useBackClose, useModalDismiss } from '@/shared/lib/backStack'
 import { isCoarsePointer } from '@/shared/lib/device'
 import { fmtTime } from '@/shared/lib/format'
@@ -13,11 +14,27 @@ import { getLang, useT } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { PixelLyre } from '@/shared/ui/Lyre'
+import { createPlayHold, pictureBox } from './background'
 import { REPORT_EVERY_MS } from './history'
 import { bufferedEnd, pickEngine, type Engine, type EngineEnv } from './playback'
-import { levelFor, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level, type Quality } from './quality'
-import { appFullscreen, canPip, enterVideoFullscreen, exitVideoFullscreen, fullscreenWay, lockLandscape, togglePip, unlockOrientation } from './screen'
+import { levelFor, masterAudio, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level, type Quality } from './quality'
+import {
+  appFullscreen,
+  appPipActive,
+  appPipAvailable,
+  canPip,
+  enterVideoFullscreen,
+  exitVideoFullscreen,
+  fullscreenWay,
+  lockLandscape,
+  onAppPip,
+  setAppPlaying,
+  subscribeAppPip,
+  togglePip,
+  unlockOrientation,
+} from './screen'
 import { NO_TAPS, tap, tapSide, type TapSide, type TapState } from './taps'
+import { useHandoff } from './useHandoff'
 
 /** What to play: a stream through MUSA (its URLs from GET /api/video/{id};
  *  `rev` changes with every new set of URLs), or a file on the device. */
@@ -33,6 +50,9 @@ const QUALITY_KEY = 'ytdl.video.quality'
 const VOLUME_KEY = 'ytdl.video.volume'
 const SEEK_STEP = 10
 const IDLE_MS = 2600
+/** How long the lock screen and the Android app wait for the next video to
+ *  load before they let go. */
+const NEXT_WAIT_MS = 15_000
 // A second tap on the same side within this long seeks; further taps within
 // SEEK_STREAK_MS of the last one add another step each.
 const DOUBLE_TAP_MS = 280
@@ -54,6 +74,15 @@ function mseH264(): boolean {
   const MS = w.ManagedMediaSource ?? w.MediaSource
   return !!MS?.isTypeSupported?.('video/mp4; codecs="avc1.42E01E,mp4a.40.2"')
 }
+
+const platform = Capacitor.getPlatform()
+// The Android app's own picture in picture and screen-off playback; the
+// iPhone app's sound alone in the background.
+const androidApp = platform === 'android'
+const iosApp = platform === 'ios'
+
+/** What the Android app is told; one player has it at a time. */
+const playHold = createPlayHold(setAppPlaying)
 
 const ENV: EngineEnv =
   typeof document === 'undefined'
@@ -176,6 +205,11 @@ export function VideoPlayer({
   const fsRef = useRef(fs)
   fsRef.current = fs
   const [pip, setPip] = useState(false)
+  // Android: the whole app in the small window, whichever player is in it.
+  const appPip = useSyncExternalStore(subscribeAppPip, appPipActive)
+  const inPip = androidApp ? appPip : pip
+  const pipRef = useRef(inPip)
+  pipRef.current = inPip
   const [menu, setMenu] = useState(false)
   const [idle, setIdle] = useState(false)
   const idleTimer = useRef(0)
@@ -183,6 +217,17 @@ export function VideoPlayer({
   const speedRef = useRef(speed)
   speedRef.current = speed
   const [ended, setEnded] = useState(false)
+  // The user wants it playing, or the next one once it ends: what keeps it
+  // going in the background. A pause they didn't ask for (the system's)
+  // leaves it as it was.
+  const [wantPlay, setWantPlayState] = useState(resume.current.play)
+  const wantPlayRef = useRef(wantPlay)
+  const setWantPlay = useCallback((on: boolean) => {
+    wantPlayRef.current = on
+    setWantPlayState(on)
+  }, [])
+  const [audioEl, setAudioEl] = useState<HTMLAudioElement | null>(null)
+  const [soundUrl, setSoundUrl] = useState<string | null>(null)
 
   const renewRef = useRef(onRenew)
   renewRef.current = onRenew
@@ -211,6 +256,9 @@ export function VideoPlayer({
       if (el.readyState > 0 && el.currentTime > 0) resume.current = { at: el.currentTime, play: !el.paused }
     }
     const autoplay = () => {
+      // An iPhone won't play a video in the background: its sound alone
+      // starts instead (useHandoff).
+      if (iosApp && document.visibilityState === 'hidden') return
       // Blocked (a browser that wants a tap first): the big button stays.
       if (start.play) el.play().catch(() => setPlaying(false))
     }
@@ -297,15 +345,24 @@ export function VideoPlayer({
 
   // WebKit's own player doesn't say which qualities it has: the master does.
   const hlsPath = source.kind === 'stream' ? source.hls : null
+  // It also names the stream's audio, which an iPhone plays alone in the
+  // background.
   useEffect(() => {
     if (engine !== 'native' || !hlsPath) return
     let dead = false
-    fetch(apiUrl(hlsPath))
+    const master = new URL(apiUrl(hlsPath), location.href)
+    fetch(master.href)
       .then((r) => (r.ok ? r.text() : ''))
-      .then((text) => !dead && setNativeLevels(masterLevels(text)))
+      .then((text) => {
+        if (dead) return
+        setNativeLevels(masterLevels(text))
+        const audio = masterAudio(text)
+        setSoundUrl(audio ? new URL(audio, master).href : null)
+      })
       .catch(() => {})
     return () => {
       dead = true
+      setSoundUrl(null)
     }
   }, [engine, hlsPath])
 
@@ -359,6 +416,36 @@ export function VideoPlayer({
     setSpeed(next)
   }, [])
 
+  // ── Up next ─────────────────────────────────────────────────────────────────
+  const upNextRef = useRef(upNext)
+  upNextRef.current = upNext
+  // Set when this one hands over to the next: what it holds waits for it.
+  const goingNextRef = useRef(false)
+  const goNext = useCallback(() => {
+    const next = upNextRef.current
+    if (!next) return
+    goingNextRef.current = true
+    next.onGo()
+  }, [])
+
+  // ── iPhone in the background: the sound alone ─────────────────────────────
+  const handoff = useHandoff({
+    video,
+    audio: audioEl,
+    url: iosApp && engine === 'native' ? soundUrl : null,
+    wantPlay: wantPlayRef,
+    pip: pipRef,
+    // Nobody sees a countdown: the next one starts at once.
+    onEnded: () => (autoNext && upNextRef.current ? goNext() : setWantPlay(false)),
+  })
+  /** What sounds now: the video, or its audio alone. */
+  const media = useCallback((): HTMLMediaElement | null => (handoff.current?.active ? audioEl : videoRef.current), [handoff, audioEl])
+
+  useEffect(() => {
+    // Swiping home from the iPhone's own full-screen player goes on in a small window.
+    if (iosApp && video) video.setAttribute('autopictureinpicture', '')
+  }, [video])
+
   // ── Watch history: where it is, told as it goes ────────────────────────────
   const progressRef = useRef(onProgress)
   progressRef.current = onProgress
@@ -378,6 +465,12 @@ export function VideoPlayer({
       progressRef.current({ position: pos, duration: dur })
     }
     const onTime = () => {
+      const h = handoff.current
+      if (h?.active) {
+        pos = h.position
+        if (started && !h.media.paused && Date.now() - sentAt >= REPORT_EVERY_MS) report()
+        return
+      }
       if (video.readyState === 0) return
       pos = video.currentTime
       if (started && !video.paused && Date.now() - sentAt >= REPORT_EVERY_MS) report()
@@ -389,6 +482,9 @@ export function VideoPlayer({
       report()
     }
     const onPause = () => {
+      // The audio alone pausing: where it got to.
+      const h = handoff.current
+      if (h?.active) pos = h.position
       if (video.readyState > 0 && !video.ended) report()
     }
     const onEnd = () => {
@@ -400,6 +496,8 @@ export function VideoPlayer({
     video.addEventListener('playing', onPlaying)
     video.addEventListener('pause', onPause)
     video.addEventListener('ended', onEnd)
+    audioEl?.addEventListener('timeupdate', onTime)
+    audioEl?.addEventListener('pause', onPause)
     document.addEventListener('visibilitychange', onHide)
     window.addEventListener('pagehide', report)
     return () => {
@@ -407,6 +505,8 @@ export function VideoPlayer({
       video.removeEventListener('playing', onPlaying)
       video.removeEventListener('pause', onPause)
       video.removeEventListener('ended', onEnd)
+      audioEl?.removeEventListener('timeupdate', onTime)
+      audioEl?.removeEventListener('pause', onPause)
       document.removeEventListener('visibilitychange', onHide)
       window.removeEventListener('pagehide', report)
       // Leaving the player.
@@ -414,23 +514,36 @@ export function VideoPlayer({
     }
     // The start is read once: the player is mounted per video.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [video])
+  }, [video, audioEl])
 
   // ── Actions ─────────────────────────────────────────────────────────────────
+  const play = useCallback(() => {
+    const el = media()
+    if (!el) return
+    setWantPlay(true)
+    void el.play().catch(() => {})
+  }, [media, setWantPlay])
+  const pause = useCallback(() => {
+    setWantPlay(false)
+    media()?.pause()
+  }, [media, setWantPlay])
   const togglePlay = useCallback(() => {
-    const el = videoRef.current
+    const el = media()
     if (!el) return
-    if (el.paused || el.ended) void el.play().catch(() => {})
-    else el.pause()
-  }, [])
+    if (el.paused || el.ended) play()
+    else pause()
+  }, [media, play, pause])
 
-  const seekTo = useCallback((s: number) => {
-    const el = videoRef.current
-    if (!el) return
-    const end = Number.isFinite(el.duration) ? el.duration : s
-    el.currentTime = Math.max(0, Math.min(s, Math.max(0, end - 0.1)))
-  }, [])
-  const seekBy = useCallback((d: number) => seekTo((videoRef.current?.currentTime ?? 0) + d), [seekTo])
+  const seekTo = useCallback(
+    (s: number) => {
+      const el = media()
+      if (!el) return
+      const end = Number.isFinite(el.duration) ? el.duration : s
+      el.currentTime = Math.max(0, Math.min(s, Math.max(0, end - 0.1)))
+    },
+    [media],
+  )
+  const seekBy = useCallback((d: number) => seekTo((media()?.currentTime ?? 0) + d), [media, seekTo])
 
   const toggleMute = useCallback(() => setVol((v) => (v.muted || v.level === 0 ? { level: v.level || 1, muted: false } : { ...v, muted: true })), [])
 
@@ -509,8 +622,21 @@ export function VideoPlayer({
     }
   }, [video])
 
-  const upNextRef = useRef(upNext)
-  upNextRef.current = upNext
+  // Android: the app's own small window, where the phone and the user allow it.
+  const [appPipOk, setAppPipOk] = useState(false)
+  useEffect(() => {
+    let live = true
+    void appPipAvailable().then((ok) => live && setAppPipOk(ok))
+    return () => {
+      live = false
+    }
+  }, [])
+  // Closing the small window stops the video, as it does the app.
+  useEffect(() => onAppPip((e) => e.closed && pause()), [pause])
+  useEffect(() => {
+    if (androidApp && appPip) setMenu(false)
+  }, [appPip])
+
   const hasNext = !!upNext
 
   // ── Keyboard: space/k, j/l and the arrows ±10 s, f, m, < > speed, Shift+N ──
@@ -535,7 +661,7 @@ export function VideoPlayer({
         f: toggleFullscreen,
         m: toggleMute,
       }
-      if (e.shiftKey && k === 'n') act.n = () => upNextRef.current?.onGo()
+      if (e.shiftKey && k === 'n') act.n = goNext
       if (k === '<' || k === '>') act[k] = () => stepSpeed(k === '>' ? 1 : -1)
       const fn = act[k]
       if (!fn) return
@@ -546,57 +672,90 @@ export function VideoPlayer({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [togglePlay, seekBy, toggleFullscreen, toggleMute, poke, stepSpeed])
+  }, [togglePlay, seekBy, toggleFullscreen, toggleMute, poke, stepSpeed, goNext])
 
-  // ── Media session: the lock screen and media keys drive the video ─────────
+  // ── Media session: the lock screen, the notification and media keys drive
+  // the video once it plays, until the music plays again ───────────────────
+  const sessionRef = useRef<VideoSession | null>(null)
+  const actionsRef = useRef({ play, pause, seekBy, seekTo })
+  actionsRef.current = { play, pause, seekBy, seekTo }
+  // Android's session can't fetch a cover: the poster's centre as a data: URL.
+  const [nativeArt, setNativeArt] = useState<string | null>(null)
   useEffect(() => {
-    const el = videoRef.current
-    if (!el || !('mediaSession' in navigator)) return
-    const release = msLendWebSession()
-    const set = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler)
-      } catch {
-        /* not supported here */
-      }
+    let live = true
+    setNativeArt(null)
+    void remoteCoverDataUrl(poster).then((a) => live && setNativeArt(a))
+    return () => {
+      live = false
     }
-    set('play', () => void el.play().catch(() => {}))
-    set('pause', () => el.pause())
-    set('stop', () => el.pause())
-    set('seekbackward', (d) => seekBy(-(d.seekOffset || SEEK_STEP)))
-    set('seekforward', (d) => seekBy(d.seekOffset || SEEK_STEP))
-    set('seekto', (d) => d.seekTime != null && seekTo(d.seekTime))
-    if (hasNext) set('nexttrack', () => upNextRef.current?.onGo())
-    return release
-  }, [seekBy, seekTo, hasNext])
+  }, [poster])
+  const metaRef = useRef({ title, channel, poster, nativeArt })
+  metaRef.current = { title, channel, poster, nativeArt }
+  const showMeta = useCallback((s: VideoSession) => {
+    const m = metaRef.current
+    s.setMetadata({ title: m.title, artist: m.channel ?? '', artwork: m.poster, artworkSizes: '1280x720', nativeArtwork: m.nativeArt })
+  }, [])
+  const nextHandler = useCallback((s: VideoSession) => {
+    s.setActionHandler('nexttrack', upNextRef.current ? goNext : null)
+  }, [goNext])
+
+  const waitingRef = useRef(waiting)
+  waitingRef.current = waiting
+  const syncSession = useCallback((buffering = waitingRef.current) => {
+    const s = sessionRef.current
+    const el = media()
+    if (!s?.active || !el) return
+    // The position first: Android republishes it with each state.
+    s.setPosition(el.duration, el.currentTime, el.playbackRate)
+    // Ended with the next one coming: still going, for the lock screen.
+    const next = el.ended && wantPlayRef.current
+    s.setPlaybackState(next ? 'buffering' : el.paused ? 'paused' : buffering ? 'buffering' : 'playing')
+  }, [media])
+
+  const lendSession = useCallback(() => {
+    if (sessionRef.current?.active) return
+    const s = msLendSession()
+    sessionRef.current = s
+    const a = actionsRef
+    s.setActionHandler('play', () => a.current.play())
+    s.setActionHandler('pause', () => a.current.pause())
+    s.setActionHandler('stop', () => a.current.pause())
+    s.setActionHandler('seekbackward', (d) => a.current.seekBy(-(d.seekOffset || SEEK_STEP)))
+    s.setActionHandler('seekforward', (d) => a.current.seekBy(d.seekOffset || SEEK_STEP))
+    s.setActionHandler('seekto', (d) => d.seekTime != null && a.current.seekTo(d.seekTime))
+    // As in YouTube: back to the start of the video.
+    s.setActionHandler('previoustrack', () => a.current.seekTo(0))
+    nextHandler(s)
+    showMeta(s)
+  }, [nextHandler, showMeta])
+  useEffect(
+    () => () => {
+      const s = sessionRef.current
+      if (!s?.active) return
+      if (!goingNextRef.current) return s.release()
+      s.setPlaybackState('buffering')
+      window.setTimeout(() => s.release(), NEXT_WAIT_MS)
+    },
+    [],
+  )
 
   useEffect(() => {
-    if (!('mediaSession' in navigator)) return
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title,
-      artist: channel ?? '',
-      artwork: poster ? [{ src: poster, sizes: '1280x720', type: 'image/jpeg' }] : [],
-    })
-  }, [title, channel, poster])
-
-  const syncSession = () => {
-    const el = videoRef.current
-    if (!el || !('mediaSession' in navigator)) return
-    navigator.mediaSession.playbackState = el.paused ? 'paused' : 'playing'
-    if (!Number.isFinite(el.duration) || el.duration <= 0 || !navigator.mediaSession.setPositionState) return
-    try {
-      navigator.mediaSession.setPositionState({ duration: el.duration, position: Math.min(el.currentTime, el.duration), playbackRate: el.playbackRate || 1 })
-    } catch {
-      /* rejected: it shows none */
-    }
-  }
+    const s = sessionRef.current
+    if (s?.active) showMeta(s)
+  }, [title, channel, poster, nativeArt, showMeta])
+  useEffect(() => {
+    const s = sessionRef.current
+    if (s?.active) nextHandler(s)
+  }, [hasNext, nextHandler])
 
   // ── Element events ──────────────────────────────────────────────────────────
   const onPlay = () => {
     setPlaying(true)
     setEnded(false)
+    setWantPlay(true)
     // A video takes over from this device's music; another device's goes on.
     music.pause()
+    lendSession()
     syncSession()
     poke()
   }
@@ -605,6 +764,8 @@ export function VideoPlayer({
     syncSession()
   }
   const onEnd = () => {
+    // Kept going for the next one, which plays by itself.
+    setWantPlay(autoNext && !!upNextRef.current)
     onPause()
     setEnded(true)
     // An iPhone's own full-screen player would hide what comes next.
@@ -646,6 +807,45 @@ export function VideoPlayer({
   }
 
   const shownError = error ?? (noEngine ? t('video.cantPlay') : null)
+
+  // ── Android: on with the screen off, and in a small window when left ──────
+  const [holdOwner] = useState(() => ({}))
+  const holding = androidApp && wantPlay && !shownError
+  const holdingRef = useRef(holding)
+  holdingRef.current = holding
+  const pushHold = useCallback(() => {
+    if (!androidApp) return
+    if (!holdingRef.current) return playHold.set(holdOwner, { playing: false })
+    const v = videoRef.current
+    const w = v?.videoWidth || 16
+    const h = v?.videoHeight || 9
+    const r = stageRef.current?.getBoundingClientRect()
+    // What the small window grows out of.
+    const box = r && pictureBox({ x: r.x, y: r.y, width: r.width, height: r.height }, w, h)
+    const rect = box && { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }
+    playHold.set(holdOwner, { playing: true, width: w, height: h, rect })
+  }, [holdOwner])
+  useEffect(pushHold, [pushHold, holding, fs])
+  useEffect(() => {
+    if (!holding || !video) return
+    let timer = 0
+    const later = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(pushHold, 250)
+    }
+    window.addEventListener('resize', later)
+    window.addEventListener('scroll', later, true)
+    video.addEventListener('loadedmetadata', later)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('resize', later)
+      window.removeEventListener('scroll', later, true)
+      video.removeEventListener('loadedmetadata', later)
+    }
+  }, [holding, pushHold, video])
+  // Going on to the next video, the app waits for it to load.
+  useEffect(() => () => playHold.set(holdOwner, null, goingNextRef.current ? NEXT_WAIT_MS : 0), [holdOwner])
+
   const chrome = !playing || menu || !!shownError || !idle
   const chromeRef = useRef(chrome)
   chromeRef.current = chrome
@@ -730,16 +930,43 @@ export function VideoPlayer({
         onPlay={onPlay}
         onPause={onPause}
         onEnded={onEnd}
-        onWaiting={() => setWaiting(true)}
-        onPlaying={() => setWaiting(false)}
+        onWaiting={() => {
+          setWaiting(true)
+          syncSession(true)
+        }}
+        onPlaying={() => {
+          setWaiting(false)
+          syncSession(false)
+        }}
         onCanPlay={() => setWaiting(false)}
-        onSeeked={syncSession}
+        onSeeked={() => syncSession()}
         onSeeking={() => setEnded(false)}
-        onRateChange={syncSession}
-        onLoadedMetadata={syncSession}
+        onRateChange={() => syncSession()}
+        onLoadedMetadata={() => syncSession()}
         onError={onError}
       />
-      {video && <PauseForMusic video={video} onMusic={() => ended && setNextCancelled(true)} />}
+      {iosApp && (
+        <audio
+          ref={setAudioEl}
+          preload="none"
+          onPlay={() => syncSession()}
+          onPause={() => syncSession()}
+          onSeeked={() => syncSession()}
+          onRateChange={() => syncSession()}
+          onWaiting={() => syncSession(true)}
+          onPlaying={() => syncSession(false)}
+        />
+      )}
+      {video && (
+        <PauseForMusic
+          video={video}
+          onMusic={() => {
+            setWantPlay(false)
+            handoff.current?.stop(false)
+            if (ended) setNextCancelled(true)
+          }}
+        />
+      )}
 
       {/* Taps land here. */}
       <div
@@ -861,7 +1088,7 @@ export function VideoPlayer({
           >
             <Settings className="size-5" />
           </button>
-          {canPip(video) && (
+          {canPip(video, appPipOk) && (
             <button
               type="button"
               onClick={() => video && togglePip(video)}
@@ -906,8 +1133,11 @@ export function VideoPlayer({
         <NextOverlay
           key={upNext.video.video_id}
           next={upNext.video}
-          onGo={upNext.onGo}
-          onCancel={() => setNextCancelled(true)}
+          onGo={goNext}
+          onCancel={() => {
+            setNextCancelled(true)
+            setWantPlay(false)
+          }}
         />
       )}
     </div>

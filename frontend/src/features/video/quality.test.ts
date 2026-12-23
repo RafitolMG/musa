@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { levelFor, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level } from './quality.ts'
+import { levelFor, masterAudio, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level } from './quality.ts'
 
 // The renditions of a real YouTube master as the server serves it, in its order.
 const MASTER = `#EXTM3U
@@ -78,4 +78,28 @@ test('only a known quality is kept from last time', () => {
   assert.equal(parseQuality(null), null)
   assert.equal(parseQuality('auto'), null)
   assert.equal(parseQuality('1440'), null)
+})
+
+test("the sound alone is the best rendition's audio", () => {
+  assert.equal(masterAudio(MASTER), '234.m3u8')
+  const heOnly = `#EXTM3U
+#EXT-X-MEDIA:URI="233.m3u8",TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES,AUTOSELECT=YES
+#EXT-X-MEDIA:URI="234.m3u8",TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,AUTOSELECT=YES
+#EXT-X-STREAM-INF:BANDWIDTH=202453,RESOLUTION=256x144,AUDIO="234"
+269.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=343738,RESOLUTION=426x240,AUDIO="233"
+229.m3u8
+`
+  assert.equal(masterAudio(heOnly), '233.m3u8')
+  assert.equal(masterAudio('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\n230.m3u8\n'), null)
+})
+
+test('of a group with several audio tracks, the default one', () => {
+  const dubbed = `#EXTM3U
+#EXT-X-MEDIA:URI="234-dub.m3u8",TYPE=AUDIO,GROUP-ID="234",NAME="Dubbed",DEFAULT=NO,AUTOSELECT=YES
+#EXT-X-MEDIA:URI="234.m3u8",TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,AUTOSELECT=YES
+#EXT-X-STREAM-INF:BANDWIDTH=835658,RESOLUTION=640x360,AUDIO="234"
+230.m3u8
+`
+  assert.equal(masterAudio(dubbed), '234.m3u8')
 })
