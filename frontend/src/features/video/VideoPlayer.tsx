@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type HlsType from 'hls.js'
 import { Capacitor } from '@capacitor/core'
 import { Check, ChevronsLeft, ChevronsRight, Maximize, Minimize, PictureInPicture2, Play, RotateCcw, Settings, Volume1, Volume2, VolumeX } from 'lucide-react'
@@ -14,10 +14,25 @@ import { getLang, useT } from '@/shared/i18n'
 import { Button } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { PixelLyre } from '@/shared/ui/Lyre'
+import { createPlayHold, pictureBox } from './background'
 import { REPORT_EVERY_MS } from './history'
 import { bufferedEnd, pickEngine, type Engine, type EngineEnv } from './playback'
 import { levelFor, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level, type Quality } from './quality'
-import { appFullscreen, canPip, enterVideoFullscreen, exitVideoFullscreen, fullscreenWay, lockLandscape, togglePip, unlockOrientation } from './screen'
+import {
+  appFullscreen,
+  appPipActive,
+  appPipAvailable,
+  canPip,
+  enterVideoFullscreen,
+  exitVideoFullscreen,
+  fullscreenWay,
+  lockLandscape,
+  onAppPip,
+  setAppPlaying,
+  subscribeAppPip,
+  togglePip,
+  unlockOrientation,
+} from './screen'
 import { NO_TAPS, tap, tapSide, type TapSide, type TapState } from './taps'
 
 /** What to play: a stream through MUSA (its URLs from GET /api/video/{id};
@@ -34,8 +49,8 @@ const QUALITY_KEY = 'ytdl.video.quality'
 const VOLUME_KEY = 'ytdl.video.volume'
 const SEEK_STEP = 10
 const IDLE_MS = 2600
-/** How long the lock screen waits for the next video to load before it lets
- *  go. */
+/** How long the lock screen and the Android app wait for the next video to
+ *  load before they let go. */
 const NEXT_WAIT_MS = 15_000
 // A second tap on the same side within this long seeks; further taps within
 // SEEK_STREAK_MS of the last one add another step each.
@@ -58,6 +73,12 @@ function mseH264(): boolean {
   const MS = w.ManagedMediaSource ?? w.MediaSource
   return !!MS?.isTypeSupported?.('video/mp4; codecs="avc1.42E01E,mp4a.40.2"')
 }
+
+// The Android app's own picture in picture and screen-off playback.
+const androidApp = Capacitor.getPlatform() === 'android'
+
+/** What the Android app is told; one player has it at a time. */
+const playHold = createPlayHold(setAppPlaying)
 
 const ENV: EngineEnv =
   typeof document === 'undefined'
@@ -180,6 +201,8 @@ export function VideoPlayer({
   const fsRef = useRef(fs)
   fsRef.current = fs
   const [pip, setPip] = useState(false)
+  // Android: the whole app in the small window, whichever player is in it.
+  const appPip = useSyncExternalStore(subscribeAppPip, appPipActive)
   const [menu, setMenu] = useState(false)
   const [idle, setIdle] = useState(false)
   const idleTimer = useRef(0)
@@ -187,11 +210,14 @@ export function VideoPlayer({
   const speedRef = useRef(speed)
   speedRef.current = speed
   const [ended, setEnded] = useState(false)
-  // The user wants it playing, or the next one once it ends. A pause they
-  // didn't ask for (the system's) leaves it as it was.
-  const wantPlayRef = useRef(resume.current.play)
+  // The user wants it playing, or the next one once it ends: what keeps it
+  // going in the background. A pause they didn't ask for (the system's)
+  // leaves it as it was.
+  const [wantPlay, setWantPlayState] = useState(resume.current.play)
+  const wantPlayRef = useRef(wantPlay)
   const setWantPlay = useCallback((on: boolean) => {
     wantPlayRef.current = on
+    setWantPlayState(on)
   }, [])
 
   const renewRef = useRef(onRenew)
@@ -547,6 +573,21 @@ export function VideoPlayer({
     }
   }, [video])
 
+  // Android: the app's own small window, where the phone and the user allow it.
+  const [appPipOk, setAppPipOk] = useState(false)
+  useEffect(() => {
+    let live = true
+    void appPipAvailable().then((ok) => live && setAppPipOk(ok))
+    return () => {
+      live = false
+    }
+  }, [])
+  // Closing the small window stops the video, as it does the app.
+  useEffect(() => onAppPip((e) => e.closed && pause()), [pause])
+  useEffect(() => {
+    if (androidApp && appPip) setMenu(false)
+  }, [appPip])
+
   const hasNext = !!upNext
 
   // ── Keyboard: space/k, j/l and the arrows ±10 s, f, m, < > speed, Shift+N ──
@@ -717,6 +758,44 @@ export function VideoPlayer({
   }
 
   const shownError = error ?? (noEngine ? t('video.cantPlay') : null)
+
+  // ── Android: on with the screen off, and in a small window when left ──────
+  const [holdOwner] = useState(() => ({}))
+  const holding = androidApp && wantPlay && !shownError
+  const holdingRef = useRef(holding)
+  holdingRef.current = holding
+  const pushHold = useCallback(() => {
+    if (!androidApp) return
+    if (!holdingRef.current) return playHold.set(holdOwner, { playing: false })
+    const v = videoRef.current
+    const w = v?.videoWidth || 16
+    const h = v?.videoHeight || 9
+    const r = stageRef.current?.getBoundingClientRect()
+    // What the small window grows out of.
+    const box = r && pictureBox({ x: r.x, y: r.y, width: r.width, height: r.height }, w, h)
+    const rect = box && { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }
+    playHold.set(holdOwner, { playing: true, width: w, height: h, rect })
+  }, [holdOwner])
+  useEffect(pushHold, [pushHold, holding, fs])
+  useEffect(() => {
+    if (!holding || !video) return
+    let timer = 0
+    const later = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(pushHold, 250)
+    }
+    window.addEventListener('resize', later)
+    window.addEventListener('scroll', later, true)
+    video.addEventListener('loadedmetadata', later)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('resize', later)
+      window.removeEventListener('scroll', later, true)
+      video.removeEventListener('loadedmetadata', later)
+    }
+  }, [holding, pushHold, video])
+  // Going on to the next video, the app waits for it to load.
+  useEffect(() => () => playHold.set(holdOwner, null, goingNextRef.current ? NEXT_WAIT_MS : 0), [holdOwner])
 
   const chrome = !playing || menu || !!shownError || !idle
   const chromeRef = useRef(chrome)
@@ -947,7 +1026,7 @@ export function VideoPlayer({
           >
             <Settings className="size-5" />
           </button>
-          {canPip(video) && (
+          {canPip(video, appPipOk) && (
             <button
               type="button"
               onClick={() => video && togglePip(video)}
