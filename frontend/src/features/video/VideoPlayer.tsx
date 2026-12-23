@@ -17,7 +17,7 @@ import { PixelLyre } from '@/shared/ui/Lyre'
 import { createPlayHold, pictureBox } from './background'
 import { REPORT_EVERY_MS } from './history'
 import { bufferedEnd, pickEngine, type Engine, type EngineEnv } from './playback'
-import { levelFor, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level, type Quality } from './quality'
+import { levelFor, masterAudio, masterLevels, parseQuality, qualityChoices, qualityOf, withMaxHeight, type Level, type Quality } from './quality'
 import {
   appFullscreen,
   appPipActive,
@@ -34,6 +34,7 @@ import {
   unlockOrientation,
 } from './screen'
 import { NO_TAPS, tap, tapSide, type TapSide, type TapState } from './taps'
+import { useHandoff } from './useHandoff'
 
 /** What to play: a stream through MUSA (its URLs from GET /api/video/{id};
  *  `rev` changes with every new set of URLs), or a file on the device. */
@@ -74,8 +75,11 @@ function mseH264(): boolean {
   return !!MS?.isTypeSupported?.('video/mp4; codecs="avc1.42E01E,mp4a.40.2"')
 }
 
-// The Android app's own picture in picture and screen-off playback.
-const androidApp = Capacitor.getPlatform() === 'android'
+const platform = Capacitor.getPlatform()
+// The Android app's own picture in picture and screen-off playback; the
+// iPhone app's sound alone in the background.
+const androidApp = platform === 'android'
+const iosApp = platform === 'ios'
 
 /** What the Android app is told; one player has it at a time. */
 const playHold = createPlayHold(setAppPlaying)
@@ -203,6 +207,9 @@ export function VideoPlayer({
   const [pip, setPip] = useState(false)
   // Android: the whole app in the small window, whichever player is in it.
   const appPip = useSyncExternalStore(subscribeAppPip, appPipActive)
+  const inPip = androidApp ? appPip : pip
+  const pipRef = useRef(inPip)
+  pipRef.current = inPip
   const [menu, setMenu] = useState(false)
   const [idle, setIdle] = useState(false)
   const idleTimer = useRef(0)
@@ -219,6 +226,8 @@ export function VideoPlayer({
     wantPlayRef.current = on
     setWantPlayState(on)
   }, [])
+  const [audioEl, setAudioEl] = useState<HTMLAudioElement | null>(null)
+  const [soundUrl, setSoundUrl] = useState<string | null>(null)
 
   const renewRef = useRef(onRenew)
   renewRef.current = onRenew
@@ -247,6 +256,9 @@ export function VideoPlayer({
       if (el.readyState > 0 && el.currentTime > 0) resume.current = { at: el.currentTime, play: !el.paused }
     }
     const autoplay = () => {
+      // An iPhone won't play a video in the background: its sound alone
+      // starts instead (useHandoff).
+      if (iosApp && document.visibilityState === 'hidden') return
       // Blocked (a browser that wants a tap first): the big button stays.
       if (start.play) el.play().catch(() => setPlaying(false))
     }
@@ -333,15 +345,24 @@ export function VideoPlayer({
 
   // WebKit's own player doesn't say which qualities it has: the master does.
   const hlsPath = source.kind === 'stream' ? source.hls : null
+  // It also names the stream's audio, which an iPhone plays alone in the
+  // background.
   useEffect(() => {
     if (engine !== 'native' || !hlsPath) return
     let dead = false
-    fetch(apiUrl(hlsPath))
+    const master = new URL(apiUrl(hlsPath), location.href)
+    fetch(master.href)
       .then((r) => (r.ok ? r.text() : ''))
-      .then((text) => !dead && setNativeLevels(masterLevels(text)))
+      .then((text) => {
+        if (dead) return
+        setNativeLevels(masterLevels(text))
+        const audio = masterAudio(text)
+        setSoundUrl(audio ? new URL(audio, master).href : null)
+      })
       .catch(() => {})
     return () => {
       dead = true
+      setSoundUrl(null)
     }
   }, [engine, hlsPath])
 
@@ -407,8 +428,23 @@ export function VideoPlayer({
     next.onGo()
   }, [])
 
-  /** What sounds now. */
-  const media = useCallback((): HTMLMediaElement | null => videoRef.current, [])
+  // ── iPhone in the background: the sound alone ─────────────────────────────
+  const handoff = useHandoff({
+    video,
+    audio: audioEl,
+    url: iosApp && engine === 'native' ? soundUrl : null,
+    wantPlay: wantPlayRef,
+    pip: pipRef,
+    // Nobody sees a countdown: the next one starts at once.
+    onEnded: () => (autoNext && upNextRef.current ? goNext() : setWantPlay(false)),
+  })
+  /** What sounds now: the video, or its audio alone. */
+  const media = useCallback((): HTMLMediaElement | null => (handoff.current?.active ? audioEl : videoRef.current), [handoff, audioEl])
+
+  useEffect(() => {
+    // Swiping home from the iPhone's own full-screen player goes on in a small window.
+    if (iosApp && video) video.setAttribute('autopictureinpicture', '')
+  }, [video])
 
   // ── Watch history: where it is, told as it goes ────────────────────────────
   const progressRef = useRef(onProgress)
@@ -429,6 +465,12 @@ export function VideoPlayer({
       progressRef.current({ position: pos, duration: dur })
     }
     const onTime = () => {
+      const h = handoff.current
+      if (h?.active) {
+        pos = h.position
+        if (started && !h.media.paused && Date.now() - sentAt >= REPORT_EVERY_MS) report()
+        return
+      }
       if (video.readyState === 0) return
       pos = video.currentTime
       if (started && !video.paused && Date.now() - sentAt >= REPORT_EVERY_MS) report()
@@ -440,6 +482,9 @@ export function VideoPlayer({
       report()
     }
     const onPause = () => {
+      // The audio alone pausing: where it got to.
+      const h = handoff.current
+      if (h?.active) pos = h.position
       if (video.readyState > 0 && !video.ended) report()
     }
     const onEnd = () => {
@@ -451,6 +496,8 @@ export function VideoPlayer({
     video.addEventListener('playing', onPlaying)
     video.addEventListener('pause', onPause)
     video.addEventListener('ended', onEnd)
+    audioEl?.addEventListener('timeupdate', onTime)
+    audioEl?.addEventListener('pause', onPause)
     document.addEventListener('visibilitychange', onHide)
     window.addEventListener('pagehide', report)
     return () => {
@@ -458,6 +505,8 @@ export function VideoPlayer({
       video.removeEventListener('playing', onPlaying)
       video.removeEventListener('pause', onPause)
       video.removeEventListener('ended', onEnd)
+      audioEl?.removeEventListener('timeupdate', onTime)
+      audioEl?.removeEventListener('pause', onPause)
       document.removeEventListener('visibilitychange', onHide)
       window.removeEventListener('pagehide', report)
       // Leaving the player.
@@ -465,7 +514,7 @@ export function VideoPlayer({
     }
     // The start is read once: the player is mounted per video.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [video])
+  }, [video, audioEl])
 
   // ── Actions ─────────────────────────────────────────────────────────────────
   const play = useCallback(() => {
@@ -896,11 +945,24 @@ export function VideoPlayer({
         onLoadedMetadata={() => syncSession()}
         onError={onError}
       />
+      {iosApp && (
+        <audio
+          ref={setAudioEl}
+          preload="none"
+          onPlay={() => syncSession()}
+          onPause={() => syncSession()}
+          onSeeked={() => syncSession()}
+          onRateChange={() => syncSession()}
+          onWaiting={() => syncSession(true)}
+          onPlaying={() => syncSession(false)}
+        />
+      )}
       {video && (
         <PauseForMusic
           video={video}
           onMusic={() => {
             setWantPlay(false)
+            handoff.current?.stop(false)
             if (ended) setNextCancelled(true)
           }}
         />
