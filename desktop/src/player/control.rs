@@ -510,6 +510,13 @@ impl App {
                 let at = slint::LogicalPosition::new(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
                 self.ui().window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: at });
             }
+            // mpv:word|word..., a command for the video in the window
+            // (print-text|${frame-drop-count}, with MUSA_MPV_LOG=info)
+            "mpv" => {
+                if let Some(mpv) = &self.film.borrow().mpv {
+                    mpv.command(&arg.split('|').collect::<Vec<_>>());
+                }
+            }
             // click:X,Y, a left click at logical X,Y (opens popups no step
             // reaches); ctrlclick and shiftclick with the key held, and
             // rclick with the right button
@@ -1851,6 +1858,10 @@ impl App {
     }
 
     pub fn player_changed(self: &Rc<Self>) {
+        // it's the music's turn: the video in the window waits
+        if !self.elsewhere() && self.player.borrow().wants_play() {
+            self.film_pause_for_music();
+        }
         self.sync_player();
         self.warm_upcoming();
         self.coll_sync_playing();

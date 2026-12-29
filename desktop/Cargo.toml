@@ -38,6 +38,11 @@ rustls-platform-verifier = "0.7"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 # checks the files the updater downloads
 sha2 = "0.10"
+# the video in the window (libmpv.rs, easel.rs): libmpv is loaded if the
+# system has it; glow and libloading are the ones Slint already uses
+libloading = "0.8"
+glow = "0.18"
+raw-window-handle = "0.6"
 
 [build-dependencies]
 slint-build = "1.19"
@@ -53,12 +58,12 @@ opt-level = "s"
 panic = "unwind"
 strip = true
 
-[target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6"
-
 # "show in folder" (FileManager1); the media controls already bring it in
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 zbus = "5"
+# the screen stays on while a video plays (awake.rs); winit's own
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 
 # `cargo packager --release`: .deb and AppImage on Linux, the NSIS installer on
 # Windows, the .dmg on macOS. The build has to be there already (see the

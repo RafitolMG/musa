@@ -1,8 +1,9 @@
 # Video player
 
 Watch a YouTube video inside MUSA without downloading it: the web app, the
-Android and iOS apps play it in a `<video>` element, the desktop app hands it to
-an external player (mpv, VLC).
+Android and iOS apps play it in a `<video>` element, the desktop app plays it
+with libmpv where the system has it (Linux) and hands it to an external player
+(mpv, VLC) where it doesn't.
 
 Every byte goes through the MUSA server. YouTube's media URLs (googlevideo) are
 bound to the IP that extracted them, so a client can't fetch them itself; going
@@ -12,7 +13,8 @@ What the server does:
 
 - resolves the video once with yt-dlp and keeps the result for every user;
 - serves YouTube's own HLS master playlist, cut down to H.264 variants up to
-  1080p and their AAC audio, with every URI pointing back at MUSA;
+  1080p and their AAC audio, with every URI pointing back at MUSA (and, for the
+  clients that ask, the VP9 ones above that, up to 4K);
 - relays media playlists and segments as they arrive (no buffering of whole
   segments, no transcoding, no remuxing);
 - relays format 18 (360p, H.264 + AAC in one MP4) as a progressive fallback;
@@ -69,6 +71,7 @@ is a 400.
  "is_music": false,
  "hls": "/api/video/TTrGxtm72bk/p/eyJw….Xk2/master.m3u8",
  "progressive": "/api/video/TTrGxtm72bk/p/eyJw….Xk2/progressive.mp4",
+ "qualities": [2160, 1440, 1080, 720, 480, 360, 240, 144],
  "expires_in": 21600}
 ```
 
@@ -79,6 +82,9 @@ is a 400.
   client (it may offer the music player instead); nothing on the server depends
   on it.
 - `duration_sec`, `channel` and `thumbnail` may be `null`.
+- `qualities`: what `hls` comes in, best first, each usable as `max_height`.
+  Above 1080 only for clients that play VP9 (see "Master playlist"). A film
+  wider than 16:9 counts by its width: 3840x1600 is 2160.
 - `expires_in`: seconds the URLs stay valid, see "Playback token".
 - `Cache-Control: no-store`.
 
@@ -108,8 +114,8 @@ token on each, it would go from ~25 KB to ~230 KB.
 
 **Expiry.** A request with an expired or revoked token gets 401. The web and
 mobile apps then ask the JSON endpoint again and reload at the current
-position. The desktop app does nothing: with these lifetimes it doesn't happen
-during a viewing.
+position. So does the desktop app's own player; an external one is left alone:
+with these lifetimes it doesn't happen during a viewing.
 
 ### Master playlist
 
@@ -127,10 +133,17 @@ YouTube's own master playlist, with:
 Order and attributes are YouTube's. Unknown `YT-EXT-*` attributes are left in;
 players ignore them.
 
+**Above 1080p** YouTube has no H.264, only VP9 (fMP4 segments, with the same AAC
+audio) and AV1. The VP9 SDR variants taller than the best H.264 one are listed
+only when `max_height` asks for more than 1080, up to
+`YTDL_VIDEO_MAX_HEIGHT_VP9` (2160): the desktop app does, phones and browsers
+get what they always did. HDR ones (`vp09.02`) are never listed.
+
 Optional query parameters:
 
-- `max_height` (144 to 1080) lowers the cap, to save data. If no variant is that
-  small, the smallest one is kept.
+- `max_height` (144 to 2160) sets the cap: lower, to save data; above 1080, to
+  get the VP9 variants too. If no variant is that small, the smallest one is
+  kept.
 - `single=1` keeps only the best variant left (and its audio). For external
   players: mpv and ffmpeg probe every variant on opening, downloading its first
   two segments, several MB at 1080p that are thrown away.
@@ -386,7 +399,8 @@ Related lists:
 - **Bandwidth.** 720p is about 2.5 Mbit/s on average (4 Mbit/s peak) and
   1080p60 about twice that, through the server, in and out. Relaying costs
   ~20 ms of CPU per MB (measured on an i7-11700K), under 1% of a core per 720p
-  viewer.
+  viewer. 4K, on the desktop only, is about 24 Mbit/s (11 GB an hour) and 1440p
+  about 9.
 
 ## Errors
 
@@ -425,14 +439,22 @@ so that works from the app's origin.
 `src` set to the `hls` URL; no hls.js. AirPlay works too, since the receiver
 fetches the same self-contained URLs.
 
-**Desktop.** `GET /api/video/{id}` with the cookie, then run the external
-player on `origin + hls + "?single=1"` (plus `&max_height=N` for a lower
-quality):
-- `mpv --force-media-title=<title> <url>`;
-- or `vlc --meta-title=<title> <url>`.
+**Desktop.** `GET /api/video/{id}` with the cookie, then play
+`origin + hls + "?single=1&max_height=N"`. `N` is the quality picked, kept on
+that computer: 2160, 1440, 1080 (the default), 720, 480 or 360, of those the
+video has. A saved video plays from its file, in the quality it has.
 
-With neither installed, open `origin + progressive` in the browser. Seeking
-works in all three.
+- **In its page**, when the system has libmpv (`libmpv.so.2`) and the window
+  draws with OpenGL: that is Linux, for now. Another quality goes on from the
+  same place. See docs/desktop-native.md, "Video in the window".
+- **In an external player** otherwise: `mpv --hwdec=auto-safe
+  --force-media-title=<title> <url>`, or `vlc --meta-title=<title> <url>`. mpv
+  is followed over its IPC, so a video already playing in it goes on in the new
+  quality from where it was, and the page shows the size of the picture. The
+  other players take the new quality the next time a video is opened.
+- **With neither**, `origin + progressive` in the browser.
+
+Seeking works in all of them.
 
 **All of them** send the history PUTs above, and resume from
 `GET /api/video/history/{video_id}` when the video wasn't opened from the

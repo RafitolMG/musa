@@ -2,14 +2,17 @@
 
 mod api;
 mod app;
+mod awake;
 mod backdrop;
 mod connect;
 mod covers;
 mod downloads;
+mod easel;
 mod fmt;
 mod i18n;
 mod identicon;
 mod instance;
+mod libmpv;
 mod lists;
 mod menu;
 mod model;
@@ -107,25 +110,39 @@ fn main() {
     ui.global::<Theme>().set_reduce_motion(reduce_motion.join().unwrap_or(false));
     // The start screen's lyre comes on once there's a window to see it in,
     // not while it's being made.
+    // The video in the window is drawn from there too.
     let weak = ui.as_weak();
     let drawn = std::cell::Cell::new(false);
-    let notified = ui.window().set_rendering_notifier(move |state, _| {
-        if matches!(state, slint::RenderingState::AfterRendering) && !drawn.replace(true) {
-            let weak = weak.clone();
-            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                if let Some(ui) = weak.upgrade() {
-                    ui.global::<Intro>().set_armed(true);
-                }
-            });
+    let canvas = std::rc::Rc::new(easel::Canvas::default());
+    let frames = canvas.clone();
+    let notified = ui.window().set_rendering_notifier(move |state, api| match state {
+        slint::RenderingState::BeforeRendering => {
+            if let Some(ui) = weak.upgrade() {
+                frames.before(&ui, api);
+            }
         }
+        slint::RenderingState::AfterRendering => {
+            frames.after();
+            if !drawn.replace(true) {
+                let weak = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.global::<Intro>().set_armed(true);
+                    }
+                });
+            }
+        }
+        slint::RenderingState::RenderingTeardown => frames.teardown(),
+        _ => {}
     });
+    canvas.set_gl(notified.is_ok());
     if notified.is_err() {
         ui.global::<Intro>().set_armed(true);
     }
     // Wayland and X11 match the window to ytdl.desktop (and its icon) by
     // this; it needs the platform up, and goes in before the window is shown
     let _ = slint::set_xdg_app_id("ytdl");
-    let app = app::App::start(&ui);
+    let app = app::App::start(&ui, canvas);
     // The OS media controls want the window up (Windows needs its handle).
     let weak = std::rc::Rc::downgrade(&app);
     slint::Timer::single_shot(std::time::Duration::from_millis(200), move || {
@@ -139,7 +156,9 @@ fn main() {
     #[cfg(windows)]
     drop(rt().spawn_blocking(|| fmt::timezone()));
     ui.run().expect("event loop");
-    // what was playing, its listen too, for the next start
+    // where the video on was left, then what was playing, its listen too,
+    // for the next start
+    app.film_quit();
     app.save_on_close();
     // Closed before those two seconds: it did start, and the next one isn't
     // to undo it.

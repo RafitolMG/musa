@@ -16,6 +16,7 @@ It does **not** load the web: every screen is rebuilt here, with the same look.
 | Renderer | femtovg (OpenGL), software as fallback | measured: GL 45 MB / 3 % CPU scrolling; software 22 MB / 37 % CPU scrolling at 4K |
 | HTTP | reqwest + tokio on background threads | cookies for the session, many parallel cover fetches |
 | Audio | rodio + symphonia, HTTP range streaming | MP3 (library) and AAC (previews ask the server for m4a) |
+| Video | libmpv, loaded at run time (Linux); the system's player otherwise | hardware decoding and HLS with nothing more to ship |
 | Media keys | souvlaki | MPRIS (Linux), SMTC (Windows), Now Playing (macOS) |
 | Live jobs | tungstenite on `/ws` | download progress |
 | i18n | the web's own dictionaries, same keys | `scripts/i18n.mjs` turns `es.ts`/`en.ts` into `i18n/*.json` |
@@ -90,6 +91,30 @@ audio share is the ALSA → PipeWire bridge, the same as `aplay` (4 %) and below
 
 The software renderer took 40–74 % here (it repaints the whole 4K window), so
 it stays a fallback.
+
+## Video in the window
+
+On Linux a video plays in its page (src/pages/film.rs, ui/film.slint).
+
+- `src/libmpv.rs` opens `libmpv.so.2` (or `.so.1`) with `dlopen` the first time
+  a video is watched. Nothing links to it: without it, or on Windows and macOS,
+  the video goes to the system's player as before.
+- `src/easel.rs` is mpv's render API: each frame is painted into an OpenGL
+  texture of the window's own context, inside Slint's rendering notifier (the
+  only place where that context is current), and shown as any other image. Two
+  textures in turns, the size of the stage in device pixels.
+- mpv takes OpenGL's default state for granted and Slint leaves its own behind.
+  Without `clean()` before each render, frames decoded by NVDEC come out with
+  black dashes all over.
+- mpv is never waited for on the UI thread: it's asked with the `_async` calls,
+  and what it says comes from a thread that listens to it. What it says before
+  it has the new file open is about the last one, so it's ignored until `path`
+  is what was asked for.
+- `video-timing-offset=0` and `BLOCK_FOR_TARGET_TIME=0`: the UI thread paints
+  the frame that's due and goes on.
+- The screen stays on while it plays (src/awake.rs): the compositor's
+  idle-inhibit protocol on Wayland, `org.freedesktop.ScreenSaver` elsewhere.
+- Leaving the page stops it. Music starting pauses it, and the other way round.
 
 ## Against the Tauri version
 

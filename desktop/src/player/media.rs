@@ -53,6 +53,14 @@ impl App {
         if !self.can_play_local() && starts_sound(&event) {
             return;
         }
+        // a video in the window has them, until the music plays again
+        if matches!(event, MediaControlEvent::Toggle | MediaControlEvent::Play | MediaControlEvent::Pause) && self.film_has_keys() {
+            return match event {
+                MediaControlEvent::Play => self.film_pause(false),
+                MediaControlEvent::Pause => self.film_pause(true),
+                _ => self.film_toggle(),
+            };
+        }
         let cmd = match event {
             MediaControlEvent::Play => PlayerCmd::Play,
             MediaControlEvent::Pause => PlayerCmd::Pause,

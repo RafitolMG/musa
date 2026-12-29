@@ -318,6 +318,8 @@ export component Button inherits Rectangle {
     in property <image> icon;
     // after the text, as a link out (`… <ArrowUpRight/>` on the web)
     in property <image> icon-after;
+    // not in capitals: "1080p"
+    in property <bool> as-is;
     in property <Variant> variant: secondary;
     in property <string> size: "md";
     in property <bool> enabled: true;
@@ -369,7 +371,7 @@ export component Button inherits Rectangle {
             source: root.icon; tint: root.fg; size: size == "lg" ? 20px : 16px; y: (parent.height - self.height) / 2;
         }
         if root.text != "": Text {
-            text: root.text.to-uppercase(); color: root.fg; font-family: Theme.pixel; vertical-alignment: center;
+            text: root.as-is ? root.text : root.text.to-uppercase(); color: root.fg; font-family: Theme.pixel; vertical-alignment: center;
             font-size: size == "sm" ? 14px : size == "lg" ? 18px : 16px;
             letter-spacing: 0.1 * self.font-size;
             animate color { duration: Motion.fast; easing: Motion.ease; }

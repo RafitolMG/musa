@@ -1,0 +1,254 @@
+import { Theme, Motion } from "theme.slint";
+import { T } from "i18n.slint";
+import { Icons } from "icons.slint";
+import { TipTouch, PlayGlyph } from "widgets/base.slint";
+import { Cover } from "widgets/cover.slint";
+import { NowPlayingTick } from "widgets/lyre.slint";
+import { TransportButton, Clock } from "player.slint";
+import { Menu } from "overlays.slint";
+
+// The video playing in the window (src/pages/film.rs): in its page, or over
+// all of it in full screen.
+export global Film {
+    in property <bool> on;
+    // The picture, painted at the size of the room there is for it, in
+    // device pixels.
+    in property <image> frame;
+    in-out property <int> room-w;
+    in-out property <int> room-h;
+    // there's been a picture: the poster goes
+    in property <bool> started;
+    in property <bool> playing;
+    in property <bool> waiting;
+    in property <bool> ended;
+    // seconds
+    in property <float> position;
+    in property <float> duration;
+    in property <float> buffered;
+    // the video's own, apart from the music's
+    in property <float> volume: 1;
+    in property <bool> muted;
+    in property <string> title;
+    in property <string> channel;
+    // the one it's in, "1080p"; empty for a file
+    in property <string> quality;
+    in property <bool> full;
+    // a bar of its controls is held: the page under it doesn't pan
+    in-out property <bool> held;
+    // bumped by the keys, to show the controls
+    in-out property <int> poked;
+    callback toggle();
+    callback seek(float);
+    callback seek-by(float);
+    callback set-volume(float);
+    callback mute();
+    callback fullscreen();
+    callback quality-menu(length, length);
+}
+
+component Knob inherits Rectangle {
+    width: 12.8px; height: 12.8px;
+    border-radius: 6.4px;
+    background: Theme.ink-hi;
+}
+
+// Where it is, what it has ready, and the time under the pointer.
+component FilmBar inherits TouchArea {
+    property <float> held: -1;
+    property <float> at: held >= 0 ? held : Film.duration > 0 ? clamp(Film.position / Film.duration, 0, 1) : 0;
+    property <float> under: clamp(self.mouse-x / self.width, 0, 1);
+    height: 24px;
+    mouse-cursor: pointer;
+    pointer-event(e) => {
+        if Film.duration <= 0 || (e.button != PointerEventButton.left && e.kind != PointerEventKind.cancel) { return; }
+        if e.kind == PointerEventKind.down {
+            root.held = root.under;
+            Film.held = true;
+        } else if e.kind == PointerEventKind.up && root.held >= 0 {
+            Film.seek(root.under * Film.duration);
+            root.held = -1;
+            Film.held = false;
+        } else if e.kind == PointerEventKind.cancel {
+            root.held = -1;
+            Film.held = false;
+        }
+    }
+    moved => { if root.held >= 0 { root.held = root.under; } }
+    line := Rectangle {
+        height: root.has-hover || root.held >= 0 ? 6px : 4px;
+        animate height { duration: Motion.fast; easing: Motion.ease; }
+        border-radius: self.height / 2;
+        background: #fdf4ff33;
+        clip: true;
+        Rectangle { x: 0; width: Film.duration > 0 ? parent.width * clamp(Film.buffered / Film.duration, 0, 1) : 0px; background: #fdf4ff3d; }
+        Rectangle { x: 0; width: parent.width * root.at; background: @linear-gradient(90deg, Theme.violet 0%, Theme.hot 55%, Theme.cool 100%); }
+    }
+    Knob {
+        x: parent.width * root.at - self.width / 2;
+        opacity: root.has-hover || root.held >= 0 ? 1 : 0;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+    }
+    if Film.duration > 0 && (root.has-hover || root.held >= 0): Rectangle {
+        x: clamp(root.under * root.width - self.width / 2, 0px, root.width - self.width);
+        y: -22px;
+        width: tip.preferred-width + 12px; height: 22px;
+        border-radius: Theme.r-xs;
+        background: #0d0420e6;
+        tip := Text { text: Clock.text(root.under * Film.duration); font-family: Theme.pixel; font-size: 16px; color: Theme.ink-hi; }
+    }
+}
+
+component FilmVolume inherits TouchArea {
+    property <float> v: Film.muted ? 0 : Film.volume;
+    width: 88px;
+    height: 24px;
+    mouse-cursor: pointer;
+    function pull() { Film.set-volume(clamp(self.mouse-x / self.width, 0, 1)); }
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { Film.held = true; root.pull(); }
+        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { Film.held = false; }
+    }
+    moved => { if self.pressed { root.pull(); } }
+    scroll-event(e) => {
+        Film.set-volume(clamp(root.v + clamp(e.delta-y / 60px, -1, 1) * 0.05, 0, 1));
+        accept
+    }
+    Rectangle {
+        height: 4px; border-radius: 2px; background: #fdf4ff33; clip: true;
+        Rectangle { x: 0; width: parent.width * root.v; background: Theme.cool; }
+    }
+    Knob { x: (parent.width - self.width) * root.v; }
+}
+
+// The picture and, over it, its controls: they show while the pointer
+// moves, while it's paused and with the keys.
+export component FilmStage inherits Rectangle {
+    property <bool> idle;
+    property <bool> shown: !Film.playing || !root.idle || Film.held || Menu.open;
+    background: #000000;
+    clip: true;
+    function poke() { root.idle = false; clock.restart(); }
+    clock := Timer { interval: 2.5s; running: Film.playing && !root.idle; triggered => { root.idle = true; } }
+    property <int> poked: Film.poked;
+    changed poked => { root.poke(); }
+    // its room, in whole device pixels
+    property <int> room-w: ceil(self.width / 1phx);
+    property <int> room-h: ceil(self.height / 1phx);
+    init => { Film.room-w = self.room-w; Film.room-h = self.room-h; }
+    changed room-w => { Film.room-w = self.room-w; }
+    changed room-h => { Film.room-h = self.room-h; }
+
+    touch := TouchArea {
+        mouse-cursor: root.shown ? default : none;
+        changed mouse-x => { root.poke(); }
+        changed mouse-y => { root.poke(); }
+        changed has-hover => { if !self.has-hover { root.idle = true; } }
+        clicked => { Film.toggle(); root.poke(); }
+        double-clicked => { Film.fullscreen(); }
+
+        if Film.started: Image {
+            source: Film.frame;
+            x: round(parent.absolute-position.x / 1phx) * 1phx - parent.absolute-position.x;
+            y: round(parent.absolute-position.y / 1phx) * 1phx - parent.absolute-position.y;
+            width: root.room-w * 1phx;
+            height: root.room-h * 1phx;
+            image-fit: fill;
+        }
+        if !Film.started: Rectangle {
+            Cover { url: root.poster; px: root.width / 1px; wide: true; radius: 0px; }
+            Rectangle { background: Theme.page.with-alpha(0.6); }
+        }
+
+        // paused: the play sign; nothing to play yet: the waiting lyre
+        if Film.waiting && (Film.playing || !Film.started): NowPlayingTick {
+            waiting: true;
+            cell: max(1phx, round(32px / 16 / 1phx) * 1phx);
+            x: round((parent.absolute-position.x + (parent.width - self.width) / 2) / 1phx) * 1phx - parent.absolute-position.x;
+            y: round((parent.absolute-position.y + (parent.height - self.height) / 2) / 1phx) * 1phx - parent.absolute-position.y;
+        }
+        if Film.started && !Film.playing: Rectangle {
+            width: 64px; height: 64px;
+            border-radius: 32px;
+            background: Theme.page.with-alpha(0.7);
+            border-width: 2px;
+            border-color: Theme.ink-hi.with-alpha(0.25);
+            PlayGlyph { playing: false; size: 28px; ink: Theme.ink-hi; }
+        }
+
+        if Film.full: Rectangle {
+            y: 0;
+            height: 96px;
+            background: @linear-gradient(180deg, #0d0420d9 0%, #0d042000 100%);
+            opacity: root.shown ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Motion.mid; easing: Motion.ease; }
+            VerticalLayout {
+                padding: 16px; padding-left: 20px; padding-right: 20px;
+                alignment: start;
+                spacing: 2px;
+                Text { text: Film.title; font-size: 18px; font-weight: 650; color: Theme.ink-hi; overflow: elide; }
+                Text { text: Film.channel; font-size: 14px; color: Theme.ink-mid; overflow: elide; }
+            }
+        }
+
+        Rectangle {
+            y: parent.height - self.height;
+            height: 96px;
+            background: @linear-gradient(0deg, #0d0420eb 0%, #0d042099 55%, #0d042000 100%);
+            opacity: root.shown ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Motion.mid; easing: Motion.ease; }
+            // a press that misses a key by a little doesn't pause it
+            TouchArea { y: 28px; height: parent.height - 28px; }
+            VerticalLayout {
+                alignment: end;
+                padding-left: Film.full ? 12px : 8px; padding-right: self.padding-left;
+                padding-bottom: Film.full ? 8px : 4px;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px;
+                    FilmBar { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    height: 40px;
+                    spacing: 4px;
+                    play := Rectangle {
+                        width: 40px;
+                        PlayGlyph { playing: Film.playing; size: 20px; ink: play-touch.has-hover ? #ffffff : Theme.ink-hi; }
+                        play-touch := TipTouch { tip: T.tr(Film.playing ? "common.pause" : "common.play"); mouse-cursor: pointer; clicked => { Film.toggle(); } }
+                    }
+                    TransportButton {
+                        icon: Film.muted || Film.volume == 0 ? Icons.volume-x : Film.volume < 0.5 ? Icons.volume-1 : Icons.volume-2;
+                        danger: Film.muted;
+                        tip: T.tr(Film.muted ? "player.unmute" : "player.mute");
+                        clicked => { Film.mute(); }
+                    }
+                    if root.width >= 480px: FilmVolume { y: (parent.height - self.height) / 2; }
+                    Text {
+                        text: "  " + Clock.text(Film.position) + (Film.duration > 0 ? " / " + Clock.text(Film.duration) : "");
+                        font-family: Theme.pixel; font-size: 18px; color: Theme.ink-hi;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if Film.quality != "": q := Rectangle {
+                        width: ql.preferred-width + 20px;
+                        border-radius: 2px;
+                        background: q-touch.has-hover ? Theme.violet.with-alpha(0.15) : Theme.violet.with-alpha(0);
+                        animate background { duration: Motion.fast; easing: Motion.ease; }
+                        ql := Text { text: Film.quality; font-family: Theme.pixel; font-size: 18px; color: q-touch.has-hover ? Theme.ink-hi : Theme.ink-mid; }
+                        q-touch := TipTouch {
+                            tip: T.tr("video.quality");
+                            mouse-cursor: pointer;
+                            clicked => { Film.quality-menu(q.absolute-position.x, q.absolute-position.y - 6px); }
+                        }
+                    }
+                    TransportButton {
+                        icon: Film.full ? Icons.minimize-2 : Icons.maximize-2; icon-size: 18px;
+                        tip: T.tr(Film.full ? "video.exitFullscreen" : "video.fullscreen");
+                        clicked => { Film.fullscreen(); }
+                    }
+                }
+            }
+        }
+    }
+    in property <string> poster;
+}

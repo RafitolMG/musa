@@ -236,6 +236,15 @@ export component Transport inherits HorizontalLayout {
     }
 }
 
+export global Clock {
+    // m:ss, h:mm:ss from an hour, as fmt::duration
+    public pure function text(s: float) -> string {
+        floor(s / 3600) > 0
+            ? floor(s / 3600) + ":" + (mod(floor(s / 60), 60) < 10 ? "0" : "") + mod(floor(s / 60), 60) + ":" + (mod(floor(s), 60) < 10 ? "0" : "") + mod(floor(s), 60)
+            : floor(s / 60) + ":" + (mod(floor(s), 60) < 10 ? "0" : "") + mod(floor(s), 60)
+    }
+}
+
 // Draggable progress bar with the times on either side.
 export component Scrubber inherits HorizontalLayout {
     // Set from the pointer while dragging (-1 otherwise): a binding on the
@@ -245,7 +254,7 @@ export component Scrubber inherits HorizontalLayout {
     spacing: 12px;
     Text {
         width: 40px; horizontal-alignment: right; vertical-alignment: center;
-        text: root.held >= 0 ? root.fmt(root.held * Player.duration) : Player.position-text;
+        text: root.held >= 0 ? Clock.text(root.held * Player.duration) : Player.position-text;
         font-family: Theme.pixel; font-size: 16px; color: Theme.ink-lo;
     }
     drag := TouchArea {
@@ -289,12 +298,6 @@ export component Scrubber inherits HorizontalLayout {
         width: 40px; vertical-alignment: center;
         text: Player.duration-text;
         font-family: Theme.pixel; font-size: 16px; color: Theme.ink-lo;
-    }
-    // m:ss, h:mm:ss from an hour, as fmt::duration
-    function fmt(s: float) -> string {
-        floor(s / 3600) > 0
-            ? floor(s / 3600) + ":" + (mod(floor(s / 60), 60) < 10 ? "0" : "") + mod(floor(s / 60), 60) + ":" + (mod(floor(s), 60) < 10 ? "0" : "") + mod(floor(s), 60)
-            : floor(s / 60) + ":" + (mod(floor(s), 60) < 10 ? "0" : "") + mod(floor(s), 60)
     }
 }
 
