@@ -209,6 +209,9 @@ PREVIEW_WARM_QUEUE_MAX: int = int(_env("YTDL_PREVIEW_WARM_QUEUE_MAX", "40"))
 # for VIDEO_TOKEN_TTL_SEC or twice the video's duration, whichever is longer,
 # capped at VIDEO_TOKEN_TTL_MAX_SEC: an external player can't renew it.
 VIDEO_MAX_HEIGHT: int = int(_env("YTDL_VIDEO_MAX_HEIGHT", "1080"))
+# Past H.264's 1080p YouTube only has VP9: served up to this height, and only to
+# a client that asks for more than VIDEO_MAX_HEIGHT.
+VIDEO_MAX_HEIGHT_VP9: int = int(_env("YTDL_VIDEO_MAX_HEIGHT_VP9", "2160"))
 VIDEO_TOKEN_TTL_SEC: int = int(_env("YTDL_VIDEO_TOKEN_TTL_SEC", str(6 * 3600)))
 VIDEO_TOKEN_TTL_MAX_SEC: int = int(_env("YTDL_VIDEO_TOKEN_TTL_MAX_SEC", str(24 * 3600)))
 VIDEO_CACHE_MAX: int = int(_env("YTDL_VIDEO_CACHE_MAX", "64"))

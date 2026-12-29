@@ -191,6 +191,39 @@ def test_master_lower_cap_and_single_variant():
     assert vs.parse_master(master_text(1), "x", 100) is None
 
 
+def _vp9(itag: int, size: str, codec: str = "vp09.00.51.08", more: str = "") -> str:
+    return (f'#EXT-X-STREAM-INF:BANDWIDTH={itag}0000,CODECS="{codec},mp4a.40.2",RESOLUTION={size},AUDIO="234"{more}\n'
+            f"{MANIFEST}/hls_playlist/gen/1/itag/{itag}/playlist/index.m3u8\n")
+
+
+def test_past_1080_there_is_vp9_for_who_asks():
+    extra = (_vp9(617, "1920x1080") + _vp9(623, "2560x1440", more=",VIDEO-RANGE=SDR") + _vp9(628, "3840x2160")
+             + _vp9(642, "3840x2160", "vp09.02.51.10.01.09.16.09.00", ",VIDEO-RANGE=PQ") + _vp9(700, "7680x4320"))
+    m = vs.parse_master(master_text(1, extra), f"{MANIFEST}/hls_variant/x", 1080)
+    assert m.qualities() == [2160, 1440, 1080, 720, 240]
+    assert sorted(m.renditions) == ["229", "233", "234", "311", "312", "623", "628"]
+    # Every phone and browser gets what it always did.
+    assert "vp09" not in m.render() and "vp09" not in m.render(1080)
+    assert "628.m3u8" in m.render(2160, single=True)
+    assert "623.m3u8" in m.render(1440, single=True)
+    assert "312.m3u8" in m.render(1080, single=True)
+    # A video with nothing taller gives its best H.264.
+    plain = vs.parse_master(master_text(1), f"{MANIFEST}/hls_variant/x", 1080)
+    assert "312.m3u8" in plain.render(2160, single=True)
+
+
+def test_a_wide_film_in_4k_goes_by_its_width():
+    text = "\n".join([
+        "#EXTM3U",
+        '#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="avc1.64002A,mp4a.40.2",RESOLUTION=1920x800', f"{MANIFEST}/hls_playlist/itag/270/index.m3u8",
+        '#EXT-X-STREAM-INF:BANDWIDTH=2,CODECS="vp09.00.50.08,mp4a.40.2",RESOLUTION=2560x1066', f"{MANIFEST}/hls_playlist/itag/623/index.m3u8",
+        '#EXT-X-STREAM-INF:BANDWIDTH=3,CODECS="vp09.00.51.08,mp4a.40.2",RESOLUTION=3840x1600', f"{MANIFEST}/hls_playlist/itag/628/index.m3u8",
+    ]) + "\n"
+    m = vs.parse_master(text, f"{MANIFEST}/hls_variant/x", 1080)
+    assert m.qualities() == [2160, 1440, 1080]
+    assert [m.render(q, single=True).splitlines()[-1] for q in (2160, 1440, 1080)] == ["628.m3u8", "623.m3u8", "270.m3u8"]
+
+
 def _xtags(acont: str) -> str:
     # What YouTube writes: a protobuf with acont and lang, in base64.
     raw = b"\n" + bytes([7 + len(acont)]) + b"\n\x05acont\x12" + bytes([len(acont)]) + acont.encode()
