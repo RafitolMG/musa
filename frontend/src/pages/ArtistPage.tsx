@@ -6,6 +6,7 @@ import { api } from '@/shared/api/client'
 import type { ArtistRelease, ArtistSong, LibraryItem } from '@/shared/api/types'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useOffline } from '@/features/offline/OfflineProvider'
+import { useWithKept } from '@/features/player/previewKeep'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
 import { useArtistImage } from '@/features/tracks/artistImages'
 import { ArtistCard } from '@/features/tracks/cards'
@@ -65,7 +66,7 @@ export default function ArtistPage() {
   const offline = page.fetchStatus === 'paused'
   const credits = useCallback((artist: string | null) => splitArtists(artist).some((a) => fold(a) === key), [key])
 
-  const { popular, rest, queue, missing } = useMemo(() => {
+  const { popular, rest, queue: listed, missing } = useMemo(() => {
     const queue: LibraryItem[] = []
     const popular: Row[] = (data?.top ?? []).map((s) => {
       if (!s.db) {
@@ -91,6 +92,8 @@ export default function ArtistPage() {
     const missing = (data?.top ?? []).filter((s) => !s.db)
     return { popular, rest, queue, missing }
   }, [data, page.isError, offline, lib.data, credits, off])
+
+  const queue = useWithKept(listed)
 
   const title = data?.name ?? name
   const known = useArtistImage(name, page.isError)

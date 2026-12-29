@@ -2,8 +2,11 @@ import { useSyncExternalStore } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
 import { errorText, jobErrorText } from '@/shared/api/errorText'
+import { landed } from '@/features/player/previewKeep'
 import { notePlaylistAdd } from '@/features/playlists/addedFlash'
 import { ACTIVE_STATUSES, type ExternalCatalogItem, type WsEvent } from '@/shared/api/types'
+import { catalogToLibrary } from '@/shared/lib/libraryItem'
+import { noteOwned } from './likes'
 
 /** Library imports of YouTube Music results, tracked app-wide by video id so a
  *  download started from a menu, a row or "download all" shows the same
@@ -88,6 +91,13 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
     void qc.invalidateQueries({ queryKey: ['jobs'] })
     if (!ok) return
     scheduleRefresh(qc)
+    // From here on it's a downloaded song wherever it shows, without waiting
+    // for its lists to be asked for again.
+    void api.previewKeep(id).then((r) => {
+      if (r.status !== 'ready' || gone()) return
+      if (r.track.is_owned) noteOwned(qc, catalogToLibrary(r.track))
+      landed(id, r.track)
+    }, () => {})
     // Show the song in its playlist now, not after the batched refresh.
     if (playlistId) {
       notePlaylistAdd(qc, playlistId, 1)

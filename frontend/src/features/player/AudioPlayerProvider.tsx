@@ -37,7 +37,7 @@ import { t as tr } from '@/shared/i18n'
 import { classifyListen, ListeningSession } from './listeningSession'
 import { nowPlayingKey, setNowPlaying } from './nowPlayingStore'
 import { notePreviewLoading, warmPreviews } from './previewWarm'
-import { keepPreview, onPreviewKept } from './previewKeep'
+import { keepPreview, onPreviewKept, withKept } from './previewKeep'
 import { sessionPosition } from './sessionSync'
 import { setSleepTimer } from './sleepTimer'
 import { getPlayContext, restorePlayContext, setPlayContext, setPlayingDevice, setSentPlayContext, takePlayContext, takeRemotePlayContext } from './playContext'
@@ -1498,11 +1498,20 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     },
   }
 
+  /** A list loaded before one of its previews landed in the catalog still
+   *  has it as a preview: it's queued as what it is now. */
+  function withLanded(k: ActionKey, args: unknown[]): unknown[] {
+    if (k === 'play') return [withKept(args[0] as LibraryItem[]), ...args.slice(1)]
+    if (k === 'playNext' || k === 'enqueue') return withKept(args as LibraryItem[])
+    return args
+  }
+
   const makeActions = (followRemote: boolean) =>
     Object.fromEntries(
       ACTION_KEYS.map((k) => [
         k,
-        (...args: unknown[]) => {
+        (...given: unknown[]) => {
+          const args = withLanded(k, given)
           const there = followRemote && remoteRef.current ? remoteActionsRef.current[k] : undefined
           if (there) return (there as (...a: unknown[]) => unknown)(...args)
           if (startsPlayback(k, args)) connect.claim()

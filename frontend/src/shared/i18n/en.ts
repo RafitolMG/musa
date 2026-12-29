@@ -80,7 +80,6 @@ export const en: Dict = {
   'track.downloading': 'Downloading…',
   'track.downloaded': 'In your library',
   'track.preview': 'Listen without downloading',
-  'track.kept': 'In catalog',
   'track.notDownloaded': 'Not downloaded',
   'track.queued': 'Added to queue',
   'track.playingNext': 'Playing next',

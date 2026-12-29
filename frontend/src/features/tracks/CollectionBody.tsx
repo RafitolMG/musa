@@ -5,6 +5,7 @@ import type { ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import type { PlayContext } from '@/features/player/playContext'
+import { useWithKept } from '@/features/player/previewKeep'
 import { useT } from '@/shared/i18n'
 import { buttonClass, IconButton, PlayFab } from '@/shared/ui/Button'
 import { Section } from '@/shared/ui/Section'
@@ -35,7 +36,7 @@ export function CollectionActions({
 }) {
   const t = useT()
   const player = usePlayerActions()
-  const queue = useMemo(() => given ?? [...local, ...external.map(toPreviewItem)], [given, local, external])
+  const queue = useWithKept(useMemo(() => given ?? [...local, ...external.map(toPreviewItem)], [given, local, external]))
   const list = useListPlay(queue, ctx)
   return (
     <>

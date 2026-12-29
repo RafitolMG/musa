@@ -10,6 +10,7 @@ import { exploreQuery } from '@/features/catalog/queries'
 import { ExploreBrowse } from '@/features/explore/ExploreSections'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayingStore'
+import { useKeptTrack } from '@/features/player/previewKeep'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useVideoDownload } from '@/features/capture/videoDownloads'
 import type { VideoHint } from '@/features/video/hint'
@@ -574,12 +575,14 @@ function TopResult({
   const player = usePlayerActions()
   const songState = useTrackPlayback(song?.video_id ?? '', song?.codec ?? '', song?.bitrate ?? '')
   const preview = usePreviewPlayback(remote?.video_id ?? '')
+  const kept = useKeptTrack(remote?.video_id)
 
   if (artist)
     return <TopArtist name={artist.name} />
 
-  const item = song ?? (remote ? toPreviewItem(remote) : null)
+  const item = song ?? kept ?? (remote ? toPreviewItem(remote) : null)
   if (!item) return null
+  const here = item.codec !== 'preview'
   const state = song ? songState : preview
   const play = () => (state.isCurrent ? player.togglePlay() : song ? onPlaySong() : player.play([item]))
   return (
@@ -587,13 +590,13 @@ function TopResult({
       <Cover src={item.thumbnail_url} size="md" className="size-24" />
       <div className="mt-4 line-clamp-2 text-2xl font-extrabold leading-tight text-ink-hi">{item.title ?? item.video_id}</div>
       <div className="mt-1 flex items-center gap-2 text-sm text-ink-mid">
-        <span className="deck-tag">{song ? t('search.song') : t('track.preview')}</span>
+        <span className="deck-tag">{here ? t('search.song') : t('track.preview')}</span>
         <span className="truncate">{item.artist ?? t('common.unknownArtist')}</span>
       </div>
       <PlayFab
         playing={state.isCurrent && state.isPlaying}
         onClick={play}
-        label={song ? t('common.play') : t('track.preview')}
+        label={here ? t('common.play') : t('track.preview')}
         size="lg"
         className="absolute bottom-5 right-5"
       />

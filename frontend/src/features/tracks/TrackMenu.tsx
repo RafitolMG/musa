@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import type { ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
+import { keptTrack } from '@/features/player/previewKeep'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useExternalDownload } from '@/features/catalog/useExternalDownload'
 import { useT } from '@/shared/i18n'
@@ -43,7 +44,9 @@ const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
 
 export function openTrackMenu(req: TrackMenuRequest) {
-  current = req
+  // Listed as not downloaded, but in the catalog by now.
+  const kept = 'remote' in req.track ? keptTrack(req.track.remote.video_id) : undefined
+  current = kept ? { ...req, track: { local: kept } } : req
   emit()
 }
 

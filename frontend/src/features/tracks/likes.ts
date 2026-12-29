@@ -43,6 +43,14 @@ export function useIsLiked(k: Key, fallback = false): boolean {
   return data ? keySet(data).has(trackId(k)) : fallback || saved
 }
 
+/** A song just downloaded into the library: its heart is on already, before
+ *  the library is asked for again. */
+export function noteOwned(qc: QueryClient, track: LibraryItem) {
+  const cur = qc.getQueryData<LibraryResponse>(['library'])
+  if (!cur || keySet(cur).has(trackId(track))) return
+  qc.setQueryData<LibraryResponse>(['library'], { ...cur, items: [{ ...track, added_at: new Date().toISOString() }, ...cur.items] })
+}
+
 const LIKE_KEY = ['track-like']
 let refetchOwed = false
 
