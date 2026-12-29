@@ -15,8 +15,9 @@ The web (phones included) and the desktop app do this the same way.
   row shows a checkbox where its number is, and hides its ♥, download and ⋯.
 - Esc, the ✕ of the bar, Android's back button, or leaving the page ends it. So
   does an action that went well. One that failed keeps the selection.
-- Ctrl/⌘+A selects the whole list while selecting. With a filter, "all" is what
-  the filter shows; what was selected before filtering stays selected.
+- Ctrl/⌘+A selects the whole list while selecting, what is past a "See more"
+  too. With a filter, "all" is what the filter shows; what was selected before
+  filtering stays selected.
 - One selection at a time, in one page. A song that leaves the list leaves the
   selection.
 
@@ -40,4 +41,5 @@ playlist, a song still on YouTube Music is downloaded into it
 (`/api/download` with `playlist_id`).
 
 Removing, moving and unliking can be undone from the toast. Undoing the first two
-puts the songs back where they were (`PATCH .../order`).
+puts the songs back where they were (`PATCH .../order`), and a move only takes
+out of the other playlist the ones it didn't have before.
