@@ -46,6 +46,8 @@ pub struct Settings {
     /// The accent colour: "magenta", "cian" or "violeta" (the web's
     /// `ytdl.voice`). Only on this computer.
     pub voice: String,
+    /// The best quality a video is streamed in (video::QUALITIES).
+    pub video_quality: u32,
     /// This install among the account's devices (MUSA Connect), made once.
     pub device_id: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -78,6 +80,7 @@ impl Default for Settings {
             recent_searches: vec![],
             update_dismissed: String::new(),
             voice: "magenta".into(),
+            video_quality: crate::video::QUALITIES[0],
             device_id: String::new(),
             youtube_invite_hidden: false,
             by_account: HashMap::new(),

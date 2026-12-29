@@ -7,8 +7,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-/// The tallest variant asked for: the server's own cap.
-pub const MAX_HEIGHT: u32 = 1080;
+/// The qualities on offer, best first; the first is the server's own cap.
+pub const QUALITIES: [u32; 4] = [1080, 720, 480, 360];
+
+/// The quality kept from last time; anything else is the best.
+pub fn quality(kept: u32) -> u32 {
+    if QUALITIES.contains(&kept) { kept } else { QUALITIES[0] }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -299,10 +304,11 @@ pub fn command(p: &Player, media: Media, title: &str, opts: Opts) -> (OsString, 
 }
 
 /// The master playlist as the external player wants it: its best variant
-/// only, up to 1080p (mpv and ffmpeg probe every variant they're given).
-pub fn single(hls: &str) -> String {
+/// only, up to that quality (mpv and ffmpeg probe every variant they're
+/// given). A video that isn't that small gives its smallest.
+pub fn single(hls: &str, quality: u32) -> String {
     let sep = if hls.contains('?') { '&' } else { '?' };
-    format!("{hls}{sep}single=1&max_height={MAX_HEIGHT}")
+    format!("{hls}{sep}single=1&max_height={quality}")
 }
 
 /// The variables an AppImage's AppRun points into the image, as they were
@@ -603,8 +609,15 @@ mod tests {
 
     #[test]
     fn the_stream_asks_for_one_variant() {
-        assert_eq!(single("https://x/api/video/a/p/t/master.m3u8"), "https://x/api/video/a/p/t/master.m3u8?single=1&max_height=1080");
-        assert_eq!(single("https://x/m.m3u8?a=1"), "https://x/m.m3u8?a=1&single=1&max_height=1080");
+        assert_eq!(single("https://x/api/video/a/p/t/master.m3u8", 1080), "https://x/api/video/a/p/t/master.m3u8?single=1&max_height=1080");
+        assert_eq!(single("https://x/m.m3u8?a=1", 480), "https://x/m.m3u8?a=1&single=1&max_height=480");
+    }
+
+    #[test]
+    fn only_a_quality_on_offer_is_kept() {
+        assert_eq!(quality(720), 720);
+        assert_eq!(quality(0), 1080);
+        assert_eq!(quality(4320), 1080);
     }
 
     #[test]

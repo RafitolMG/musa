@@ -426,10 +426,15 @@ so that works from the app's origin.
 fetches the same self-contained URLs.
 
 **Desktop.** `GET /api/video/{id}` with the cookie, then run the external
-player on `origin + hls + "?single=1"` (plus `&max_height=N` for a lower
-quality):
+player on `origin + hls + "?single=1&max_height=N"`:
 - `mpv --force-media-title=<title> <url>`;
 - or `vlc --meta-title=<title> <url>`.
+
+`N` is the quality picked on the video's page (1080, 720, 480 or 360), kept on
+that computer. mpv is followed over its IPC, so a video already playing in it
+goes on in the new quality from where it was, and the page shows the size of
+the picture on screen. The other players take the new quality the next time a
+video is opened. A saved video plays from its file, in the quality it has.
 
 With neither installed, open `origin + progressive` in the browser. Seeking
 works in all three.

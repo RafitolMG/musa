@@ -21,6 +21,11 @@ export global Watch {
     in property <float> progress;
     // the stream is being looked up for the player
     in property <bool> opening;
+    // the best quality it's asked for in, "1080p"
+    in property <string> quality;
+    // the picture's size in the player, "1280 × 720"; empty when it isn't
+    // playing or the player doesn't say
+    in property <string> playing-at;
     // saved on this computer: it plays from the file
     in property <bool> saved;
     // the file being made: 0 idle, 1 working, 2 saved, 3 failed
@@ -32,6 +37,7 @@ export global Watch {
     callback watch();
     callback download();
     callback reveal();
+    callback quality-menu(length, length);
     callback open(int);
     callback download-related(int);
 }
@@ -99,6 +105,10 @@ export component WatchPage inherits Page {
                 spacing: 4px;
                 Text { text: Watch.title; font-size: Theme.md ? 20px : 18px; font-weight: 650; color: Theme.ink-hi; wrap: word-wrap; overflow: elide; max-height: Theme.md ? 52px : 46px; }
                 if Watch.channel != "": Text { text: Watch.channel; font-size: 15px; color: Theme.ink-mid; overflow: elide; }
+                if Watch.playing-at != "": Text {
+                    text: T.tr("desktop.video.playingAt") + " " + Watch.playing-at;
+                    font-family: Theme.pixel; font-size: 16px; color: Theme.cool;
+                }
                 if Watch.dl == 1: Text {
                     text: T.tr("track.downloading") + " " + Watch.pct + (T.lang == "es" ? " %" : "%");
                     font-family: Theme.pixel; font-size: 16px; color: Theme.cool;
@@ -109,6 +119,11 @@ export component WatchPage inherits Page {
                     spacing: 8px;
                     alignment: start;
                     Button { variant: Variant.primary; icon: Icons.play-filled; text: T.tr("video.watch"); busy: Watch.opening; clicked => { Watch.watch(); } }
+                    // a saved one plays from its file, in the one it has
+                    if !Watch.saved: Button {
+                        text: Watch.quality; as-is: true; icon-after: Icons.chevron-down;
+                        clicked => { Watch.quality-menu(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
                     if Watch.saved: VerticalLayout {
                         alignment: center;
                         IconButton { variant: "outline"; icon: Icons.folder-open; label: T.tr("videos.showInFolder"); clicked => { Watch.reveal(); } }

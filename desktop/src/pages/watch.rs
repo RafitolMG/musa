@@ -5,6 +5,7 @@
 use crate::app::{App, Route};
 use crate::model::Track;
 use crate::pages::videos::{length, thumb_of, VideoInfo};
+use crate::video;
 use crate::watching::{self, CardList, VideoCard};
 use crate::*;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -55,6 +56,20 @@ impl App {
         on!(on_download, |app| {
             let card = app.video_card(&app.watch.borrow().id.clone());
             app.download_video(&video_track(&card));
+        });
+        on!(on_quality_menu, |app, x, y| {
+            let current = app.video_quality();
+            let entries = video::QUALITIES
+                .iter()
+                .map(|q| MenuEntry {
+                    id: format!("vz-quality:{q}").into(),
+                    icon: if *q == current { "check" } else { "" }.into(),
+                    text: format!("{q}p").into(),
+                    enabled: true,
+                    ..Default::default()
+                })
+                .collect();
+            app.open_menu_entries(entries, x, y);
         });
         on!(on_reveal, |app| {
             if let Some(v) = app.saved_video(&app.watch.borrow().id.clone()) {
@@ -174,6 +189,12 @@ impl App {
         self.ui().global::<Watch>().set_related(ModelRc::new(VecModel::from(items)));
     }
 
+    /// What the quality menu picked.
+    pub(crate) fn watch_quality(self: &Rc<Self>, quality: u32) {
+        let id = self.watch.borrow().id.clone();
+        self.set_video_quality(&id, quality);
+    }
+
     /// The page shows what's known of its video now.
     pub(crate) fn watch_sync(self: &Rc<Self>) {
         if self.current().page != "video" {
@@ -197,6 +218,9 @@ impl App {
         g.set_pct(pct);
         g.set_dl_error(dl_error.into());
         g.set_opening(opening);
+        g.set_quality(format!("{}p", self.video_quality()).into());
+        let size = self.videos.borrow().playing_size(&id);
+        g.set_playing_at(size.map(|(w, h)| format!("{w} × {h}")).unwrap_or_default().into());
     }
 
     /// A video's file is on its way (or there): its key on this page.
