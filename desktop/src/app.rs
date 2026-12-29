@@ -143,6 +143,8 @@ pub struct App {
     /// frame's URL and the file's (empty while it's made).
     pub media_square: RefCell<(String, String)>,
     pub menu: RefCell<crate::menu::MenuState>,
+    /// The songs selected on the page (select.rs).
+    pub select: RefCell<crate::select::Selection>,
     pub downloads: RefCell<crate::downloads::Downloads>,
     pub coll: RefCell<crate::pages::collection::CollState>,
     /// The songs saved on this computer (pages/offline.rs).
@@ -227,6 +229,7 @@ impl App {
             media_cover: RefCell::default(),
             media_square: RefCell::default(),
             menu: RefCell::default(),
+            select: RefCell::default(),
             downloads: RefCell::default(),
             coll: RefCell::default(),
             offline: RefCell::default(),
@@ -268,6 +271,7 @@ impl App {
         app.wire_actions(ui);
         app.wire_warm(ui);
         app.wire_menu(ui);
+        app.wire_select(ui);
         app.wire_coll(ui);
         app.wire_artist(ui);
         app.wire_playlist(ui);
@@ -506,6 +510,9 @@ impl App {
             self.reconnect_tries.set(0);
             return;
         }
+        if !was {
+            self.select_end();
+        }
         // a saved song's art from its file again
         self.ui().global::<Player>().set_cover_big(SharedString::default());
         if self.reconnect.borrow().is_some() {
@@ -707,6 +714,7 @@ impl App {
         let ui = self.ui();
         let g = ui.global::<Session>();
         let was_in = g.get_signed_in();
+        self.select_end();
         g.set_checking(false);
         g.set_signed_in(false);
         g.set_busy(false);
@@ -805,6 +813,7 @@ impl App {
     /// else signs in.
     fn reset_account(self: &Rc<Self>) {
         self.account_gen.set(self.account_gen.get() + 1);
+        self.select_end();
         self.stop_player();
         self.new_listening_session();
         self.save_snapshot();
@@ -1046,6 +1055,7 @@ impl App {
     }
 
     fn sync_nav(self: &Rc<Self>) {
+        self.select_end();
         let route = self.current();
         let ui = self.ui();
         let g = ui.global::<Nav>();
@@ -1202,7 +1212,7 @@ impl App {
         } else {
             self.liked.borrow_mut().remove(&key);
         }
-        self.refresh_liked(&key, like);
+        self.refresh_liked(|k| k == key, like);
         self.player_liked(&key, like);
         let before = self.library_like(t, like);
         let api = self.api();
@@ -1234,7 +1244,7 @@ impl App {
                         } else {
                             app.liked.borrow_mut().insert(key.clone());
                         }
-                        app.refresh_liked(&key, !like);
+                        app.refresh_liked(|k| k == key, !like);
                         app.player_liked(&key, !like);
                         app.library_restore(before);
                         app.toast_error(&app.t("track.likeFailed"));

@@ -1,8 +1,8 @@
 import { Theme, Motion } from "../theme.slint";
 import { T } from "../i18n.slint";
 import { Icons } from "../icons.slint";
-import { Player, Act, TrackItem } from "../state.slint";
-import { Icon, Spinner, TipTouch, Tip } from "base.slint";
+import { Player, Act, TrackItem, Sel } from "../state.slint";
+import { Icon, Spinner, TipTouch, Tip, SelectBox } from "base.slint";
 import { MenuAnchor } from "menu.slint";
 import { Cover } from "cover.slint";
 import { NowPlayingTick } from "lyre.slint";
@@ -93,7 +93,8 @@ export component ProgressRing inherits Rectangle {
 }
 
 // One song, the same everywhere: click plays it within its list, ♥ saves it,
-// ⋯ / right-click opens the track menu.
+// ⋯ / right-click opens the track menu. With Ctrl or Shift, or while songs
+// are being selected, a click is for the selection.
 export component TrackRow inherits Rectangle {
     in property <TrackItem> item;
     in property <string> list;
@@ -113,10 +114,15 @@ export component TrackRow inherits Rectangle {
     property <bool> dl-key: root.item.remote || root.adds;
     // downloaded under the pointer: its key goes, and its tooltip with it
     changed dl-key => { if self.hovered { Tip.clear(); } }
+    property <bool> selecting: Sel.active && !root.adds;
+    property <bool> selected: root.selecting && root.item.selected;
+    // what was held as the click began
+    property <bool> ctrl;
+    property <bool> shift;
     height: 60px;
     border-radius: 6px;
     // `.track-row.is-current` beats `:hover` on the web
-    background: current ? Theme.hot.with-alpha(0.08) : hovered ? Theme.violet.with-alpha(0.1) : transparent;
+    background: selected ? Theme.cool.with-alpha(hovered ? 0.13 : 0.09) : current ? Theme.hot.with-alpha(0.08) : hovered ? Theme.violet.with-alpha(0.1) : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     // Hover: a neon edge in the voice, and a faint ring round it; pressed,
     // it gives a little (not with reduced motion)
@@ -135,16 +141,21 @@ export component TrackRow inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
+            if !root.adds && (root.selecting || root.ctrl || root.shift) && Act.pick(root.list, root.index, root.shift) { return; }
             if root.current { Player.toggle(); } else { Act.play(root.list, root.index); }
         }
         changed has-hover => {
-            if root.item.remote { Act.hover(root.list, root.index, self.has-hover); }
+            if root.item.remote && !root.selecting { Act.hover(root.list, root.index, self.has-hover); }
         }
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+            if e.kind == PointerEventKind.down {
+                root.ctrl = e.modifiers.control || e.modifiers.meta;
+                root.shift = e.modifiers.shift;
+            }
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !root.selecting {
                 Act.menu(root.list, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && root.item.remote && !root.current {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left && root.item.remote && !root.current && !root.selecting && !root.ctrl && !root.shift {
                 Act.press(root.list, root.index);
             }
         }
@@ -155,14 +166,24 @@ export component TrackRow inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             horizontal-stretch: 1;
-            if root.number > 0: Rectangle {
+            if root.number > 0 || root.selecting: Rectangle {
                 width: 28px;
-                if root.current: NowPlayingTick { x: parent.width - self.width; playing: Player.playing; }
-                if !root.current && !root.hovered: Text {
+                if root.selecting: SelectBox {
+                    x: parent.width - self.width;
+                    state: root.selected ? "all" : "none";
+                    hover: root.hovered;
+                    accessible-role: checkbox;
+                    accessible-label: T.p("select.toggle", "title", root.item.title);
+                    accessible-checkable: true;
+                    accessible-checked: root.selected;
+                    accessible-action-default => { Act.pick(root.list, root.index, false); }
+                }
+                if root.current && !root.selecting: NowPlayingTick { x: parent.width - self.width; playing: Player.playing; }
+                if !root.current && !root.hovered && !root.selecting: Text {
                     text: root.number; font-family: Theme.pixel; font-size: 16px; color: Theme.ink-lo;
                     horizontal-alignment: right; vertical-alignment: center; width: parent.width;
                 }
-                if !root.current && root.hovered: Icon { source: Icons.play-filled; tint: Theme.ink-hi; size: 16px; x: parent.width - self.width; }
+                if !root.current && root.hovered && !root.selecting: Icon { source: Icons.play-filled; tint: Theme.ink-hi; size: 16px; x: parent.width - self.width; }
             }
             Cover { url: root.item.cover; px: 48; width: Theme.sm ? 48px : 44px; height: self.width; y: (parent.height - self.height) / 2; opacity: root.item.remote ? 0.85 : 1; }
             VerticalLayout {
@@ -215,11 +236,14 @@ export component TrackRow inherits Rectangle {
             tip: T.tr(root.item.liked ? "track.unlike" : "track.like");
             opacity: root.item.liked || root.hovered ? 1 : 0;
             animate opacity { duration: Motion.fast; easing: Motion.ease; }
+            // what acts on one song steps aside, and keeps its place
+            visible: !root.selecting;
             y: (parent.height - self.height) / 2;
             clicked => { Act.like(root.list, root.index); }
         }
         // `DownloadButton`: cloud (or "+"), the ring while it runs, ✓ once in
         if root.dl-key: dlk := RowKey {
+            visible: !root.selecting;
             y: (parent.height - self.height) / 2;
             icon: root.item.dl == 2 ? Icons.check : root.item.dl == 1 ? @image-url("") : root.adds ? Icons.plus : Icons.cloud-download;
             icon-size: root.item.dl != 2 && root.adds ? 20px : 18px;
@@ -247,6 +271,7 @@ export component TrackRow inherits Rectangle {
             horizontal-alignment: right; vertical-alignment: center;
         }
         more := RowKey {
+            visible: !root.selecting;
             y: (parent.height - self.height) / 2;
             icon: Icons.ellipsis;
             icon-size: 20px;

@@ -55,6 +55,25 @@ pub struct CollState {
     pub offline_ytm: Option<String>,
 }
 
+impl CollState {
+    /// `tracks` as the page lists them, before its filter.
+    pub fn sorted(&self) -> Vec<Track> {
+        let mut out = self.tracks.clone();
+        self.sort_shown(&mut out);
+        out
+    }
+
+    fn sort_shown(&self, tracks: &mut [Track]) {
+        if self.route.as_ref().is_some_and(|r| r.page == "liked") {
+            match self.sort {
+                1 => tracks.sort_by_key(|t| fold(&t.title)),
+                2 => tracks.sort_by_key(|t| fold(&t.artist)),
+                _ => tracks.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
+            }
+        }
+    }
+}
+
 /// Where an imported playlist came from, as the web's SourceLink names it:
 /// the service for the ones it knows, the host otherwise; None for a url
 /// that isn't a web page.
@@ -149,6 +168,11 @@ impl App {
 
     /// Start a fresh collection page: clears the last one's rows.
     pub fn coll_begin(self: &Rc<Self>, route: &Route) -> u64 {
+        self.select_end();
+        // the last page's: this one may not have both
+        for l in [LIST, REMOTE] {
+            self.lists.borrow_mut().remove(l);
+        }
         let gen = {
             let mut c = self.coll.borrow_mut();
             let gen = c.gen + 1;
@@ -182,7 +206,7 @@ impl App {
         g.set_filter(SharedString::default());
         g.set_filterable(false);
         g.set_sorts(ModelRc::default());
-        g.set_owner(false);
+        g.set_has_menu(false);
         g.set_radio_seed(SharedString::default());
         g.set_empty_title(SharedString::default());
         g.set_empty_hint(SharedString::default());
@@ -262,13 +286,7 @@ impl App {
             } else {
                 c.tracks.iter().filter(|t| fold(&format!("{} {} {}", t.title, t.artist, t.album)).contains(&f)).cloned().collect()
             };
-            if c.route.as_ref().map(|r| r.page == "liked").unwrap_or(false) {
-                match c.sort {
-                    1 => shown.sort_by_key(|t| fold(&t.title)),
-                    2 => shown.sort_by_key(|t| fold(&t.artist)),
-                    _ => shown.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
-                }
-            }
+            c.sort_shown(&mut shown);
             c.shown = shown.clone();
             (shown, c.label.clone(), c.route.clone(), c.menu.clone(), c.tracks.len())
         };
@@ -287,6 +305,13 @@ impl App {
         g.set_list(LIST.into());
         self.coll_sync_playing();
         self.coll_offline_sync();
+    }
+
+    /// The page's songs after some went or came back.
+    pub fn coll_retrack(self: &Rc<Self>, tracks: Vec<Track>) {
+        self.ui().global::<Coll>().set_can_play(!tracks.is_empty());
+        self.coll.borrow_mut().tracks = tracks;
+        self.coll_render();
     }
 
     /// The big play key: lit while this collection plays, and a pause /
@@ -485,6 +510,7 @@ impl App {
         let ui = self.ui();
         let g = ui.global::<Coll>();
         g.set_can_play(!items.is_empty());
+        g.set_has_menu(!items.is_empty());
         g.set_filterable(true);
         g.set_loading(false);
         self.coll_render();
@@ -572,6 +598,16 @@ impl App {
         });
     }
 
+    /// Songs went in or out of a playlist by themselves: the page follows if
+    /// it's on screen, its copy on this computer if not.
+    pub fn playlist_followed(self: &Rc<Self>, id: &str) {
+        if self.playlist_shown(id) {
+            self.playlist_refresh(id);
+        } else {
+            self.offline_sync_list(id);
+        }
+    }
+
     /// This playlist is on screen, loaded.
     pub fn playlist_shown(&self, id: &str) -> bool {
         let r = self.current();
@@ -595,7 +631,7 @@ impl App {
         g.set_description(p.description.clone().into());
         g.set_can_play(!p.tracks.is_empty());
         g.set_filterable(p.tracks.len() > 12);
-        g.set_owner(true); // the ⋯ menu: copy link and export are for everyone
+        g.set_has_menu(true); // copy link and export are for everyone
         g.set_empty_title(self.t("playlist.empty").into());
         g.set_empty_hint(if p.is_owner { self.t("playlist.emptyHint") } else { String::new() }.into());
         g.set_empty_search(p.is_owner);

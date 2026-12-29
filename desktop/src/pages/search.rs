@@ -20,8 +20,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-const SONGS: &str = "search.songs";
-const REMOTE: &str = "search.remote";
+pub const SONGS: &str = "search.songs";
+pub const REMOTE: &str = "search.remote";
 const ARTISTS: &str = "search.artists";
 const ALBUMS: &str = "search.albums";
 /// Times in a row a video's job is followed again after its socket drops
@@ -182,6 +182,7 @@ impl App {
             app.sync_recent();
         });
         on!(on_pick_tab, |app, tab| {
+            app.select_end();
             app.search.borrow_mut().tab = tab.to_string();
             app.ui().global::<Srch>().set_tab(tab);
             app.search_fetch();
@@ -325,6 +326,9 @@ impl App {
                 true
             }
         };
+        if changed {
+            self.select_end();
+        }
         let searching = q.chars().count() >= 2 && !is_link(&q);
         self.ui().global::<Srch>().set_searching(searching);
         if searching && changed {

@@ -271,6 +271,7 @@ impl App {
         g.set_preview(playable.is_empty());
         g.set_loading(loading && rows.is_empty());
         if stray.is_empty() {
+            self.lists.borrow_mut().remove(REMOTE);
             g.set_remote_rows(Default::default());
         } else {
             let items = self.coll_items(&stray, false);

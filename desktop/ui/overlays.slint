@@ -4,16 +4,7 @@ import { Icons } from "icons.slint";
 import { Icon, Button, Spinner, Field, DashedBorder, Hairline } from "widgets/base.slint";
 import { MenuFrame, MenuItem, MenuDivider, MenuAnchor } from "widgets/menu.slint";
 import { PlaylistArt, PlaylistCard } from "shell.slint";
-
-export struct MenuEntry {
-    id: string,
-    icon: string,
-    text: string,
-    hint: string,
-    danger: bool,
-    divider: bool,
-    enabled: bool,
-}
+import { MenuEntry } from "state.slint";
 
 // The one context menu (track menus and the like), built by the Rust side.
 export global Menu {
@@ -25,7 +16,7 @@ export global Menu {
     callback close();
 }
 
-global MenuIcons {
+export global MenuIcons {
     public pure function get(name: string) -> image {
     name == "list-start" ? Icons.list-start
     : name == "list-end" ? Icons.list-end
@@ -50,6 +41,8 @@ global MenuIcons {
     : name == "eye-off" ? Icons.eye-off
     : name == "arrow-down-to-line" ? Icons.arrow-down-to-line
     : name == "circle-check" ? Icons.circle-check
+    : name == "list-checks" ? Icons.list-checks
+    : name == "folder-input" ? Icons.folder-input
     : @image-url("")
     }
 }
@@ -175,6 +168,8 @@ export global AddTo {
     in property <bool> loading;
     in property <bool> busy;
     in property <[PlaylistCard]> lists;
+    // out of the playlist they're in, instead of also into another
+    in property <bool> moving;
     in-out property <bool> creating;
     in-out property <string> name;
     callback pick(string);
@@ -196,7 +191,7 @@ component PickRow inherits Rectangle {
 }
 
 export component AddToSheet inherits Sheet {
-    title: T.tr("track.addToPlaylist");
+    title: T.tr(AddTo.moving ? "select.move" : "track.addToPlaylist");
     close => { AddTo.close(); }
     VerticalLayout {
         padding: 8px;

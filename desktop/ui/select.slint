@@ -1,0 +1,144 @@
+import { Theme, Motion } from "theme.slint";
+import { T } from "i18n.slint";
+import { Icons } from "icons.slint";
+import { Sel } from "state.slint";
+import { Icon, IconButton, TipTouch, KeyFocus, FocusRing, SelectBox } from "widgets/base.slint";
+import { MenuAnchor } from "widgets/menu.slint";
+import { MenuIcons } from "overlays.slint";
+
+// A key of the bar: icon and label, or the icon alone with the label as its
+// tooltip.
+component BarKey inherits Rectangle {
+    in property <image> icon;
+    // a box instead of the icon (SelectBox's states)
+    in property <string> box;
+    in property <string> text;
+    in property <bool> labelled;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    property <color> ink: danger ? Theme.crit : touch.has-hover && enabled ? Theme.ink-hi : Theme.ink-mid;
+    animate ink { duration: Motion.fast; easing: Motion.ease; }
+    height: 40px;
+    border-radius: Theme.r-xs;
+    background: !touch.has-hover || !enabled ? transparent : danger ? Theme.crit.with-alpha(0.1) : Theme.violet.with-alpha(0.15);
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    opacity: enabled ? 1 : 0.35;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    property <length> icon-x: root.labelled ? 12px : (root.width - 18px) / 2;
+    if root.box == "": Icon { x: root.icon-x; source: root.icon; size: 18px; tint: root.ink; }
+    if root.box != "": SelectBox { x: root.icon-x; state: root.box; hover: touch.has-hover && root.enabled; }
+    if root.labelled: Text {
+        x: 38px;
+        text: root.text; font-size: 14px; color: root.ink;
+    }
+    kf := KeyFocus { enabled: root.enabled; activate => { root.clicked(); } }
+    if kf.ring: FocusRing { }
+    touch := TipTouch {
+        tip: root.labelled ? "" : root.text;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => { if root.enabled { root.clicked(); } }
+    }
+}
+
+// How wide a BarKey with this label is.
+component Ruler inherits Text {
+    in property <bool> labelled;
+    out property <length> key-w: root.text == "" ? 0px : root.labelled ? ceil(root.preferred-width / 1px) * 1px + 50px : 40px;
+    visible: false;
+    font-size: 14px;
+}
+
+// Over the player while songs are being selected (Sel): how many, all or
+// none, and what to do with them. The keys that don't fit go in a menu.
+export component SelectionBar inherits Rectangle {
+    // on its way out
+    in property <bool> closing;
+    property <bool> up;
+    init => { self.up = true; }
+    property <float> shown: root.up && !root.closing ? 1 : 0;
+    animate shown { duration: root.closing ? Motion.fast : Motion.mid; easing: root.closing ? linear : Motion.ease; }
+    height: 52px;
+    opacity: root.shown;
+    property <bool> labelled: Theme.md;
+    property <bool> can: Sel.count > 0 && !Sel.busy;
+
+    all-r := Ruler { text: T.tr("select.all"); labelled: root.labelled; }
+    none-r := Ruler { text: T.tr("select.none"); labelled: root.labelled; }
+    // where each action ends, side by side: there are eight at most
+    r0 := Ruler { text: Sel.actions[0].text; labelled: root.labelled; }
+    r1 := Ruler { text: Sel.actions[1].text; labelled: root.labelled; }
+    r2 := Ruler { text: Sel.actions[2].text; labelled: root.labelled; }
+    r3 := Ruler { text: Sel.actions[3].text; labelled: root.labelled; }
+    r4 := Ruler { text: Sel.actions[4].text; labelled: root.labelled; }
+    r5 := Ruler { text: Sel.actions[5].text; labelled: root.labelled; }
+    r6 := Ruler { text: Sel.actions[6].text; labelled: root.labelled; }
+    r7 := Ruler { text: Sel.actions[7].text; labelled: root.labelled; }
+    property <length> e1: r0.key-w;
+    property <length> e2: root.e1 + r1.key-w;
+    property <length> e3: root.e2 + r2.key-w;
+    property <length> e4: root.e3 + r3.key-w;
+    property <length> e5: root.e4 + r4.key-w;
+    property <length> e6: root.e5 + r5.key-w;
+    property <length> e7: root.e6 + r6.key-w;
+    property <length> e8: root.e7 + r7.key-w;
+    property <[length]> starts: [0px, root.e1, root.e2, root.e3, root.e4, root.e5, root.e6, root.e7, root.e8];
+    // the room for them, and with the ⋯ key taking its part
+    property <length> room: self.width - acts.x - 6px;
+    property <length> less: self.room - 40px;
+    property <int> n: Sel.actions.length;
+    property <int> fit: root.e8 <= root.room ? root.n
+        : root.e7 <= root.less ? 7 : root.e6 <= root.less ? 6 : root.e5 <= root.less ? 5 : root.e4 <= root.less ? 4
+        : root.e3 <= root.less ? 3 : root.e2 <= root.less ? 2 : root.e1 <= root.less ? 1 : 0;
+
+    Rectangle {
+        // it comes up 8px, as a sheet
+        y: Motion.reduce || root.closing ? 0px : 8px * (1 - root.shown);
+        border-radius: Theme.r-md;
+        background: #140826fa;
+        border-width: 1px;
+        border-color: Theme.cool.with-alpha(0.45);
+        drop-shadow-blur: 28px; drop-shadow-offset-y: 8px; drop-shadow-color: #00000099;
+        TouchArea { } // the bar swallows clicks meant for the page under it
+        close := IconButton { x: 6px; icon: Icons.x; label: T.tr("common.close"); clicked => { Sel.close(); } }
+        count := Text {
+            x: close.x + close.width + 4px;
+            text: T.n("select.count", Sel.count); font-size: 14px; font-weight: 600; color: Theme.ink-hi;
+        }
+        all := BarKey {
+            x: count.x + count.preferred-width + 8px;
+            // the same for its two labels, so the rest stays put
+            width: max(all-r.key-w, none-r.key-w);
+            box: Sel.all-in ? "all" : Sel.count > 0 ? "some" : "none";
+            text: T.tr(Sel.all-in ? "select.none" : "select.all");
+            labelled: root.labelled;
+            enabled: !Sel.busy;
+            clicked => { Sel.toggle-all(); }
+        }
+        acts := Rectangle {
+            x: all.x + all.width + 4px;
+            width: root.room;
+            height: parent.height;
+            for a[i] in Sel.actions: BarKey {
+                visible: i < root.fit;
+                x: root.starts[i];
+                width: root.starts[i + 1] - root.starts[i];
+                icon: MenuIcons.get(a.icon);
+                text: a.text;
+                labelled: root.labelled;
+                danger: a.danger;
+                enabled: root.can;
+                clicked => { Sel.act(a.id); }
+            }
+            if root.fit < root.n: IconButton {
+                x: root.starts[root.fit];
+                icon: Icons.ellipsis; label: T.tr("common.more");
+                enabled: root.can;
+                clicked => { MenuAnchor.w = self.width; MenuAnchor.h = self.height; Sel.more(root.fit, self.absolute-position.x, self.absolute-position.y); }
+            }
+        }
+    }
+}

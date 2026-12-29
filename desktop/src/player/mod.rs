@@ -140,6 +140,17 @@ impl Queue {
         }
     }
 
+    /// `insert` for many, which keep their order.
+    pub fn insert_many(&mut self, ts: Vec<Track>, next: bool) {
+        let first = self.tracks.len();
+        self.tracks.extend(ts);
+        let at = match self.pos {
+            Some(p) if next => p + 1,
+            _ => self.order.len(),
+        };
+        self.order.splice(at..at, first..self.tracks.len());
+    }
+
     pub fn append(&mut self, ts: Vec<Track>) {
         for t in ts {
             self.insert(t, false);
@@ -344,6 +355,18 @@ mod tests {
         q.toggle_shuffle();
         assert_eq!(q.current().unwrap().video_id, "7");
         assert_eq!(q.order, (0..20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn many_go_in_together_in_their_order() {
+        let ids = |q: &Queue| q.order.iter().map(|&i| q.tracks[i].video_id.as_str()).collect::<String>();
+        let mut q = Queue::default();
+        q.play(vec![t("a"), t("b"), t("c")], 1);
+        q.insert_many(vec![t("x"), t("y")], true);
+        assert_eq!(ids(&q), "abxyc");
+        assert_eq!(q.current().unwrap().video_id, "b");
+        q.insert_many(vec![t("v"), t("w")], false);
+        assert_eq!(ids(&q), "abxycvw");
     }
 
     #[test]

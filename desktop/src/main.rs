@@ -18,6 +18,7 @@ mod mpv;
 mod offline;
 mod pages;
 mod player;
+mod select;
 mod settings;
 mod update;
 mod video;

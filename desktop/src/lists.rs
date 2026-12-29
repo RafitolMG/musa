@@ -69,6 +69,8 @@ pub struct MenuOpts {
     pub hide_artist: Option<String>,
     /// "Remove from this playlist" (playlist id).
     pub remove_from: Option<String>,
+    /// "Select": the row's list and its key there.
+    pub select: Option<(String, String)>,
 }
 
 impl List {
@@ -97,6 +99,46 @@ impl List {
             }
         }
         Some((queue, at))
+    }
+
+    /// The songs it shows as rows: the first ones, all of them unless it's
+    /// folded or goes on with another list's.
+    pub fn shown(&self) -> &[Track] {
+        let n = self.all.as_ref().map(Vec::len).or_else(|| self.rows.as_ref().map(|r| r.row_count())).unwrap_or(0);
+        &self.tracks[..n.min(self.tracks.len())]
+    }
+
+    /// The rows' boxes, checked for the keys that are `on`; only the rows
+    /// that change are touched.
+    pub fn mark(&mut self, on: &dyn Fn(&str) -> bool) {
+        for r in self.all.iter_mut().flatten() {
+            r.selected = on(&r.key);
+        }
+        let Some(rows) = &self.rows else { return };
+        for i in 0..rows.row_count() {
+            let Some(mut r) = rows.row_data(i) else { continue };
+            let sel = on(&r.key);
+            if r.selected != sel {
+                r.selected = sel;
+                rows.set_row_data(i, r);
+            }
+        }
+    }
+
+    fn slide(&mut self, first: usize) {
+        let (Some(all), Some(rows)) = (&self.all, &self.rows) else { return };
+        // A screen behind, the rest ahead; moved in steps so small scrolls
+        // don't touch it.
+        let start = (first.saturating_sub(16) / 8 * 8).min(all.len().saturating_sub(WINDOW));
+        if start == self.start {
+            return;
+        }
+        self.start = start;
+        for i in 0..rows.row_count() {
+            if let Some(r) = all.get(start + i) {
+                rows.set_row_data(i, r.clone());
+            }
+        }
     }
 
     /// `t` was a preview and is in the catalog now: its rows and cards here
@@ -197,7 +239,7 @@ impl App {
         key(t) == k || key(&self.here(t)) == k
     }
 
-    fn land_new(&self, mut tracks: Vec<Track>) -> Vec<Track> {
+    pub fn land_new(&self, mut tracks: Vec<Track>) -> Vec<Track> {
         for t in tracks.iter_mut() {
             if let Some(twin) = self.landed_twin(t) {
                 *t = twin;
@@ -224,6 +266,7 @@ impl App {
             remote: !t.playable(),
             liked: t.playable() && self.is_liked(t),
             saved: crate::offline::is_saved(t),
+            selected: false,
             dl: 0,
             pct: 0,
             dl_error: SharedString::default(),
@@ -255,11 +298,22 @@ impl App {
         }
     }
 
-    /// Register rows (their first previews get warmed); returns the model the page shows.
-    pub fn set_rows(&self, name: &str, tracks: Vec<Track>, mut items: Vec<TrackItem>, label: String, from: Option<Route>) -> ModelRc<TrackItem> {
+    /// A list's new rows, with their place in it and in the selection.
+    fn place_rows(&self, name: &str, items: &mut [TrackItem]) {
+        let picked = self.select_marks(name);
         for (i, it) in items.iter_mut().enumerate() {
             it.pos = i as i32;
+            it.selected = picked(&it.key);
         }
+        drop(picked);
+        if self.selectable(name) {
+            self.select_due();
+        }
+    }
+
+    /// Register rows (their first previews get warmed); returns the model the page shows.
+    pub fn set_rows(&self, name: &str, tracks: Vec<Track>, mut items: Vec<TrackItem>, label: String, from: Option<Route>) -> ModelRc<TrackItem> {
+        self.place_rows(name, &mut items);
         let tracks = self.land_new(tracks);
         self.warm_list(name, &tracks, items.len());
         let model = Rc::new(VecModel::from(items));
@@ -272,9 +326,7 @@ impl App {
 
     /// Like `set_rows` for a list of any length: the model holds a window.
     pub fn set_long_rows(&self, name: &str, tracks: Vec<Track>, mut items: Vec<TrackItem>, label: String, from: Option<Route>, menu: MenuOpts) -> ModelRc<TrackItem> {
-        for (i, it) in items.iter_mut().enumerate() {
-            it.pos = i as i32;
-        }
+        self.place_rows(name, &mut items);
         let tracks = self.land_new(tracks);
         self.warm_list(name, &tracks, items.len());
         let model = Rc::new(VecModel::from(items[..items.len().min(WINDOW)].to_vec()));
@@ -287,20 +339,8 @@ impl App {
 
     /// The list scrolled: rebuild its window around `first`.
     pub fn row_window(&self, name: &str, first: usize) {
-        let mut lists = self.lists.borrow_mut();
-        let Some(l) = lists.get_mut(name) else { return };
-        let (Some(all), Some(rows)) = (&l.all, &l.rows) else { return };
-        // A screen behind, the rest ahead; moved in steps so small scrolls
-        // don't touch it.
-        let start = (first.saturating_sub(16) / 8 * 8).min(all.len().saturating_sub(WINDOW));
-        if start == l.start {
-            return;
-        }
-        l.start = start;
-        for i in 0..rows.row_count() {
-            if let Some(r) = all.get(start + i) {
-                rows.set_row_data(i, r.clone());
-            }
+        if let Some(l) = self.lists.borrow_mut().get_mut(name) {
+            l.slide(first);
         }
     }
 
@@ -336,24 +376,25 @@ impl App {
         ModelRc::from(model)
     }
 
-    /// Light every visible ♥ for `key` after a like or unlike.
-    pub fn refresh_liked(&self, key: &str, liked: bool) {
+    /// Light every visible ♥ of the keys that `hit` after a like or unlike.
+    pub fn refresh_liked(&self, hit: impl Fn(&str) -> bool, liked: bool) {
         for list in self.lists.borrow_mut().values_mut() {
             if let Some(all) = list.all.as_mut() {
-                for r in all.iter_mut().filter(|r| r.key == key) {
+                for r in all.iter_mut().filter(|r| hit(&r.key)) {
                     r.liked = liked;
                 }
             }
             if let Some(rows) = &list.rows {
                 for i in 0..rows.row_count() {
                     let mut r = rows.row_data(i).unwrap();
-                    if r.key == key && r.liked != liked {
+                    if r.liked != liked && hit(&r.key) {
                         r.liked = liked;
                         rows.set_row_data(i, r);
                     }
                 }
             }
         }
+        self.select_due();
     }
 
     /// Every ♥ on every list again from `liked`, in one pass (after the
@@ -377,6 +418,7 @@ impl App {
                 }
             }
         }
+        self.select_due();
     }
 
     /// Which rows are saved on this computer, on every list, after a save
@@ -413,12 +455,15 @@ impl App {
                 }
             }
         }
+        self.select_due();
     }
 
     /// A preview got into the catalog as `t`: it's that song on every list.
     pub fn land_lists(&self, t: &Track) {
         let liked = self.is_liked(t);
         let saved = crate::offline::is_saved(t);
+        self.select.borrow_mut().land(t);
+        self.select_due();
         for (name, list) in self.lists.borrow_mut().iter_mut() {
             list.land(t, liked, saved, name == crate::pages::playlist::RECS);
         }
@@ -528,6 +573,37 @@ mod tests {
         assert!(rows.row_data(2).unwrap().remote && !rows.row_data(1).unwrap().liked);
         // it plays from the same place
         assert_eq!(l.queue_from(1).map(|(q, at)| key(&q[at])).as_deref(), Some("x/mp3/320"));
+    }
+
+    #[test]
+    fn a_selection_lives_through_scrolling() {
+        let tracks: Vec<Track> = (0..200).map(|i| t(&i.to_string(), "mp3")).collect();
+        let items: Vec<TrackItem> = tracks.iter().enumerate().map(|(i, x)| row(x, i)).collect();
+        let rows = Rc::new(VecModel::from(items[..WINDOW].to_vec()));
+        let mut l = List { tracks, rows: Some(rows.clone()), all: Some(items), ..Default::default() };
+        let shown = |rows: &VecModel<TrackItem>| rows.iter().filter(|r| r.selected).map(|r| r.pos).collect::<Vec<_>>();
+        // the second one is out of the window
+        l.mark(&|k| k == "3/mp3/320" || k == "150/mp3/320");
+        assert_eq!(shown(&rows), [3]);
+        l.slide(150);
+        assert_eq!(shown(&rows), [150]);
+        l.mark(&|k| k == "3/mp3/320");
+        assert!(shown(&rows).is_empty());
+        l.slide(0);
+        assert_eq!(shown(&rows), [3]);
+    }
+
+    #[test]
+    fn only_the_rows_a_list_shows_are_for_selecting() {
+        // an album's: what comes after is the other list's
+        let tracks = vec![t("a", "mp3"), t("b", "mp3"), t("x", "")];
+        let items: Vec<TrackItem> = tracks[..2].iter().enumerate().map(|(i, x)| row(x, i)).collect();
+        let mut l = List { tracks, rows: Some(Rc::new(VecModel::from(items.clone()))), ..Default::default() };
+        assert_eq!(keys(l.shown()), ["a/mp3/320", "b/mp3/320"]);
+        l.all = Some(items[..1].to_vec());
+        assert_eq!(keys(l.shown()), ["a/mp3/320"]);
+        // cards, or a page still loading
+        assert!(List { tracks: vec![t("a", "mp3")], ..Default::default() }.shown().is_empty());
     }
 
     #[test]

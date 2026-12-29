@@ -10,13 +10,13 @@ use crate::*;
 use serde::Deserialize;
 use serde_json::json;
 use slint::{ComponentHandle, ModelRc, SharedString};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
 const CARDS: &str = "lib.cards";
 const OTHERS: &str = "lib.others";
-const CATALOG: &str = "lib.catalog";
+pub const CATALOG: &str = "lib.catalog";
 const PAGE: usize = 200;
 const CAT_SORTS: [&str; 4] = ["newest", "popular", "title", "artist"];
 
@@ -138,6 +138,34 @@ fn unpatch_liked(items: &mut Vec<Track>, undo: LikeUndo) {
     }
 }
 
+/// `patch_liked` for many: liked, they go first in their order. Returns the
+/// ones that were in, with where, for `unpatch_many`.
+fn patch_many(items: &mut Vec<Track>, songs: &[Track], like: bool, now: &str) -> Vec<(usize, Track)> {
+    let keys: HashSet<String> = songs.iter().map(crate::lists::key).collect();
+    let was = std::mem::take(items);
+    if like {
+        items.extend(songs.iter().map(|t| Track { is_owned: true, added_at: now.to_string(), ..t.clone() }));
+    }
+    let mut had = vec![];
+    for (i, x) in was.into_iter().enumerate() {
+        if keys.contains(&crate::lists::key(&x)) { had.push((i, x)) } else { items.push(x) }
+    }
+    had
+}
+
+fn unpatch_many(items: &mut Vec<Track>, songs: &[Track], had: Vec<(usize, Track)>) {
+    let keys: HashSet<String> = songs.iter().map(crate::lists::key).collect();
+    items.retain(|x| !keys.contains(&crate::lists::key(x)));
+    for (i, x) in had {
+        items.insert(i.min(items.len()), x);
+    }
+}
+
+/// The backend's format, so "recent" sorts a new like first.
+fn liked_now() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S+00:00").to_string()
+}
+
 impl App {
     /// A like or an unlike shows now in the library and the pages built
     /// from it. Returns how to take it back if the server says no.
@@ -145,12 +173,28 @@ impl App {
         let undo = {
             let mut lib = self.library.borrow_mut();
             let items = lib.as_mut()?;
-            // the backend's format, so "recent" sorts it first
-            let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
-            patch_liked(items, t, like, &now)
+            patch_liked(items, t, like, &liked_now())
         };
         self.library_changed();
         Some(undo)
+    }
+
+    /// `library_like` for many, and `library_unlike_many` takes it back.
+    pub fn library_like_many(self: &Rc<Self>, songs: &[Track], like: bool) -> Vec<(usize, Track)> {
+        let had = match self.library.borrow_mut().as_mut() {
+            Some(items) => patch_many(items, songs, like, &liked_now()),
+            None => return vec![],
+        };
+        self.library_changed();
+        had
+    }
+
+    pub fn library_unlike_many(self: &Rc<Self>, songs: &[Track], had: Vec<(usize, Track)>) {
+        match self.library.borrow_mut().as_mut() {
+            Some(items) => unpatch_many(items, songs, had),
+            None => return,
+        }
+        self.library_changed();
     }
 
     pub fn library_restore(self: &Rc<Self>, undo: Option<LikeUndo>) {
@@ -654,7 +698,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{patch_liked, unpatch_liked};
+    use super::{patch_liked, patch_many, unpatch_liked, unpatch_many};
     use crate::model::Track;
 
     fn t(id: &str, added: &str) -> Track {
@@ -675,6 +719,25 @@ mod tests {
         assert_eq!(items.len(), 3);
         patch_liked(&mut items, &t("a", ""), false, "");
         assert_eq!(items.iter().map(|x| x.video_id.as_str()).collect::<Vec<_>>(), ["c", "b"]);
+    }
+
+    #[test]
+    fn many_liked_go_first_in_their_order_and_back_out() {
+        let ids = |items: &[Track]| items.iter().map(|x| x.video_id.as_str()).collect::<String>();
+        let mut items = vec![t("a", "4"), t("b", "3"), t("c", "2"), t("d", "1")];
+        // c was in already: once, with the new ones
+        let had = patch_many(&mut items, &[t("x", ""), t("c", ""), t("y", "")], true, "9");
+        assert_eq!(ids(&items), "xcyabd");
+        assert!(items[..3].iter().all(|x| x.is_owned && x.added_at == "9"));
+        unpatch_many(&mut items, &[t("x", ""), t("c", ""), t("y", "")], had);
+        assert_eq!(ids(&items), "abcd");
+        assert_eq!(items[2].added_at, "2");
+        // taken off, and the server says no with another like in between
+        let gone = [t("b", ""), t("d", "")];
+        let had = patch_many(&mut items, &gone, false, "");
+        assert_eq!(ids(&items), "ac");
+        unpatch_many(&mut items, &gone, had);
+        assert_eq!(ids(&items), "abcd");
     }
 
     #[test]
