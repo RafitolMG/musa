@@ -961,6 +961,11 @@ impl App {
                 });
                 return EventResult::Propagate;
             }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if let WindowEvent::MouseWheel { delta, phase, .. } = ev {
+                let Some(app) = app.upgrade() else { return EventResult::Propagate };
+                return crate::touchpad::scrolled(&app.ui, delta, *phase);
+            }
             let WindowEvent::MouseInput { state, button, .. } = ev else { return EventResult::Propagate };
             let forward = match button {
                 MouseButton::Back => false,

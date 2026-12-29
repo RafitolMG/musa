@@ -498,6 +498,14 @@ impl App {
                     }
                 });
             }
+            // pad:N,DY,MS,K, two fingers scrolling: N events of DY px, K at a
+            // time every MS, and let go
+            "pad" => {
+                let mut n = arg.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0));
+                let mut arg = || n.next().unwrap_or(0.0);
+                let (count, dy, ms, k) = (arg() as usize, arg(), arg() as u64, arg().max(1.0) as usize);
+                pad(self.ui.clone(), count, 0, dy, Duration::from_millis(ms), k);
+            }
             // hover:X,Y, the pointer to logical X,Y
             "hover" => {
                 let (x, y) = arg.split_once(',').unwrap_or(("0", "0"));
@@ -1967,6 +1975,39 @@ enum Tail {
 
 fn tail_word<T>(r: &Result<T, ApiError>) -> Tail {
     if r.is_ok() { Tail::End } else { Tail::Failed }
+}
+
+/// `pad:` above: `k` of the `count` events now, the rest after `every`.
+#[cfg(debug_assertions)]
+fn pad(ui: slint::Weak<AppWindow>, count: usize, done: usize, dy: f64, every: Duration, k: usize) {
+    use slint::winit_030::winit::dpi::PhysicalPosition;
+    use slint::winit_030::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
+    use slint::winit_030::WinitWindowAccessor;
+    let _ = slint::winit_030::invoke_from_active_event_loop(move |el| {
+        let Some(app) = ui.upgrade() else { return };
+        let w = app.window();
+        let device_id = DeviceId::dummy();
+        if done == 0 {
+            // over the middle of the page
+            let at = w.size();
+            let position = PhysicalPosition::new(at.width as f64 * 0.6, at.height as f64 * 0.5);
+            let _ = w.dispatch_winit_window_event(el, &WindowEvent::CursorMoved { device_id, position });
+        }
+        let to = count.min(done + k);
+        for i in done..=to {
+            let (dy, phase) = match i {
+                i if i == count => (0.0, TouchPhase::Ended),
+                i if i == to => break,
+                0 => (dy, TouchPhase::Started),
+                _ => (dy, TouchPhase::Moved),
+            };
+            let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, dy));
+            let _ = w.dispatch_winit_window_event(el, &WindowEvent::MouseWheel { device_id, delta, phase });
+        }
+        if to < count {
+            slint::Timer::single_shot(every, move || pad(ui, count, to, dy, every, k));
+        }
+    });
 }
 
 #[cfg(test)]

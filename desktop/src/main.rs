@@ -19,6 +19,8 @@ mod offline;
 mod pages;
 mod player;
 mod settings;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod touchpad;
 mod update;
 mod video;
 mod videos;

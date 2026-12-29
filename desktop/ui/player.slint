@@ -325,7 +325,8 @@ export component VolumeControl inherits HorizontalLayout {
         }
         moved => { if self.pressed { Player.set-volume(clamp(self.mouse-x / self.width, 0, 1)); } }
         scroll-event(e) => {
-            Player.set-volume(clamp(Player.volume + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1));
+            // a notch of the wheel is 60px; a touchpad comes in small bits
+            Player.set-volume(clamp(Player.volume + clamp(e.delta-y / 60px, -1, 1) * 0.05, 0, 1));
             accept
         }
         Rectangle {
