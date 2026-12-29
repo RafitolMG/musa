@@ -7,8 +7,38 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-/// The tallest variant asked for: the server's own cap.
-pub const MAX_HEIGHT: u32 = 1080;
+/// The qualities on offer, best first. 4K and 1440p are the desktop's alone:
+/// they come in VP9, some 11 GB an hour at 4K.
+pub const QUALITIES: [u32; 6] = [2160, 1440, 1080, 720, 480, 360];
+
+/// Until another is picked.
+pub const DEFAULT_QUALITY: u32 = 1080;
+
+/// The quality kept from last time, or the default.
+pub fn quality(kept: u32) -> u32 {
+    if QUALITIES.contains(&kept) { kept } else { DEFAULT_QUALITY }
+}
+
+/// What to offer for a video the server says comes in `known`; all of them
+/// while it hasn't said. One with nothing in common offers what it has.
+pub fn offered(known: &[u32]) -> Vec<u32> {
+    let some: Vec<u32> = QUALITIES.into_iter().filter(|q| known.contains(q)).collect();
+    match (some.is_empty(), known.is_empty()) {
+        (true, true) => QUALITIES.to_vec(),
+        (true, false) => known.to_vec(),
+        _ => some,
+    }
+}
+
+/// The one it's seen in, asked for in `quality`: the best up to it, or the
+/// smallest there is.
+pub fn seen_in(quality: u32, offered: &[u32]) -> u32 {
+    offered.iter().copied().filter(|q| *q <= quality).max().or_else(|| offered.iter().copied().min()).unwrap_or(quality)
+}
+
+pub fn quality_name(quality: u32) -> String {
+    if quality == 2160 { "4K".into() } else { format!("{quality}p") }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -255,6 +285,9 @@ pub fn command(p: &Player, media: Media, title: &str, opts: Opts) -> (OsString, 
                 args.push("--force-window=yes".into());
                 // no yt-dlp on a URL that's MUSA's own
                 args.push("--ytdl=no".into());
+                // on the graphics card where that's known to work: 4K is
+                // too much for many a processor
+                args.push("--hwdec=auto-safe".into());
                 if !title.is_empty() {
                     args.push(format!("--force-media-title={title}").into());
                 }
@@ -299,10 +332,11 @@ pub fn command(p: &Player, media: Media, title: &str, opts: Opts) -> (OsString, 
 }
 
 /// The master playlist as the external player wants it: its best variant
-/// only, up to 1080p (mpv and ffmpeg probe every variant they're given).
-pub fn single(hls: &str) -> String {
+/// only, up to that quality (mpv and ffmpeg probe every variant they're
+/// given). A video that isn't that small gives its smallest.
+pub fn single(hls: &str, quality: u32) -> String {
     let sep = if hls.contains('?') { '&' } else { '?' };
-    format!("{hls}{sep}single=1&max_height={MAX_HEIGHT}")
+    format!("{hls}{sep}single=1&max_height={quality}")
 }
 
 /// The variables an AppImage's AppRun points into the image, as they were
@@ -522,7 +556,7 @@ mod tests {
     fn each_player_gets_the_title_its_own_way() {
         let url = "https://musa.example/api/video/abc/p/tok/master.m3u8?single=1&max_height=1080";
         let mpv = Player { kind: Kind::Mpv, how: How::Exe("/usr/bin/mpv".into()) };
-        assert_eq!(line(&mpv, Media::Url(url), "A title"), ["/usr/bin/mpv", "--force-window=yes", "--ytdl=no", "--force-media-title=A title", url]);
+        assert_eq!(line(&mpv, Media::Url(url), "A title"), ["/usr/bin/mpv", "--force-window=yes", "--ytdl=no", "--hwdec=auto-safe", "--force-media-title=A title", url]);
         let vlc = Player { kind: Kind::Vlc, how: How::Exe(r"C:\Program Files\VideoLAN\VLC\vlc.exe".into()) };
         assert_eq!(line(&vlc, Media::Url(url), "A title"), [r"C:\Program Files\VideoLAN\VLC\vlc.exe", "--meta-title=A title", url]);
         let iina = Player { kind: Kind::Iina, how: How::Exe("/Applications/IINA.app/Contents/MacOS/iina-cli".into()) };
@@ -540,9 +574,9 @@ mod tests {
         let mpv = Player { kind: Kind::Mpv, how: How::Exe("mpv".into()) };
         let title = "Rock \"n\" roll's $HOME; it's 100% `true` = yes\nline two\t";
         let args = line(&mpv, Media::Url("http://x/m.m3u8"), title);
-        assert_eq!(args.len(), 5);
-        assert_eq!(args[3], "--force-media-title=Rock \"n\" roll's $HOME; it's 100% `true` = yes line two");
-        assert_eq!(args[4], "http://x/m.m3u8");
+        assert_eq!(args.len(), 6);
+        assert_eq!(args[4], "--force-media-title=Rock \"n\" roll's $HOME; it's 100% `true` = yes line two");
+        assert_eq!(args[5], "http://x/m.m3u8");
     }
 
     #[test]
@@ -551,7 +585,7 @@ mod tests {
         let file = Path::new("/home/u/Vídeos/My video.mp4");
         assert_eq!(
             line(&mpv, Media::File(file), "My video"),
-            ["/usr/bin/flatpak", "run", "--file-forwarding", "io.mpv.Mpv", "--force-window=yes", "--ytdl=no", "--force-media-title=My video", "@@", "/home/u/Vídeos/My video.mp4", "@@"]
+            ["/usr/bin/flatpak", "run", "--file-forwarding", "io.mpv.Mpv", "--force-window=yes", "--ytdl=no", "--hwdec=auto-safe", "--force-media-title=My video", "@@", "/home/u/Vídeos/My video.mp4", "@@"]
         );
         let vlc = Player { kind: Kind::Vlc, how: How::Flatpak { flatpak: "/usr/bin/flatpak".into(), app: "org.videolan.VLC" } };
         assert_eq!(line(&vlc, Media::Url("https://x/m.m3u8"), ""), ["/usr/bin/flatpak", "run", "org.videolan.VLC", "https://x/m.m3u8"]);
@@ -564,11 +598,11 @@ mod tests {
         let mpv = Player { kind: Kind::Mpv, how: How::Exe("/usr/bin/mpv".into()) };
         assert_eq!(
             line_with(&mpv, Media::Url(url), "T", opts),
-            ["/usr/bin/mpv", "--force-window=yes", "--ytdl=no", "--force-media-title=T", "--start=754", "--input-ipc-server=/run/user/1000/musa-mpv-1-1.sock", url]
+            ["/usr/bin/mpv", "--force-window=yes", "--ytdl=no", "--hwdec=auto-safe", "--force-media-title=T", "--start=754", "--input-ipc-server=/run/user/1000/musa-mpv-1-1.sock", url]
         );
         let pipe = Opts { start: 0.0, ipc: Some(r"\\.\pipe\musa-mpv-1-1") };
         let win = Player { kind: Kind::Mpv, how: How::Exe(r"C:\mpv\mpv.exe".into()) };
-        assert_eq!(line_with(&win, Media::Url(url), "", pipe), [r"C:\mpv\mpv.exe", "--force-window=yes", "--ytdl=no", r"--input-ipc-server=\\.\pipe\musa-mpv-1-1", url]);
+        assert_eq!(line_with(&win, Media::Url(url), "", pipe), [r"C:\mpv\mpv.exe", "--force-window=yes", "--ytdl=no", "--hwdec=auto-safe", r"--input-ipc-server=\\.\pipe\musa-mpv-1-1", url]);
         let vlc = Player { kind: Kind::Vlc, how: How::Exe("/usr/bin/vlc".into()) };
         assert_eq!(line_with(&vlc, Media::Url(url), "T", opts), ["/usr/bin/vlc", "--meta-title=T", "--start-time=754", url]);
         let iina = Player { kind: Kind::Iina, how: How::Exe("/Applications/IINA.app/Contents/MacOS/iina-cli".into()) };
@@ -603,8 +637,29 @@ mod tests {
 
     #[test]
     fn the_stream_asks_for_one_variant() {
-        assert_eq!(single("https://x/api/video/a/p/t/master.m3u8"), "https://x/api/video/a/p/t/master.m3u8?single=1&max_height=1080");
-        assert_eq!(single("https://x/m.m3u8?a=1"), "https://x/m.m3u8?a=1&single=1&max_height=1080");
+        assert_eq!(single("https://x/api/video/a/p/t/master.m3u8", 1080), "https://x/api/video/a/p/t/master.m3u8?single=1&max_height=1080");
+        assert_eq!(single("https://x/m.m3u8?a=1", 480), "https://x/m.m3u8?a=1&single=1&max_height=480");
+    }
+
+    #[test]
+    fn only_a_quality_on_offer_is_kept() {
+        assert_eq!(quality(720), 720);
+        assert_eq!(quality(0), 1080);
+        assert_eq!(quality(4320), 1080);
+    }
+
+    #[test]
+    fn only_the_qualities_a_video_has_are_offered() {
+        // nothing known yet
+        assert_eq!(offered(&[]), QUALITIES);
+        assert_eq!(offered(&[2160, 1440, 1080, 720, 480, 360, 240, 144]), QUALITIES);
+        assert_eq!(offered(&[720, 480, 360, 240, 144]), [720, 480, 360]);
+        // an old one, smaller than any of them
+        assert_eq!(offered(&[240, 144]), [240, 144]);
+        assert_eq!(seen_in(2160, &[1080, 720]), 1080);
+        assert_eq!(seen_in(1080, &[2160, 1440, 1080, 720]), 1080);
+        assert_eq!(seen_in(360, &[720, 480]), 480);
+        assert_eq!((quality_name(2160), quality_name(1440)), ("4K".into(), "1440p".into()));
     }
 
     #[test]

@@ -20,6 +20,7 @@ import base64
 import binascii
 import functools
 import logging
+import math
 import os
 import re
 import time
@@ -221,15 +222,30 @@ def _audio_rank(attrs: dict[str, str]) -> int:
     return 3 if b"dubbed" in raw else 2
 
 
-def _height(attrs: dict[str, str]) -> int:
-    _, _, h = attrs.get("RESOLUTION", "").partition("x")
-    return int(h) if h.isdigit() else 0
+def _size(attrs: dict[str, str]) -> tuple[int, int]:
+    w, _, h = attrs.get("RESOLUTION", "").partition("x")
+    return (int(w), int(h)) if w.isdigit() and h.isdigit() else (0, 0)
+
+
+def _sdr_vp9(attrs: dict[str, str]) -> bool:
+    """8-bit VP9. The HDR ones (profile 2) would need tone mapping."""
+    return "vp09.00." in attrs.get("CODECS", "") and attrs.get("VIDEO-RANGE", "SDR") == "SDR"
+
+
+_CLASSES = (144, 240, 360, 480, 720, 1080, 1440, 2160)
+
+
+def quality_of(width: int, height: int) -> int:
+    """The "p" a picture goes by: the smallest 16:9 frame it fits in. A
+    1920x800 film is 1080p, as YouTube calls it, though it's 800 tall."""
+    return next((p for p in _CLASSES if height <= p and width <= math.ceil(p * 16 / 9)), _CLASSES[-1])
 
 
 @dataclass
 class _Variant:
     inf: str  # the #EXT-X-STREAM-INF line as YouTube wrote it
     itag: str
+    width: int
     height: int
     bandwidth: int
     audio: str | None
@@ -248,9 +264,16 @@ class Master:
     audio: list[_Audio]
     variants: list[_Variant]
     renditions: dict[str, str]  # itag -> upstream media playlist
+    tall: list[_Variant] = field(default_factory=list)  # VP9, taller than any H.264 one
+
+    def qualities(self) -> list[int]:
+        """What a client that plays VP9 can ask for, best first."""
+        return sorted({quality_of(v.width, v.height) for v in self.variants + self.tall}, reverse=True)
 
     def render(self, max_height: int | None = None, single: bool = False) -> str:
         vs = self.variants
+        if max_height and max_height > config.VIDEO_MAX_HEIGHT:
+            vs = vs + self.tall
         if max_height:
             vs = [v for v in vs if v.height <= max_height] or [min(vs, key=lambda v: v.height)]
         if single:
@@ -265,7 +288,8 @@ class Master:
 def parse_master(text: str, base: str, max_height: int) -> Master | None:
     """YouTube's master playlist cut down to H.264 variants up to `max_height`
     and the audio renditions they use, every URI made relative (`{itag}.m3u8`).
-    None when no variant is left."""
+    The VP9 ones past those are kept apart (`Master.tall`). None when no H.264
+    variant is left."""
     lines = [ln.strip() for ln in text.splitlines()]
     if not lines or lines[0] != "#EXTM3U":
         raise UpstreamFailed("upstream master is not a playlist")
@@ -302,13 +326,18 @@ def parse_master(text: str, base: str, max_height: int) -> Master | None:
     groups = {a.group for a in audio}
 
     variants: list[_Variant] = []
+    tall: list[_Variant] = []
     ranks: dict[str, int] = {}
     for line, a, url in raw_variants:
         kinds = {c.strip().split(".")[0] for c in a.get("CODECS", "").split(",") if c.strip()}
-        if not kinds & _H264 or kinds & _OTHER_VIDEO:
+        width, height = _size(a)
+        if kinds & _H264 and not kinds & _OTHER_VIDEO:
+            into, cap = variants, max_height
+        elif _sdr_vp9(a):
+            into, cap = tall, config.VIDEO_MAX_HEIGHT_VP9
+        else:
             continue
-        height = _height(a)
-        if height > max_height:
+        if height > cap:
             continue
         group = a.get("AUDIO")
         # A variant whose audio isn't there would play silent.
@@ -320,7 +349,7 @@ def parse_master(text: str, base: str, max_height: int) -> Master | None:
         if itag is None or not allowed_upstream(url):
             continue
         bandwidth = a.get("BANDWIDTH", "")
-        v = _Variant(line, itag, height, int(bandwidth) if bandwidth.isdigit() else 0, group)
+        v = _Variant(line, itag, width, height, int(bandwidth) if bandwidth.isdigit() else 0, group)
         # One variant per itag: two with the same playlist name left hls.js
         # waiting for the first segment once it picked the second.
         rank = _audio_rank(a)
@@ -328,17 +357,19 @@ def parse_master(text: str, base: str, max_height: int) -> Master | None:
             if rank >= ranks[itag]:
                 continue
             # In its place: Apple's player starts with the first one listed.
-            variants = [v if x.itag == itag else x for x in variants]
+            into[:] = [v if x.itag == itag else x for x in into]
         else:
-            variants.append(v)
+            into.append(v)
         ranks[itag] = rank
         renditions[itag] = url
     if not variants:
         return None
-    used = {v.audio for v in variants}
+    best = max(v.height for v in variants)
+    tall = [v for v in tall if v.height > best]
+    used = {v.audio for v in variants + tall}
     audio = [a for a in audio if a.group in used]
-    keep = {v.itag for v in variants} | {a.itag for a in audio}
-    return Master(head, audio, variants, {k: v for k, v in renditions.items() if k in keep})
+    keep = {v.itag for v in variants + tall} | {a.itag for a in audio}
+    return Master(head, audio, variants, {k: v for k, v in renditions.items() if k in keep}, tall)
 
 
 @dataclass

@@ -310,6 +310,7 @@ async def video_info(video_id: str, user: CurrentUser = Depends(media_user)):
             "is_music": video.is_music,
             "hls": f"{base}/master.m3u8" if video.master else None,
             "progressive": f"{base}/progressive.mp4" if video.progressive else None,
+            "qualities": video.master.qualities() if video.master else [],
             "expires_in": ttl,
         },
         headers={"Cache-Control": "no-store"},
@@ -353,8 +354,9 @@ async def video_user(video_id: str, vt: str) -> CurrentUser:
 def _max_height(raw: str | None) -> int | None:
     if raw is None:
         return None
-    if not raw.isdigit() or not 144 <= int(raw) <= config.VIDEO_MAX_HEIGHT:
-        raise _http(400, f"max_height must be between 144 and {config.VIDEO_MAX_HEIGHT}")
+    top = max(config.VIDEO_MAX_HEIGHT, config.VIDEO_MAX_HEIGHT_VP9)
+    if not raw.isdigit() or not 144 <= int(raw) <= top:
+        raise _http(400, f"max_height must be between 144 and {top}")
     return int(raw)
 
 

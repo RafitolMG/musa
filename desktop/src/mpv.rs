@@ -10,6 +10,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 /// An answer slower than this skips that look; the next one tries again.
 const ANSWER: Duration = Duration::from_secs(5);
@@ -32,9 +33,33 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Ipc<R, W> {
     /// A property; none while mpv has no value for it (no `time-pos`
     /// before it plays).
     pub async fn get(&mut self, name: &str) -> io::Result<Option<Value>> {
+        self.ask(json!(["get_property", name])).await
+    }
+
+    /// The same video from another URL (another quality), from where it is.
+    /// `start` as a property: loadfile's own options changed place in 0.38.
+    pub async fn reload(&mut self, url: &str) -> io::Result<()> {
+        // still loading: it starts where it was going to
+        if let Some(pos) = self.get("time-pos").await?.and_then(|v| v.as_f64()) {
+            self.ask(json!(["set_property", "start", format!("{:.3}", pos.max(0.0))])).await?;
+        }
+        self.ask(json!(["loadfile", url, "replace"])).await?;
+        Ok(())
+    }
+
+    /// The size of the picture on screen, once there's one.
+    pub async fn size(&mut self) -> io::Result<Option<(u32, u32)>> {
+        let mut side = [0; 2];
+        for (side, name) in side.iter_mut().zip(["width", "height"]) {
+            *side = self.get(name).await?.and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        }
+        Ok((side[0] > 0 && side[1] > 0).then_some((side[0], side[1])))
+    }
+
+    async fn ask(&mut self, command: Value) -> io::Result<Option<Value>> {
         self.id += 1;
         let id = self.id;
-        let mut line = json!({ "command": ["get_property", name], "request_id": id }).to_string();
+        let mut line = json!({ "command": command, "request_id": id }).to_string();
         line.push('\n');
         self.w.write_all(line.as_bytes()).await?;
         self.w.flush().await?;
@@ -64,9 +89,18 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Ipc<R, W> {
 
 /// Looks at the player every `every` until it's gone, and hands `report`
 /// each position that's due (watching::Reporter), with the video's length
-/// when known; the last one is where it was left.
-pub async fn follow<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(ipc: &mut Ipc<R, W>, every: Duration, mut report: impl FnMut(f64, Option<f64>)) {
+/// when known; the last one is where it was left. `sized` hears the
+/// picture's size when it changes, and each URL in `urls` takes the place
+/// of the one playing.
+pub async fn follow<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    ipc: &mut Ipc<R, W>,
+    every: Duration,
+    mut urls: UnboundedReceiver<String>,
+    mut report: impl FnMut(f64, Option<f64>),
+    mut sized: impl FnMut((u32, u32)),
+) {
     let mut reporter = Reporter::default();
+    let mut size = None;
     let clock = tokio::time::Instant::now();
     loop {
         match tokio::time::timeout(ANSWER, ipc.sample()).await {
@@ -78,7 +112,26 @@ pub async fn follow<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(ipc: &mut Ipc<R
             Ok(Err(_)) => break,
             Err(_) => {}
         }
-        tokio::time::sleep(every).await;
+        match tokio::time::timeout(ANSWER, ipc.size()).await {
+            Ok(Ok(Some(now))) if size != Some(now) => {
+                size = Some(now);
+                sized(now);
+            }
+            Ok(Err(_)) => break,
+            _ => {}
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(every) => {}
+            Some(mut url) = urls.recv() => {
+                // only the last one asked for
+                while let Ok(later) = urls.try_recv() {
+                    url = later;
+                }
+                if let Ok(Err(_)) = tokio::time::timeout(ANSWER, ipc.reload(&url)).await {
+                    break;
+                }
+            }
+        }
     }
     if let Some(p) = reporter.end() {
         report(p, reporter.duration());
@@ -135,6 +188,11 @@ mod tests {
         tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
     }
 
+    /// Nobody asks for another URL.
+    fn no_urls() -> UnboundedReceiver<String> {
+        tokio::sync::mpsc::unbounded_channel().1
+    }
+
     /// An mpv that answers from `states`, one per look (time-pos, duration,
     /// pause), with events and a broken line in between, then quits.
     async fn fake_mpv(io: tokio::io::DuplexStream, states: Vec<(Option<f64>, Option<f64>, bool)>) {
@@ -152,6 +210,8 @@ mod tests {
             let out = match req["command"][1].as_str().unwrap() {
                 "time-pos" => answer(pos.map(Value::from)),
                 "duration" => answer(dur.map(Value::from)),
+                "width" => answer(pos.map(|p| if p < 302.0 { 1920 } else { 1280 }.into())),
+                "height" => answer(pos.map(|p| if p < 302.0 { 1080 } else { 720 }.into())),
                 _ => {
                     i += 1;
                     answer(Some(paused.into()))
@@ -190,8 +250,10 @@ mod tests {
             tokio::spawn(fake_mpv(theirs, states));
             let (r, w) = tokio::io::split(ours);
             let mut ipc = Ipc::new(r, w);
-            let mut got = vec![];
-            follow(&mut ipc, Duration::from_millis(1), |p, d| got.push((p, d))).await;
+            let (mut got, mut sizes) = (vec![], vec![]);
+            follow(&mut ipc, Duration::from_millis(1), no_urls(), |p, d| got.push((p, d)), |s| sizes.push(s)).await;
+            // said when it's known and when it changes, not at every look
+            assert_eq!(sizes, [(1920, 1080), (1280, 720)]);
             got
         });
         // it starts playing where it was left, it's paused, and it's closed
@@ -205,10 +267,51 @@ mod tests {
             tokio::spawn(fake_mpv(theirs, vec![(None, None, false), (None, None, false)]));
             let (r, w) = tokio::io::split(ours);
             let mut got = vec![];
-            follow(&mut Ipc::new(r, w), Duration::from_millis(1), |p, d| got.push((p, d))).await;
+            follow(&mut Ipc::new(r, w), Duration::from_millis(1), no_urls(), |p, d| got.push((p, d)), |_| panic!("no picture")).await;
             got
         });
         assert!(got.is_empty());
+    }
+
+    /// An mpv at `pos` that keeps what it's told, until it's told to load.
+    async fn told(pos: Option<f64>, urls: &[&str]) -> Vec<Value> {
+        let (ours, theirs) = tokio::io::duplex(4096);
+        let mpv = tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(theirs);
+            let mut lines = BufReader::new(r).lines();
+            let mut told = vec![];
+            while let Ok(Some(line)) = lines.next_line().await {
+                let req: Value = serde_json::from_str(&line).unwrap();
+                let id = &req["request_id"];
+                let data = if req["command"] == json!(["get_property", "time-pos"]) { json!(pos) } else { Value::Null };
+                w.write_all(format!("{}\n", json!({ "data": data, "request_id": id, "error": "success" })).as_bytes()).await.unwrap();
+                if req["command"][0] != "get_property" {
+                    told.push(req["command"].clone());
+                }
+                if req["command"][0] == "loadfile" {
+                    break;
+                }
+            }
+            told
+        });
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        for url in urls {
+            tx.send(url.to_string()).unwrap();
+        }
+        let (r, w) = tokio::io::split(ours);
+        follow(&mut Ipc::new(r, w), Duration::from_secs(60), rx, |_, _| {}, |_| {}).await;
+        mpv.await.unwrap()
+    }
+
+    #[test]
+    fn another_quality_goes_on_from_where_it_is() {
+        rt().block_on(async {
+            assert_eq!(told(Some(301.25), &["http://x/720"]).await, [json!(["set_property", "start", "301.250"]), json!(["loadfile", "http://x/720", "replace"])]);
+            // still loading: the start it was given stands
+            assert_eq!(told(None, &["http://x/720"]).await, [json!(["loadfile", "http://x/720", "replace"])]);
+            // two in a row: the last one
+            assert_eq!(told(None, &["http://x/720", "http://x/480"]).await, [json!(["loadfile", "http://x/480", "replace"])]);
+        });
     }
 
     #[test]

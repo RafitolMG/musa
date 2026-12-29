@@ -18,6 +18,7 @@ import { ArtistPage, Art } from "pages/artist.slint";
 import { LibraryPage, Lib } from "pages/library.slint";
 import { Vids, Vz, SavedVideoItem, VideoRemoveSheet, HistoryClearSheet, VideosPage } from "pages/videos.slint";
 import { Watch, WatchPage } from "pages/watch.slint";
+import { Film, FilmStage } from "film.slint";
 import { VideoItem } from "widgets/video.slint";
 import { SearchPage, Srch } from "pages/search.slint";
 import { Cap, FormatChip, PeekTrack } from "capture.slint";
@@ -33,7 +34,7 @@ import { MenuAnchor } from "widgets/menu.slint";
 import { PlEdit, PlaylistEditSheet, PlaylistDeleteSheet } from "playlist.slint";
 import { Upd, UpdateNotice } from "update.slint";
 
-export { YtLink, Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Vids, Vz, Watch, SavedVideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Sel, Cards, CardItem, TrackItem, HomeState }
+export { YtLink, Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Vids, Vz, Watch, Film, SavedVideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Sel, Cards, CardItem, TrackItem, HomeState }
 
 // `.toast`: what kind it is, the text, its action and an ✕. It pops in, and
 // its clock stops while the pointer is over it.
@@ -108,7 +109,7 @@ export component AppWindow inherits Window {
     // Page body, swapped by the Rust side per route.
     in property <string> placeholder;
 
-    Sunset { }
+    Sunset { visible: !Film.full; }
 
     // Player shortcuts (useGlobalPlayerHotkeys). Keys reach this only when no
     // text field took them, so typing a search never seeks.
@@ -142,6 +143,7 @@ export component AppWindow inherits Window {
             if AddTo.open { AddTo.close(); self.focus(); return accept; }
             if Nav.shortcuts-open { Nav.shortcuts-open = false; self.focus(); return accept; }
             if Player.now-open { Player.open-now(false); return accept; }
+            if Film.full { Film.fullscreen(); return accept; }
             if Sel.active { Sel.close(); return accept; }
             if Player.queue-open { Player.open-queue(false); return accept; }
             return reject;
@@ -155,6 +157,17 @@ export component AppWindow inherits Window {
         }
         // the whole list, while selecting; a text field takes it first
         if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift && !e.modifiers.alt && (e.text == "a" || e.text == "A") && Sel.active && !root.covered { Sel.all(); return accept; }
+        // the video in its page has the player's keys, as the web's does
+        if Film.on && !root.covered && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta {
+            Film.poked += 1;
+            if e.text == " " || e.text == "k" || e.text == "K" { if !e.repeat { Film.toggle(); } return accept; }
+            if e.text == Key.LeftArrow || e.text == "j" || e.text == "J" { Film.seek-by(-10); return accept; }
+            if e.text == Key.RightArrow || e.text == "l" || e.text == "L" { Film.seek-by(10); return accept; }
+            if e.text == Key.UpArrow { Film.set-volume(min(1, Film.volume + 0.05)); return accept; }
+            if e.text == Key.DownArrow { Film.set-volume(max(0, Film.volume - 0.05)); return accept; }
+            if e.text == "m" || e.text == "M" { if !e.repeat { Film.mute(); } return accept; }
+            if e.text == "f" || e.text == "F" { if !e.repeat { Film.fullscreen(); } return accept; }
+        }
         if !Player.active || e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
         if e.text == " " { Player.toggle(); return accept; }
         if e.text == Key.LeftArrow {
@@ -201,8 +214,9 @@ export component AppWindow inherits Window {
         property <float> np-clear: Player.now-open ? 1 : 0;
         animate np-clear { duration: Motion.mid; easing: linear; }
         property <bool> flying: !Motion.reduce && self.rise > 0 && self.rise < 1;
-        // what it covers stays until it's all up
-        property <bool> np-covers: Player.now-open && self.rise >= 1 && self.np-clear >= 1;
+        // what it covers stays until it's all up; so does what a video in
+        // full screen covers
+        property <bool> np-covers: Film.full || (Player.now-open && self.rise >= 1 && self.np-clear >= 1);
         // A new page comes in (Pagina): from 8px on the side it's going to,
         // and clear, in 200 ms; going back, from the other side. With
         // reduced motion it only fades.
@@ -224,7 +238,8 @@ export component AppWindow inherits Window {
             height: parent.body-h - parent.sel-h;
             // a page never draws over the bars around it
             clip: true;
-            cache-rendering-hint: true;
+            // (not with a video in it: it changes on every frame)
+            cache-rendering-hint: !Film.on;
             visible: !main.np-covers;
             VerticalLayout {
                 if !main.phone && Nav.can-back: TopBar { }
@@ -284,6 +299,7 @@ export component AppWindow inherits Window {
             px: 480;
             radius: 2px + 4px * main.rise;
         }
+        if Film.full: FilmStage { }
         // menus and sheets clear in 120 ms once closed (Hojas)
         add-to := Stay { open: AddTo.open; }
         edit := Stay { open: PlEdit.open; }
@@ -331,8 +347,12 @@ export component AppWindow inherits Window {
     // the search box takes them itself
     changed route => { Tip.clear(); if Nav.page != "search" { keys.focus(); } }
     property <bool> covered: Menu.open || AddTo.open || PlEdit.open || PlEdit.deleting || Vids.removing || Vz.clearing || YtLink.disconnecting || Nav.shortcuts-open || Player.now-open;
+    // the pointer is over other things now
+    property <bool> film-full: Film.full;
+    changed film-full => { Tip.clear(); }
     changed covered => { Tip.clear(); if !self.covered { keys.focus(); } }
     TipLayer { }
 
-    Scanlines { }
+    // not over the picture, as on the web
+    Scanlines { visible: !Film.on; }
 }
