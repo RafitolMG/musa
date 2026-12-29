@@ -25,6 +25,18 @@ enum Action {
     Remove(String),
     SaveOffline,
     RemoveOffline,
+    /// Start selecting with it: its list, and its key there.
+    Select(String, String),
+}
+
+/// What "add to playlist" is open for.
+#[derive(Clone, Default)]
+pub enum Adding {
+    #[default]
+    Song,
+    /// The songs selected, or the same out of this playlist of yours.
+    Selection,
+    Move(String),
 }
 
 #[derive(Default)]
@@ -33,6 +45,7 @@ pub struct MenuState {
     actions: Vec<(String, Action)>,
     /// Songs waiting for "add to playlist".
     adding: Vec<Track>,
+    adding_for: Adding,
 }
 
 pub fn split_artists(artist: &str) -> Vec<String> {
@@ -53,8 +66,9 @@ impl App {
         ui.global::<Act>().on_menu(move |list, i, x, y| {
             if let Some(app) = app.upgrade() {
                 let t = app.lists.borrow().get(list.as_str()).and_then(|l| l.tracks.get(i as usize).cloned());
-                let opts = app.lists.borrow().get(list.as_str()).map(|l| l.menu.clone()).unwrap_or_default();
+                let mut opts = app.lists.borrow().get(list.as_str()).map(|l| l.menu.clone()).unwrap_or_default();
                 if let Some(t) = t {
+                    opts.select = app.selectable(&list).then(|| (list.to_string(), crate::lists::key(&t)));
                     app.open_menu(t, opts, x, y);
                 }
             }
@@ -112,7 +126,7 @@ impl App {
     }
 
     pub fn open_menu(self: &Rc<Self>, t: Track, opts: MenuOpts, x: f32, y: f32) {
-        let t = crate::lists::resolved(&t);
+        let t = self.here(&t);
         let mut items = vec![];
         let mut actions = vec![];
         let mut add = |items: &mut Vec<MenuEntry>, e: MenuEntry, a: Action| {
@@ -146,6 +160,9 @@ impl App {
             } else if self.offline_ready() {
                 add(&mut items, entry("offline", "arrow-down-to-line", self.t("track.saveOffline")), Action::SaveOffline);
             }
+            if let Some((list, key)) = opts.select {
+                add(&mut items, entry("select", "list-checks", self.t("select.start")), Action::Select(list, key));
+            }
             items.push(divider());
             artist_items(&mut items, &mut add);
             if !t.album.is_empty() && !opts.hide_album {
@@ -167,6 +184,9 @@ impl App {
             let mut e = entry("download", "cloud-download", self.t(if done { "track.downloaded" } else { "track.download" }));
             e.enabled = !done && !busy;
             add(&mut items, e, Action::Download);
+            if let Some((list, key)) = opts.select {
+                add(&mut items, entry("select", "list-checks", self.t("select.start")), Action::Select(list, key));
+            }
             items.push(divider());
             artist_items(&mut items, &mut add);
             add(&mut items, entry("radio", "radio", self.t("track.radio")), Action::Radio);
@@ -211,6 +231,9 @@ impl App {
         if id.starts_with("vz-") {
             return self.videos_action(id);
         }
+        if id.starts_with("sel-") {
+            return self.select_act(id);
+        }
         let (t, action) = {
             let m = self.menu.borrow();
             let a = m.actions.iter().find(|(k, _)| k == id).map(|(_, a)| a.clone());
@@ -237,6 +260,7 @@ impl App {
             Action::Remove(id) => self.remove_from_playlist(&id, &t),
             Action::SaveOffline => self.offline_save_song(&t),
             Action::RemoveOffline => self.offline_remove_song(&t),
+            Action::Select(list, key) => self.select_from(&list, &key),
         }
     }
 
@@ -250,9 +274,18 @@ impl App {
     }
 
     pub fn open_add_to(self: &Rc<Self>, tracks: Vec<Track>) {
-        self.menu.borrow_mut().adding = tracks;
+        self.open_add_to_for(tracks, Adding::Song);
+    }
+
+    pub fn open_add_to_for(self: &Rc<Self>, tracks: Vec<Track>, what: Adding) {
         let ui = self.ui();
         let a = ui.global::<AddTo>();
+        a.set_moving(matches!(what, Adding::Move(_)));
+        {
+            let mut m = self.menu.borrow_mut();
+            m.adding = tracks;
+            m.adding_for = what;
+        }
         a.set_creating(false);
         a.set_name("".into());
         a.set_busy(false);
@@ -264,9 +297,17 @@ impl App {
     }
 
     fn add_to_playlist(self: &Rc<Self>, id: String, name: String) {
-        let tracks = self.menu.borrow().adding.clone();
+        let (tracks, what) = {
+            let m = self.menu.borrow();
+            (m.adding.clone(), m.adding_for.clone())
+        };
         if tracks.is_empty() {
             return;
+        }
+        match what {
+            Adding::Song => {}
+            Adding::Selection => return self.select_add_to(id, name, tracks),
+            Adding::Move(from) => return self.select_move_to(&from, id, name, tracks),
         }
         self.ui().global::<AddTo>().set_busy(true);
         let api = self.api();
@@ -340,9 +381,14 @@ impl App {
         );
     }
 
-    /// Your playlists as the shell draws them (only those you own).
+    /// The playlists "add to playlist" lists: the ones you own, without the
+    /// one the songs move out of.
     pub fn own_playlist_cards(&self) -> ModelRc<PlaylistCard> {
-        let cards: Vec<PlaylistCard> = self.playlists.borrow().iter().filter(|p| p.is_owner).map(crate::app::playlist_card).collect();
+        let from = match &self.menu.borrow().adding_for {
+            Adding::Move(from) => from.clone(),
+            _ => String::new(),
+        };
+        let cards: Vec<PlaylistCard> = self.playlists.borrow().iter().filter(|p| p.is_owner && p.id != from).map(crate::app::playlist_card).collect();
         ModelRc::new(VecModel::from(cards))
     }
 }

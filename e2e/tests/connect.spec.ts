@@ -167,6 +167,32 @@ test('a list played on the controller plays on the device that plays', async ({ 
   await context.close()
 })
 
+test('songs selected on the controller queue in their order on the device that plays', async ({ page, browser, baseURL }) => {
+  await playLateNight(page)
+  const { context, page: other } = await otherDevice(browser, baseURL)
+  await other.goto('/playlists/pl-gym')
+  await watching(other, lateNightTitles[0])
+  const picks = [0, 2, 3].map((i) => byId(gym.track_ids[i]).title)
+  for (const title of [...picks].reverse()) {
+    const row = other.locator('li.track-row').filter({ has: other.locator('.track-title').getByText(title, { exact: true }) })
+    await row.locator('.track-main').click({ modifiers: ['Control'] })
+  }
+  const bar = other.getByRole('toolbar', { name: 'Select songs' })
+  await bar.getByRole('button', { name: 'Play next' }).click()
+  await expect(toast(other, '3 songs added to queue')).toBeVisible()
+  await expect(bar).toHaveCount(0)
+
+  await playerBar(page).queueButton.click()
+  const order = [lateNightTitles[0], ...picks, ...lateNightTitles.slice(1)]
+  await expect
+    .poll(async () => {
+      const text = await page.getByTestId('play-queue').innerText()
+      return order.map((x) => text.indexOf(x)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]))
+    })
+    .toBe(true)
+  await context.close()
+})
+
 test('moving the music carries the position over and the song counts once', async ({ page, browser, baseURL, apiURL }) => {
   const plays: string[] = []
   const listens: { video_id: string; listened_sec: number; outcome: string; session_id: string; context?: string }[] = []

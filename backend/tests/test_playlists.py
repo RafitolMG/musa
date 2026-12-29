@@ -234,3 +234,72 @@ def test_an_imported_description_fits_the_edit_form():
     assert routes._imported_description(None) is None
     assert routes._imported_description(" hi \n") == "hi"
     assert len(routes._imported_description("x" * 5000)) == 2000
+
+
+def _keys(pid: str) -> list[str]:
+    return [t["video_id"] for t in db.list_playlist_tracks(pid)]
+
+
+def _bulk(*ids: str) -> list[dict]:
+    return [{"video_id": v, "codec": "mp3", "bitrate": "320"} for v in ids]
+
+
+def _me(user_id: str) -> CurrentUser:
+    return CurrentUser("s", user_id, user_id, "USER")
+
+
+def test_moving_tracks_takes_them_out_of_one_and_into_the_other():
+    me = _me("u-move")
+    src = _playlist("u-move", [("mv-a", None), ("mv-b", None), ("mv-c", None), ("mv-d", None)])
+    dst = _playlist("u-move", [("mv-c", None)])
+    body = routes.PlaylistTracksMove(to=dst, tracks=_bulk("mv-d", "mv-b", "mv-c", "mv-elsewhere"))
+    r = routes.move_tracks(src, body, me)
+    # mv-c was there already: it only leaves the source
+    assert (r["added"], r["removed"]) == (2, 3)
+    assert _keys(src) == ["mv-a"]
+    assert _keys(dst) == ["mv-c", "mv-d", "mv-b"]
+
+
+def test_a_song_that_isnt_in_the_source_isnt_moved():
+    me = _me("u-move2")
+    src = _playlist("u-move2", [("mv2-a", None)])
+    dst = _playlist("u-move2", [])
+    _track("mv2-other", None)
+    r = routes.move_tracks(src, routes.PlaylistTracksMove(to=dst, tracks=_bulk("mv2-other")), me)
+    assert (r["added"], r["removed"]) == (0, 0)
+    assert _keys(dst) == []
+
+
+def test_moving_needs_both_playlists_to_be_yours():
+    src = _playlist("u-move3", [("mv3-a", None)])
+    dst = _playlist("someone-else", [])
+    for source, target, who in ((src, dst, "u-move3"), (dst, src, "u-move3")):
+        with pytest.raises(HTTPException) as e:
+            routes.move_tracks(source, routes.PlaylistTracksMove(to=target, tracks=_bulk("mv3-a")), _me(who))
+        assert e.value.status_code == 403
+    with pytest.raises(HTTPException) as e:
+        routes.move_tracks(src, routes.PlaylistTracksMove(to=src, tracks=_bulk("mv3-a")), _me("u-move3"))
+    assert e.value.status_code == 400
+    assert _keys(src) == ["mv3-a"]
+
+
+def test_many_tracks_leave_a_playlist_at_once():
+    pid = _playlist("u-rm", [("rm-a", None), ("rm-b", None), ("rm-c", None)])
+    body = routes.PlaylistTracksBulk(tracks=_bulk("rm-a", "rm-c", "rm-gone"))
+    with pytest.raises(HTTPException) as e:
+        routes.remove_tracks(pid, body, _me("someone-else"))
+    assert e.value.status_code == 403
+    assert routes.remove_tracks(pid, body, _me("u-rm"))["removed"] == 2
+    assert _keys(pid) == ["rm-b"]
+
+
+def test_liking_many_keeps_their_order_and_skips_what_isnt_here():
+    me = _me("u-many")
+    for v in ("lk-a", "lk-b", "lk-c"):
+        _track(v, None)
+    body = routes.CatalogKeys(tracks=_bulk("lk-a", "lk-b", "lk-c", "lk-nowhere"))
+    assert routes.catalog_adopt_many(body, me)["changed"] == 3
+    assert routes.catalog_adopt_many(body, me)["changed"] == 0
+    assert [t["video_id"] for t in db.list_library("u-many")] == ["lk-a", "lk-b", "lk-c"]
+    assert routes.catalog_unown_many(routes.CatalogKeys(tracks=_bulk("lk-a", "lk-c")), me)["changed"] == 2
+    assert [t["video_id"] for t in db.list_library("u-many")] == ["lk-b"]

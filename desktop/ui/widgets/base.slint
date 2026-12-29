@@ -386,6 +386,22 @@ export component Button inherits Rectangle {
     }
 }
 
+// A checkbox's box, for a control that is one: "all" ticked, "some" with a
+// dash, "none" empty.
+export component SelectBox inherits Rectangle {
+    in property <string> state: "none";
+    in property <bool> hover;
+    property <bool> on: root.state != "none";
+    width: 18px;
+    height: 18px;
+    border-radius: Theme.r-xs;
+    border-width: 1.5px;
+    border-color: root.on ? Theme.cool : root.hover ? Theme.ink-hi : Theme.ink-lo;
+    background: root.on ? Theme.cool : Theme.cool.with-alpha(0);
+    animate border-color, background { duration: Motion.fast; easing: Motion.ease; }
+    if root.on: Icon { source: root.state == "all" ? Icons.check : Icons.minus; size: 14px; tint: Theme.page; }
+}
+
 // Icon-only key; `label` is its tooltip.
 export component IconButton inherits Rectangle {
     in property <image> icon;

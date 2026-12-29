@@ -11,9 +11,9 @@ const out = join(root, 'ui', 'icons')
 
 const ICONS = `AlertTriangle ArrowDown ArrowDownToLine ArrowLeft ArrowRight ArrowUp ArrowUpDown ArrowUpRight
   BarChart3 ChartColumn Check CheckCircle2 ChevronDown ChevronLeft ChevronRight CircleAlert CircleCheck
-  CloudDownload Compass Cookie Database Disc3 Download Ellipsis FileDown FileUp FolderOpen GripVertical HardDrive
-  Heart HeartOff History House ImageOff ImagePlus Inbox Info Keyboard Library Link2 ListEnd ListMusic
-  ListPlus ListStart LoaderCircle Lock LogIn LogOut Maximize2 Mic2 MicVocal MonitorDown Moon Pause Pencil
+  CloudDownload Compass Cookie Database Disc3 Download Ellipsis FileDown FileUp FolderInput FolderOpen GripVertical HardDrive
+  Heart HeartOff History House ImageOff ImagePlus Inbox Info Keyboard Library Link2 ListChecks ListEnd ListMusic
+  ListPlus ListStart LoaderCircle Lock LogIn LogOut Maximize2 Mic2 MicVocal Minus MonitorDown Moon Pause Pencil
   Play Plus Radio RefreshCw Repeat Repeat1 RotateCcw Search Settings Share2 Shield Shuffle SkipBack
   SkipForward SlidersHorizontal Sparkles Tags Trash2 TriangleAlert UserRound Volume1 Volume2 VolumeX
   Wand2 WifiOff X Minimize2 MonitorSmartphone AppWindow Monitor MonitorSpeaker Smartphone Film EyeOff Unlink`.split(/\s+/)

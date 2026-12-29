@@ -2,8 +2,11 @@ import { useSyncExternalStore } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { ApiError, api, wsUrl } from '@/shared/api/client'
 import { errorText, jobErrorText } from '@/shared/api/errorText'
+import { landed } from '@/features/player/previewKeep'
 import { notePlaylistAdd } from '@/features/playlists/addedFlash'
 import { ACTIVE_STATUSES, type ExternalCatalogItem, type WsEvent } from '@/shared/api/types'
+import { catalogToLibrary } from '@/shared/lib/libraryItem'
+import { noteOwned } from './likes'
 
 /** Library imports of YouTube Music results, tracked app-wide by video id so a
  *  download started from a menu, a row or "download all" shows the same
@@ -19,6 +22,9 @@ export type DownloadState = {
 
 const states = new Map<string, DownloadState>()
 const listeners = new Set<() => void>()
+// Asked into a playlist while already downloading for something else: the
+// request that puts them there, for when that one is over.
+const after = new Map<string, (() => void)[]>()
 // Bumped when the store is wiped, so requests and sockets of before let go.
 let generation = 0
 const sockets = new Set<WebSocket>()
@@ -86,8 +92,18 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
     ended = true
     set(id, { phase: ok ? 'done' : 'error', pct: ok ? 100 : states.get(id)?.pct ?? 0, jobId, error, playlistId })
     void qc.invalidateQueries({ queryKey: ['jobs'] })
+    const next = after.get(id) ?? []
+    after.delete(id)
+    for (const start of next) start()
     if (!ok) return
     scheduleRefresh(qc)
+    // From here on it's a downloaded song wherever it shows, without waiting
+    // for its lists to be asked for again.
+    void api.previewKeep(id).then((r) => {
+      if (r.status !== 'ready' || gone()) return
+      if (r.track.is_owned) noteOwned(qc, catalogToLibrary(r.track))
+      landed(id, r.track)
+    }, () => {})
     // Show the song in its playlist now, not after the batched refresh.
     if (playlistId) {
       notePlaylistAdd(qc, playlistId, 1)
@@ -100,6 +116,7 @@ function follow(id: string, jobId: string, qc: QueryClient, playlistId?: string)
     if (ended || gone()) return
     ended = true
     states.delete(id)
+    after.delete(id)
     listeners.forEach((l) => l())
     void qc.invalidateQueries({ queryKey: ['jobs'] })
   }
@@ -244,6 +261,37 @@ export function startDownloads(items: Item[], qc: QueryClient, opts: Opts = {}):
   return n
 }
 
+// Long enough to hear a refusal; held back by the rate limit, they go on their
+// own.
+const TAKEN_MS = 3_000
+
+/** Queue many for someone waiting to know if it worked: how many were not
+ *  already on their way, once the server has taken one. Throws if it takes
+ *  none, for the reason it gave. */
+export async function requestDownloads(items: Item[], qc: QueryClient, opts: Opts = {}): Promise<number> {
+  const taken: Promise<boolean>[] = []
+  for (const item of items) {
+    const cur = states.get(item.video_id)
+    const elsewhere = opts.playlistId && cur?.playlistId !== opts.playlistId
+    if (elsewhere && (cur?.phase === 'starting' || cur?.phase === 'running')) {
+      const start = () => void startDownload(item, qc, opts)
+      after.set(item.video_id, [...(after.get(item.video_id) ?? []), start])
+      taken.push(Promise.resolve(true))
+    } else if (claim(item, opts)) {
+      taken.push(new Promise((settle) => queue.push({ item, qc, opts, settle })))
+    }
+  }
+  pump()
+  if (taken.length === 0) return 0
+  const first = new Promise<boolean>((resolve) => {
+    for (const p of taken) void p.then((ok) => ok && resolve(true))
+    void Promise.all(taken).then(() => resolve(false))
+    window.setTimeout(() => resolve(true), TAKEN_MS)
+  })
+  if (!(await first)) throw new Error(items.map((i) => states.get(i.video_id)?.error).find(Boolean) ?? '')
+  return taken.length
+}
+
 /** Signed out (`true`) or back in as the same account: the queue waits, then
  *  goes on where it was. */
 export function holdDownloads(on: boolean) {
@@ -259,6 +307,7 @@ export function resetDownloads() {
   for (const ws of sockets) ws.close()
   sockets.clear()
   for (const q of queue.splice(0)) q.settle(false)
+  after.clear()
   pausedUntil = 0
   paced = false
   window.clearTimeout(pumpTimer)

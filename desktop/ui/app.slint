@@ -1,7 +1,7 @@
 import { Theme, Motion } from "theme.slint";
 import { T } from "i18n.slint";
 import { Icons } from "icons.slint";
-import { Session, Nav, Toasts, Toast, ToastKind, Player, Act, Cards, CardItem, TrackItem, QueueState, QueueRow, Rows, Devices, DeviceRow } from "state.slint";
+import { Session, Nav, Toasts, Toast, ToastKind, Player, Act, Sel, MenuEntry, Cards, CardItem, TrackItem, QueueState, QueueRow, Rows, Devices, DeviceRow } from "state.slint";
 import { Backdrop, Sunset, Scanlines } from "widgets/backdrop.slint";
 import { Covers, Cover } from "widgets/cover.slint";
 import { Logo, Icon, Spinner, Tip, TipTouch, TipLayer, TextLimit } from "widgets/base.slint";
@@ -27,12 +27,13 @@ import { SettingsPage, Prefs, YtLink, YtDisconnectSheet } from "pages/settings.s
 import { StatsPage, St, BarItem, GenreItem, Reading } from "pages/stats.slint";
 import { AdminPage, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard } from "pages/admin.slint";
 import { ShortcutsSheet } from "shortcuts.slint";
-import { Menu, MenuEntry, MenuHost, AddTo, AddToSheet } from "overlays.slint";
+import { Menu, MenuHost, AddTo, AddToSheet } from "overlays.slint";
+import { SelectionBar } from "select.slint";
 import { MenuAnchor } from "widgets/menu.slint";
 import { PlEdit, PlaylistEditSheet, PlaylistDeleteSheet } from "playlist.slint";
 import { Upd, UpdateNotice } from "update.slint";
 
-export { YtLink, Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Vids, Vz, Watch, SavedVideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Cards, CardItem, TrackItem, HomeState }
+export { YtLink, Devices, DeviceRow, Intro, Art, TextLimit, ToastKind, Icons, Upd, Adm, AdmStat, Info, AdmUser, AdmTrack, Maint, SysCard, St, BarItem, GenreItem, Reading, Prefs, Imp, ImportSkip, YtmRow, Dls, JobItem, Cap, FormatChip, PeekTrack, ShelfData, Srch, VideoItem, Vids, Vz, Watch, SavedVideoItem, Lib, PlEdit, Coll, Menu, MenuEntry, AddTo, Rows, QueueState, QueueRow, T, Theme, Session, Nav, Toasts, Toast, Backdrop, Covers, Lists, PlaylistCard, Player, Act, Sel, Cards, CardItem, TrackItem, HomeState }
 
 // `.toast`: what kind it is, the text, its action and an ✕. It pops in, and
 // its clock stops while the pointer is over it.
@@ -141,6 +142,7 @@ export component AppWindow inherits Window {
             if AddTo.open { AddTo.close(); self.focus(); return accept; }
             if Nav.shortcuts-open { Nav.shortcuts-open = false; self.focus(); return accept; }
             if Player.now-open { Player.open-now(false); return accept; }
+            if Sel.active { Sel.close(); return accept; }
             if Player.queue-open { Player.open-queue(false); return accept; }
             return reject;
         }
@@ -151,6 +153,8 @@ export component AppWindow inherits Window {
             if e.text == "/" { Nav.go("search", ""); Nav.search-focus += 1; return accept; }
             if e.text == "?" { Nav.shortcuts-open = true; return accept; }
         }
+        // the whole list, while selecting; a text field takes it first
+        if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift && !e.modifiers.alt && (e.text == "a" || e.text == "A") && Sel.active && !root.covered { Sel.all(); return accept; }
         if !Player.active || e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
         if e.text == " " { Player.toggle(); return accept; }
         if e.text == Key.LeftArrow {
@@ -187,6 +191,8 @@ export component AppWindow inherits Window {
         // the mini player and the 6px between it and the tabs
         property <length> mini-h: phone && Player.active ? 66px : 0px;
         property <length> body-h: self.height - self.bar-h - self.tabs-h - self.mini-h;
+        // the page makes room for the selection's bar and the gap under it
+        property <length> sel-h: Sel.active ? 58px : 0px;
         // Now Playing (Sonando) comes up over all this while the bar's cover
         // flies to its place in it, and goes back down the same way: 320 ms,
         // clear in 200. With reduced motion it only fades.
@@ -215,7 +221,7 @@ export component AppWindow inherits Window {
             x: Theme.sidebar-w;
             y: 0;
             width: parent.width - Theme.sidebar-w;
-            height: parent.body-h;
+            height: parent.body-h - parent.sel-h;
             // a page never draws over the bars around it
             clip: true;
             cache-rendering-hint: true;
@@ -252,7 +258,18 @@ export component AppWindow inherits Window {
         if Player.active && Player.queue-open && !Player.now-open && !main.phone: QueuePanel {
             x: parent.width - self.width - 8px;
             y: 8px;
-            height: parent.height - parent.bar-h - 16px;
+            height: parent.height - parent.bar-h - parent.sel-h - 16px;
+        }
+        selection := Stay { open: Sel.active; }
+        // the row keys it hides, and its own when it goes, can be under the
+        // pointer with their tooltip up
+        property <bool> sel-up: selection.up;
+        changed sel-up => { Tip.clear(); }
+        if selection.up && !main.np-covers: SelectionBar {
+            x: Theme.sidebar-w + 8px;
+            y: main.body-h - 6px - self.height;
+            width: parent.width - Theme.sidebar-w - 16px;
+            closing: !Sel.active;
         }
         if Player.active && !main.np-covers && !main.phone: PlayerBar { y: parent.height - self.height; width: parent.width; art-away: main.rise > 0; }
         if Player.active && !main.np-covers && main.phone: MiniPlayer { x: 8px; y: parent.height - parent.tabs-h - 6px - self.height; width: parent.width - 16px; art-away: main.rise > 0; }
@@ -290,8 +307,8 @@ export component AppWindow inherits Window {
     // bottom right from md up, across the bottom on the phone layout.
     property <bool> shell: !Session.checking && Session.signed-in;
     property <length> toast-bottom: !self.shell ? 20px
-        : !Theme.md ? 56px + (Player.active ? 76px : 12px)
-        : Player.active ? (Theme.short ? 68px : 92px) + 16px : 20px;
+        : (Sel.active ? 58px : 0px) + (!Theme.md ? 56px + (Player.active ? 76px : 12px)
+        : Player.active ? (Theme.short ? 68px : 92px) + 16px : 20px);
     VerticalLayout {
         alignment: end;
         padding-left: Theme.md ? 20px : 12px; padding-right: self.padding-left;

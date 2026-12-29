@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
-import { Heart, Search } from 'lucide-react'
+import { Ellipsis, Heart, ListChecks, Search } from 'lucide-react'
 import { OfflineDownloadButton } from '@/features/offline/OfflineDownloadButton'
 import { OfflineFallback } from '@/features/offline/OfflineFallback'
 import { useOffline } from '@/features/offline/OfflineProvider'
+import { SelectList } from '@/features/select/Selectable'
+import { useSelectable } from '@/features/select/selection'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
 import { useLibrary } from '@/features/tracks/likes'
 import { useCollectionPlayback, useDurationText, usePlayFrom } from '@/features/tracks/play'
@@ -11,9 +13,10 @@ import { libraryToPlaylistRow, playlistRowToLibrary } from '@/shared/lib/library
 import { useDebounced } from '@/shared/lib/useDebounced'
 import { useT } from '@/shared/i18n'
 import { FilterField } from '@/shared/ui/FilterField'
-import { ButtonLink } from '@/shared/ui/Button'
+import { ButtonLink, IconButton } from '@/shared/ui/Button'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
 import { withGlyphs } from '@/shared/ui/InlineGlyphs'
+import { Menu, MenuItem, type Anchor } from '@/shared/ui/Overlay'
 import { Chips, Notice, RowSkeletons } from '@/shared/ui/Section'
 
 type Sort = 'recent' | 'title' | 'artist'
@@ -44,13 +47,16 @@ export default function LikedSongsPage() {
   )
   const onDevice = !!saved?.length
   const items = useMemo(() => lib.data?.items ?? saved ?? [], [lib.data, saved])
-  const shown = useMemo(() => {
-    const out = f ? items.filter((x) => fold(`${x.title} ${x.artist} ${x.album ?? ''}`).includes(f)) : [...items]
+  const sorted = useMemo(() => {
+    const out = [...items]
     if (sort === 'title') out.sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' }))
     else if (sort === 'artist') out.sort((a, b) => (a.artist ?? '').localeCompare(b.artist ?? '', undefined, { sensitivity: 'base' }))
     else out.sort((a, b) => (b.added_at ?? '').localeCompare(a.added_at ?? ''))
     return out
-  }, [items, f, sort])
+  }, [items, sort])
+  const shown = useMemo(() => (f ? sorted.filter((x) => fold(`${x.title} ${x.artist} ${x.album ?? ''}`).includes(f)) : sorted), [sorted, f])
+  const select = useSelectable({ items: sorted, shown })
+  const [menu, setMenu] = useState<Anchor | null>(null)
   const pb = useCollectionPlayback(shown)
   const ctx = { label: t('playlist.liked'), kind: 'liked' }
   const offlineRows = useMemo(() => items.map((x, i) => libraryToPlaylistRow(x, i)), [items])
@@ -74,10 +80,23 @@ export default function LikedSongsPage() {
         meta={[t('common.tracks', { n: items.length }), duration(items.map((x) => x.duration_sec))]}
         actions={
           items.length > 0 ? (
-            <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id="liked" name={t('playlist.liked')} tracks={offlineRows} />} />
+            <>
+              <CollectionActions local={shown} external={[]} ctx={ctx} extra={<OfflineDownloadButton id="liked" name={t('playlist.liked')} tracks={offlineRows} />} />
+              <IconButton label={t('common.more')} size="lg" onClick={(e) => setMenu(e.currentTarget.getBoundingClientRect())}>
+                <Ellipsis className="size-6" />
+              </IconButton>
+            </>
           ) : undefined
         }
       />
+
+      {menu && (
+        <Menu anchor={menu} title={t('playlist.liked')} onClose={() => setMenu(null)}>
+          <MenuItem icon={<ListChecks />} onClick={() => (setMenu(null), select.start())}>
+            {t('select.songs')}
+          </MenuItem>
+        </Menu>
+      )}
 
       {items.length > 0 && (
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -111,7 +130,9 @@ export default function LikedSongsPage() {
       ) : shown.length === 0 ? (
         <Notice title={t('search.noResults', { q: filter })} />
       ) : (
-        <VirtualTrackList items={shown} onPlay={(i) => playFrom(shown, i, { ...ctx, to: pb.here })} rowProps={() => ({ owned: true })} />
+        <SelectList scope={select}>
+          <VirtualTrackList items={shown} onPlay={(i) => playFrom(shown, i, { ...ctx, to: pb.here })} rowProps={() => ({ owned: true })} />
+        </SelectList>
       )}
     </div>
   )

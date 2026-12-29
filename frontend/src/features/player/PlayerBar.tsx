@@ -90,7 +90,7 @@ function DesktopBar({
             </span>
           </button>
           <div className="flex min-w-0 items-center gap-1.5">
-            <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
+            {cur.codec === 'preview' && <PreviewTag />}
             <ArtistLinks artist={cur.artist} className="block min-w-0 truncate text-[13px] text-ink-lo" />
           </div>
           <PlayingOn />
@@ -180,7 +180,7 @@ function MiniPlayer({ onExpand, behind }: { onExpand: () => void; behind: boolea
             <PlayingOn />
           ) : (
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-lo">
-              <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} />
+              {cur.codec === 'preview' && <PreviewTag />}
               <span className="truncate">{cur.artist ?? t('common.unknownArtist')}</span>
             </span>
           )}

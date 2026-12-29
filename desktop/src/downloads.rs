@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use futures_util::StreamExt;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +30,22 @@ pub(crate) fn tls() -> Option<Arc<rustls::ClientConfig>> {
     Some(Arc::new(cfg))
 }
 
+/// Many asked for at once go a few at a time. The server takes so many a
+/// minute from each user, searches and radios included: once it says so they
+/// wait, and then go slowly enough to leave room for the rest.
+const PARALLEL: usize = 3;
+const HELD: Duration = Duration::from_secs(20);
+const PACED: Duration = Duration::from_millis(2500);
+
+/// A song to ask the server for.
+#[derive(Clone)]
+struct Ask {
+    video_id: String,
+    url: String,
+    own: bool,
+    playlist: Option<String>,
+}
+
 #[derive(Clone, Default)]
 pub struct Dl {
     /// 1 running, 2 done, 3 failed
@@ -46,6 +62,15 @@ pub struct Downloads {
     polling: bool,
     /// The refresh after songs land, once for a burst of them.
     landed: Option<slint::Timer>,
+    /// Still to ask for, how many are being asked, and the wait until the
+    /// next once the server said there were too many.
+    asks: VecDeque<Ask>,
+    asking: usize,
+    paced: bool,
+    wait: Option<slint::Timer>,
+    /// Wanted in a playlist while already on their way for something else:
+    /// asked for again when that's over, which puts them there.
+    after: Vec<Ask>,
 }
 
 impl Downloads {
@@ -119,15 +144,64 @@ impl App {
     }
 
     /// Like `download_track`, and the job also puts the song in one of your
-    /// playlists once it's in the library.
-    pub fn download_into(self: &Rc<Self>, t: &Track, own: bool, playlist: Option<String>) {
-        if matches!(self.download_state(&t.video_id), 1 | 2) {
-            return;
-        }
+    /// playlists once it's in the library. False when there was nothing to
+    /// ask for: it's here, or on its way.
+    pub fn download_into(self: &Rc<Self>, t: &Track, own: bool, playlist: Option<String>) -> bool {
         let id = t.video_id.clone();
-        self.set_dl(&id, Dl { phase: 1, ..Default::default() });
         let url = if t.source_url.is_empty() { format!("https://www.youtube.com/watch?v={id}") } else { t.source_url.clone() };
+        let ask = Ask { video_id: id, url, own, playlist };
+        match (self.download_state(&t.video_id), &ask.playlist) {
+            (1 | 2, None) => return false,
+            (1, Some(_)) => {
+                self.downloads.borrow_mut().after.push(ask);
+                return true;
+            }
+            _ => {}
+        }
+        self.download_ask(ask);
+        true
+    }
+
+    fn download_ask(self: &Rc<Self>, ask: Ask) {
+        self.set_dl(&ask.video_id, Dl { phase: 1, ..Default::default() });
+        self.downloads.borrow_mut().asks.push_back(ask);
+        self.download_pump();
+    }
+
+    fn download_pump(self: &Rc<Self>) {
+        loop {
+            let ask = {
+                let mut d = self.downloads.borrow_mut();
+                if d.asks.is_empty() && d.asking == 0 {
+                    d.paced = false;
+                }
+                if d.wait.is_some() || d.asking >= if d.paced { 1 } else { PARALLEL } {
+                    return;
+                }
+                let Some(ask) = d.asks.pop_front() else { return };
+                d.asking += 1;
+                ask
+            };
+            self.download_send(ask);
+        }
+    }
+
+    /// The next one, after a while.
+    fn download_wait(self: &Rc<Self>, wait: Duration) {
+        let timer = slint::Timer::default();
+        let app = Rc::downgrade(self);
+        timer.start(slint::TimerMode::SingleShot, wait, move || {
+            if let Some(app) = app.upgrade() {
+                app.downloads.borrow_mut().wait = None;
+                app.download_pump();
+            }
+        });
+        self.downloads.borrow_mut().wait = Some(timer);
+    }
+
+    fn download_send(self: &Rc<Self>, ask: Ask) {
         let api = self.api();
+        let Ask { video_id: id, url, own, playlist } = ask.clone();
         self.fetch(
             async move {
                 let mut body = json!({ "url": url, "format_code": "mp3-320", "as_file": false, "own": own });
@@ -137,21 +211,57 @@ impl App {
                 let r = api.call(reqwest::Method::POST, "/api/download", Some(body)).await?;
                 Ok(r.get("job_id").and_then(|v| v.as_str()).unwrap_or("").to_string())
             },
-            move |app, r| match r {
-                Ok(job) => {
-                    app.set_dl(&id, Dl { phase: 1, job, ..Default::default() });
-                    app.poll_jobs();
-                }
-                Err(e) => {
-                    let error = e.words(&app.lang(), app.t("track.downloadFailed"));
-                    app.set_dl(&id, Dl { phase: 3, error: error.clone(), ..Default::default() });
-                    app.toast_error(&error);
-                    if e.offline() || e.unavailable() {
-                        app.set_offline(true);
+            move |app, r| {
+                app.downloads.borrow_mut().asking -= 1;
+                match r {
+                    Ok(job) => {
+                        app.set_dl(&id, Dl { phase: 1, job, ..Default::default() });
+                        app.poll_jobs();
                     }
+                    Err(e) if e.status == 429 => {
+                        let mut d = app.downloads.borrow_mut();
+                        d.paced = true;
+                        d.asks.push_front(ask);
+                        drop(d);
+                        return app.download_wait(HELD);
+                    }
+                    Err(e) => {
+                        let error = e.words(&app.lang(), app.t("track.downloadFailed"));
+                        let failed = Dl { phase: 3, error: error.clone(), ..Default::default() };
+                        app.set_dl(&id, failed.clone());
+                        app.toast_error(&error);
+                        let gone = e.offline() || e.unavailable();
+                        if gone || e.status == 401 {
+                            // the rest would only say it again
+                            let rest = std::mem::take(&mut app.downloads.borrow_mut().asks);
+                            rest.iter().for_each(|a| app.set_dl(&a.video_id, failed.clone()));
+                        }
+                        if gone {
+                            app.set_offline(true);
+                        }
+                        app.download_over(&id);
+                    }
+                }
+                let (paced, waiting) = {
+                    let d = app.downloads.borrow();
+                    (d.paced, d.wait.is_some())
+                };
+                if !paced {
+                    app.download_pump();
+                } else if !waiting {
+                    app.download_wait(PACED);
                 }
             },
         );
+    }
+
+    /// It's over, however it went: into the playlists it was wanted in
+    /// meanwhile.
+    fn download_over(self: &Rc<Self>, video_id: &str) {
+        let (now, later) = std::mem::take(&mut self.downloads.borrow_mut().after).into_iter().partition(|a: &Ask| a.video_id == video_id);
+        self.downloads.borrow_mut().after = later;
+        let now: Vec<Ask> = now;
+        now.into_iter().for_each(|a| self.download_ask(a));
     }
 
     /// Start polling if it isn't already.
@@ -193,6 +303,8 @@ impl App {
                 let Some(job) = r.jobs.iter().find(|j| j.id == d.job) else { continue };
                 if job.status == "done" {
                     app.set_dl(vid, Dl { phase: 2, pct: 100, job: d.job.clone(), ..Default::default() });
+                    app.download_landed(vid);
+                    app.download_over(vid);
                     finished = true;
                 } else if job.active() {
                     let pct = job.progress_pct.round() as i32;
@@ -202,6 +314,7 @@ impl App {
                 } else {
                     let error = if job.error_message.is_empty() { app.t("track.downloadFailed") } else { job.error_message.clone() };
                     app.set_dl(vid, Dl { phase: 3, error, ..d.clone() });
+                    app.download_over(vid);
                 }
             }
             if finished {

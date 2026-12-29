@@ -3,8 +3,8 @@
 //! nobody's library) and counts the play once it's there. This asks for it,
 //! follows the download on its job's progress socket, and when the song has
 //! landed the queue has it from the catalog, the one playing included,
-//! which goes on as it is. Nothing of it is shown: a refusal or a failure
-//! just leaves the song a preview.
+//! which goes on as it is, and every list shows it as any other song here.
+//! A refusal or a failure just leaves the song a preview.
 
 use crate::app::App;
 use crate::downloads::SOCKET_LOST;
@@ -123,15 +123,22 @@ impl App {
         });
     }
 
-    /// A kept preview is in the catalog: the queue has it from there from
-    /// now on. The one playing goes on as it sounds, its play now the
-    /// catalog song's (a reload or a repeat opens the catalog's file).
+    /// A song downloaded on its own is in the catalog too: every list has
+    /// it from there, like a kept preview.
+    pub fn download_landed(self: &Rc<Self>, video_id: &str) {
+        self.ask_keep(video_id.to_string(), None);
+    }
+
+    /// A preview got into the catalog: the lists and the queue have it from
+    /// there from now on. The one playing goes on as it sounds, its play now
+    /// the catalog song's (a reload or a repeat opens the catalog's file).
     pub fn preview_landed(self: &Rc<Self>, video_id: &str, track: Track) {
         if !track.playable() || track.video_id != video_id {
             return;
         }
-        self.player.borrow_mut().landed.insert(video_id.to_string());
-        self.refresh_kept(video_id);
+        self.landed.borrow_mut().insert(video_id.to_string(), track.clone());
+        self.land_lists(&track);
+        self.coll_landed(&track);
         let changed = {
             let mut p = self.player.borrow_mut();
             let mut changed = false;
@@ -148,6 +155,8 @@ impl App {
             self.player_changed();
         }
         self.artist_landed(video_id, &track);
+        self.album_landed(&track);
+        self.search_landed(video_id);
         // it shows among what was played lately
         if self.current().page == "home" {
             self.refresh_page();

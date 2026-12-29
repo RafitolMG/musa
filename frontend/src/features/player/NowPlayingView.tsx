@@ -186,7 +186,7 @@ export default function NowPlayingView({
                 {cur.title ?? cur.video_id}
               </h2>
               <div className="truncate text-base text-ink-mid">
-                <PreviewTag videoId={cur.video_id} preview={cur.codec === 'preview'} className="mr-2 align-[2px]" />
+                {cur.codec === 'preview' && <PreviewTag className="mr-2 align-[2px]" />}
                 <ArtistLinks artist={cur.artist} onNavigate={close} />
                 {cur.album && (
                   <>

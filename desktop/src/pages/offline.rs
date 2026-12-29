@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 const CARDS: &str = "off.cards";
 const ALBUMS: &str = "off.albums";
-const SONG_ROWS: &str = "off.songs";
+pub const SONG_ROWS: &str = "off.songs";
 /// A saved copy follows its list after this long without changes, so a
 /// quick undo isn't followed half-way (the phone's MIRROR_DELAY_MS).
 const MIRROR_WAIT: Duration = Duration::from_secs(2);
@@ -512,8 +512,11 @@ impl App {
     // ── one song, from its menu ──
 
     pub fn offline_save_song(self: &Rc<Self>, t: &Track) {
-        let job = Job { id: SONGS.into(), tracks: vec![t.clone()], ..Default::default() };
-        self.offline_save(job, false);
+        self.offline_save_songs(vec![t.clone()]);
+    }
+
+    pub fn offline_save_songs(self: &Rc<Self>, tracks: Vec<Track>) {
+        self.offline_save(Job { id: SONGS.into(), tracks, ..Default::default() }, false);
     }
 
     /// Off the computer, from every collection that has it.
@@ -752,6 +755,13 @@ impl App {
     /// that isn't among them may be gone. Asking says.
     pub fn offline_lists_loaded(self: &Rc<Self>, ids: HashSet<String>) {
         self.offline_sync_queue(move |id| !ids.contains(id));
+    }
+
+    /// A playlist that isn't on screen changed from here: a saved copy of it
+    /// follows it now, however lately it was asked about.
+    pub fn offline_sync_list(self: &Rc<Self>, id: &str) {
+        self.offline.borrow_mut().checked.remove(id);
+        self.offline_sync_queue(|x| x == id);
     }
 
     fn offline_sync_queue(self: &Rc<Self>, pick: impl Fn(&str) -> bool) {
