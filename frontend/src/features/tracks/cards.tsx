@@ -4,6 +4,7 @@ import { Check, CloudDownload, Heart, ListMusic, LoaderCircle } from 'lucide-rea
 import type { CatalogAccent, DailyMix, ExploreCard, ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayingStore'
+import { useKeptTrack } from '@/features/player/previewKeep'
 import { usePreviewWarm } from '@/features/player/previewWarm'
 import { mixText, toPreviewItem } from '@/features/catalog/lib'
 import { explorePath, exploreTitle } from '@/features/explore/lib'
@@ -39,7 +40,7 @@ export const TrackCard = memo(function TrackCard({ track, onPlay, subtitle }: { 
 })
 
 /** A YouTube Music suggestion: tap to preview (within `onPlay`'s list when
- *  given), the corner button downloads it. */
+ *  given), the corner button downloads it. Once in the catalog, a TrackCard. */
 export const RemoteTrackCard = memo(function RemoteTrackCard({
   item,
   own,
@@ -52,41 +53,45 @@ export const RemoteTrackCard = memo(function RemoteTrackCard({
   const t = useT()
   const player = usePlayerActions()
   const dl = useExternalDownload(item, { own })
+  const kept = useKeptTrack(item.video_id)
   const { isCurrent, isPlaying } = usePreviewPlayback(item.video_id)
   const cardRef = useRef<HTMLDivElement>(null)
-  usePreviewWarm(cardRef, item.video_id)
+  usePreviewWarm(cardRef, kept ? '' : item.video_id)
+  const title = kept?.title ?? item.title ?? item.video_id
   const play = () => (isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))
   return (
     <div ref={cardRef}>
       <MediaCard
         art={<Cover src={item.thumbnail_url} size="md" />}
-        title={item.title ?? item.video_id}
-        subtitle={item.artist ?? t('common.unknownArtist')}
+        title={title}
+        subtitle={kept?.artist ?? item.artist ?? t('common.unknownArtist')}
         onOpen={play}
         onPlay={play}
         playing={isCurrent && isPlaying}
-        playLabel={`${t('track.preview')}: ${item.title ?? item.video_id}`}
+        playLabel={`${t(kept ? 'common.play' : 'track.preview')}: ${title}`}
         onContextMenu={(e) => {
           e.preventDefault()
           openTrackMenu({ anchor: { x: e.clientX, y: e.clientY }, track: { remote: item } })
         }}
         corner={
-          <button
-            type="button"
-            onClick={dl.start}
-            disabled={dl.isPending || dl.isDone}
-            aria-label={`${dl.isDone ? t('track.downloaded') : t('track.download')}: ${item.title ?? item.video_id}`}
-            title={dl.isDone ? t('track.downloaded') : t('track.download')}
-            className="focus-vis absolute left-2 top-2 size-8 rounded-sm inline-flex items-center justify-center bg-page/80 text-cool border border-cool/40 backdrop-blur-sm hover:bg-page disabled:opacity-100"
-          >
-            {dl.isDone ? (
-              <Check className="size-4" />
-            ) : dl.isPending ? (
-              <span className="font-pixel text-sm tabular-nums">{dl.pct > 0 ? Math.round(dl.pct) : <LoaderCircle className="size-4 animate-spin" />}</span>
-            ) : (
-              <CloudDownload className="size-4" />
-            )}
-          </button>
+          !kept && (
+            <button
+              type="button"
+              onClick={dl.start}
+              disabled={dl.isPending || dl.isDone}
+              aria-label={`${dl.isDone ? t('track.downloaded') : t('track.download')}: ${title}`}
+              title={dl.isDone ? t('track.downloaded') : t('track.download')}
+              className="focus-vis absolute left-2 top-2 size-8 rounded-sm inline-flex items-center justify-center bg-page/80 text-cool border border-cool/40 backdrop-blur-sm hover:bg-page disabled:opacity-100"
+            >
+              {dl.isDone ? (
+                <Check className="size-4" />
+              ) : dl.isPending ? (
+                <span className="font-pixel text-sm tabular-nums">{dl.pct > 0 ? Math.round(dl.pct) : <LoaderCircle className="size-4 animate-spin" />}</span>
+              ) : (
+                <CloudDownload className="size-4" />
+              )}
+            </button>
+          )
         }
       />
     </div>

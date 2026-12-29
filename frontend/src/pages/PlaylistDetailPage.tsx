@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, Ellipsis, FileDown, GripVertical, ImageOff, ImagePlus, ListMusic, Pencil, Search, Share2, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, Ellipsis, FileDown, GripVertical, ImageOff, ImagePlus, ListChecks, ListMusic, Pencil, Search, Share2, Trash2 } from 'lucide-react'
 import { API_BASE, ApiError, api } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { PlaylistDetail, PlaylistTrackRow, PlaylistVisibility } from '@/shared/api/types'
@@ -10,11 +10,15 @@ import { OfflineCollection } from '@/features/offline/OfflineCollection'
 import { OfflineDownloadButton, useOfflineMirror } from '@/features/offline/OfflineDownloadButton'
 import { isPlaylist } from '@/features/offline/manifest'
 import { offlineIndex } from '@/features/offline/offlineIndex'
+import { notePlaylistAdd } from '@/features/playlists/addedFlash'
 import { VisibilityPicker } from '@/features/playlists/CreatePlaylistSheet'
 import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
 import { PLAYLIST_DESCRIPTION_MAX, PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { PlaylistRecommendations } from '@/features/playlists/PlaylistRecommendations'
 import { prepareCover } from '@/features/playlists/prepareCover'
+import { SelectList } from '@/features/select/Selectable'
+import { keyOf, putBack, type SongKey } from '@/features/select/pick'
+import { endSelection, useSelectable } from '@/features/select/selection'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
 import { useCollectionPlayback, useDurationText, usePlayFrom } from '@/features/tracks/play'
 import { VirtualTrackList } from '@/features/tracks/VirtualTrackList'
@@ -26,18 +30,20 @@ import { FilterField } from '@/shared/ui/FilterField'
 import { Button, ButtonLink, IconButton } from '@/shared/ui/Button'
 import { Cover } from '@/shared/ui/Cover'
 import { EntityHeader } from '@/shared/ui/EntityHeader'
-import { MenuDivider, MenuItem, Popover, Sheet, useIsDesktop, type Anchor } from '@/shared/ui/Overlay'
+import { Menu, MenuDivider, MenuItem, Sheet, type Anchor } from '@/shared/ui/Overlay'
 import { Notice, RowSkeletons } from '@/shared/ui/Section'
 import { withGlyphs } from '@/shared/ui/InlineGlyphs'
 import { useToast } from '@/shared/ui/ToastProvider'
 
-const keyOf = (t: { video_id: string; codec: string; bitrate: string }) => `${t.video_id}/${t.codec}/${t.bitrate}`
+const trackKey = ({ video_id, codec, bitrate }: SongKey): SongKey => ({ video_id, codec, bitrate })
 const localCover = (t: PlaylistTrackRow) => offlineIndex.getCover(t.video_id) ?? t.thumbnail_url
 const fold = (s: string | null | undefined) =>
   (s ?? '')
     .toLocaleLowerCase()
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
+
+type TakeOut = { songs: SongKey[]; to?: { id: string; name: string } }
 
 export default function PlaylistDetailPage() {
   const { id = '' } = useParams<{ id: string }>()
@@ -83,12 +89,12 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
   const playFrom = usePlayFrom()
   const duration = useDurationText()
   const id = playlist.id
-  const reorderKey = useMemo(() => ['playlist-reorder', id], [id])
+  const editKey = useMemo(() => ['playlist-edit', id], [id])
   const [order, setOrder] = useState<PlaylistTrackRow[]>(playlist.tracks)
-  // While moves are on their way the server's copy is behind the screen.
+  // While changes are on their way the server's copy is behind the screen.
   useEffect(() => {
-    if (qc.isMutating({ mutationKey: reorderKey }) === 0) setOrder(playlist.tracks)
-  }, [playlist.tracks, qc, reorderKey])
+    if (qc.isMutating({ mutationKey: editKey }) === 0) setOrder(playlist.tracks)
+  }, [playlist.tracks, qc, editKey])
   const [reordering, setReordering] = useState(false)
   const [menu, setMenu] = useState<Anchor | null>(null)
   const [editing, setEditing] = useState(false)
@@ -102,56 +108,94 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
   const pb = useCollectionPlayback(shown)
   const ctx = { label: playlist.name, kind: 'playlist' }
 
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['playlist', id] })
-    qc.invalidateQueries({ queryKey: ['playlists'] })
-  }
-  const reorder = useMutation({
-    mutationKey: reorderKey,
-    // Each move sends the whole order: they must reach the server in turn.
-    scope: { id: `playlist-reorder/${id}` },
-    mutationFn: (next: PlaylistTrackRow[]) => api.reorderPlaylist(id, next.map((x) => ({ video_id: x.video_id, codec: x.codec, bitrate: x.bitrate }))),
-    onError: () => toast({ message: t('common.error'), variant: 'err' }),
+  /** What every change to the list has in common: one at a time and in turn,
+   *  failing at once with no connection, and the server's list on screen after
+   *  the last one, which also undoes a failed one. */
+  const edit = {
+    networkMode: 'always' as const,
+    mutationKey: editKey,
+    scope: { id: `playlist-edit/${id}` },
     onSettled: () => {
-      if (qc.isMutating({ mutationKey: reorderKey }) > 1) return
-      // The last move is in: show the server's order, which also undoes a
-      // failed one. Taken by hand, as an unchanged answer wouldn't re-render.
+      if (qc.isMutating({ mutationKey: editKey }) > 1) return
+      // Taken by hand, as an unchanged answer wouldn't re-render.
       const before = qc.getQueryState(['playlist', id])?.dataUpdatedAt
       void qc.invalidateQueries({ queryKey: ['playlist', id] }).then(() => {
         const st = qc.getQueryState<PlaylistDetail>(['playlist', id])
-        if (st?.data && st.dataUpdatedAt !== before && qc.isMutating({ mutationKey: reorderKey }) === 0) setOrder(st.data.tracks)
+        if (st?.data && st.dataUpdatedAt !== before && qc.isMutating({ mutationKey: editKey }) === 0) setOrder(st.data.tracks)
       })
       // The collage shows the first four.
       void qc.invalidateQueries({ queryKey: ['playlists'] })
     },
+  }
+  const failed = (e: unknown) => toast({ message: errorText(e), variant: 'err' })
+  const reorder = useMutation({
+    ...edit,
+    // Each move sends the whole order.
+    mutationFn: (next: PlaylistTrackRow[]) => api.reorderPlaylist(id, next.map(trackKey)),
+    onError: failed,
   })
-  const remove = useMutation({
-    mutationFn: (k: { video_id: string; codec: string; bitrate: string }) => api.removeFromPlaylist(id, k.video_id, k.codec, k.bitrate),
-    onMutate: (k) => {
-      const before = order
-      setOrder(before.filter((x) => keyOf(x) !== keyOf(k)))
-      return { before }
+  // Out of the list, and into another one with `to`.
+  const takeOut = useMutation({
+    ...edit,
+    mutationFn: async ({ songs, to }: TakeOut) => {
+      if (to) return (await api.movePlaylistTracks(id, to.id, songs)).added
+      if (songs.length > 1) await api.removeTracksFromPlaylist(id, songs)
+      else await api.removeFromPlaylist(id, songs[0].video_id, songs[0].codec, songs[0].bitrate)
+      return 0
     },
-    onError: () => {
-      setOrder(playlist.tracks)
-      toast({ message: t('common.error'), variant: 'err' })
+    onMutate: ({ songs }) => {
+      const gone = new Set(songs.map(keyOf))
+      setOrder((now) => now.filter((x) => !gone.has(keyOf(x))))
+      return { before: order }
     },
-    onSuccess: (_d, k, ctx) => {
-      refresh()
-      const before = ctx?.before ?? []
-      // Re-adding appends, so put the old order back afterwards.
-      const undo = async () => {
-        setOrder(before)
-        await api.addToPlaylist(id, k)
-        await api.reorderPlaylist(id, before.map((x) => ({ video_id: x.video_id, codec: x.codec, bitrate: x.bitrate })))
-        refresh()
-      }
+    onError: (_e, { songs }, ctx) => setOrder((now) => putBack(ctx?.before ?? [], now, songs)),
+    onSuccess: (added, { songs, to }, ctx) => {
+      if (to) intoAnother(to.id, added)
+      const n = songs.length
       toast({
-        message: t('playlist.removed'),
+        message: to ? t('select.moved', { n, name: to.name }) : n > 1 ? t('select.removed', { n }) : t('playlist.removed'),
         variant: 'success',
-        action: { label: t('playlist.undo'), onClick: () => void undo().catch(() => toast({ message: t('common.error'), variant: 'err' })) },
+        action: { label: t('playlist.undo'), onClick: () => undo.mutate({ songs, to, added, before: ctx.before }) },
       })
     },
+  })
+  const undo = useMutation({
+    ...edit,
+    mutationFn: async ({ songs, to, added, before }: TakeOut & { added: number; before: PlaylistTrackRow[] }) => {
+      await api.addTracksToPlaylist(id, songs)
+      // Adding appends, so put the old order back afterwards.
+      await api.reorderPlaylist(id, putBack(before, orderRef.current, songs).map(trackKey))
+      if (!to || added === 0) return
+      // The ones it already had stay there; the ones moved went in after them.
+      const gone = new Set(songs.map(keyOf))
+      const there = added === songs.length ? songs : (await api.playlist(to.id)).tracks.filter((x) => gone.has(keyOf(x))).slice(-added)
+      await api.removeTracksFromPlaylist(to.id, there)
+    },
+    onMutate: ({ songs, before }) => setOrder((now) => putBack(before, now, songs)),
+    onSuccess: (_d, { to }) => {
+      if (to) intoAnother(to.id, 0)
+    },
+    onError: failed,
+  })
+  const orderRef = useRef(order)
+  useEffect(() => {
+    orderRef.current = order
+  })
+  /** Songs came into another playlist from here, or left it again. */
+  const intoAnother = (to: string, added: number) => {
+    notePlaylistAdd(qc, to, added)
+    void qc.invalidateQueries({ queryKey: ['playlist', to] })
+  }
+  const select = useSelectable({
+    items,
+    shown,
+    playlist: playlist.is_owner
+      ? {
+          id,
+          remove: (songs) => takeOut.mutateAsync({ songs }),
+          move: (songs, to) => takeOut.mutateAsync({ songs, to }),
+        }
+      : undefined,
   })
 
   const move = (from: number, to: number) => {
@@ -217,54 +261,52 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
       />
 
       {menu && (
-        <PlaylistMenu
-          anchor={menu}
-          onClose={() => setMenu(null)}
-          title={playlist.name}
-          items={
+        <Menu anchor={menu} title={playlist.name} onClose={() => setMenu(null)}>
+          {playlist.is_owner && (
+            <MenuItem icon={<Pencil />} onClick={() => (setMenu(null), setEditing(true))}>
+              {t('playlist.edit')}
+            </MenuItem>
+          )}
+          {order.length > 0 && !reordering && (
+            <MenuItem icon={<ListChecks />} onClick={() => (setMenu(null), select.start())}>
+              {t('select.songs')}
+            </MenuItem>
+          )}
+          {playlist.is_owner && order.length > 1 && (
+            <MenuItem icon={<ArrowUpDown />} onClick={() => (setMenu(null), endSelection(select), setFilter(''), setReordering(true))}>
+              {t('playlist.reorder')}
+            </MenuItem>
+          )}
+          {playlist.visibility === 'public' && (
+            <MenuItem
+              icon={<Share2 />}
+              onClick={async () => {
+                setMenu(null)
+                try {
+                  await navigator.clipboard.writeText(shareUrl)
+                  toast({ message: t('common.linkCopied'), variant: 'success', durationMs: 2000 })
+                } catch {
+                  toast({ message: shareUrl, variant: 'info' })
+                }
+              }}
+            >
+              {t('common.copyLink')}
+            </MenuItem>
+          )}
+          {order.length > 0 && (
+            <MenuItem icon={<FileDown />} onClick={() => (setMenu(null), exportJson(playlist, order, toast, t))}>
+              {t('playlist.export')}
+            </MenuItem>
+          )}
+          {playlist.is_owner && (
             <>
-              {playlist.is_owner && (
-                <MenuItem icon={<Pencil />} onClick={() => (setMenu(null), setEditing(true))}>
-                  {t('playlist.edit')}
-                </MenuItem>
-              )}
-              {playlist.is_owner && order.length > 1 && (
-                <MenuItem icon={<ArrowUpDown />} onClick={() => (setMenu(null), setFilter(''), setReordering(true))}>
-                  {t('playlist.reorder')}
-                </MenuItem>
-              )}
-              {playlist.visibility === 'public' && (
-                <MenuItem
-                  icon={<Share2 />}
-                  onClick={async () => {
-                    setMenu(null)
-                    try {
-                      await navigator.clipboard.writeText(shareUrl)
-                      toast({ message: t('common.linkCopied'), variant: 'success', durationMs: 2000 })
-                    } catch {
-                      toast({ message: shareUrl, variant: 'info' })
-                    }
-                  }}
-                >
-                  {t('common.copyLink')}
-                </MenuItem>
-              )}
-              {order.length > 0 && (
-                <MenuItem icon={<FileDown />} onClick={() => (setMenu(null), exportJson(playlist, order, toast, t))}>
-                  {t('playlist.export')}
-                </MenuItem>
-              )}
-              {playlist.is_owner && (
-                <>
-                  <MenuDivider />
-                  <MenuItem icon={<Trash2 />} danger onClick={() => (setMenu(null), setDeleting(true))}>
-                    {t('playlist.delete')}
-                  </MenuItem>
-                </>
-              )}
+              <MenuDivider />
+              <MenuItem icon={<Trash2 />} danger onClick={() => (setMenu(null), setDeleting(true))}>
+                {t('playlist.delete')}
+              </MenuItem>
             </>
-          }
-        />
+          )}
+        </Menu>
       )}
 
       {order.length > 12 && !reordering && (
@@ -284,13 +326,17 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
       ) : shown.length === 0 ? (
         <Notice title={t('search.noResults', { q: filter })} />
       ) : (
-        <VirtualTrackList
-          items={shown}
-          onPlay={(i) => playFrom(shown, i, { ...ctx, to: pb.here })}
-          rowProps={(it) =>
-            playlist.is_owner ? { menu: { remove: { label: t('track.removeFromPlaylist'), run: () => remove.mutate(it) } } } : {}
-          }
-        />
+        <SelectList scope={select}>
+          <VirtualTrackList
+            items={shown}
+            onPlay={(i) => playFrom(shown, i, { ...ctx, to: pb.here })}
+            rowProps={(it) =>
+              playlist.is_owner
+                ? { menu: { remove: { label: t('track.removeFromPlaylist'), run: () => takeOut.mutate({ songs: [it] }, { onError: failed }) } } }
+                : {}
+            }
+          />
+        </SelectList>
       )}
 
       {playlist.is_owner && order.length > 0 && <PlaylistRecommendations playlist={playlist} inPlaylist={inPlaylist} hide={reordering} />}
@@ -298,19 +344,6 @@ function Loaded({ playlist }: { playlist: PlaylistDetail }) {
       {editing && <EditSheet playlist={playlist} covers={covers} onClose={() => setEditing(false)} />}
       {deleting && <DeleteSheet playlist={playlist} onClose={() => setDeleting(false)} />}
     </div>
-  )
-}
-
-function PlaylistMenu({ anchor, onClose, title, items }: { anchor: Anchor; onClose: () => void; title: string; items: React.ReactNode }) {
-  const desktop = useIsDesktop()
-  return desktop ? (
-    <Popover anchor={anchor} onClose={onClose} label={title}>
-      {items}
-    </Popover>
-  ) : (
-    <Sheet title={title} onClose={onClose}>
-      <div className="py-1">{items}</div>
-    </Sheet>
   )
 }
 

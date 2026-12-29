@@ -55,6 +55,25 @@ pub struct CollState {
     pub offline_ytm: Option<String>,
 }
 
+impl CollState {
+    /// `tracks` as the page lists them, before its filter.
+    pub fn sorted(&self) -> Vec<Track> {
+        let mut out = self.tracks.clone();
+        self.sort_shown(&mut out);
+        out
+    }
+
+    fn sort_shown(&self, tracks: &mut [Track]) {
+        if self.route.as_ref().is_some_and(|r| r.page == "liked") {
+            match self.sort {
+                1 => tracks.sort_by_key(|t| fold(&t.title)),
+                2 => tracks.sort_by_key(|t| fold(&t.artist)),
+                _ => tracks.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
+            }
+        }
+    }
+}
+
 /// Where an imported playlist came from, as the web's SourceLink names it:
 /// the service for the ones it knows, the host otherwise; None for a url
 /// that isn't a web page.
@@ -149,6 +168,11 @@ impl App {
 
     /// Start a fresh collection page: clears the last one's rows.
     pub fn coll_begin(self: &Rc<Self>, route: &Route) -> u64 {
+        self.select_end();
+        // the last page's: this one may not have both
+        for l in [LIST, REMOTE] {
+            self.lists.borrow_mut().remove(l);
+        }
         let gen = {
             let mut c = self.coll.borrow_mut();
             let gen = c.gen + 1;
@@ -182,7 +206,7 @@ impl App {
         g.set_filter(SharedString::default());
         g.set_filterable(false);
         g.set_sorts(ModelRc::default());
-        g.set_owner(false);
+        g.set_has_menu(false);
         g.set_radio_seed(SharedString::default());
         g.set_empty_title(SharedString::default());
         g.set_empty_hint(SharedString::default());
@@ -262,13 +286,7 @@ impl App {
             } else {
                 c.tracks.iter().filter(|t| fold(&format!("{} {} {}", t.title, t.artist, t.album)).contains(&f)).cloned().collect()
             };
-            if c.route.as_ref().map(|r| r.page == "liked").unwrap_or(false) {
-                match c.sort {
-                    1 => shown.sort_by_key(|t| fold(&t.title)),
-                    2 => shown.sort_by_key(|t| fold(&t.artist)),
-                    _ => shown.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
-                }
-            }
+            c.sort_shown(&mut shown);
             c.shown = shown.clone();
             (shown, c.label.clone(), c.route.clone(), c.menu.clone(), c.tracks.len())
         };
@@ -289,6 +307,13 @@ impl App {
         self.coll_offline_sync();
     }
 
+    /// The page's songs after some went or came back.
+    pub fn coll_retrack(self: &Rc<Self>, tracks: Vec<Track>) {
+        self.ui().global::<Coll>().set_can_play(!tracks.is_empty());
+        self.coll.borrow_mut().tracks = tracks;
+        self.coll_render();
+    }
+
     /// The big play key: lit while this collection plays, and a pause /
     /// resume key while the player is in it (its song is one of these,
     /// played from here), as the web's useCollectionPlayback.
@@ -305,7 +330,7 @@ impl App {
                         .iter()
                         .chain(&c.remote)
                         .chain(c.queue.iter().flatten())
-                        .any(|t| crate::lists::key(t) == key || crate::lists::key(&crate::lists::resolved(t)) == key)
+                        .any(|t| self.goes_by(t, &key))
                 }
                 _ => false,
             }
@@ -337,8 +362,28 @@ impl App {
         self.player_cmd(PlayerCmd::Load(Load { tracks, start: 0, label, from, artist_id, playlist_id: None }));
     }
 
+    /// The page's own copy of a preview that got into the catalog.
+    pub fn coll_landed(&self, t: &Track) {
+        {
+            let mut c = self.coll.borrow_mut();
+            let c = &mut *c;
+            for v in [&mut c.tracks, &mut c.remote, &mut c.shown, &mut c.recs].into_iter().chain(c.queue.as_mut()) {
+                crate::lists::land_tracks(v, t);
+            }
+        }
+        self.coll_rest_text();
+    }
+
+    /// What's left to download here: not the songs their previews already
+    /// brought. The ones downloaded from this page still count, so its key
+    /// says how it went.
+    fn coll_rest(&self) -> Vec<Track> {
+        let landed = self.landed.borrow();
+        self.coll.borrow().rest.iter().filter(|t| self.download_state(&t.video_id) != 0 || !landed.contains_key(&t.video_id)).cloned().collect()
+    }
+
     fn coll_download_rest(self: &Rc<Self>) {
-        let rest: Vec<Track> = self.coll.borrow().rest.clone();
+        let rest = self.coll_rest();
         let n = rest.iter().filter(|t| matches!(self.download_state(&t.video_id), 0 | 3)).count();
         for t in rest.iter().filter(|t| self.download_state(&t.video_id) == 0 || self.download_state(&t.video_id) == 3) {
             self.download_track(t, self.owns_downloads());
@@ -353,10 +398,8 @@ impl App {
     pub fn coll_rest_text(&self) {
         let ui = self.ui();
         let g = ui.global::<Coll>();
-        let (rest, label) = {
-            let c = self.coll.borrow();
-            (c.rest.clone(), c.rest_label.clone())
-        };
+        let rest = self.coll_rest();
+        let label = self.coll.borrow().rest_label.clone();
         let n = rest.len();
         let done = rest.iter().filter(|t| self.download_state(&t.video_id) == 2).count();
         let failed = rest.iter().filter(|t| self.download_state(&t.video_id) == 3).count();
@@ -381,7 +424,7 @@ impl App {
             .iter()
             .map(|t| {
                 let mut it = self.track_item(t, show_album);
-                if !t.playable() {
+                if it.remote {
                     let st = self.downloads.borrow().by_video.get(&t.video_id).cloned();
                     if let Some(d) = st {
                         it.dl = d.phase;
@@ -467,6 +510,7 @@ impl App {
         let ui = self.ui();
         let g = ui.global::<Coll>();
         g.set_can_play(!items.is_empty());
+        g.set_has_menu(!items.is_empty());
         g.set_filterable(true);
         g.set_loading(false);
         self.coll_render();
@@ -554,6 +598,16 @@ impl App {
         });
     }
 
+    /// Songs went in or out of a playlist by themselves: the page follows if
+    /// it's on screen, its copy on this computer if not.
+    pub fn playlist_followed(self: &Rc<Self>, id: &str) {
+        if self.playlist_shown(id) {
+            self.playlist_refresh(id);
+        } else {
+            self.offline_sync_list(id);
+        }
+    }
+
     /// This playlist is on screen, loaded.
     pub fn playlist_shown(&self, id: &str) -> bool {
         let r = self.current();
@@ -577,7 +631,7 @@ impl App {
         g.set_description(p.description.clone().into());
         g.set_can_play(!p.tracks.is_empty());
         g.set_filterable(p.tracks.len() > 12);
-        g.set_owner(true); // the ⋯ menu: copy link and export are for everyone
+        g.set_has_menu(true); // copy link and export are for everyone
         g.set_empty_title(self.t("playlist.empty").into());
         g.set_empty_hint(if p.is_owner { self.t("playlist.emptyHint") } else { String::new() }.into());
         g.set_empty_search(p.is_owner);

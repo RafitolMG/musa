@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { PlaylistTrackRow } from '@/shared/api/types'
 import { PlaylistArt, collageCovers } from '@/features/playlists/PlaylistArt'
+import { Selectable } from '@/features/select/Selectable'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
 import { pageNow, usePlayFrom } from '@/features/tracks/play'
 import { VirtualTrackList } from '@/features/tracks/VirtualTrackList'
@@ -49,7 +50,9 @@ export function OfflineCollection({ id, name, tracks, album = false }: { id: str
           />
         }
       />
-      <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, { ...ctx, to: pageNow() })} />
+      <Selectable items={items}>
+        <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, { ...ctx, to: pageNow() })} />
+      </Selectable>
     </div>
   )
 }

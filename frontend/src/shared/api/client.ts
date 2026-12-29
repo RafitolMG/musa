@@ -260,6 +260,23 @@ async function noContent(path: string, init: RequestInit): Promise<void> {
   if (!res.ok) throw new ApiError(res.status, `${res.status}`, res.statusText)
 }
 
+type TrackKey = { video_id: string; codec: string; bitrate: string }
+
+/** What the server takes in one request (MAX_IMPORT_TRACKS × 4). */
+const BULK_MAX = 2000
+
+/** POST `tracks`, in as many requests as it takes; the counts it answers with
+ *  added up. */
+async function inBulk<K extends string>(path: string, tracks: TrackKey[], extra: Record<string, unknown> = {}): Promise<Record<K, number>> {
+  const sum: Record<string, number> = {}
+  for (let i = 0; i < tracks.length; i += BULK_MAX) {
+    const slice = tracks.slice(i, i + BULK_MAX).map(({ video_id, codec, bitrate }) => ({ video_id, codec, bitrate }))
+    const r = await json<Record<string, number | true>>(path, { method: 'POST', body: JSON.stringify({ ...extra, tracks: slice }) })
+    for (const [k, n] of Object.entries(r)) if (typeof n === 'number') sum[k] = (sum[k] ?? 0) + n
+  }
+  return sum
+}
+
 export const api = {
   resolutions: (url: string) =>
     json<ResolutionsResponse>('/api/resolutions', {
@@ -683,6 +700,10 @@ export const api = {
       { method: 'DELETE' },
     ),
 
+  /** Both take many at once; `changed` leaves out the ones already so. */
+  catalogAdoptMany: (tracks: TrackKey[]) => inBulk<'changed'>('/api/catalog/own', tracks),
+  catalogUnownMany: (tracks: TrackKey[]) => inBulk<'changed'>('/api/catalog/unown', tracks),
+
   // ── playlists ──
   playlists: async (opts: { owner?: 'me' | string; limit?: number } = {}) => {
     const qs = new URLSearchParams()
@@ -757,14 +778,16 @@ export const api = {
   },
 
   /** Append many tracks in one request (vs. N sequential addToPlaylist calls). */
-  addTracksToPlaylist: (
-    id: string,
-    tracks: { video_id: string; codec: string; bitrate: string }[],
-  ) =>
-    json<{ ok: true; added: number }>(
-      `/api/playlists/${encodeURIComponent(id)}/tracks/bulk`,
-      { method: 'POST', body: JSON.stringify({ tracks }) },
-    ),
+  addTracksToPlaylist: (id: string, tracks: TrackKey[]) =>
+    inBulk<'added'>(`/api/playlists/${encodeURIComponent(id)}/tracks/bulk`, tracks),
+
+  removeTracksFromPlaylist: (id: string, tracks: TrackKey[]) =>
+    inBulk<'removed'>(`/api/playlists/${encodeURIComponent(id)}/tracks/remove`, tracks),
+
+  /** To the end of another playlist of yours. `added` leaves out the ones it
+   *  already had. */
+  movePlaylistTracks: (id: string, to: string, tracks: TrackKey[]) =>
+    inBulk<'added' | 'removed'>(`/api/playlists/${encodeURIComponent(id)}/tracks/move`, tracks, { to }),
 
   removeFromPlaylist: (
     id: string,

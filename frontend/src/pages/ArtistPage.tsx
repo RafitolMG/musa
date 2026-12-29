@@ -6,6 +6,8 @@ import { api } from '@/shared/api/client'
 import type { ArtistRelease, ArtistSong, LibraryItem } from '@/shared/api/types'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { useOffline } from '@/features/offline/OfflineProvider'
+import { useWithKept } from '@/features/player/previewKeep'
+import { Selectable } from '@/features/select/Selectable'
 import { CollectionActions } from '@/features/tracks/CollectionBody'
 import { useArtistImage } from '@/features/tracks/artistImages'
 import { ArtistCard } from '@/features/tracks/cards'
@@ -65,7 +67,7 @@ export default function ArtistPage() {
   const offline = page.fetchStatus === 'paused'
   const credits = useCallback((artist: string | null) => splitArtists(artist).some((a) => fold(a) === key), [key])
 
-  const { popular, rest, queue, missing } = useMemo(() => {
+  const { popular, rest, queue: listed, missing } = useMemo(() => {
     const queue: LibraryItem[] = []
     const popular: Row[] = (data?.top ?? []).map((s) => {
       if (!s.db) {
@@ -91,6 +93,8 @@ export default function ArtistPage() {
     const missing = (data?.top ?? []).filter((s) => !s.db)
     return { popular, rest, queue, missing }
   }, [data, page.isError, offline, lib.data, credits, off])
+
+  const queue = useWithKept(listed)
 
   const title = data?.name ?? name
   const known = useArtistImage(name, page.isError)
@@ -168,53 +172,55 @@ export default function ArtistPage() {
 
       {page.isLoading && <RowSkeletons count={POPULAR} />}
 
-      {popular.length > 0 && (
-        <Section title={t('artist.popular')}>
-          <TrackList>
-            {shownPopular.map((r, i) =>
-              r.kind === 'local' ? (
+      <Selectable items={listed}>
+        {popular.length > 0 && (
+          <Section title={t('artist.popular')}>
+            <TrackList>
+              {shownPopular.map((r, i) =>
+                r.kind === 'local' ? (
+                  <TrackRow
+                    key={`${r.item.video_id}/${r.item.codec}/${r.item.bitrate}`}
+                    track={r.item}
+                    index={i + 1}
+                    owned={r.owned}
+                    menu={{ hideArtist: title }}
+                    onPlay={() => playAt(i)}
+                  />
+                ) : (
+                  <RemoteTrackRow key={r.item.video_id} item={r.item} index={i + 1} menu={{ hideArtist: title }} onPlay={() => playAt(i)} />
+                ),
+              )}
+            </TrackList>
+            {popular.length > POPULAR && (
+              <button type="button" onClick={() => setMorePopular((v) => !v)} className={moreButton}>
+                {morePopular ? t('common.showLess') : t('common.showMore')}
+              </button>
+            )}
+          </Section>
+        )}
+
+        {rest.length > 0 && (
+          <Section title={t('artist.inCatalog')}>
+            <TrackList>
+              {shownRest.map((r, i) => (
                 <TrackRow
                   key={`${r.item.video_id}/${r.item.codec}/${r.item.bitrate}`}
                   track={r.item}
                   index={i + 1}
                   owned={r.owned}
                   menu={{ hideArtist: title }}
-                  onPlay={() => playAt(i)}
+                  onPlay={() => playAt(popular.length + i)}
                 />
-              ) : (
-                <RemoteTrackRow key={r.item.video_id} item={r.item} index={i + 1} menu={{ hideArtist: title }} onPlay={() => playAt(i)} />
-              ),
+              ))}
+            </TrackList>
+            {rest.length > CATALOG && (
+              <button type="button" onClick={() => setAllCatalog((v) => !v)} className={moreButton}>
+                {allCatalog ? t('common.showLess') : t('explore.seeAll', { n: rest.length })}
+              </button>
             )}
-          </TrackList>
-          {popular.length > POPULAR && (
-            <button type="button" onClick={() => setMorePopular((v) => !v)} className={moreButton}>
-              {morePopular ? t('common.showLess') : t('common.showMore')}
-            </button>
-          )}
-        </Section>
-      )}
-
-      {rest.length > 0 && (
-        <Section title={t('artist.inCatalog')}>
-          <TrackList>
-            {shownRest.map((r, i) => (
-              <TrackRow
-                key={`${r.item.video_id}/${r.item.codec}/${r.item.bitrate}`}
-                track={r.item}
-                index={i + 1}
-                owned={r.owned}
-                menu={{ hideArtist: title }}
-                onPlay={() => playAt(popular.length + i)}
-              />
-            ))}
-          </TrackList>
-          {rest.length > CATALOG && (
-            <button type="button" onClick={() => setAllCatalog((v) => !v)} className={moreButton}>
-              {allCatalog ? t('common.showLess') : t('explore.seeAll', { n: rest.length })}
-            </button>
-          )}
-        </Section>
-      )}
+          </Section>
+        )}
+      </Selectable>
 
       {shelf && (
         <Section

@@ -8,6 +8,7 @@ import { toPreviewItem } from '@/features/catalog/lib'
 import { exploreTitle, ytmPlaylistPath } from '@/features/explore/lib'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { useListPlay } from '@/features/tracks/play'
+import { Selectable } from '@/features/select/Selectable'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
@@ -58,6 +59,7 @@ function ExploreView({ detail }: { detail: ExploreDetail }) {
   const title = exploreTitle(category)
   const lib = useMemo(() => detail.library.map(catalogToLibrary), [detail.library])
   const now = useMemo(() => songs.map(asItem), [songs])
+  const both = useMemo(() => [...lib, ...now], [lib, now])
   const ctx = { label: title, kind: category.kind }
   const libList = useListPlay(lib, ctx)
   const nowList = useListPlay(now, ctx)
@@ -105,33 +107,35 @@ function ExploreView({ detail }: { detail: ExploreDetail }) {
 
       {empty && <Notice title={t('explore.empty')} />}
 
-      {lib.length > 0 && (
-        <Folded title={t('explore.fromLibrary')} total={library_total} shown={lib.length}>
-          {(open) => (
-            <TrackList>
-              {(open ? lib : lib.slice(0, FOLDED)).map((it, i) => (
-                <TrackRow key={it.video_id} track={it} owned onPlay={() => libList.playAt(i)} />
-              ))}
-            </TrackList>
-          )}
-        </Folded>
-      )}
+      <Selectable items={both}>
+        {lib.length > 0 && (
+          <Folded title={t('explore.fromLibrary')} total={library_total} shown={lib.length}>
+            {(open) => (
+              <TrackList>
+                {(open ? lib : lib.slice(0, FOLDED)).map((it, i) => (
+                  <TrackRow key={it.video_id} track={it} owned onPlay={() => libList.playAt(i)} />
+                ))}
+              </TrackList>
+            )}
+          </Folded>
+        )}
 
-      {songs.length > 0 && (
-        <Folded title={t('explore.now')} note={t('explore.nowNote')} total={songs.length} shown={songs.length}>
-          {(open) => (
-            <TrackList>
-              {(open ? songs : songs.slice(0, FOLDED)).map((s, i) =>
-                s.catalog ? (
-                  <TrackRow key={s.video_id} track={now[i]} index={i + 1} owned={!!s.catalog.is_owned} onPlay={() => nowList.playAt(i)} />
-                ) : (
-                  <RemoteTrackRow key={s.video_id} item={s} index={i + 1} onPlay={() => nowList.playAt(i)} />
-                ),
-              )}
-            </TrackList>
-          )}
-        </Folded>
-      )}
+        {songs.length > 0 && (
+          <Folded title={t('explore.now')} note={t('explore.nowNote')} total={songs.length} shown={songs.length}>
+            {(open) => (
+              <TrackList>
+                {(open ? songs : songs.slice(0, FOLDED)).map((s, i) =>
+                  s.catalog ? (
+                    <TrackRow key={s.video_id} track={now[i]} index={i + 1} owned={!!s.catalog.is_owned} onPlay={() => nowList.playAt(i)} />
+                  ) : (
+                    <RemoteTrackRow key={s.video_id} item={s} index={i + 1} onPlay={() => nowList.playAt(i)} />
+                  ),
+                )}
+              </TrackList>
+            )}
+          </Folded>
+        )}
+      </Selectable>
 
       {shelves.map((sh, i) => (
         <Section key={`${i}/${sh.title}`} title={category.kind === 'genre' && i === 0 ? t('explore.playlists') : sh.title}>

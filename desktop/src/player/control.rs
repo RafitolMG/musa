@@ -113,8 +113,6 @@ pub struct PlayerState {
     pub(super) kept: Option<(String, tokio::sync::watch::Receiver<Option<bool>>)>,
     /// The download followed for each preview being kept.
     pub(super) keeps: std::collections::HashMap<String, String>,
-    /// Previews kept this session: their rows say so (lists.rs).
-    pub landed: std::collections::HashSet<String>,
     timer: Option<slint::Timer>,
     save_timer: Option<slint::Timer>,
     pub sleep: super::view::Sleep,
@@ -498,21 +496,49 @@ impl App {
                     }
                 });
             }
+            // pad:N,DY,MS,K, two fingers scrolling: N events of DY px, K at a
+            // time every MS, and let go
+            "pad" => {
+                let mut n = arg.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0));
+                let mut arg = || n.next().unwrap_or(0.0);
+                let (count, dy, ms, k) = (arg() as usize, arg(), arg() as u64, arg().max(1.0) as usize);
+                pad(self.ui.clone(), count, 0, dy, Duration::from_millis(ms), k);
+            }
             // hover:X,Y, the pointer to logical X,Y
             "hover" => {
                 let (x, y) = arg.split_once(',').unwrap_or(("0", "0"));
                 let at = slint::LogicalPosition::new(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
                 self.ui().window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: at });
             }
-            // click:X,Y, a left click at logical X,Y (opens popups no step reaches)
-            "click" => {
+            // click:X,Y, a left click at logical X,Y (opens popups no step
+            // reaches); ctrlclick and shiftclick with the key held, and
+            // rclick with the right button
+            "click" | "ctrlclick" | "shiftclick" | "rclick" => {
+                use slint::platform::{Key, PointerEventButton, WindowEvent};
                 let (x, y) = arg.split_once(',').unwrap_or(("0", "0"));
                 let at = slint::LogicalPosition::new(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
                 let ui = self.ui();
                 let w = ui.window();
-                w.dispatch_event(slint::platform::WindowEvent::PointerMoved { position: at });
-                w.dispatch_event(slint::platform::WindowEvent::PointerPressed { position: at, button: slint::platform::PointerEventButton::Left });
-                w.dispatch_event(slint::platform::WindowEvent::PointerReleased { position: at, button: slint::platform::PointerEventButton::Left });
+                let held: Option<SharedString> = match cmd {
+                    "ctrlclick" => Some(Key::Control.into()),
+                    "shiftclick" => Some(Key::Shift.into()),
+                    _ => None,
+                };
+                let button = if cmd == "rclick" { PointerEventButton::Right } else { PointerEventButton::Left };
+                w.dispatch_event(WindowEvent::PointerMoved { position: at });
+                if let Some(text) = held.clone() {
+                    w.dispatch_event(WindowEvent::KeyPressed { text });
+                }
+                w.dispatch_event(WindowEvent::PointerPressed { position: at, button });
+                // let go a moment later, as a hand does
+                let ui = self.ui.clone();
+                slint::Timer::single_shot(Duration::from_millis(60), move || {
+                    let Some(ui) = ui.upgrade() else { return };
+                    ui.window().dispatch_event(WindowEvent::PointerReleased { position: at, button });
+                    if let Some(text) = held {
+                        ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+                    }
+                });
             }
             // the YouTube account: ytconnect, ytsync, ytdisconnect (its sheet)
             // and ytconfirm; focus as the window getting it back
@@ -546,7 +572,7 @@ impl App {
             // recadd:N adds a playlist's Nth recommendation; recroll asks for others
             "recadd" => self.ui().global::<Coll>().invoke_recs_add(arg.parse::<i32>().unwrap_or(0)),
             "recroll" => self.ui().global::<Coll>().invoke_recs_reroll(),
-            // type:text into the focused field; key:tab|enter presses that key
+            // type:text into the focused field; key:tab|enter|ctrl+a presses that key
             "type" | "key" => {
                 use slint::platform::{Key, WindowEvent};
                 let keys: Vec<SharedString> = match (cmd, arg) {
@@ -559,6 +585,12 @@ impl App {
                 };
                 let ui = self.ui();
                 let w = ui.window();
+                if let ("key", Some(c)) = (cmd, arg.strip_prefix("ctrl+")) {
+                    w.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+                    w.dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+                    w.dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+                    w.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+                }
                 for text in keys {
                     w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
                     w.dispatch_event(WindowEvent::KeyReleased { text });
@@ -655,7 +687,7 @@ impl App {
     /// `playlist_id`, a playlist's recommendations (it goes on with more of
     /// them).
     pub(super) fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>, playlist_id: Option<String>) {
-        let tracks: Vec<Track> = tracks.iter().map(crate::lists::resolved).collect();
+        let tracks: Vec<Track> = tracks.iter().map(|t| self.here(t)).collect();
         if tracks.is_empty() {
             return;
         }
@@ -694,9 +726,22 @@ impl App {
             self.play_tracks_from(vec![t.clone()], 0, String::new(), None, None, None);
             return;
         }
-        self.player.borrow_mut().queue.insert(crate::lists::resolved(t), next);
+        let t = self.here(t);
+        self.player.borrow_mut().queue.insert(t, next);
         self.player_changed();
         self.toast_for(&self.t(if next { "track.playingNext" } else { "track.queued" }), ToastKind::Success, crate::app::TOAST_QUICK_MS);
+    }
+
+    /// `enqueue` for many, in their order. The caller says it.
+    pub fn enqueue_many(self: &Rc<Self>, tracks: Vec<Track>, next: bool) {
+        if self.player.borrow().queue.pos.is_none() {
+            self.play_tracks_from(tracks, 0, String::new(), None, None, None);
+        } else {
+            let tracks = tracks.iter().map(|t| self.here(t)).collect();
+            self.player.borrow_mut().queue.insert_many(tracks, next);
+            self.player_changed();
+        }
+        self.connect_after_cmd();
     }
 
     pub(super) fn report_previous(self: &Rc<Self>) {
@@ -1514,7 +1559,7 @@ impl App {
                     let play = std::mem::take(&mut p.radio_play) && p.queue.pos == p.radio_from && !p.loaded;
                     let existing: HashSet<String> = p.queue.tracks.iter().map(crate::lists::key).collect();
                     let fresh: Vec<Track> = match &r {
-                        Ok(feed) => super::picks(feed).into_iter().filter(|t| !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id)).collect(),
+                        Ok(feed) => super::picks(feed).iter().map(|t| app.here(t)).filter(|t| !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id)).collect(),
                         Err(_) => vec![],
                     };
                     if fresh.is_empty() {
@@ -1774,7 +1819,7 @@ impl App {
             Repeat::One => 2,
         };
         if let Some(st) = self.remote_state() {
-            self.show_track(&g, st.track.as_ref());
+            self.show_track(&g, self.shown_track().as_ref());
             g.set_playing(st.playing);
             g.set_loading(st.buffering);
             g.set_context(SharedString::default());
@@ -1967,6 +2012,39 @@ enum Tail {
 
 fn tail_word<T>(r: &Result<T, ApiError>) -> Tail {
     if r.is_ok() { Tail::End } else { Tail::Failed }
+}
+
+/// `pad:` above: `k` of the `count` events now, the rest after `every`.
+#[cfg(debug_assertions)]
+fn pad(ui: slint::Weak<AppWindow>, count: usize, done: usize, dy: f64, every: Duration, k: usize) {
+    use slint::winit_030::winit::dpi::PhysicalPosition;
+    use slint::winit_030::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
+    use slint::winit_030::WinitWindowAccessor;
+    let _ = slint::winit_030::invoke_from_active_event_loop(move |el| {
+        let Some(app) = ui.upgrade() else { return };
+        let w = app.window();
+        let device_id = DeviceId::dummy();
+        if done == 0 {
+            // over the middle of the page
+            let at = w.size();
+            let position = PhysicalPosition::new(at.width as f64 * 0.6, at.height as f64 * 0.5);
+            let _ = w.dispatch_winit_window_event(el, &WindowEvent::CursorMoved { device_id, position });
+        }
+        let to = count.min(done + k);
+        for i in done..=to {
+            let (dy, phase) = match i {
+                i if i == count => (0.0, TouchPhase::Ended),
+                i if i == to => break,
+                0 => (dy, TouchPhase::Started),
+                _ => (dy, TouchPhase::Moved),
+            };
+            let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, dy));
+            let _ = w.dispatch_winit_window_event(el, &WindowEvent::MouseWheel { device_id, delta, phase });
+        }
+        if to < count {
+            slint::Timer::single_shot(every, move || pad(ui, count, to, dy, every, k));
+        }
+    });
 }
 
 #[cfg(test)]

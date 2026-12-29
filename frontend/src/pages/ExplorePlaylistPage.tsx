@@ -6,6 +6,7 @@ import { ApiError, api } from '@/shared/api/client'
 import type { YtmPlaylistDetail } from '@/shared/api/types'
 import { toPreviewItem } from '@/features/catalog/lib'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
+import { Selectable } from '@/features/select/Selectable'
 import { useDurationText, useListPlay } from '@/features/tracks/play'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
@@ -82,15 +83,17 @@ function PlaylistView({ detail }: { detail: YtmPlaylistDetail }) {
           </>
         }
       />
-      <TrackList>
-        {tracks.map((x, i) =>
-          x.catalog ? (
-            <TrackRow key={`${i}/${x.video_id}`} track={items[i]} index={i + 1} owned={!!x.catalog.is_owned} onPlay={() => list.playAt(i)} />
-          ) : (
-            <RemoteTrackRow key={`${i}/${x.video_id}`} item={x} index={i + 1} onPlay={() => list.playAt(i)} />
-          ),
-        )}
-      </TrackList>
+      <Selectable items={items}>
+        <TrackList>
+          {tracks.map((x, i) =>
+            x.catalog ? (
+              <TrackRow key={`${i}/${x.video_id}`} track={items[i]} index={i + 1} owned={!!x.catalog.is_owned} onPlay={() => list.playAt(i)} />
+            ) : (
+              <RemoteTrackRow key={`${i}/${x.video_id}`} item={x} index={i + 1} onPlay={() => list.playAt(i)} />
+            ),
+          )}
+        </TrackList>
+      </Selectable>
     </div>
   )
 }

@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { api } from '@/shared/api/client'
 import type { CatalogItem, PlaylistDetail } from '@/shared/api/types'
 import { toPreviewItem } from '@/features/catalog/lib'
-import { RemoteTrackRow, TrackRow } from '@/features/tracks/TrackRow'
+import { AddToListButton, RemoteTrackRow, TrackRow } from '@/features/tracks/TrackRow'
 import { useListPlay } from '@/features/tracks/play'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
 import { motion, onScreen, reducedMotion } from '@/shared/lib/motion'
@@ -76,7 +76,6 @@ export function PlaylistRecommendations({
   const items = useMemo(() => shown.filter((x) => !folding.has(x.video_id)), [shown, folding])
   const queue = useMemo(() => items.map((x) => (x.source === 'catalog' ? catalogToLibrary(x) : toPreviewItem(x))), [items])
   const list = useListPlay(queue, { label: t('playlist.recommended'), kind: 'playlist-recs', id })
-  const into = useMemo(() => ({ id, name: playlist.name }), [id, playlist.name])
 
   // Everything added: bring the next batch.
   const drained = (recs.data?.items.length ?? 0) > 0 && shown.length === 0
@@ -137,7 +136,7 @@ export function PlaylistRecommendations({
   }, [recs.data])
 
   const add = useMutation({
-    mutationFn: (it: CatalogItem) => api.addToPlaylist(id, { video_id: it.video_id, codec: it.codec, bitrate: it.bitrate }),
+    mutationFn: (it: Pick<CatalogItem, 'video_id' | 'codec' | 'bitrate'>) => api.addToPlaylist(id, { video_id: it.video_id, codec: it.codec, bitrate: it.bitrate }),
     onMutate: (it) => markAdded(it.video_id, true),
     onSuccess: (r) => {
       notePlaylistAdd(qc, id, r.added ? 1 : 0)
@@ -153,6 +152,9 @@ export function PlaylistRecommendations({
       toast({ message: t('common.error'), variant: 'err' })
     },
   })
+
+  const { mutate: addTrack } = add
+  const into = useMemo(() => ({ id, name: playlist.name, add: addTrack }), [id, playlist.name, addTrack])
 
   if (hide || shown.length === 0) return null
 
@@ -175,23 +177,12 @@ export function PlaylistRecommendations({
           if (it.source === 'external') {
             row = <RemoteTrackRow item={it} into={into} own={false} onPlay={() => list.playAt(i)} />
           } else {
-            const title = it.title ?? it.video_id
             row = (
               <TrackRow
                 track={queue[i] ?? catalogToLibrary(it)}
                 owned={!!it.is_owned}
                 onPlay={() => list.playAt(i)}
-                action={
-                  <button
-                    type="button"
-                    onClick={() => add.mutate(it)}
-                    aria-label={t('playlist.addRecommended', { title })}
-                    title={t('playlist.addRecommended', { title })}
-                    className="focus-vis dl-btn"
-                  >
-                    <Plus className="size-5" />
-                  </button>
-                }
+                action={<AddToListButton title={it.title ?? it.video_id} onAdd={() => addTrack(it)} />}
               />
             )
           }

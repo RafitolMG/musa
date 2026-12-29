@@ -1,6 +1,7 @@
 import { Suspense, useEffect, type ReactNode } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { PlayerBar } from '@/features/player/PlayerBar'
+import { SelectionBar } from '@/features/select/SelectionBar'
 import { TrackMenuHost } from '@/features/tracks/TrackMenu'
 import { YoutubeReturn } from '@/features/youtube/YoutubeReturn'
 import { useT } from '@/shared/i18n'
@@ -75,6 +76,7 @@ export function AppShell() {
           </PageTransition>
         </main>
       </div>
+      <SelectionBar />
       <PlayerBar />
       <BottomNav />
       <TrackMenuHost />

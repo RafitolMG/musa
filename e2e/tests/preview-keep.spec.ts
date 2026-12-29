@@ -1,9 +1,23 @@
 // A song that isn't downloaded plays as a preview. Heard for 20 s, the play
 // that counts, the server keeps it: it downloads it into the catalog (not into
 // my library) and logs the play once it's there. The queue then has it from
-// the catalog, without cutting the song that's playing.
+// the catalog, without cutting the song that's playing, and it is a downloaded
+// song wherever it's listed.
 import type { Page, Request } from '@playwright/test'
-import { audioState, expect, expectAudible, expectNowPlaying, playerBar, seekNearEnd, test, track } from './fixtures'
+import {
+  audioState,
+  expect,
+  expectAudible,
+  expectNowPlaying,
+  openTrackMenu,
+  playerBar,
+  seekNearEnd,
+  test,
+  toast,
+  track,
+  trackMenu,
+  trackRow,
+} from './fixtures'
 
 const waltz = track('Blue Lantern Waltz')
 const path = (r: Request) => new URL(r.url()).pathname
@@ -78,6 +92,67 @@ test('a preview heard for 20 s lands in the catalog without cutting the song, an
   const listen = page.waitForRequest(isListen)
   await playerBar(page).close.click()
   expect((await (await listen).response())?.ok()).toBe(true)
+})
+
+test('once kept, its row is a downloaded one, where it was and still playing @mobile', async ({ page, isMobile }) => {
+  await previewWaltz(page)
+  // Held by the element itself: a row swapped for another would lose it.
+  const row = page.locator('li.track-row').filter({ hasText: waltz.title })
+  await expect(row.getByRole('button', { name: 'Download to library' })).toBeVisible()
+  await row.evaluate((el) => el.setAttribute('data-same', ''))
+  await row.getByRole('button', { name: /^Listen without downloading/ }).focus()
+  await hearUntilKept(page)
+
+  const kept = trackRow(page, waltz.title)
+  await expect(kept).toHaveAttribute('data-same', '')
+  await expect(kept.getByRole('button', { name: `Play: ${waltz.title}`, exact: true })).toBeFocused()
+  await expect(kept.getByText('YT', { exact: true })).toHaveCount(0)
+  await expect(kept.getByRole('button', { name: 'Download to library' })).toHaveCount(0)
+
+  // Tapped while it plays, it pauses and goes on, without starting over.
+  const { src } = await audioState(page)
+  await kept.getByRole('button', { name: `Play: ${waltz.title}`, exact: true }).click()
+  await expect.poll(async () => (await audioState(page)).paused).toBe(true)
+  await kept.getByRole('button', { name: `Play: ${waltz.title}`, exact: true }).click()
+  await expectAudible(page)
+  expect((await audioState(page)).src).toBe(src)
+
+  await openTrackMenu(kept)
+  const menu = trackMenu(page)
+  await expect(menu.getByRole('menuitem', { name: 'Add to playlist' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Download to library' })).toHaveCount(0)
+  await menu.getByRole('menuitem', { name: 'Save to Liked Songs' }).click()
+  await expect(toast(page, 'Saved to Liked Songs')).toBeVisible()
+  await expect(kept.getByRole('button', { name: 'Remove from Liked Songs' })).toBeVisible()
+  // The bar follows, on phones too.
+  await expect(playerBar(page).like).toHaveAccessibleName('Remove from Liked Songs')
+  if (!isMobile) return
+  await kept.getByRole('button', { name: 'Remove from Liked Songs' }).click()
+  await expect(playerBar(page).like).toHaveAccessibleName('Save to Liked Songs')
+})
+
+test("a playlist's recommendation that is kept still goes into it with its +", async ({ page, request, apiURL }) => {
+  await page.route('**/api/queue/next', (r) => r.fulfill({ json: { items: [], external: [] } }))
+  const shown = page.waitForResponse((r) => r.url().includes('/api/playlists/pl-gym/recommendations') && r.ok())
+  await page.goto('/playlists/pl-gym')
+  const { items } = (await (await shown).json()) as { items: { video_id: string; title: string; source: string }[] }
+  const pick = items.find((x) => x.source === 'external')!
+  const recs = page.getByRole('region', { name: 'Recommended' })
+  await recs.getByRole('button', { name: `Listen without downloading: ${pick.title}`, exact: true }).click()
+  await expectAudible(page)
+  await page.clock.fastForward('00:21')
+  await expect(recs.getByRole('button', { name: `Play: ${pick.title}`, exact: true })).toBeVisible({ timeout: 20_000 })
+  await expect(trackRow(page, pick.title).getByRole('button', { name: 'Save to Liked Songs' })).toHaveCount(1)
+
+  // Nothing left to download: it goes in at once.
+  const added = page.waitForResponse((r) => r.request().method() === 'POST' && path(r.request()) === '/api/playlists/pl-gym/tracks')
+  await recs.getByRole('button', { name: `Add ${pick.title} to the playlist`, exact: true }).click()
+  expect((await added).ok()).toBe(true)
+  await expect(toast(page, /^Added to/)).toBeVisible()
+  await page.clock.runFor(1_000)
+  await expect(recs.getByRole('button', { name: `Play: ${pick.title}`, exact: true })).toHaveCount(0)
+  const saved = (await (await request.get(`${apiURL}/api/playlists/pl-gym`)).json()) as { tracks: { video_id: string }[] }
+  expect(saved.tracks.map((x) => x.video_id)).toContain(pick.video_id)
 })
 
 test('once kept, the next time round plays from the catalog, and so does a reload', async ({ page }) => {

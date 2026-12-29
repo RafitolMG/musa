@@ -2508,6 +2508,29 @@ def catalog_unown(
     return {"ok": True, "owned": False}
 
 
+class PlaylistTrackKey(BaseModel):
+    video_id: str = Field(max_length=64)
+    codec: str = Field(max_length=32)
+    bitrate: str = Field(max_length=32)
+
+
+class CatalogKeys(BaseModel):
+    tracks: list[PlaylistTrackKey] = Field(max_length=config.MAX_IMPORT_TRACKS * 4)
+
+
+@app.post("/api/catalog/own")
+def catalog_adopt_many(body: CatalogKeys, user: CurrentUser = Depends(current_user)):
+    """`catalog_adopt` for many tracks; the ones not in the catalog are skipped."""
+    keys = [(t.video_id, t.codec, t.bitrate) for t in body.tracks]
+    return {"ok": True, "changed": db.link_owner_many(user.user_id, keys)}
+
+
+@app.post("/api/catalog/unown")
+def catalog_unown_many(body: CatalogKeys, user: CurrentUser = Depends(current_user)):
+    keys = [(t.video_id, t.codec, t.bitrate) for t in body.tracks]
+    return {"ok": True, "changed": db.unlink_owner_many(user.user_id, keys)}
+
+
 # ── Playlists ────────────────────────────────────────────────────────────────
 
 class PlaylistCreate(BaseModel):
@@ -2552,12 +2575,6 @@ class PlaylistUpdate(BaseModel):
     cover_url: str | None = Field(default=None, max_length=2048)
 
     _check_cover = field_validator("cover_url")(_validate_cover_url)
-
-
-class PlaylistTrackKey(BaseModel):
-    video_id: str = Field(max_length=64)
-    codec: str = Field(max_length=32)
-    bitrate: str = Field(max_length=32)
 
 
 class PlaylistReorder(BaseModel):
@@ -2819,6 +2836,45 @@ def add_tracks(
     keys = [(t.video_id, t.codec, t.bitrate) for t in body.tracks]
     added = db.add_tracks_to_playlist(playlist_id, keys)
     return {"ok": True, "added": added}
+
+
+@app.post("/api/playlists/{playlist_id}/tracks/remove")
+def remove_tracks(
+    playlist_id: str,
+    body: PlaylistTracksBulk,
+    user: CurrentUser = Depends(current_user),
+):
+    """Remove many tracks at once. One already gone isn't an error."""
+    playlist = db.get_playlist(playlist_id)
+    if playlist is None:
+        raise HTTPException(status_code=404, detail="playlist not found")
+    _ensure_playlist_owner(playlist, user)
+    keys = [(t.video_id, t.codec, t.bitrate) for t in body.tracks]
+    return {"ok": True, "removed": db.remove_tracks_from_playlist(playlist_id, keys)}
+
+
+class PlaylistTracksMove(PlaylistTracksBulk):
+    to: str = Field(max_length=64)
+
+
+@app.post("/api/playlists/{playlist_id}/tracks/move")
+def move_tracks(
+    playlist_id: str,
+    body: PlaylistTracksMove,
+    user: CurrentUser = Depends(current_user),
+):
+    """Move tracks to the end of another of the caller's playlists. `added` can
+    be less than `removed`: the target already had some."""
+    if body.to == playlist_id:
+        raise HTTPException(status_code=400, detail="already in that playlist")
+    for pid in (playlist_id, body.to):
+        playlist = db.get_playlist(pid)
+        if playlist is None:
+            raise HTTPException(status_code=404, detail="playlist not found")
+        _ensure_playlist_owner(playlist, user)
+    keys = [(t.video_id, t.codec, t.bitrate) for t in body.tracks]
+    added, removed = db.move_playlist_tracks(playlist_id, body.to, keys)
+    return {"ok": True, "added": added, "removed": removed}
 
 
 @app.delete("/api/playlists/{playlist_id}/tracks/{video_id}/{codec}/{bitrate}")

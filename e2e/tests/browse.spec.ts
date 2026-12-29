@@ -361,7 +361,9 @@ test.describe('suggestions', () => {
     await page.goto('/')
     const shelf = section(page, SUGGESTIONS)
     await shelf.getByRole('button', { name: 'Download to library' }).first().click()
-    await expect(shelf.getByRole('button', { name: 'In your library' })).toHaveCount(1, { timeout: 20_000 })
+    // From then on its card is any downloaded song's.
+    await expect(shelf.getByRole('button', { name: `Play: ${title}`, exact: true })).toHaveCount(1, { timeout: 20_000 })
+    await expect(shelf.getByRole('button', { name: `Download to library: ${title}` })).toHaveCount(0)
 
     await openFullCatalog(page)
     await page.getByRole('textbox', { name: 'Filter' }).fill(title)

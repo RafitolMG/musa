@@ -153,7 +153,8 @@ function leadsList(el: Element): boolean {
  * For a row or card that previews `videoId` when tapped. Warms it when it is
  * one of the first previews of its list and comes on screen, and right away
  * when the pointer rests on it, it gets focus or is pressed. Plain DOM
- * listeners: nothing here re-renders the row.
+ * listeners: nothing here re-renders the row. An empty id warms nothing (the
+ * song is in the catalog by now).
  */
 export function usePreviewWarm(ref: RefObject<HTMLElement | null>, videoId: string): void {
   useEffect(() => {

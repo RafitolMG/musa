@@ -29,6 +29,20 @@ struct Sent {
     transfer: bool,
     /// A queue to play: here instead if that device has gone.
     load: Option<Load>,
+    /// One of many songs to queue there.
+    many: Option<Many>,
+}
+
+/// Songs to queue on another device. A command takes one: they go in turn,
+/// so they arrive in order, and none after one that fails.
+struct Many {
+    to: String,
+    action: &'static str,
+    /// Still to send, the next one last.
+    args: Vec<Value>,
+    /// Only on the first, which says how it went: how many there are, and
+    /// the selection waiting to know.
+    first: Option<(usize, Option<u64>)>,
 }
 
 #[derive(Default)]
@@ -196,7 +210,7 @@ impl App {
     /// The song the player shows: this one's, or the other device's.
     pub fn shown_track(&self) -> Option<Track> {
         match self.remote_state() {
-            Some(st) => st.track,
+            Some(st) => st.track.map(|t| self.here(&t)),
             None => self.player.borrow().queue.current().cloned(),
         }
     }
@@ -209,13 +223,17 @@ impl App {
         match ev {
             socket::Event::Offset(o) => self.connect.borrow_mut().offset = Some(o),
             socket::Event::Down { code, stopped } => {
-                {
+                let held = {
                     let mut c = self.connect.borrow_mut();
+                    let held = c.pending.values().find_map(|s| s.many.as_ref()?.first?.1);
                     Self::connect_forget(&mut c);
                     if stopped {
                         c.link = None;
                     }
-                }
+                    held
+                };
+                // no one will say how that went
+                self.select_done(held, false);
                 if let Some(code) = code.filter(|_| stopped) {
                     eprintln!("connect: closed with {code}");
                 }
@@ -353,6 +371,17 @@ impl App {
         let Some(id) = v.get("id").and_then(Value::as_str) else { return };
         let Some(sent) = self.connect.borrow_mut().pending.remove(id) else { return };
         let error = v.get("error").and_then(Value::as_str);
+        if let Some(many) = sent.many {
+            let ok = v.get("ok").and_then(Value::as_bool) == Some(true);
+            match many.first {
+                Some((n, held)) if ok => self.select_queued(held, n),
+                Some((_, held)) => self.select_done(held, false),
+                None => {}
+            }
+            if ok {
+                return self.connect_many(&sent.name, Many { first: None, ..many });
+            }
+        }
         // cancelled: another device took over meanwhile, which says it all
         if v.get("ok").and_then(Value::as_bool) == Some(true) || error == Some("cancelled") {
             return;
@@ -547,7 +576,13 @@ impl App {
             let volume_ok = c.devices.iter().find(|d| d.id == to).is_none_or(|d| d.volume);
             (to.to_string(), c.name_of(to), c.remote.clone().unwrap_or_default(), volume_ok)
         };
-        let Some((action, arg)) = proto::forward(cmd, &st, self.server_now()) else { return true };
+        let mut cmd = cmd.clone();
+        match &mut cmd {
+            PlayerCmd::Load(l) => l.tracks.iter_mut().for_each(|t| *t = self.here(t)),
+            PlayerCmd::Enqueue { track, .. } => **track = self.here(track),
+            _ => {}
+        }
+        let Some((action, arg)) = proto::forward(&cmd, &st, self.server_now()) else { return true };
         if action == "volume" {
             if volume_ok {
                 self.remote_volume(to, name, arg);
@@ -555,18 +590,46 @@ impl App {
             return true;
         }
         let load = match cmd {
-            PlayerCmd::Load(l) => Some(l.clone()),
+            PlayerCmd::Load(l) => Some(l),
             _ => None,
         };
         self.connect_cmd(&to, &name, action, arg, load);
         true
     }
 
+    /// Queue `songs` on the device that plays, when it's another one. How it
+    /// went goes to the selection they come from.
+    pub fn connect_queue(self: &Rc<Self>, songs: &[Track], next: bool, held: Option<u64>) -> bool {
+        let (to, name, playing) = {
+            let c = self.connect.borrow();
+            let Some(to) = c.remote_target() else { return false };
+            (to.to_string(), c.name_of(to), c.remote.as_ref().is_some_and(|r| r.track.is_some()))
+        };
+        let next = next && playing;
+        let mut args: Vec<Value> = songs.iter().map(|t| json!({ "track": proto::track_out(&self.here(t)) })).collect();
+        // each "next" goes right after the song playing, so the last one goes
+        // first; nothing playing there, they go in as they are
+        if !next {
+            args.reverse();
+        }
+        let action = if next { "play_next" } else { "enqueue" };
+        self.connect_many(&name, Many { to, action, args, first: Some((songs.len(), held)) });
+        true
+    }
+
+    fn connect_many(&self, name: &str, mut many: Many) {
+        let Some(arg) = many.args.pop() else { return };
+        let id = crate::player::new_id();
+        let mut c = self.connect.borrow_mut();
+        c.send(&json!({ "type": "cmd", "id": id, "to": many.to, "action": many.action, "arg": arg }));
+        c.pending.insert(id, Sent { name: name.to_string(), transfer: false, load: None, many: Some(many) });
+    }
+
     fn connect_cmd(&self, to: &str, name: &str, action: &str, arg: Value, load: Option<Load>) {
         let id = crate::player::new_id();
         let mut c = self.connect.borrow_mut();
         c.send(&json!({ "type": "cmd", "id": id, "to": to, "action": action, "arg": arg }));
-        c.pending.insert(id, Sent { name: name.to_string(), transfer: false, load });
+        c.pending.insert(id, Sent { name: name.to_string(), transfer: false, load, many: None });
     }
 
     /// A slider sends a volume per step: the first goes, then the newest
@@ -633,7 +696,7 @@ impl App {
         let name = if id == me { self.t("connect.thisDevice") } else { name };
         let mut c = self.connect.borrow_mut();
         c.send(&json!({ "type": "transfer", "id": xfer, "to": id, "play": null }));
-        c.pending.insert(xfer, Sent { name, transfer: true, load: None });
+        c.pending.insert(xfer, Sent { name, transfer: true, load: None, many: None });
     }
 
     pub fn wire_connect(self: &Rc<Self>, ui: &AppWindow) {
