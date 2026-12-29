@@ -543,6 +543,7 @@ impl App {
             })
             .collect();
         g.set_albums_loading(albums.is_none());
+        g.set_albums_list(ALBUMS.into());
         g.set_albums(self.set_cards(ALBUMS, vec![], card_albums, String::new(), from.clone()));
         if albums.is_some() && albums_list.is_empty() && tab == "albums" {
             g.set_notice(self.tp("search.noResults", &[("q", &q)]).into());
@@ -553,6 +554,7 @@ impl App {
             g.set_notice(self.tp("search.noResults", &[("q", &q)]).into());
         }
         self.want_artist_photos(artists.iter().take(limit).map(|a| a.0.clone()).collect());
+        g.set_artists_list(ARTISTS.into());
         g.set_artists(self.set_cards(ARTISTS, vec![], card_artists, String::new(), from.clone()));
 
         // songs next to the top result: four, topped up from YouTube Music
