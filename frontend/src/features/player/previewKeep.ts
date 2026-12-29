@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { api, wsUrl } from '@/shared/api/client'
 import type { CatalogItem, LibraryItem, WsEvent } from '@/shared/api/types'
 import { catalogToLibrary } from '@/shared/lib/libraryItem'
@@ -8,9 +8,10 @@ import { catalogToLibrary } from '@/shared/lib/libraryItem'
  * downloads the song into the catalog (in nobody's library) and counts the
  * play once it's there. This asks for it, follows the download on its job's
  * progress socket like any other, and tells the player when the song has
- * landed so the queue plays it from the catalog. All that shows of it is
- * the song's tag turning (PreviewTag): a refusal or a failure just leaves the
- * song a preview.
+ * landed so the queue plays it from the catalog. From then on it is a
+ * downloaded song wherever it shows, without waiting for its list to be asked
+ * for again: rows, cards and menus look it up here. So is one downloaded by
+ * hand (downloads.ts). A refusal or a failure just leaves the song a preview.
  */
 
 type Landed = (videoId: string, track: LibraryItem) => void
@@ -18,9 +19,11 @@ type Landed = (videoId: string, track: LibraryItem) => void
 const listeners = new Set<Landed>()
 // The download followed for each song.
 const following = new Map<string, string>()
-// When each song kept in this session landed.
-const keptAt = new Map<string, number>()
+// The songs that landed in this session, as the catalog has them. Nothing here
+// is the account's (the catalog is everyone's), so it outlives a change of it.
+const kept = new Map<string, LibraryItem>()
 const keptListeners = new Set<() => void>()
+let version = 0
 
 const RETRIES = 5
 const RETRY_MS = 3_000
@@ -33,13 +36,22 @@ export function onPreviewKept(fn: Landed): () => void {
   }
 }
 
-function landed(videoId: string, track: CatalogItem) {
-  if (!keptAt.has(videoId)) {
-    keptAt.set(videoId, Date.now())
-    for (const fn of keptListeners) fn()
-  }
+/** The song is in the catalog, as `track`. */
+export function landed(videoId: string, track: CatalogItem) {
   const item = catalogToLibrary(track)
+  kept.set(videoId, item)
+  keptChanged()
   for (const fn of listeners) fn(videoId, item)
+}
+
+/** Deleted from the catalog: a song on YouTube Music again. */
+export function forgetKept(videoId: string) {
+  if (kept.delete(videoId)) keptChanged()
+}
+
+function keptChanged() {
+  version++
+  for (const fn of keptListeners) fn()
 }
 
 function subscribeKept(fn: () => void): () => void {
@@ -49,9 +61,32 @@ function subscribeKept(fn: () => void): () => void {
   }
 }
 
-/** When the server kept this song, if it did in this session (ms), or 0. */
-export function useKeptAt(videoId: string): number {
-  return useSyncExternalStore(subscribeKept, () => keptAt.get(videoId) ?? 0)
+/** The catalog's track for a song listed as not downloaded, if it has landed
+ *  in this session. */
+export function keptTrack(videoId: string): LibraryItem | undefined {
+  return kept.get(videoId)
+}
+
+export function useKeptTrack(videoId: string | undefined): LibraryItem | undefined {
+  return useSyncExternalStore(subscribeKept, () => (videoId === undefined ? undefined : kept.get(videoId)))
+}
+
+/** `items` with the previews that have landed as what they are now. The same
+ *  array when none has. */
+export function withKept(items: LibraryItem[]): LibraryItem[] {
+  if (!items.some((i) => i.codec === 'preview' && kept.has(i.video_id))) return items
+  return items.map((i) => (i.codec === 'preview' ? (kept.get(i.video_id) ?? i) : i))
+}
+
+/** Changes whenever a song lands. */
+export function useKeptVersion(): number {
+  return useSyncExternalStore(subscribeKept, () => version)
+}
+
+export function useWithKept(items: LibraryItem[]): LibraryItem[] {
+  const v = useKeptVersion()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => withKept(items), [items, v])
 }
 
 /** Ask for this play of the preview to be kept. Resolves to whether the song

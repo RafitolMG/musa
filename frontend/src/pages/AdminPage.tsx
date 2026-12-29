@@ -5,6 +5,7 @@ import { api } from '@/shared/api/client'
 import { errorText } from '@/shared/api/errorText'
 import type { AdminDevice, AdminDevicesResponse, AdminSystem, AdminTrack, AdminTrackSort, AdminUser } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
+import { forgetKept } from '@/features/player/previewKeep'
 import { JobItem } from '@/features/queue/JobItem'
 import { Avatar } from '@/app/shell/ProfileMenu'
 import { fmtBytes, fmtDuration } from '@/shared/lib/format'
@@ -249,6 +250,7 @@ function StorageView() {
       api.adminDeleteTrack(a.videoId, a.codec, a.bitrate, { force: a.force }),
     onSuccess: (_d, a) => {
       dropTrack({ video_id: a.videoId, codec: a.codec, bitrate: a.bitrate })
+      forgetKept(a.videoId)
       // A hard delete cascades out of every library, playlist, mix and play
       // history, so no cached list anywhere can be trusted to still be right.
       void qc.invalidateQueries()

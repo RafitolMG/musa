@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom'
 import type { LibraryItem } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { nowPlayingKey, useNowPlayingState } from '@/features/player/nowPlayingStore'
+import { useWithKept } from '@/features/player/previewKeep'
 import { setPlayContext, useShownPlayContext, type PlayContext } from '@/features/player/playContext'
 import { useT } from '@/shared/i18n'
 import { totalDuration } from '@/shared/ui/EntityHeader'
@@ -46,8 +47,9 @@ export function useCollectionPlayback(items: LibraryItem[]) {
 /** A list whose rows play as one queue, in the order they show, from the row
  *  tapped: downloaded songs and, as previews, the ones still on YouTube Music.
  *  Row i plays `queue[i]`. */
-export function useListPlay(queue: LibraryItem[], ctx: Omit<PlayContext, 'to'>) {
+export function useListPlay(listed: LibraryItem[], ctx: Omit<PlayContext, 'to'>) {
   const playFrom = usePlayFrom()
+  const queue = useWithKept(listed)
   const pb = useCollectionPlayback(queue)
   const playAt = (at: number, shuffle = false) => playFrom(queue, at, { ...ctx, to: pageNow() }, shuffle)
   return { ...pb, playAt }

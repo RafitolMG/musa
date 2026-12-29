@@ -16,6 +16,7 @@ import { useLibrary } from '@/features/tracks/likes'
 import { artistPath, splitArtists } from '@/features/tracks/links'
 import { useDurationText, useListPlay } from '@/features/tracks/play'
 import { toPreviewItem } from '@/features/catalog/lib'
+import { Selectable } from '@/features/select/Selectable'
 import { RemoteTrackRow, TrackList, TrackRow } from '@/features/tracks/TrackRow'
 import { catalogToLibrary, libraryToPlaylistRow } from '@/shared/lib/libraryItem'
 import { useT } from '@/shared/i18n'
@@ -250,33 +251,35 @@ function AlbumView({
         </div>
       )}
 
-      <TrackList>
-        {rows.map((r, i) =>
-          r.kind === 'local' ? (
-            <TrackRow
-              key={`${r.n}/${r.item.video_id}`}
-              track={r.item}
-              index={r.n}
-              owned={r.owned}
-              showAlbum={false}
-              menu={{ hideAlbum: true }}
-              onPlay={() => list.playAt(i)}
-            />
-          ) : (
-            <RemoteTrackRow key={`${r.n}/${r.item.video_id}`} item={r.item} index={r.n} menu={{ hideAlbum: true }} onPlay={() => list.playAt(i)} />
-          ),
-        )}
-      </TrackList>
+      <Selectable items={queue}>
+        <TrackList>
+          {rows.map((r, i) =>
+            r.kind === 'local' ? (
+              <TrackRow
+                key={`${r.n}/${r.item.video_id}`}
+                track={r.item}
+                index={r.n}
+                owned={r.owned}
+                showAlbum={false}
+                menu={{ hideAlbum: true }}
+                onPlay={() => list.playAt(i)}
+              />
+            ) : (
+              <RemoteTrackRow key={`${r.n}/${r.item.video_id}`} item={r.item} index={r.n} menu={{ hideAlbum: true }} onPlay={() => list.playAt(i)} />
+            ),
+          )}
+        </TrackList>
 
-      {stray.length > 0 && (
-        <Section title={t('album.alsoOwned')} note={t('album.alsoOwnedNote')} className="mt-8">
-          <TrackList>
-            {stray.map((s, i) => (
-              <TrackRow key={s.video_id} track={s} owned showAlbum={false} onPlay={() => list.playAt(rows.length + i)} />
-            ))}
-          </TrackList>
-        </Section>
-      )}
+        {stray.length > 0 && (
+          <Section title={t('album.alsoOwned')} note={t('album.alsoOwnedNote')} className="mt-8">
+            <TrackList>
+              {stray.map((s, i) => (
+                <TrackRow key={s.video_id} track={s} owned showAlbum={false} onPlay={() => list.playAt(rows.length + i)} />
+              ))}
+            </TrackList>
+          </Section>
+        )}
+      </Selectable>
     </div>
   )
 }

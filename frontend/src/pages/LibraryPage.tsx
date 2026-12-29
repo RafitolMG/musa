@@ -11,6 +11,7 @@ import { useOffline, type DownloadedCollection } from '@/features/offline/Offlin
 import { CreatePlaylistSheet } from '@/features/playlists/CreatePlaylistSheet'
 import { PLAYLIST_DESCRIPTION_MAX, PLAYLIST_NAME_MAX } from '@/features/playlists/limits'
 import { ArtistCard } from '@/features/tracks/cards'
+import { Selectable } from '@/features/select/Selectable'
 import { useLibrary } from '@/features/tracks/likes'
 import { albumPath, playlistPath, splitArtists } from '@/features/tracks/links'
 import { usePlayFrom } from '@/features/tracks/play'
@@ -328,8 +329,9 @@ function CatalogTab({ filter }: { filter: string }) {
   const items = useMemo(() => raw.map(catalogToLibrary), [raw])
   const owned = useMemo(() => new Set(raw.filter((r) => r.is_owned).map((r) => r.video_id)), [raw])
 
+  // The server filters and sorts: what's picked outlives what it answers.
   return (
-    <>
+    <Selectable items={items} partial>
       <div className="mb-4 flex sm:justify-end">
         <Chips<CatalogSort>
           className="min-w-0"
@@ -366,7 +368,7 @@ function CatalogTab({ filter }: { filter: string }) {
           )}
         </>
       )}
-    </>
+    </Selectable>
   )
 }
 
@@ -405,7 +407,9 @@ function OfflineTab() {
       )}
       {tracks.length > 0 && (
         <Section title={t('common.tracks', { n: tracks.length })}>
-          <VirtualTrackList items={tracks} onPlay={(i) => playFrom(tracks, i, { label: t('library.offline'), to: '/library?tab=offline' })} />
+          <Selectable items={tracks}>
+            <VirtualTrackList items={tracks} onPlay={(i) => playFrom(tracks, i, { label: t('library.offline'), to: '/library?tab=offline' })} />
+          </Selectable>
         </Section>
       )}
     </>

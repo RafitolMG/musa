@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { Play } from 'lucide-react'
 import { playlistRowToLibrary } from '@/shared/lib/libraryItem'
+import { Selectable } from '@/features/select/Selectable'
 import { usePlayFrom } from '@/features/tracks/play'
 import { VirtualTrackList } from '@/features/tracks/VirtualTrackList'
 import { useT } from '@/shared/i18n'
@@ -36,7 +37,9 @@ export function OfflineFallback() {
         </Button>
       }
     >
-      <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, ctx)} />
+      <Selectable items={items}>
+        <VirtualTrackList items={items} onPlay={(i) => playFrom(items, i, ctx)} />
+      </Selectable>
     </Section>
   )
 }

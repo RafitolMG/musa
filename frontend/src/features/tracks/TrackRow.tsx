@@ -1,11 +1,14 @@
-import { memo, useEffect, useRef, type CSSProperties, type ReactNode, type Ref } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { Check, CloudDownload, Ellipsis, LoaderCircle, Play, Plus } from 'lucide-react'
 import type { ExternalCatalogItem, LibraryItem } from '@/shared/api/types'
 import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayingStore'
 import { usePreviewWarm } from '@/features/player/previewWarm'
+import { useKeptTrack } from '@/features/player/previewKeep'
 import { PreviewTag } from '@/features/player/PreviewTag'
 import { toPreviewItem } from '@/features/catalog/lib'
+import { useRowSelect } from '@/features/select/selection'
+import { SelectBox } from '@/features/select/SelectBox'
 import { useLocalCover } from '@/features/offline/useLocalCover'
 import { useExternalDownload } from '@/features/catalog/useExternalDownload'
 import { fmtDuration } from '@/shared/lib/format'
@@ -18,8 +21,16 @@ import { LikeHeart, useLikeTap } from './LikeHeart'
 import { openTrackMenu, type TrackMenuRequest } from './TrackMenu'
 
 type MenuExtras = Pick<TrackMenuRequest, 'remove' | 'hideAlbum' | 'hideArtist'>
+/** Positioning from a virtualizer; such rows skip content-visibility. */
+type VirtualPosition = { ref: Ref<HTMLLIElement>; index: number; style: CSSProperties }
 
-function Lead({ index, current, playing }: { index?: number; current: boolean; playing: boolean }) {
+function Lead({ index, current, playing, picked }: { index?: number; current: boolean; playing: boolean; picked: boolean | null }) {
+  if (picked !== null)
+    return (
+      <span className="track-index w-7 shrink-0">
+        <SelectBox state={picked ? 'all' : 'none'} />
+      </span>
+    )
   if (index == null) return null
   return (
     <span className="track-index w-7 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
@@ -31,6 +42,129 @@ function Lead({ index, current, playing }: { index?: number; current: boolean; p
           <Play className="track-index-play size-4 ml-auto fill-current text-ink-hi" aria-hidden />
         </>
       )}
+    </span>
+  )
+}
+
+type Playback = { isCurrent: boolean; isPlaying: boolean }
+
+/** What both kinds of row are made of. A song that lands in the catalog goes
+ *  from one to the other in place: same row, same buttons under the finger. */
+function Row({
+  song,
+  title,
+  label,
+  cover,
+  dim = false,
+  subtitle,
+  index,
+  playback: { isCurrent, isPlaying },
+  durationSec,
+  onPress,
+  onMenu,
+  rowRef,
+  virtual,
+  lead,
+  buttons,
+}: {
+  /** What selecting the row picks. */
+  song: LibraryItem
+  title: string
+  /** Of the button that plays it. */
+  label: string
+  cover: string | null
+  /** Not downloaded: the cover a little darker. */
+  dim?: boolean
+  subtitle: ReactNode
+  index?: number
+  playback: Playback
+  durationSec: number | null
+  onPress: () => void
+  onMenu: (anchor: TrackMenuRequest['anchor'], select?: () => void) => void
+  rowRef?: Ref<HTMLLIElement>
+  virtual?: VirtualPosition
+  lead?: ReactNode
+  buttons: ReactNode
+}) {
+  const t = useT()
+  const { key, selecting, picked, start, press } = useRowSelect(song)
+  return (
+    <li
+      ref={virtual?.ref ?? rowRef}
+      data-index={virtual?.index}
+      data-song={key}
+      style={virtual?.style}
+      className={`track-row group/row ${virtual ? '' : 'cv-row'} ${isCurrent ? 'is-current' : ''} ${selecting ? 'is-selecting' : ''} ${picked ? 'is-picked' : ''}`}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        if (!selecting) onMenu({ x: e.clientX, y: e.clientY }, start)
+      }}
+    >
+      {lead}
+      <button
+        type="button"
+        className="track-main"
+        onClick={(e) => press(e) || onPress()}
+        role={selecting ? 'checkbox' : undefined}
+        aria-checked={selecting ? picked : undefined}
+        aria-label={selecting ? t('select.toggle', { title }) : `${label}: ${title}`}
+      >
+        <Lead index={index} current={isCurrent} playing={isPlaying} picked={selecting ? picked : null} />
+        <Cover src={cover} size="sm" className={`size-11 sm:size-12 shrink-0 transition-opacity duration-(--motion-mid) ${dim ? 'opacity-85' : ''}`} />
+        <span className="min-w-0 flex-1">
+          <span className="track-title block truncate">{title}</span>
+          {subtitle}
+        </span>
+      </button>
+      {buttons}
+      {durationSec != null && (
+        <span className="hidden md:block min-w-12 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
+          {fmtDuration(durationSec)}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={(e) => onMenu(e.currentTarget.getBoundingClientRect(), start)}
+        aria-label={t('track.menuFor', { title })}
+        title={t('common.more')}
+        className="focus-vis more-btn"
+      >
+        <Ellipsis className="size-5" />
+      </button>
+    </li>
+  )
+}
+
+/** The ♥ of a downloaded song. `owned` is the row's own is_owned flag, used
+ *  until the library has loaded. */
+function LikeButton({ track, owned }: { track: LibraryItem; owned?: boolean }) {
+  const t = useT()
+  const liked = useIsLiked(track, owned)
+  const toggleLike = useToggleLike()
+  const [likeTap, markLikeTap] = useLikeTap()
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        markLikeTap(!liked)
+        toggleLike(track, !liked)
+      }}
+      aria-pressed={liked}
+      aria-label={t(liked ? 'track.unlike' : 'track.like')}
+      title={t(liked ? 'track.unlike' : 'track.like')}
+      className={`focus-vis like-btn relative ${liked ? 'is-liked' : ''}`}
+    >
+      <LikeHeart liked={liked} tap={likeTap} className="size-[18px]" />
+    </button>
+  )
+}
+
+function ArtistLine({ track, showAlbum = true, className = '' }: { track: LibraryItem; showAlbum?: boolean; className?: string }) {
+  const t = useT()
+  return (
+    <span className={`block truncate text-[13px] text-ink-lo ${className}`}>
+      {track.artist ?? t('common.unknownArtist')}
+      {showAlbum && track.album ? <span className="hidden sm:inline"> · {track.album}</span> : null}
     </span>
   )
 }
@@ -63,84 +197,45 @@ export const TrackRow = memo(function TrackRow({
   /** After the ♥: where a RemoteTrackRow has its download button, so the two line up. */
   action?: ReactNode
   subtitle?: ReactNode
-  /** Positioning from a virtualizer; such rows skip content-visibility. */
-  virtual?: { ref: Ref<HTMLLIElement>; index: number; style: CSSProperties }
+  virtual?: VirtualPosition
 }) {
   const t = useT()
-  const { isCurrent, isPlaying } = useTrackPlayback(track.video_id, track.codec, track.bitrate)
-  const liked = useIsLiked(track, owned)
-  const toggleLike = useToggleLike()
-  const [likeTap, markLikeTap] = useLikeTap()
+  const playback = useTrackPlayback(track.video_id, track.codec, track.bitrate)
   // A downloaded song shows the cover saved with it, which is there with no
   // connection: the Offline tab is all such rows.
   const cover = useLocalCover(track.video_id) ?? track.thumbnail_url
-  const title = track.title ?? track.video_id
-  const open = (anchor: TrackMenuRequest['anchor']) =>
-    openTrackMenu({ anchor, track: { local: track, owned }, ...menu })
-
   return (
-    <li
-      ref={virtual?.ref}
-      data-index={virtual?.index}
-      style={virtual?.style}
-      className={`track-row group/row ${virtual ? '' : 'cv-row'} ${isCurrent ? 'is-current' : ''}`}
-      onContextMenu={(e) => {
-        e.preventDefault()
-        open({ x: e.clientX, y: e.clientY })
-      }}
-    >
-      {lead}
-      <button type="button" className="track-main" onClick={onPlay} aria-label={`${t('common.play')}: ${title}`}>
-        <Lead index={index} current={isCurrent} playing={isPlaying} />
-        <Cover src={cover} size="sm" className="size-11 sm:size-12 shrink-0" />
-        <span className="min-w-0 flex-1">
-          <span className="track-title block truncate">{title}</span>
-          <span className="block truncate text-[13px] text-ink-lo">
-            {subtitle ?? (
-              <>
-                {track.artist ?? t('common.unknownArtist')}
-                {showAlbum && track.album ? <span className="hidden sm:inline"> · {track.album}</span> : null}
-              </>
-            )}
-          </span>
-        </span>
-      </button>
-      {trailing}
-      <button
-        type="button"
-        onClick={() => {
-          markLikeTap(!liked)
-          toggleLike(track, !liked)
-        }}
-        aria-pressed={liked}
-        aria-label={t(liked ? 'track.unlike' : 'track.like')}
-        title={t(liked ? 'track.unlike' : 'track.like')}
-        className={`focus-vis like-btn relative ${liked ? 'is-liked' : ''}`}
-      >
-        <LikeHeart liked={liked} tap={likeTap} className="size-[18px]" />
-      </button>
-      {action}
-      {track.duration_sec != null && (
-        <span className="hidden md:block min-w-12 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
-          {fmtDuration(track.duration_sec)}
-        </span>
-      )}
-      <button
-        type="button"
-        onClick={(e) => open(e.currentTarget.getBoundingClientRect())}
-        aria-label={t('track.menuFor', { title })}
-        title={t('common.more')}
-        className="focus-vis more-btn"
-      >
-        <Ellipsis className="size-5" />
-      </button>
-    </li>
+    <Row
+      song={track}
+      title={track.title ?? track.video_id}
+      label={t('common.play')}
+      cover={cover}
+      subtitle={
+        subtitle ? <span className="block truncate text-[13px] text-ink-lo">{subtitle}</span> : <ArtistLine track={track} showAlbum={showAlbum} />
+      }
+      index={index}
+      playback={playback}
+      durationSec={track.duration_sec}
+      onPress={onPlay}
+      onMenu={(anchor, select) => openTrackMenu({ anchor, track: { local: track, owned }, select, ...menu })}
+      virtual={virtual}
+      lead={lead}
+      buttons={
+        <>
+          {trailing}
+          <LikeButton track={track} owned={owned} />
+          {action}
+        </>
+      }
+    />
   )
 })
 
 /** A YouTube Music result that isn't downloaded: tap previews it, the cloud
  *  button downloads it into the catalog (progress shown in place). With
- *  `into` the button is a "+" that downloads it straight into that playlist. */
+ *  `into` the button is a "+" that downloads it straight into that playlist.
+ *  Once in the catalog (kept as a preview, or downloaded) it is a TrackRow in
+ *  all but its place in the list, "+" included. */
 export const RemoteTrackRow = memo(function RemoteTrackRow({
   item,
   index,
@@ -154,7 +249,8 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
   /** false: add to the catalog without liking (mix / radio candidates). */
   own?: boolean
   menu?: MenuExtras
-  into?: { id: string; name: string }
+  /** `add` puts it there once there's nothing left to download. */
+  into?: { id: string; name: string; add: (track: LibraryItem) => void }
   /** Plays it within its list instead of on its own. */
   onPlay?: () => void
 }) {
@@ -162,11 +258,15 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
   const toast = useToast()
   const player = usePlayerActions()
   const dl = useExternalDownload(item, { own, playlistId: into?.id })
-  const { isCurrent, isPlaying } = usePreviewPlayback(item.video_id)
+  const kept = useKeptTrack(item.video_id)
+  // On its way into the playlist it stays what it was: the "+" ends in a tick.
+  const track = into && (dl.isPending || dl.isDone) ? undefined : kept
+  const [bornKept] = useState(!!track)
+  const turned = track && !bornKept ? 'animate-fade-in' : ''
+  const playback = usePreviewPlayback(item.video_id)
   const rowRef = useRef<HTMLLIElement>(null)
-  usePreviewWarm(rowRef, item.video_id)
-  const title = item.title ?? item.video_id
-  const open = (anchor: TrackMenuRequest['anchor']) => openTrackMenu({ anchor, track: { remote: item }, ...menu })
+  usePreviewWarm(rowRef, kept ? '' : item.video_id)
+  const title = track?.title ?? item.title ?? item.video_id
 
   // Confirm the add once the download lands, but only for one seen starting
   // here, not one that finished while this row was elsewhere.
@@ -181,24 +281,16 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
   }, [into, dl.isPending, dl.isDone, toast, t])
 
   return (
-    <li
-      ref={rowRef}
-      className={`track-row cv-row group/row is-remote ${isCurrent ? 'is-current' : ''}`}
-      onContextMenu={(e) => {
-        e.preventDefault()
-        open({ x: e.clientX, y: e.clientY })
-      }}
-    >
-      <button
-        type="button"
-        className="track-main"
-        onClick={() => (isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))}
-        aria-label={`${t('track.preview')}: ${title}`}
-      >
-        <Lead index={index} current={isCurrent} playing={isPlaying} />
-        <Cover src={item.thumbnail_url} size="sm" className="size-11 sm:size-12 shrink-0 opacity-85" />
-        <span className="min-w-0 flex-1">
-          <span className="track-title block truncate">{title}</span>
+    <Row
+      song={track ?? toPreviewItem(item)}
+      title={title}
+      label={t(track ? 'common.play' : 'track.preview')}
+      cover={item.thumbnail_url}
+      dim={!track}
+      subtitle={
+        track ? (
+          <ArtistLine key="kept" track={track} showAlbum={!menu?.hideAlbum} className={turned} />
+        ) : (
           <span className="flex items-center gap-1.5 text-[13px] text-ink-lo min-w-0">
             {dl.isPending ? (
               <span className="font-pixel text-sm text-cool tabular-nums">
@@ -208,41 +300,51 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
               <span className="truncate text-crit">{dl.failed}</span>
             ) : (
               <>
-                <PreviewTag videoId={item.video_id} preview />
+                <PreviewTag />
                 <span className="truncate">{item.artist ?? t('common.unknownArtist')}</span>
               </>
             )}
           </span>
-        </span>
-      </button>
-      {into ? (
-        <DownloadButton
-          state={dl}
-          onStart={dl.start}
-          icon={<Plus className="size-5" />}
-          label={t('playlist.addRecommended', { title })}
-          doneLabel={t('track.addedTo', { name: into.name })}
-        />
-      ) : (
-        <DownloadButton state={dl} onStart={dl.start} />
-      )}
-      {item.duration_sec != null && (
-        <span className="hidden md:block min-w-12 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
-          {fmtDuration(item.duration_sec)}
-        </span>
-      )}
-      <button
-        type="button"
-        onClick={(e) => open(e.currentTarget.getBoundingClientRect())}
-        aria-label={t('track.menuFor', { title })}
-        title={t('common.more')}
-        className="focus-vis more-btn"
-      >
-        <Ellipsis className="size-5" />
-      </button>
-    </li>
+        )
+      }
+      index={index}
+      playback={playback}
+      durationSec={item.duration_sec}
+      onPress={() => (playback.isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))}
+      onMenu={(anchor, select) => openTrackMenu({ anchor, track: { remote: item }, select, ...menu })}
+      rowRef={rowRef}
+      buttons={
+        <>
+          {track && <LikeButton track={track} />}
+          {into && track ? (
+            <AddToListButton title={title} onAdd={() => into.add(track)} />
+          ) : into ? (
+            <DownloadButton
+              state={dl}
+              onStart={dl.start}
+              icon={<Plus className="size-5" />}
+              label={t('playlist.addRecommended', { title })}
+              doneLabel={t('track.addedTo', { name: into.name })}
+            />
+          ) : (
+            !track && <DownloadButton state={dl} onStart={dl.start} />
+          )}
+        </>
+      }
+    />
   )
 })
+
+/** The "+" of a playlist's recommendation that is already in the catalog. */
+export function AddToListButton({ title, onAdd }: { title: string; onAdd: () => void }) {
+  const t = useT()
+  const label = t('playlist.addRecommended', { title })
+  return (
+    <button type="button" onClick={onAdd} aria-label={label} title={label} className="focus-vis dl-btn">
+      <Plus className="size-5" />
+    </button>
+  )
+}
 
 export function DownloadButton({
   state,
