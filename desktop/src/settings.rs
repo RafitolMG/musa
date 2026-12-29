@@ -48,6 +48,9 @@ pub struct Settings {
     pub voice: String,
     /// The best quality a video is streamed in (video::QUALITIES).
     pub video_quality: u32,
+    /// The video's own volume in the window (0 to 1), apart from the music's.
+    pub video_volume: f32,
+    pub video_muted: bool,
     /// This install among the account's devices (MUSA Connect), made once.
     pub device_id: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -80,7 +83,9 @@ impl Default for Settings {
             recent_searches: vec![],
             update_dismissed: String::new(),
             voice: "magenta".into(),
-            video_quality: crate::video::QUALITIES[0],
+            video_quality: crate::video::DEFAULT_QUALITY,
+            video_volume: 1.0,
+            video_muted: false,
             device_id: String::new(),
             youtube_invite_hidden: false,
             by_account: HashMap::new(),

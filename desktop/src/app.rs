@@ -156,6 +156,9 @@ pub struct App {
     pub search: RefCell<crate::pages::search::SearchState>,
     pub videos: RefCell<crate::pages::videos::VideosState>,
     pub watch: RefCell<crate::pages::watch::WatchState>,
+    pub film: RefCell<crate::pages::film::FilmState>,
+    /// Where the video in the window is painted.
+    pub canvas: Rc<crate::easel::Canvas>,
     pub cap: RefCell<crate::pages::capture::Capture>,
     pub jobs: RefCell<crate::pages::jobs::JobsState>,
     pub import: RefCell<crate::pages::import::ImportState>,
@@ -195,7 +198,7 @@ pub const TOAST_MS: u64 = 6000;
 pub const TOAST_QUICK_MS: u64 = 1600;
 
 impl App {
-    pub fn start(ui: &AppWindow) -> Rc<App> {
+    pub fn start(ui: &AppWindow, canvas: Rc<crate::easel::Canvas>) -> Rc<App> {
         let settings = Settings::load();
         let api = Api::new(&settings.server, settings.session.as_deref());
         let lang = if settings.lang == "auto" { i18n::detect().to_string() } else { settings.lang.clone() };
@@ -239,6 +242,8 @@ impl App {
             search: RefCell::default(),
             videos: RefCell::default(),
             watch: RefCell::default(),
+            film: RefCell::default(),
+            canvas,
             cap: RefCell::default(),
             jobs: RefCell::default(),
             import: RefCell::default(),
@@ -814,6 +819,7 @@ impl App {
     fn reset_account(self: &Rc<Self>) {
         self.account_gen.set(self.account_gen.get() + 1);
         self.select_end();
+        self.film_close();
         self.stop_player();
         self.new_listening_session();
         self.save_snapshot();
@@ -1071,6 +1077,7 @@ impl App {
     }
 
     fn load_page(self: &Rc<Self>, route: &Route) {
+        self.film_route(route);
         match route.page.as_str() {
             "home" => self.load_home(false, false),
             "liked" => self.load_liked(route),
@@ -1397,6 +1404,7 @@ impl App {
     fn wire_window(self: &Rc<Self>, ui: &AppWindow) {
         let w = ui.as_weak();
         let covers = self.covers.clone();
+        let app = Rc::downgrade(self);
         ui.on_resized(move || {
             let Some(ui) = w.upgrade() else { return };
             let size = ui.window().size().to_logical(ui.window().scale_factor());
@@ -1410,6 +1418,9 @@ impl App {
             b.set_grid_v(g.vertical.into());
             b.set_grid_top(g.top);
             b.set_grid_solid(g.solid);
+            if let Some(app) = app.upgrade() {
+                app.film_resized();
+            }
         });
         // `changed width` only fires on a change: lay the grid once now.
         let w = ui.as_weak();

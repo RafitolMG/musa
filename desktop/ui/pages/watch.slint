@@ -8,9 +8,10 @@ import { Cover } from "../widgets/cover.slint";
 import { ProgressRing } from "../widgets/tracks.slint";
 import { NowPlayingTick } from "../widgets/lyre.slint";
 import { VideoItem, VideoRow, VideoRowSkeletons } from "../widgets/video.slint";
+import { Film, FilmStage } from "../film.slint";
 
-// One video's page: its poster, what it is, the keys to watch it (in the
-// system's player) and to save it, and what to watch next.
+// One video's page: its poster, or the video while it plays here, what it
+// is, the keys to watch it and to save it, and what to watch next.
 export global Watch {
     in property <string> id;
     in property <string> title;
@@ -23,8 +24,8 @@ export global Watch {
     in property <bool> opening;
     // the best quality it's asked for in, "1080p"
     in property <string> quality;
-    // the picture's size in the player, "1280 × 720"; empty when it isn't
-    // playing or the player doesn't say
+    // the picture's size, "1280 × 720"; empty when it isn't playing or the
+    // player doesn't say
     in property <string> playing-at;
     // saved on this computer: it plays from the file
     in property <bool> saved;
@@ -45,6 +46,7 @@ export global Watch {
 export component WatchPage inherits Page {
     // As wide as leaves the title in sight under it (the web's
     // .video-measure); the page's width on a narrow window.
+    mouse-pan: !Film.held;
     property <length> avail: min(root.width, root.content-max) - 2 * Theme.page-pad;
     property <length> stage-w: !Theme.md ? root.avail : min(root.avail, max(360px, (root.visible-height - 176px) * 16 / 9));
     HorizontalLayout {
@@ -57,7 +59,8 @@ export component WatchPage inherits Page {
                 background: Theme.page-mid;
                 drop-shadow-blur: 40px;
                 drop-shadow-color: Theme.cool.with-alpha(0.12);
-                Rectangle {
+                if Film.on && !Film.full: FilmStage { poster: Watch.thumb; }
+                if !Film.on: Rectangle {
                     border-radius: Theme.r-md;
                     clip: true;
                     Cover { url: Watch.thumb; px: root.stage-w / 1px; wide: true; radius: 0px; }
@@ -97,7 +100,7 @@ export component WatchPage inherits Page {
                         Rectangle { x: 0; width: parent.width * clamp(Watch.progress, 0, 1); background: Theme.hot; }
                     }
                 }
-                st := TouchArea { mouse-cursor: pointer; clicked => { Watch.watch(); } }
+                st := TouchArea { visible: !Film.on; mouse-cursor: pointer; clicked => { Watch.watch(); } }
             }
             VerticalLayout {
                 padding-top: 16px;
@@ -118,9 +121,10 @@ export component WatchPage inherits Page {
                     padding-top: 12px;
                     spacing: 8px;
                     alignment: start;
-                    Button { variant: Variant.primary; icon: Icons.play-filled; text: T.tr("video.watch"); busy: Watch.opening; clicked => { Watch.watch(); } }
+                    // playing here, it has its own controls
+                    if !Film.on: Button { variant: Variant.primary; icon: Icons.play-filled; text: T.tr("video.watch"); busy: Watch.opening; clicked => { Watch.watch(); } }
                     // a saved one plays from its file, in the one it has
-                    if !Watch.saved: Button {
+                    if !Watch.saved && !Film.on: Button {
                         text: Watch.quality; as-is: true; icon-after: Icons.chevron-down;
                         clicked => { Watch.quality-menu(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                     }

@@ -1,6 +1,6 @@
 //! A video's page (route "video", its id): the poster, what it is, the keys
-//! to watch it in the system's player and to save it, and what to watch
-//! next. The player itself is the system's (pages/videos.rs).
+//! to watch it and to save it, and what to watch next. The player is in it
+//! (pages/film.rs), or the system's (pages/videos.rs).
 
 use crate::app::{App, Route};
 use crate::model::Track;
@@ -57,20 +57,7 @@ impl App {
             let card = app.video_card(&app.watch.borrow().id.clone());
             app.download_video(&video_track(&card));
         });
-        on!(on_quality_menu, |app, x, y| {
-            let current = app.video_quality();
-            let entries = video::QUALITIES
-                .iter()
-                .map(|q| MenuEntry {
-                    id: format!("vz-quality:{q}").into(),
-                    icon: if *q == current { "check" } else { "" }.into(),
-                    text: format!("{q}p").into(),
-                    enabled: true,
-                    ..Default::default()
-                })
-                .collect();
-            app.open_menu_entries(entries, x, y);
-        });
+        on!(on_quality_menu, |app, x, y| app.quality_menu(x, y));
         on!(on_reveal, |app| {
             if let Some(v) = app.saved_video(&app.watch.borrow().id.clone()) {
                 app.reveal_saved(v);
@@ -189,6 +176,24 @@ impl App {
         self.ui().global::<Watch>().set_related(ModelRc::new(VecModel::from(items)));
     }
 
+    /// The qualities the page's video can be watched in.
+    pub(crate) fn quality_menu(self: &Rc<Self>, x: f32, y: f32) {
+        let known = self.film_qualities(&self.watch.borrow().id);
+        let offered = video::offered(&known);
+        let current = video::seen_in(self.video_quality(), &offered);
+        let entries = offered
+            .iter()
+            .map(|q| MenuEntry {
+                id: format!("vz-quality:{q}").into(),
+                icon: if *q == current { "check" } else { "" }.into(),
+                text: video::quality_name(*q).into(),
+                enabled: true,
+                ..Default::default()
+            })
+            .collect();
+        self.open_menu_entries(entries, x, y);
+    }
+
     /// What the quality menu picked.
     pub(crate) fn watch_quality(self: &Rc<Self>, quality: u32) {
         let id = self.watch.borrow().id.clone();
@@ -218,8 +223,8 @@ impl App {
         g.set_pct(pct);
         g.set_dl_error(dl_error.into());
         g.set_opening(opening);
-        g.set_quality(format!("{}p", self.video_quality()).into());
-        let size = self.videos.borrow().playing_size(&id);
+        g.set_quality(video::quality_name(self.video_quality()).into());
+        let size = self.film_size(&id).or_else(|| self.videos.borrow().playing_size(&id));
         g.set_playing_at(size.map(|(w, h)| format!("{w} × {h}")).unwrap_or_default().into());
     }
 
@@ -243,10 +248,15 @@ impl App {
     }
 
     /// One of up next takes this page's place: back still leaves the video.
+    /// With one playing in it, the next one plays.
     fn watch_open(self: &Rc<Self>, i: i32) {
         let Some(card) = self.watch.borrow().related.get(i as usize).cloned() else { return };
         let id = card.video_id.clone();
+        let playing = self.film_on();
         self.videos.borrow_mut().known.insert(id.clone(), card);
-        self.replace_route(Route { page: "video".into(), arg: id });
+        self.replace_route(Route { page: "video".into(), arg: id.clone() });
+        if playing {
+            self.watch_video(self.video_card(&id));
+        }
     }
 }

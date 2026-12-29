@@ -1,7 +1,8 @@
-//! Videos: watching one in the system's video player (and telling the
-//! server how far it got), the videos zone (what's left halfway, the
-//! channels you follow, what you might like, what's saved on this computer,
-//! what you watched), and the list of videos saved here.
+//! Videos: watching one, in its page (pages/film.rs) or in the system's
+//! video player (and telling the server how far it got), the videos zone
+//! (what's left halfway, the channels you follow, what you might like,
+//! what's saved on this computer, what you watched), and the list of videos
+//! saved here.
 
 use crate::api::ApiError;
 use crate::app::App;
@@ -122,6 +123,9 @@ pub(crate) struct VideoInfo {
     pub duration_sec: Option<f64>,
     pub hls: Option<String>,
     pub progressive: Option<String>,
+    /// The heights the stream comes in, best first.
+    #[serde(deserialize_with = "crate::model::null_default")]
+    pub qualities: Vec<u32>,
 }
 
 /// What's known of a video when it lands on disk.
@@ -144,7 +148,7 @@ enum Viewed {
 }
 
 /// What the player opens: a stream comes in several qualities.
-enum Source {
+pub(crate) enum Source {
     Hls(String),
     Url(String),
     File(PathBuf),
@@ -287,6 +291,7 @@ impl App {
             app.zone_render();
         });
         self.wire_watch(ui);
+        self.wire_film(ui);
     }
 
     fn with_saved<R>(&self, f: impl FnOnce(&mut Vec<SavedVideo>) -> R) -> R {
@@ -500,8 +505,9 @@ impl App {
         self.go("video", &id);
     }
 
-    /// Watch it in the system's player, from where it was left: from its
-    /// file if it's saved here, else the stream through MUSA.
+    /// Watch it from where it was left, in its page or, where that can't
+    /// be, in the system's player: from its file if it's saved here, else
+    /// the stream through MUSA.
     pub(crate) fn watch_video(self: &Rc<Self>, card: VideoCard) {
         let id = card.video_id.clone();
         if self.videos.borrow().opening.as_deref() == Some(id.as_str()) {
@@ -513,13 +519,22 @@ impl App {
         let saved = self.saved_video(&id).map(|v| PathBuf::from(v.path));
         let known = self.videos.borrow().entry(&id).cloned();
         let valid = watching::is_video_id(&id);
+        let from = self.current();
+        let finder = self.film_finder();
         self.fetch(
             async move {
                 let file = match saved {
                     Some(p) => tokio::task::spawn_blocking(move || p.exists().then_some(p)).await.ok().flatten(),
                     None => None,
                 };
-                let player = tokio::task::spawn_blocking(video::find_here).await.ok().flatten();
+                // a file with no id has no page to play in
+                let film = async {
+                    if !valid {
+                        return None;
+                    }
+                    tokio::task::spawn_blocking(move || finder.find()).await.ok().flatten()
+                };
+                let player = async { tokio::task::spawn_blocking(video::find_here).await.ok().flatten() };
                 // a file here doesn't wait long for a server that may not
                 // be there; a stream is being looked up meanwhile anyway
                 let wait = Duration::from_secs(if file.is_some() { 3 } else { 30 });
@@ -535,20 +550,21 @@ impl App {
                         _ => Ok(None),
                     }
                 };
-                let (left, info) = tokio::join!(left, info);
-                Ok((file, player, left, info?))
+                let (left, info, film, player) = tokio::join!(left, info, film, player);
+                Ok((file, player, film, left, info))
             },
             move |app, r| {
                 let id = card.video_id.clone();
+                let r = r.map(|(file, player, film, left, info)| (file, player, if valid { app.film_found(film) } else { None }, left, info));
                 // a later click took over
                 if app.videos.borrow().opening.as_deref() != Some(id.as_str()) {
                     return;
                 }
                 app.videos.borrow_mut().opening = None;
                 app.watch_sync();
-                let (file, player, left, info) = match r {
-                    Ok(v) => v,
-                    Err(e) => return app.video_error(&e),
+                let (file, player, film, left, info) = match r {
+                    Ok((file, player, film, left, Ok(info))) => (file, player, film, left, info),
+                    Ok((.., Err(e))) | Err(e) => return app.video_error(&e),
                 };
                 // the server's word on it when there is one, then what the list said
                 let card = match &info {
@@ -564,20 +580,40 @@ impl App {
                 // what this app knows comes after the server's, which may
                 // not have been reachable
                 let start = watching::resume_at(left.as_ref().or(known.as_ref()));
-                match (file, info) {
-                    (Some(f), _) => {
-                        app.start_viewing(card, player, Source::File(f), start);
-                    }
-                    (None, Some(info)) => app.watch_stream(card, info, player, start),
-                    // a saved video whose file is gone
-                    (None, None) => {
-                        if let Some(v) = app.saved_video(&card.video_id) {
-                            app.saved_gone(&v.path);
+                let stream = info.as_ref().and_then(|i| i.hls.as_ref()).map(|hls| Source::Hls(app.api().url(hls)));
+                if let (Some(film), Some(src)) = (film, file.clone().map(Source::File).or(stream)) {
+                    let page = crate::app::Route { page: "video".into(), arg: card.video_id.clone() };
+                    if app.current() != page {
+                        // left for another page while it was looked up
+                        if app.current() != from {
+                            return;
                         }
+                        app.open_video(card.clone());
                     }
+                    let qualities = info.as_ref().map(|i| i.qualities.clone()).unwrap_or_default();
+                    let same = card.clone();
+                    app.film_open(film, card, src, qualities, start, move |app| app.watch_outside(same, file, info, player, start));
+                    return;
                 }
+                app.watch_outside(card, file, info, player, start);
             },
         );
+    }
+
+    /// In the system's player.
+    fn watch_outside(self: &Rc<Self>, card: VideoCard, file: Option<PathBuf>, info: Option<VideoInfo>, player: Option<Player>, start: f64) {
+        match (file, info) {
+            (Some(f), _) => {
+                self.start_viewing(card, player, Source::File(f), start);
+            }
+            (None, Some(info)) => self.watch_stream(card, info, player, start),
+            // a saved video whose file is gone
+            (None, None) => {
+                if let Some(v) = self.saved_video(&card.video_id) {
+                    self.saved_gone(&v.path);
+                }
+            }
+        }
     }
 
     fn watch_stream(self: &Rc<Self>, card: VideoCard, info: VideoInfo, player: Option<Player>, start: f64) {
@@ -701,6 +737,7 @@ impl App {
             s.video_quality = quality;
             s.save();
         }
+        self.film_quality(id, quality);
         if let Some(Playing { hls: Some(hls), urls, .. }) = self.videos.borrow().playing.get(id) {
             let _ = urls.send(video::single(hls, quality));
         }
@@ -708,7 +745,7 @@ impl App {
     }
 
     /// A report went: the history here has it, and what shows it follows.
-    fn viewed(self: &Rc<Self>, card: &VideoCard, pos: f64, dur: Option<f64>) {
+    pub(crate) fn viewed(self: &Rc<Self>, card: &VideoCard, pos: f64, dur: Option<f64>) {
         {
             let now = chrono::Utc::now().to_rfc3339();
             let mut s = self.videos.borrow_mut();
@@ -726,7 +763,7 @@ impl App {
         }
     }
 
-    fn video_error(self: &Rc<Self>, e: &ApiError) {
+    pub(crate) fn video_error(self: &Rc<Self>, e: &ApiError) {
         if e.offline() || e.unavailable() || e.status == 401 {
             return self.api_error(e);
         }
@@ -741,7 +778,7 @@ impl App {
 
     /// The music here stops for the video; another device's isn't this
     /// one's to stop.
-    fn pause_for_video(self: &Rc<Self>) {
+    pub(crate) fn pause_for_video(self: &Rc<Self>) {
         if !self.elsewhere() && self.player.borrow().wants_play() {
             self.player_cmd_here(PlayerCmd::Pause);
         }
