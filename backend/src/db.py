@@ -1317,6 +1317,42 @@ def link_owner(
         )
 
 
+def link_owner_many(owner_id: str, keys: list[tuple[str, str, str]]) -> int:
+    """`link_owner` for many tracks in one transaction; the ones absent from
+    the catalog are skipped. They share an `added_at`, so the library lists
+    them in the order given (see list_library). Returns how many are new."""
+    linked = 0
+    now = _now()
+    with _write() as conn:
+        for video_id, codec, bitrate in keys:
+            linked += conn.execute(
+                """
+                INSERT OR IGNORE INTO track_owners (
+                    owner_id, video_id, codec, bitrate, added_at
+                )
+                SELECT ?, video_id, codec, bitrate, ? FROM tracks
+                 WHERE video_id = ? AND codec = ? AND bitrate = ?
+                """,
+                (owner_id, now, video_id, codec, bitrate),
+            ).rowcount
+    return linked
+
+
+def unlink_owner_many(owner_id: str, keys: list[tuple[str, str, str]]) -> int:
+    """`unlink_owner` for many tracks. Returns how many were theirs."""
+    unlinked = 0
+    with _write() as conn:
+        for video_id, codec, bitrate in keys:
+            unlinked += conn.execute(
+                """
+                DELETE FROM track_owners
+                 WHERE owner_id = ? AND video_id = ? AND codec = ? AND bitrate = ?
+                """,
+                (owner_id, video_id, codec, bitrate),
+            ).rowcount
+    return unlinked
+
+
 def is_owned(owner_id: str, video_id: str, codec: str, bitrate: str) -> bool:
     conn = _get_conn()
     row = conn.execute(
@@ -1396,7 +1432,7 @@ def list_library(owner_id: str, limit: int = 500) -> list[dict[str, Any]]:
            AND t.codec = o.codec
            AND t.bitrate = o.bitrate
          WHERE o.owner_id = ?
-         ORDER BY o.added_at DESC
+         ORDER BY o.added_at DESC, o.rowid
          LIMIT ?
         """,
         (owner_id, limit),
@@ -2010,6 +2046,69 @@ def add_track_to_playlist(
         return True
 
 
+def _append_to_playlist(
+    conn: sqlite3.Connection, playlist_id: str, keys: list[tuple[str, str, str]],
+) -> int:
+    row = conn.execute(
+        "SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM playlist_tracks WHERE playlist_id = ?",
+        (playlist_id,),
+    ).fetchone()
+    pos = int(row["next_pos"]) if row else 0
+    added = 0
+    for video_id, codec, bitrate in keys:
+        in_catalog = conn.execute(
+            "SELECT 1 FROM tracks WHERE video_id = ? AND codec = ? AND bitrate = ?",
+            (video_id, codec, bitrate),
+        ).fetchone()
+        if in_catalog is None:
+            continue
+        existing = conn.execute(
+            """
+            SELECT 1 FROM playlist_tracks
+             WHERE playlist_id = ? AND video_id = ? AND codec = ? AND bitrate = ?
+            """,
+            (playlist_id, video_id, codec, bitrate),
+        ).fetchone()
+        if existing:
+            continue
+        conn.execute(
+            """
+            INSERT INTO playlist_tracks (
+                playlist_id, video_id, codec, bitrate, position, added_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (playlist_id, video_id, codec, bitrate, pos, _now()),
+        )
+        pos += 1
+        added += 1
+    if added:
+        conn.execute(
+            "UPDATE playlists SET updated_at = ? WHERE id = ?",
+            (_now(), playlist_id),
+        )
+    return added
+
+
+def _drop_from_playlist(
+    conn: sqlite3.Connection, playlist_id: str, keys: list[tuple[str, str, str]],
+) -> int:
+    removed = 0
+    for video_id, codec, bitrate in keys:
+        removed += conn.execute(
+            """
+            DELETE FROM playlist_tracks
+             WHERE playlist_id = ? AND video_id = ? AND codec = ? AND bitrate = ?
+            """,
+            (playlist_id, video_id, codec, bitrate),
+        ).rowcount
+    if removed:
+        conn.execute(
+            "UPDATE playlists SET updated_at = ? WHERE id = ?",
+            (_now(), playlist_id),
+        )
+    return removed
+
+
 def add_tracks_to_playlist(
     playlist_id: str, keys: list[tuple[str, str, str]],
 ) -> int:
@@ -2019,44 +2118,38 @@ def add_tracks_to_playlist(
     if not keys:
         return 0
     with _write() as conn:
-        row = conn.execute(
-            "SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM playlist_tracks WHERE playlist_id = ?",
-            (playlist_id,),
-        ).fetchone()
-        pos = int(row["next_pos"]) if row else 0
-        added = 0
-        for video_id, codec, bitrate in keys:
-            in_catalog = conn.execute(
-                "SELECT 1 FROM tracks WHERE video_id = ? AND codec = ? AND bitrate = ?",
-                (video_id, codec, bitrate),
-            ).fetchone()
-            if in_catalog is None:
-                continue
-            existing = conn.execute(
-                """
-                SELECT 1 FROM playlist_tracks
-                 WHERE playlist_id = ? AND video_id = ? AND codec = ? AND bitrate = ?
-                """,
-                (playlist_id, video_id, codec, bitrate),
-            ).fetchone()
-            if existing:
-                continue
-            conn.execute(
-                """
-                INSERT INTO playlist_tracks (
-                    playlist_id, video_id, codec, bitrate, position, added_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (playlist_id, video_id, codec, bitrate, pos, _now()),
+        return _append_to_playlist(conn, playlist_id, keys)
+
+
+def remove_tracks_from_playlist(
+    playlist_id: str, keys: list[tuple[str, str, str]],
+) -> int:
+    """Returns how many were in it."""
+    if not keys:
+        return 0
+    with _write() as conn:
+        return _drop_from_playlist(conn, playlist_id, keys)
+
+
+def move_playlist_tracks(
+    source_id: str, target_id: str, keys: list[tuple[str, str, str]],
+) -> tuple[int, int]:
+    """Take tracks out of one playlist and append them to another, both or
+    neither. Only the ones really in the source move; one the target already
+    has just leaves the source. Returns (added, removed)."""
+    if not keys:
+        return 0, 0
+    with _write() as conn:
+        there = {
+            (r["video_id"], r["codec"], r["bitrate"])
+            for r in conn.execute(
+                "SELECT video_id, codec, bitrate FROM playlist_tracks WHERE playlist_id = ?",
+                (source_id,),
             )
-            pos += 1
-            added += 1
-        if added:
-            conn.execute(
-                "UPDATE playlists SET updated_at = ? WHERE id = ?",
-                (_now(), playlist_id),
-            )
-        return added
+        }
+        moving = [k for k in dict.fromkeys(keys) if k in there]
+        added = _append_to_playlist(conn, target_id, moving)
+        return added, _drop_from_playlist(conn, source_id, moving)
 
 
 def remove_track_from_playlist(
