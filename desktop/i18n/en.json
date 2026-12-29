@@ -107,6 +107,45 @@
  "track.newPlaylistFromTrack": "New playlist…",
  "track.playlistName": "Playlist name",
  "track.noPlaylists": "No playlists yet",
+ "select.start": "Select",
+ "select.songs": "Select songs",
+ "select.toggle": "Select \"{title}\"",
+ "select.count": {
+  "one": "{n} selected",
+  "other": "{n} selected"
+ },
+ "select.all": "Select all",
+ "select.none": "Clear selection",
+ "select.move": "Move to another playlist",
+ "select.added": {
+  "one": "{n} song added to {name}",
+  "other": "{n} songs added to {name}"
+ },
+ "select.allIn": "Already in {name}",
+ "select.moved": {
+  "one": "{n} song moved to {name}",
+  "other": "{n} songs moved to {name}"
+ },
+ "select.removed": {
+  "one": "{n} song removed from the playlist",
+  "other": "{n} songs removed from the playlist"
+ },
+ "select.liked": {
+  "one": "{n} song saved to Liked Songs",
+  "other": "{n} songs saved to Liked Songs"
+ },
+ "select.unliked": {
+  "one": "{n} song removed from Liked Songs",
+  "other": "{n} songs removed from Liked Songs"
+ },
+ "select.queued": {
+  "one": "{n} song added to queue",
+  "other": "{n} songs added to queue"
+ },
+ "select.downloading": {
+  "one": "Downloading {n} song",
+  "other": "Downloading {n} songs"
+ },
  "player.nowPlaying": "Now playing",
  "player.openNowPlaying": "Open now playing",
  "player.closeNowPlaying": "Close now playing",

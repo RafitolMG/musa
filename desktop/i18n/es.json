@@ -107,6 +107,45 @@
  "track.newPlaylistFromTrack": "Nueva playlist…",
  "track.playlistName": "Nombre de la playlist",
  "track.noPlaylists": "Aún no tienes playlists",
+ "select.start": "Seleccionar",
+ "select.songs": "Seleccionar canciones",
+ "select.toggle": "Seleccionar «{title}»",
+ "select.count": {
+  "one": "{n} seleccionada",
+  "other": "{n} seleccionadas"
+ },
+ "select.all": "Seleccionar todas",
+ "select.none": "Quitar la selección",
+ "select.move": "Mover a otra playlist",
+ "select.added": {
+  "one": "{n} canción añadida a {name}",
+  "other": "{n} canciones añadidas a {name}"
+ },
+ "select.allIn": "Ya estaban en {name}",
+ "select.moved": {
+  "one": "{n} canción movida a {name}",
+  "other": "{n} canciones movidas a {name}"
+ },
+ "select.removed": {
+  "one": "{n} canción quitada de la playlist",
+  "other": "{n} canciones quitadas de la playlist"
+ },
+ "select.liked": {
+  "one": "{n} canción guardada en Me gusta",
+  "other": "{n} canciones guardadas en Me gusta"
+ },
+ "select.unliked": {
+  "one": "{n} canción quitada de Me gusta",
+  "other": "{n} canciones quitadas de Me gusta"
+ },
+ "select.queued": {
+  "one": "{n} canción añadida a la cola",
+  "other": "{n} canciones añadidas a la cola"
+ },
+ "select.downloading": {
+  "one": "Descargando {n} canción",
+  "other": "Descargando {n} canciones"
+ },
  "player.nowPlaying": "Sonando",
  "player.openNowPlaying": "Abrir reproductor",
  "player.closeNowPlaying": "Cerrar reproductor",
