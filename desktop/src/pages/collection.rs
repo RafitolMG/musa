@@ -305,7 +305,7 @@ impl App {
                         .iter()
                         .chain(&c.remote)
                         .chain(c.queue.iter().flatten())
-                        .any(|t| crate::lists::key(t) == key || crate::lists::key(&crate::lists::resolved(t)) == key)
+                        .any(|t| self.goes_by(t, &key))
                 }
                 _ => false,
             }
@@ -337,8 +337,28 @@ impl App {
         self.player_cmd(PlayerCmd::Load(Load { tracks, start: 0, label, from, artist_id, playlist_id: None }));
     }
 
+    /// The page's own copy of a preview that got into the catalog.
+    pub fn coll_landed(&self, t: &Track) {
+        {
+            let mut c = self.coll.borrow_mut();
+            let c = &mut *c;
+            for v in [&mut c.tracks, &mut c.remote, &mut c.shown, &mut c.recs].into_iter().chain(c.queue.as_mut()) {
+                crate::lists::land_tracks(v, t);
+            }
+        }
+        self.coll_rest_text();
+    }
+
+    /// What's left to download here: not the songs their previews already
+    /// brought. The ones downloaded from this page still count, so its key
+    /// says how it went.
+    fn coll_rest(&self) -> Vec<Track> {
+        let landed = self.landed.borrow();
+        self.coll.borrow().rest.iter().filter(|t| self.download_state(&t.video_id) != 0 || !landed.contains_key(&t.video_id)).cloned().collect()
+    }
+
     fn coll_download_rest(self: &Rc<Self>) {
-        let rest: Vec<Track> = self.coll.borrow().rest.clone();
+        let rest = self.coll_rest();
         let n = rest.iter().filter(|t| matches!(self.download_state(&t.video_id), 0 | 3)).count();
         for t in rest.iter().filter(|t| self.download_state(&t.video_id) == 0 || self.download_state(&t.video_id) == 3) {
             self.download_track(t, self.owns_downloads());
@@ -353,10 +373,8 @@ impl App {
     pub fn coll_rest_text(&self) {
         let ui = self.ui();
         let g = ui.global::<Coll>();
-        let (rest, label) = {
-            let c = self.coll.borrow();
-            (c.rest.clone(), c.rest_label.clone())
-        };
+        let rest = self.coll_rest();
+        let label = self.coll.borrow().rest_label.clone();
         let n = rest.len();
         let done = rest.iter().filter(|t| self.download_state(&t.video_id) == 2).count();
         let failed = rest.iter().filter(|t| self.download_state(&t.video_id) == 3).count();
@@ -381,7 +399,7 @@ impl App {
             .iter()
             .map(|t| {
                 let mut it = self.track_item(t, show_album);
-                if !t.playable() {
+                if it.remote {
                     let st = self.downloads.borrow().by_video.get(&t.video_id).cloned();
                     if let Some(d) = st {
                         it.dl = d.phase;

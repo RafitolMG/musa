@@ -118,6 +118,9 @@ pub struct App {
     toast_id: Cell<i32>,
     lang: RefCell<String>,
     pub lists: RefCell<HashMap<String, List>>,
+    /// Previews that got into the catalog this session, by video id: the
+    /// songs they are now (lists.rs).
+    pub landed: RefCell<HashMap<String, Track>>,
     /// Keys of the songs in your library: liked.
     pub liked: RefCell<HashSet<String>>,
     pub library: RefCell<Option<Vec<Track>>>,
@@ -205,6 +208,7 @@ impl App {
             toast_id: Cell::new(0),
             lang: RefCell::new(lang.clone()),
             lists: RefCell::default(),
+            landed: RefCell::default(),
             liked: RefCell::default(),
             library: RefCell::default(),
             playlists: RefCell::default(),
@@ -808,6 +812,7 @@ impl App {
         self.offline_close();
         *self.downloads.borrow_mut() = Default::default();
         self.liked.borrow_mut().clear();
+        self.landed.borrow_mut().clear();
         *self.library.borrow_mut() = None;
         self.playlists.borrow_mut().clear();
         self.mixes.borrow_mut().clear();

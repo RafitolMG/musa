@@ -193,6 +193,7 @@ impl App {
                 let Some(job) = r.jobs.iter().find(|j| j.id == d.job) else { continue };
                 if job.status == "done" {
                     app.set_dl(vid, Dl { phase: 2, pct: 100, job: d.job.clone(), ..Default::default() });
+                    app.download_landed(vid);
                     finished = true;
                 } else if job.active() {
                     let pct = job.progress_pct.round() as i32;

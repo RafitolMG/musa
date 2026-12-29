@@ -113,8 +113,6 @@ pub struct PlayerState {
     pub(super) kept: Option<(String, tokio::sync::watch::Receiver<Option<bool>>)>,
     /// The download followed for each preview being kept.
     pub(super) keeps: std::collections::HashMap<String, String>,
-    /// Previews kept this session: their rows say so (lists.rs).
-    pub landed: std::collections::HashSet<String>,
     timer: Option<slint::Timer>,
     save_timer: Option<slint::Timer>,
     pub sleep: super::view::Sleep,
@@ -655,7 +653,7 @@ impl App {
     /// `playlist_id`, a playlist's recommendations (it goes on with more of
     /// them).
     pub(super) fn play_tracks_from(self: &Rc<Self>, tracks: Vec<Track>, i: usize, label: String, from: Option<Route>, artist_id: Option<String>, playlist_id: Option<String>) {
-        let tracks: Vec<Track> = tracks.iter().map(crate::lists::resolved).collect();
+        let tracks: Vec<Track> = tracks.iter().map(|t| self.here(t)).collect();
         if tracks.is_empty() {
             return;
         }
@@ -694,7 +692,8 @@ impl App {
             self.play_tracks_from(vec![t.clone()], 0, String::new(), None, None, None);
             return;
         }
-        self.player.borrow_mut().queue.insert(crate::lists::resolved(t), next);
+        let t = self.here(t);
+        self.player.borrow_mut().queue.insert(t, next);
         self.player_changed();
         self.toast_for(&self.t(if next { "track.playingNext" } else { "track.queued" }), ToastKind::Success, crate::app::TOAST_QUICK_MS);
     }
@@ -1514,7 +1513,7 @@ impl App {
                     let play = std::mem::take(&mut p.radio_play) && p.queue.pos == p.radio_from && !p.loaded;
                     let existing: HashSet<String> = p.queue.tracks.iter().map(crate::lists::key).collect();
                     let fresh: Vec<Track> = match &r {
-                        Ok(feed) => super::picks(feed).into_iter().filter(|t| !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id)).collect(),
+                        Ok(feed) => super::picks(feed).iter().map(|t| app.here(t)).filter(|t| !existing.contains(&crate::lists::key(t)) && !p.seen.contains(&t.video_id)).collect(),
                         Err(_) => vec![],
                     };
                     if fresh.is_empty() {
@@ -1774,7 +1773,7 @@ impl App {
             Repeat::One => 2,
         };
         if let Some(st) = self.remote_state() {
-            self.show_track(&g, st.track.as_ref());
+            self.show_track(&g, self.shown_track().as_ref());
             g.set_playing(st.playing);
             g.set_loading(st.buffering);
             g.set_context(SharedString::default());

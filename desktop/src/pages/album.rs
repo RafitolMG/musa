@@ -110,6 +110,24 @@ impl App {
         }
     }
 
+    /// One of its previews got into the catalog: it's counted as here.
+    pub fn album_landed(self: &Rc<Self>, track: &Track) {
+        let shown = {
+            let mut c = self.coll.borrow_mut();
+            let here = c.route.as_ref() == Some(&self.current());
+            let Some((.., d)) = c.album.as_mut() else { return };
+            let has = |l: &[Track]| l.iter().any(|x| x.video_id == track.video_id);
+            if !has(&d.tracks) || has(&d.db) {
+                return;
+            }
+            d.db.push(track.clone());
+            here
+        };
+        if shown {
+            self.album_refresh();
+        }
+    }
+
     fn album_shown(self: &Rc<Self>, gen: u64, by_id: bool, find_title: &str, find_artist: &str, detail: Option<AlbumDetail>, err: Option<api::ApiError>) {
         if !self.coll_current(gen) {
             return;

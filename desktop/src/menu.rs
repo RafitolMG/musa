@@ -112,7 +112,7 @@ impl App {
     }
 
     pub fn open_menu(self: &Rc<Self>, t: Track, opts: MenuOpts, x: f32, y: f32) {
-        let t = crate::lists::resolved(&t);
+        let t = self.here(&t);
         let mut items = vec![];
         let mut actions = vec![];
         let mut add = |items: &mut Vec<MenuEntry>, e: MenuEntry, a: Action| {

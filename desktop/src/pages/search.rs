@@ -528,7 +528,7 @@ impl App {
             let mut c = self.track_card(t, None);
             c.kind = "album".into();
             g.set_top(c);
-            g.set_top_tag(self.t(if t.playable() { "search.song" } else { "track.preview" }).into());
+            g.set_top_tag(self.t(if self.here(t).playable() { "search.song" } else { "track.preview" }).into());
         }
         self.search_sync_playing();
 
@@ -658,6 +658,16 @@ impl App {
         let g = ui.global::<Srch>();
         let top = g.get_top();
         g.set_top_playing(playing && key.as_deref() == Some(top.id.as_str()) && top.kind != "artist");
+    }
+
+    /// A preview got into the catalog: the top result says so if it's that one.
+    pub fn search_landed(&self, video_id: &str) {
+        let ui = self.ui();
+        let g = ui.global::<Srch>();
+        let top = g.get_top();
+        if top.id == video_id && top.kind != "artist" {
+            g.set_top_tag(self.t("search.song").into());
+        }
     }
 
     /// The top result's card: an artist opens; a song doesn't (its button plays it).

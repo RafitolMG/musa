@@ -196,7 +196,7 @@ impl App {
     /// The song the player shows: this one's, or the other device's.
     pub fn shown_track(&self) -> Option<Track> {
         match self.remote_state() {
-            Some(st) => st.track,
+            Some(st) => st.track.map(|t| self.here(&t)),
             None => self.player.borrow().queue.current().cloned(),
         }
     }
@@ -547,7 +547,13 @@ impl App {
             let volume_ok = c.devices.iter().find(|d| d.id == to).is_none_or(|d| d.volume);
             (to.to_string(), c.name_of(to), c.remote.clone().unwrap_or_default(), volume_ok)
         };
-        let Some((action, arg)) = proto::forward(cmd, &st, self.server_now()) else { return true };
+        let mut cmd = cmd.clone();
+        match &mut cmd {
+            PlayerCmd::Load(l) => l.tracks.iter_mut().for_each(|t| *t = self.here(t)),
+            PlayerCmd::Enqueue { track, .. } => **track = self.here(track),
+            _ => {}
+        }
+        let Some((action, arg)) = proto::forward(&cmd, &st, self.server_now()) else { return true };
         if action == "volume" {
             if volume_ok {
                 self.remote_volume(to, name, arg);
@@ -555,7 +561,7 @@ impl App {
             return true;
         }
         let load = match cmd {
-            PlayerCmd::Load(l) => Some(l.clone()),
+            PlayerCmd::Load(l) => Some(l),
             _ => None,
         };
         self.connect_cmd(&to, &name, action, arg, load);

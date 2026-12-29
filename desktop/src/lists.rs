@@ -98,6 +98,65 @@ impl List {
         }
         Some((queue, at))
     }
+
+    /// `t` was a preview and is in the catalog now: its rows and cards here
+    /// turn into the song's, in place, and so does what they play. `adds`: a
+    /// playlist's recommendations, whose key keeps saying how adding it goes.
+    fn land(&mut self, t: &Track, liked: bool, saved: bool, adds: bool) {
+        if let Some(p) = self.plays.as_mut() {
+            land_tracks(&mut p.queue, t);
+        }
+        let hits = land_tracks(&mut self.tracks, t);
+        let song = |r: &mut TrackItem| {
+            r.key = key(t).into();
+            r.remote = false;
+            r.liked = liked;
+            r.saved = saved;
+            if !adds {
+                r.dl = 0;
+                r.pct = 0;
+                r.dl_error = SharedString::default();
+            }
+        };
+        let start = if self.all.is_some() { self.start } else { 0 };
+        for &i in &hits {
+            if let Some(r) = self.all.as_mut().and_then(|all| all.get_mut(i)) {
+                song(r);
+            }
+            if let (Some(rows), Some(at)) = (&self.rows, i.checked_sub(start)) {
+                if let Some(mut r) = rows.row_data(at) {
+                    song(&mut r);
+                    rows.set_row_data(at, r);
+                }
+            }
+        }
+        let Some(cards) = &self.cards else { return };
+        for (i, target) in self.targets.iter().enumerate() {
+            if !matches!(target, Target::Track(ti) if hits.contains(ti)) {
+                continue;
+            }
+            if let Some(mut c) = cards.row_data(i) {
+                c.kind = "track".into();
+                c.key = key(t).into();
+                c.dl = 0;
+                c.pct = 0;
+                cards.set_row_data(i, c);
+            }
+        }
+    }
+}
+
+/// The previews of `t` among `tracks` are the catalog's song from now on.
+/// Where they were.
+pub fn land_tracks(tracks: &mut [Track], t: &Track) -> Vec<usize> {
+    let mut hits = vec![];
+    for (i, x) in tracks.iter_mut().enumerate() {
+        if x.keepable() && x.video_id == t.video_id {
+            *x = t.clone();
+            hits.push(i);
+        }
+    }
+    hits
 }
 
 /// Rows built at a time for a long list (`TrackRows`): about two screens.
@@ -120,7 +179,36 @@ impl App {
         self.t("common.unknownArtist")
     }
 
+    /// The song a preview became this session, once it got into the catalog
+    /// (kept after its play, or downloaded).
+    fn landed_twin(&self, t: &Track) -> Option<Track> {
+        if t.keepable() { self.landed.borrow().get(&t.video_id).cloned() } else { None }
+    }
+
+    /// `t` as it plays: from the catalog when it's there, also since the
+    /// list it comes from was made.
+    pub fn here(&self, t: &Track) -> Track {
+        let t = resolved(t);
+        self.landed_twin(&t).unwrap_or(t)
+    }
+
+    /// `t` goes by `k`, as it is or as it plays.
+    pub fn goes_by(&self, t: &Track, k: &str) -> bool {
+        key(t) == k || key(&self.here(t)) == k
+    }
+
+    fn land_new(&self, mut tracks: Vec<Track>) -> Vec<Track> {
+        for t in tracks.iter_mut() {
+            if let Some(twin) = self.landed_twin(t) {
+                *t = twin;
+            }
+        }
+        tracks
+    }
+
     pub fn track_item(&self, t: &Track, show_album: bool) -> TrackItem {
+        let twin = self.landed_twin(t);
+        let t = twin.as_ref().unwrap_or(t);
         let title = if t.title.is_empty() { t.video_id.clone() } else { t.title.clone() };
         let artist = if t.artist.is_empty() { self.unknown() } else { t.artist.clone() };
         let sub = if show_album && !t.album.is_empty() && t.playable() { format!("{artist} · {}", t.album) } else { artist };
@@ -134,7 +222,6 @@ impl App {
             cover: crate::offline::cover_for(t).into(),
             duration: fmt::opt_duration(t.duration_sec).into(),
             remote: !t.playable(),
-            kept: t.keepable() && self.player.try_borrow().is_ok_and(|p| p.landed.contains(&t.video_id)),
             liked: t.playable() && self.is_liked(t),
             saved: crate::offline::is_saved(t),
             dl: 0,
@@ -147,6 +234,8 @@ impl App {
     }
 
     pub fn track_card(&self, t: &Track, sub: Option<String>) -> CardItem {
+        let twin = self.landed_twin(t);
+        let t = twin.as_ref().unwrap_or(t);
         let title = if t.title.is_empty() { t.video_id.clone() } else { t.title.clone() };
         CardItem {
             kind: if t.playable() { "track".into() } else { "remote".into() },
@@ -171,6 +260,7 @@ impl App {
         for (i, it) in items.iter_mut().enumerate() {
             it.pos = i as i32;
         }
+        let tracks = self.land_new(tracks);
         self.warm_list(name, &tracks, items.len());
         let model = Rc::new(VecModel::from(items));
         self.lists.borrow_mut().insert(
@@ -185,6 +275,7 @@ impl App {
         for (i, it) in items.iter_mut().enumerate() {
             it.pos = i as i32;
         }
+        let tracks = self.land_new(tracks);
         self.warm_list(name, &tracks, items.len());
         let model = Rc::new(VecModel::from(items[..items.len().min(WINDOW)].to_vec()));
         self.lists.borrow_mut().insert(
@@ -219,7 +310,8 @@ impl App {
         }
     }
 
-    pub fn set_plays(&self, name: &str, plays: Plays) {
+    pub fn set_plays(&self, name: &str, mut plays: Plays) {
+        plays.queue = self.land_new(plays.queue);
         if let Some(l) = self.lists.borrow_mut().get_mut(name) {
             l.plays = Some(plays);
         }
@@ -234,6 +326,7 @@ impl App {
     /// Register cards; `tracks` holds the songs `Target::Track` points at.
     pub fn set_cards(&self, name: &str, tracks: Vec<Track>, cards: Vec<(CardItem, Target)>, label: String, from: Option<Route>) -> ModelRc<CardItem> {
         let (items, targets): (Vec<_>, Vec<_>) = cards.into_iter().unzip();
+        let tracks = self.land_new(tracks);
         self.warm_list(name, &tracks, items.len());
         let model = Rc::new(VecModel::from(items));
         self.lists.borrow_mut().insert(
@@ -322,29 +415,21 @@ impl App {
         }
     }
 
-    /// Download progress of a remote song on every row and card showing it.
-    /// A preview of this song was kept: its rows say so.
-    pub fn refresh_kept(&self, video_id: &str) {
-        for list in self.lists.borrow_mut().values_mut() {
-            if let Some(all) = list.all.as_mut() {
-                for r in all.iter_mut().filter(|r| r.remote && r.id == video_id) {
-                    r.kept = true;
-                }
-            }
-            if let Some(rows) = &list.rows {
-                for i in 0..rows.row_count() {
-                    let mut r = rows.row_data(i).unwrap();
-                    if r.remote && r.id == video_id && !r.kept {
-                        r.kept = true;
-                        rows.set_row_data(i, r);
-                    }
-                }
-            }
+    /// A preview got into the catalog as `t`: it's that song on every list.
+    pub fn land_lists(&self, t: &Track) {
+        let liked = self.is_liked(t);
+        let saved = crate::offline::is_saved(t);
+        for (name, list) in self.lists.borrow_mut().iter_mut() {
+            list.land(t, liked, saved, name == crate::pages::playlist::RECS);
         }
     }
 
+    /// Download progress of a remote song on every row and card showing it.
     pub fn refresh_download(&self, video_id: &str, dl: i32, pct: i32, error: &str) {
-        for list in self.lists.borrow_mut().values_mut() {
+        for (name, list) in self.lists.borrow_mut().iter_mut() {
+            // a recommendation on its way into the playlist says so even
+            // once the song is here
+            let adds = name == crate::pages::playlist::RECS;
             if let Some(all) = list.all.as_mut() {
                 for r in all.iter_mut().filter(|r| r.remote && r.id == video_id) {
                     r.dl = dl;
@@ -355,7 +440,7 @@ impl App {
             if let Some(rows) = &list.rows {
                 for i in 0..rows.row_count() {
                     let mut r = rows.row_data(i).unwrap();
-                    if r.remote && r.id == video_id {
+                    if (r.remote || adds) && r.id == video_id {
                         r.dl = dl;
                         r.pct = pct;
                         r.dl_error = error.into();
@@ -418,5 +503,54 @@ mod tests {
         let l = List { tracks: vec![t("x", ""), t("y", "")], plays: Some(Plays { queue, offset: 2, ..Default::default() }), ..Default::default() };
         let (queue, at) = l.queue_from(1).unwrap();
         assert_eq!((keys(&queue).len(), at), (4, 3));
+    }
+
+    fn row(x: &Track, i: usize) -> TrackItem {
+        TrackItem { pos: i as i32, key: key(x).into(), id: x.video_id.as_str().into(), remote: !x.playable(), dl: 2, sub: "as it was".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_preview_that_landed_is_the_song_everywhere_on_its_list() {
+        let tracks = vec![t("a", "mp3"), t("x", ""), t("b", "mp3"), Track { no_keep: true, ..t("x", "") }];
+        let items: Vec<TrackItem> = tracks.iter().enumerate().map(|(i, x)| row(x, i)).collect();
+        // scrolled: the window starts at the second row
+        let rows = Rc::new(VecModel::from(items[1..].to_vec()));
+        let plays = Plays { queue: tracks.clone(), ..Default::default() };
+        let mut l = List { tracks, rows: Some(rows.clone()), all: Some(items), start: 1, plays: Some(plays), ..Default::default() };
+        l.land(&t("x", "mp3"), true, false, false);
+        // a plain video of the same id stays one
+        let want = ["a/mp3/320", "x/mp3/320", "b/mp3/320", "x/preview"];
+        assert_eq!(keys(&l.tracks), want);
+        assert_eq!(keys(&l.plays.as_ref().unwrap().queue), want);
+        for r in [l.all.as_ref().unwrap()[1].clone(), rows.row_data(0).unwrap()] {
+            assert_eq!((r.pos, r.key.as_str(), r.remote, r.liked, r.dl, r.sub.as_str()), (1, "x/mp3/320", false, true, 0, "as it was"));
+        }
+        assert!(rows.row_data(2).unwrap().remote && !rows.row_data(1).unwrap().liked);
+        // it plays from the same place
+        assert_eq!(l.queue_from(1).map(|(q, at)| key(&q[at])).as_deref(), Some("x/mp3/320"));
+    }
+
+    #[test]
+    fn a_recommendation_that_landed_keeps_how_adding_it_goes() {
+        let tracks = vec![t("x", "")];
+        let rows = Rc::new(VecModel::from(vec![row(&tracks[0], 0)]));
+        let mut l = List { tracks, rows: Some(rows.clone()), ..Default::default() };
+        l.land(&t("x", "mp3"), false, false, true);
+        let r = rows.row_data(0).unwrap();
+        assert_eq!((r.dl, r.remote), (2, false));
+        assert!(l.tracks[0].playable());
+    }
+
+    #[test]
+    fn a_card_that_landed_is_a_song_card() {
+        let tracks = vec![t("a", "mp3"), t("x", "")];
+        let card = |x: &Track| CardItem { kind: if x.playable() { "track" } else { "remote" }.into(), key: key(x).into(), dl: 1, ..Default::default() };
+        let cards = Rc::new(VecModel::from(vec![CardItem::default(), card(&tracks[0]), card(&tracks[1])]));
+        let targets = vec![Target::Liked, Target::Track(0), Target::Track(1)];
+        let mut l = List { tracks, targets, cards: Some(cards.clone()), ..Default::default() };
+        l.land(&t("x", "mp3"), false, false, false);
+        let c = cards.row_data(2).unwrap();
+        assert_eq!((c.kind.as_str(), c.key.as_str(), c.dl), ("track", "x/mp3/320", 0));
+        assert_eq!(cards.row_data(1).unwrap().dl, 1);
     }
 }
