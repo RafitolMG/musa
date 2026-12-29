@@ -330,6 +330,19 @@ export function Popover({
   )
 }
 
+/** MenuItems under a ⋯ button: a popover on desktop, a sheet on phones. */
+export function Menu({ anchor, title, onClose, children }: { anchor: Anchor; title: string; onClose: () => void; children: ReactNode }) {
+  return useIsDesktop() ? (
+    <Popover anchor={anchor} onClose={onClose} label={title}>
+      {children}
+    </Popover>
+  ) : (
+    <Sheet title={title} onClose={onClose}>
+      <div className="py-1">{children}</div>
+    </Sheet>
+  )
+}
+
 export function MenuItem({
   icon,
   children,

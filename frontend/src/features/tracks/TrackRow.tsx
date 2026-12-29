@@ -7,6 +7,8 @@ import { usePreviewWarm } from '@/features/player/previewWarm'
 import { useKeptTrack } from '@/features/player/previewKeep'
 import { PreviewTag } from '@/features/player/PreviewTag'
 import { toPreviewItem } from '@/features/catalog/lib'
+import { useRowSelect } from '@/features/select/selection'
+import { SelectBox } from '@/features/select/SelectBox'
 import { useLocalCover } from '@/features/offline/useLocalCover'
 import { useExternalDownload } from '@/features/catalog/useExternalDownload'
 import { fmtDuration } from '@/shared/lib/format'
@@ -22,7 +24,13 @@ type MenuExtras = Pick<TrackMenuRequest, 'remove' | 'hideAlbum' | 'hideArtist'>
 /** Positioning from a virtualizer; such rows skip content-visibility. */
 type VirtualPosition = { ref: Ref<HTMLLIElement>; index: number; style: CSSProperties }
 
-function Lead({ index, current, playing }: { index?: number; current: boolean; playing: boolean }) {
+function Lead({ index, current, playing, picked }: { index?: number; current: boolean; playing: boolean; picked: boolean | null }) {
+  if (picked !== null)
+    return (
+      <span className="track-index w-7 shrink-0">
+        <SelectBox state={picked ? 'all' : 'none'} />
+      </span>
+    )
   if (index == null) return null
   return (
     <span className="track-index w-7 shrink-0 text-right font-pixel text-base tabular-nums text-ink-lo">
@@ -43,6 +51,7 @@ type Playback = { isCurrent: boolean; isPlaying: boolean }
 /** What both kinds of row are made of. A song that lands in the catalog goes
  *  from one to the other in place: same row, same buttons under the finger. */
 function Row({
+  song,
   title,
   label,
   cover,
@@ -58,6 +67,8 @@ function Row({
   lead,
   buttons,
 }: {
+  /** What selecting the row picks. */
+  song: LibraryItem
   title: string
   /** Of the button that plays it. */
   label: string
@@ -69,27 +80,36 @@ function Row({
   playback: Playback
   durationSec: number | null
   onPress: () => void
-  onMenu: (anchor: TrackMenuRequest['anchor']) => void
+  onMenu: (anchor: TrackMenuRequest['anchor'], select?: () => void) => void
   rowRef?: Ref<HTMLLIElement>
   virtual?: VirtualPosition
   lead?: ReactNode
   buttons: ReactNode
 }) {
   const t = useT()
+  const { key, selecting, picked, start, press } = useRowSelect(song)
   return (
     <li
       ref={virtual?.ref ?? rowRef}
       data-index={virtual?.index}
+      data-song={key}
       style={virtual?.style}
-      className={`track-row group/row ${virtual ? '' : 'cv-row'} ${isCurrent ? 'is-current' : ''}`}
+      className={`track-row group/row ${virtual ? '' : 'cv-row'} ${isCurrent ? 'is-current' : ''} ${selecting ? 'is-selecting' : ''} ${picked ? 'is-picked' : ''}`}
       onContextMenu={(e) => {
         e.preventDefault()
-        onMenu({ x: e.clientX, y: e.clientY })
+        if (!selecting) onMenu({ x: e.clientX, y: e.clientY }, start)
       }}
     >
       {lead}
-      <button type="button" className="track-main" onClick={onPress} aria-label={`${label}: ${title}`}>
-        <Lead index={index} current={isCurrent} playing={isPlaying} />
+      <button
+        type="button"
+        className="track-main"
+        onClick={(e) => press(e) || onPress()}
+        role={selecting ? 'checkbox' : undefined}
+        aria-checked={selecting ? picked : undefined}
+        aria-label={selecting ? t('select.toggle', { title }) : `${label}: ${title}`}
+      >
+        <Lead index={index} current={isCurrent} playing={isPlaying} picked={selecting ? picked : null} />
         <Cover src={cover} size="sm" className={`size-11 sm:size-12 shrink-0 transition-opacity duration-(--motion-mid) ${dim ? 'opacity-85' : ''}`} />
         <span className="min-w-0 flex-1">
           <span className="track-title block truncate">{title}</span>
@@ -104,7 +124,7 @@ function Row({
       )}
       <button
         type="button"
-        onClick={(e) => onMenu(e.currentTarget.getBoundingClientRect())}
+        onClick={(e) => onMenu(e.currentTarget.getBoundingClientRect(), start)}
         aria-label={t('track.menuFor', { title })}
         title={t('common.more')}
         className="focus-vis more-btn"
@@ -186,6 +206,7 @@ export const TrackRow = memo(function TrackRow({
   const cover = useLocalCover(track.video_id) ?? track.thumbnail_url
   return (
     <Row
+      song={track}
       title={track.title ?? track.video_id}
       label={t('common.play')}
       cover={cover}
@@ -196,7 +217,7 @@ export const TrackRow = memo(function TrackRow({
       playback={playback}
       durationSec={track.duration_sec}
       onPress={onPlay}
-      onMenu={(anchor) => openTrackMenu({ anchor, track: { local: track, owned }, ...menu })}
+      onMenu={(anchor, select) => openTrackMenu({ anchor, track: { local: track, owned }, select, ...menu })}
       virtual={virtual}
       lead={lead}
       buttons={
@@ -261,6 +282,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
 
   return (
     <Row
+      song={track ?? toPreviewItem(item)}
       title={title}
       label={t(track ? 'common.play' : 'track.preview')}
       cover={item.thumbnail_url}
@@ -289,7 +311,7 @@ export const RemoteTrackRow = memo(function RemoteTrackRow({
       playback={playback}
       durationSec={item.duration_sec}
       onPress={() => (playback.isCurrent ? player.togglePlay() : onPlay ? onPlay() : player.play([toPreviewItem(item)]))}
-      onMenu={(anchor) => openTrackMenu({ anchor, track: { remote: item }, ...menu })}
+      onMenu={(anchor, select) => openTrackMenu({ anchor, track: { remote: item }, select, ...menu })}
       rowRef={rowRef}
       buttons={
         <>

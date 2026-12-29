@@ -2,21 +2,19 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { offlineIndex } from '@/features/offline/offlineIndex'
+import { keyOf, type SongKey } from '@/features/select/pick'
 import { api } from '@/shared/api/client'
+import { errorText } from '@/shared/api/errorText'
 import type { LibraryItem, LibraryResponse } from '@/shared/api/types'
 import { t } from '@/shared/i18n'
 import { useToast } from '@/shared/ui/ToastProvider'
-
-type Key = { video_id: string; codec: string; bitrate: string }
-
-export const trackId = (k: Key) => `${k.video_id}/${k.codec}/${k.bitrate}`
 
 // One Set per library payload, shared by every row that asks.
 const sets = new WeakMap<LibraryResponse, Set<string>>()
 function keySet(data: LibraryResponse): Set<string> {
   let s = sets.get(data)
   if (!s) {
-    s = new Set(data.items.map(trackId))
+    s = new Set(data.items.map(keyOf))
     sets.set(data, s)
   }
   return s
@@ -37,17 +35,17 @@ export function useLibrary() {
 /** Liked = in the caller's library ("owned"). `fallback` is the row's own
  *  is_owned flag, used until the library has loaded; with no library at all
  *  (a start with no connection) the Liked Songs saved on the phone say too. */
-export function useIsLiked(k: Key, fallback = false): boolean {
+export function useIsLiked(k: SongKey, fallback = false): boolean {
   const { data } = useQuery(libraryQuery)
   const saved = useSyncExternalStore(offlineIndex.subscribe, () => !data && offlineIndex.isLiked(k.video_id, k.codec, k.bitrate))
-  return data ? keySet(data).has(trackId(k)) : fallback || saved
+  return data ? keySet(data).has(keyOf(k)) : fallback || saved
 }
 
 /** A song just downloaded into the library: its heart is on already, before
  *  the library is asked for again. */
 export function noteOwned(qc: QueryClient, track: LibraryItem) {
   const cur = qc.getQueryData<LibraryResponse>(['library'])
-  if (!cur || keySet(cur).has(trackId(track))) return
+  if (!cur || keySet(cur).has(keyOf(track))) return
   qc.setQueryData<LibraryResponse>(['library'], { ...cur, items: [{ ...track, added_at: new Date().toISOString() }, ...cur.items] })
 }
 
@@ -94,52 +92,65 @@ export function FreshLibrary() {
   return null
 }
 
-export function useToggleLike() {
+type Likes = {
+  tracks: LibraryItem[]
+  like: boolean
+  /** The ♥ of one song: the others are counted in what's said of them. */
+  one?: boolean
+  /** Whoever asked says what went wrong. */
+  quiet?: boolean
+}
+
+function useLikeMutation() {
   const qc = useQueryClient()
   const toast = useToast()
-  const relike = useRef<(track: LibraryItem) => void>(() => {})
+  const relike = useRef<(v: Likes) => void>(() => {})
   const m = useMutation({
     networkMode: 'always',
     mutationKey: LIKE_KEY,
     // One request at a time, in the order tapped: a quick ♥ ♡ ends unliked.
     scope: { id: 'track-like' },
-    mutationFn: async ({ track, like }: { track: LibraryItem; like: boolean }) => {
-      if (like) await api.catalogAdopt(track.video_id, track.codec, track.bitrate)
-      else await api.catalogUnown(track.video_id, track.codec, track.bitrate)
+    mutationFn: async ({ tracks, like, one }: Likes) => {
+      if (!one) return (like ? await api.catalogAdoptMany(tracks) : await api.catalogUnownMany(tracks)).changed
+      const [{ video_id, codec, bitrate }] = tracks
+      if (like) await api.catalogAdopt(video_id, codec, bitrate)
+      else await api.catalogUnown(video_id, codec, bitrate)
+      return 1
     },
-    onMutate: async ({ track, like }) => {
+    onMutate: async ({ tracks, like }) => {
       // Patching marks the library fresh, and it never goes stale by itself: a
       // refetch cancelled here, or one still due, has to be asked for again.
       const st = qc.getQueryState(['library'])
       if (st?.fetchStatus === 'fetching' || st?.isInvalidated) refetchOwed = true
       await qc.cancelQueries({ queryKey: ['library'] })
       const prev = qc.getQueryData<LibraryResponse>(['library'])
-      const id = trackId(track)
-      const at = prev ? prev.items.findIndex((i) => trackId(i) === id) : -1
+      const ids = new Set(tracks.map(keyOf))
+      const had = (prev?.items ?? []).flatMap((item, at) => (ids.has(keyOf(item)) ? [{ item, at }] : []))
       if (prev) {
-        const items = like
-          ? [{ ...track, added_at: new Date().toISOString() }, ...prev.items.filter((i) => trackId(i) !== id)]
-          : prev.items.filter((i) => trackId(i) !== id)
+        const rest = prev.items.filter((i) => !ids.has(keyOf(i)))
+        const added_at = new Date().toISOString()
+        const items = like ? [...tracks.map((x) => ({ ...x, added_at })), ...rest] : rest
         qc.setQueryData<LibraryResponse>(['library'], { ...prev, items })
       }
-      return { had: at >= 0 ? { item: prev!.items[at], at } : null }
+      return { had }
     },
-    onError: (_e, { track }, ctx) => {
-      // Undo this track only; whatever else was liked meanwhile stays.
-      const id = trackId(track)
+    onError: (e, { tracks, one, quiet }, ctx) => {
+      // Undo these tracks only; whatever else was liked meanwhile stays.
+      const ids = new Set(tracks.map(keyOf))
       qc.setQueryData<LibraryResponse>(['library'], (cur) => {
         if (!cur) return cur
-        const items = cur.items.filter((i) => trackId(i) !== id)
-        if (ctx?.had) items.splice(Math.min(ctx.had.at, items.length), 0, ctx.had.item)
+        const items = cur.items.filter((i) => !ids.has(keyOf(i)))
+        for (const { item, at } of ctx?.had ?? []) items.splice(Math.min(at, items.length), 0, item)
         return { ...cur, items }
       })
-      toast({ message: t('track.likeFailed'), variant: 'err' })
+      if (!quiet) toast({ message: one ? t('track.likeFailed') : errorText(e), variant: 'err' })
     },
-    onSuccess: (_d, { track, like }) => {
+    onSuccess: (n, { tracks, like, one }) => {
+      const message = one ? t(like ? 'track.liked' : 'track.unliked') : t(like ? 'select.liked' : 'select.unliked', { n })
       toast(
         like
-          ? { message: t('track.liked'), variant: 'success', durationMs: 1800 }
-          : { message: t('track.unliked'), variant: 'success', action: { label: t('playlist.undo'), onClick: () => relike.current(track) } },
+          ? { message, variant: 'success', durationMs: 1800 }
+          : { message, variant: 'success', action: { label: t('playlist.undo'), onClick: () => relike.current({ tracks, like: true, one }) } },
       )
       // The hearts read the patched library. Lists on screen are only marked
       // old, not refetched under the finger: they'd spend the rate budget and
@@ -157,7 +168,18 @@ export function useToggleLike() {
       }
     },
   })
-  const { mutate } = m
-  relike.current = (track) => mutate({ track, like: true })
-  return useCallback((track: LibraryItem, like: boolean) => mutate({ track, like }), [mutate])
+  relike.current = m.mutate
+  return m
+}
+
+export function useToggleLike() {
+  const { mutate } = useLikeMutation()
+  return useCallback((track: LibraryItem, like: boolean) => mutate({ tracks: [track], like, one: true }), [mutate])
+}
+
+/** Like or unlike many at once. Throws, with the hearts back as they were, if
+ *  it couldn't. */
+export function useLikeMany() {
+  const { mutateAsync } = useLikeMutation()
+  return useCallback((tracks: LibraryItem[], like: boolean) => mutateAsync({ tracks, like, quiet: true }), [mutateAsync])
 }

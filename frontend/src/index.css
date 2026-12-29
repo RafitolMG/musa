@@ -136,6 +136,7 @@ html.scroll-locked {
   --sidebar-w: 0px;
   --nav-h: calc(3.5rem + env(safe-area-inset-bottom));
   --player-h: 0px;
+  --select-h: 0px;
 }
 @media (min-width: 768px) {
   :root {
@@ -161,8 +162,12 @@ body.player-active {
     --player-h: 4.25rem;
   }
 }
+/* The bar of a selection, over the player, and the gap under it. */
+body.selecting {
+  --select-h: 3.625rem;
+}
 .pb-bottombars {
-  padding-bottom: calc(var(--nav-h) + var(--player-h) + 2rem);
+  padding-bottom: calc(var(--nav-h) + var(--player-h) + var(--select-h) + 2rem);
 }
 
 ::selection {
@@ -1366,6 +1371,45 @@ body::after {
   color: var(--color-hot);
   filter: drop-shadow(0 0 5px --alpha(var(--color-hot) / 60%));
 }
+/* Selecting songs (features/select): the row is one big checkbox, and what
+   acts on a single song steps aside without moving the rest. */
+.track-row.is-selecting :is(.like-btn, .dl-btn, .more-btn) {
+  visibility: hidden;
+}
+/* Also where those buttons were. */
+.track-row.is-selecting {
+  position: relative;
+}
+.track-row.is-selecting .track-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.track-row.is-picked {
+  background: --alpha(var(--color-cool) / 9%);
+}
+.select-box {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border: 1.5px solid var(--color-ink-lo);
+  border-radius: var(--radius-xs);
+  color: var(--color-page);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
+}
+.select-box.is-on {
+  border-color: var(--color-cool);
+  background: var(--color-cool);
+}
+.select-box > svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
 /* Phones: the heart only shows once liked (toggle it from the ⋯ menu or the
    player); desktop shows it on hover. */
 .like-btn:not(.is-liked) {
@@ -1623,12 +1667,101 @@ svg.lucide {
   background: var(--color-ink-hi);
 }
 
+/* Over the player, or where it would be: actions for the songs selected. */
+.select-bar {
+  position: fixed;
+  z-index: 40;
+  left: calc(var(--sidebar-w) + 0.5rem + env(safe-area-inset-left));
+  right: calc(0.5rem + env(safe-area-inset-right));
+  bottom: calc(var(--nav-h) + var(--player-h) + 0.375rem);
+  height: 3.25rem;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.375rem;
+  border-radius: var(--radius-md);
+  background: rgba(20, 8, 38, 0.98);
+  border: 1px solid --alpha(var(--color-cool) / 45%);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+  animation: sheet-in var(--motion-mid) var(--motion-ease);
+}
+.select-count {
+  flex-shrink: 0;
+  padding-right: 0.25rem;
+  color: var(--color-ink-hi);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.select-actions {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+}
+.select-fit {
+  display: flex;
+  overflow: hidden;
+}
+.select-act {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 2px;
+  color: var(--color-ink-mid);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  transition: color var(--motion-fast), background-color var(--motion-fast), opacity var(--motion-fast);
+}
+.select-act > svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.select-act:hover:not(:disabled) {
+  color: var(--color-ink-hi);
+  background: rgba(181, 55, 242, 0.15);
+}
+.select-act:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.select-act.is-danger {
+  color: var(--color-crit);
+}
+.select-act.is-danger:hover:not(:disabled) {
+  color: var(--color-crit);
+  background: --alpha(var(--color-crit) / 10%);
+}
+.select-label {
+  display: none;
+}
+@media (min-width: 768px) {
+  .select-act {
+    padding: 0 0.75rem;
+  }
+  .select-act > svg {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+  .select-label {
+    display: inline;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .select-bar {
+    animation: none;
+  }
+}
 .queue-panel {
   position: fixed;
   z-index: 35;
   right: calc(0.5rem + env(safe-area-inset-right));
   top: 0.5rem;
-  bottom: calc(var(--player-h) + 0.5rem);
+  bottom: calc(var(--player-h) + var(--select-h) + 0.5rem);
   width: 24rem;
   display: flex;
   flex-direction: column;
@@ -2297,7 +2430,7 @@ svg.lucide {
   z-index: 70;
   left: calc(0.75rem + env(safe-area-inset-left));
   right: calc(0.75rem + env(safe-area-inset-right));
-  bottom: calc(var(--nav-h) + 0.75rem);
+  bottom: calc(var(--nav-h) + var(--select-h) + 0.75rem);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2305,14 +2438,14 @@ svg.lucide {
   pointer-events: none;
 }
 body.player-active .toast-stack {
-  bottom: calc(var(--nav-h) + 4.75rem);
+  bottom: calc(var(--nav-h) + var(--select-h) + 4.75rem);
 }
 @media (min-width: 768px) {
   .toast-stack,
   body.player-active .toast-stack {
     left: auto;
     right: calc(1.25rem + env(safe-area-inset-right));
-    bottom: calc(var(--player-h) + 1rem);
+    bottom: calc(var(--player-h) + var(--select-h) + 1rem);
     align-items: flex-end;
   }
 }

@@ -229,7 +229,7 @@ test.describe('a playlist page', () => {
     await openPlaylist(page, 'Sunday Chill')
     await expect(meta(page, 'Playlist · Private')).toBeVisible()
     let menu = await openPlaylistMenu(page, 'Sunday Chill')
-    expect(await menuItems(menu)).toEqual(['Edit playlist', 'Drag to reorder', 'Export', 'Delete playlist'])
+    expect(await menuItems(menu)).toEqual(['Edit playlist', 'Select songs', 'Drag to reorder', 'Export', 'Delete playlist'])
 
     await menu.getByRole('menuitem', { name: 'Edit playlist' }).click()
     const dialog = page.getByRole('dialog', { name: 'Edit playlist' })
@@ -386,7 +386,7 @@ test.describe('a playlist page', () => {
     await expect(heading(page, "Marta's Picks")).toBeVisible()
     await expect(meta(page, 'Playlist · Public')).toBeVisible()
     const menu = await openPlaylistMenu(page, "Marta's Picks")
-    expect(await menuItems(menu)).toEqual(['Copy link', 'Export'])
+    expect(await menuItems(menu)).toEqual(['Select songs', 'Copy link', 'Export'])
     await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
 

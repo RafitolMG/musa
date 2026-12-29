@@ -6,6 +6,7 @@ import {
   Heart,
   HeartOff,
   Link2,
+  ListChecks,
   ListEnd,
   ListPlus,
   ListStart,
@@ -27,7 +28,7 @@ import { useToast } from '@/shared/ui/ToastProvider'
 import { useIsLiked, useToggleLike } from './likes'
 import { albumPath, artistPath, radioPath, splitArtists, ytmLink } from './links'
 
-const AddToPlaylist = lazyView(() => import('./AddToPlaylistSheet').then((m) => m.AddToPlaylistSheet))
+export const AddToPlaylist = lazyView(() => import('./AddToPlaylistSheet').then((m) => m.AddToPlaylistSheet))
 
 export type TrackMenuRequest = {
   anchor: Anchor
@@ -35,6 +36,8 @@ export type TrackMenuRequest = {
   track: { local: LibraryItem; owned?: boolean } | { remote: ExternalCatalogItem }
   /** e.g. "remove from this playlist" — shown last, in red. */
   remove?: { label: string; run: () => void }
+  /** Starts selecting songs with this one, in a list that can. */
+  select?: () => void
   hideAlbum?: boolean
   hideArtist?: string
 }
@@ -93,7 +96,7 @@ export function TrackMenuHost() {
       )}
       {addTo && (
         <Suspense fallback={null}>
-          <AddToPlaylist.View tracks={[addTo]} onClose={() => setAddTo(null)} />
+          <AddToPlaylist.View track={addTo} onClose={() => setAddTo(null)} />
         </Suspense>
       )}
     </>
@@ -163,6 +166,16 @@ function ArtistItems({ artist, hide, go }: { artist: string | null; hide?: strin
   )
 }
 
+function SelectItem({ req, onClose }: { req: TrackMenuRequest; onClose: () => void }) {
+  const t = useT()
+  if (!req.select) return null
+  return (
+    <MenuItem icon={<ListChecks />} onClick={() => (onClose(), req.select!())}>
+      {t('select.start')}
+    </MenuItem>
+  )
+}
+
 function LocalItems({
   track,
   owned,
@@ -206,6 +219,7 @@ function LocalItems({
       <MenuItem icon={<ListPlus />} onClick={() => onAddToPlaylist(track)}>
         {t('track.addToPlaylist')}
       </MenuItem>
+      <SelectItem req={req} onClose={onClose} />
       <MenuDivider />
       <ArtistItems artist={track.artist} hide={req.hideArtist} go={go} />
       {track.album && !req.hideAlbum && (
@@ -250,6 +264,7 @@ function RemoteItems({ track, req, onClose }: { track: ExternalCatalogItem; req:
       <MenuItem icon={<CloudDownload />} disabled={dl.isPending || dl.isDone} onClick={() => { dl.start(); onClose() }}>
         {dl.isDone ? t('track.downloaded') : t('track.download')}
       </MenuItem>
+      <SelectItem req={req} onClose={onClose} />
       <MenuDivider />
       <ArtistItems artist={track.artist} hide={req.hideArtist} go={go} />
       <MenuItem icon={<Radio />} onClick={() => go(radioPath(track.video_id), { seed: { title: track.title, artist: track.artist, thumbnail_url: track.thumbnail_url } })}>

@@ -12,6 +12,7 @@ import { usePlayerActions } from '@/features/player/AudioPlayerProvider'
 import { usePreviewPlayback, useTrackPlayback } from '@/features/player/nowPlayingStore'
 import { useKeptTrack } from '@/features/player/previewKeep'
 import { toPreviewItem } from '@/features/catalog/lib'
+import { Selectable } from '@/features/select/Selectable'
 import { useVideoDownload } from '@/features/capture/videoDownloads'
 import type { VideoHint } from '@/features/video/hint'
 import { ArtistCard } from '@/features/tracks/cards'
@@ -377,7 +378,7 @@ function Results({
     return songs.length === 0 && remote.length === 0 && !local.isLoading && !external.isPending && !external.isError ? (
       noResults
     ) : (
-      <>
+      <Selectable items={[...songs, ...remote.map(toPreviewItem)]}>
         {songs.length > 0 && (
           <Section title={t('search.inLibrary')}>
             <TrackList>
@@ -388,7 +389,7 @@ function Results({
           </Section>
         )}
         <RemoteSection items={remote} loading={external.isPending} failed={external.isError} />
-      </>
+      </Selectable>
     )
 
   if (tab === 'albums')
@@ -433,9 +434,11 @@ function Results({
     ...songs.slice(0, 4).map((item, i) => ({ kind: 'local' as const, item, i })),
     ...remote.slice(0, Math.max(0, 4 - Math.min(4, songs.length))).map((item) => ({ kind: 'remote' as const, item })),
   ]
+  const moreRemote = remote.slice(topSongs.filter((s) => s.kind === 'remote').length).slice(0, 8)
+  const listed = [...topSongs.map((s) => (s.kind === 'local' ? s.item : toPreviewItem(s.item))), ...moreRemote.map(toPreviewItem)]
 
   return (
-    <>
+    <Selectable items={listed}>
       {topSongs.length > 0 && (
         <div className="mb-9 grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
           <section>
@@ -501,7 +504,7 @@ function Results({
         </Section>
       )}
 
-      <RemoteSection items={remote.slice(topSongs.filter((s) => s.kind === 'remote').length)} loading={external.isPending} failed={external.isError} limit={8} />
+      <RemoteSection items={moreRemote} loading={external.isPending} failed={external.isError} />
 
       <Section title={t('search.videos')}>
         <button type="button" onClick={() => goTab('videos')} className="chip chip-text">
@@ -510,7 +513,7 @@ function Results({
       </Section>
 
       <Suggestions items={altSuggestions} onPick={onSuggest} />
-    </>
+    </Selectable>
   )
 }
 
@@ -539,7 +542,7 @@ function Suggestions({ items, onPick }: { items: string[]; onPick: (s: string) =
   )
 }
 
-function RemoteSection({ items, loading, failed, limit }: { items: ExternalCatalogItem[]; loading: boolean; failed: boolean; limit?: number }) {
+function RemoteSection({ items, loading, failed }: { items: ExternalCatalogItem[]; loading: boolean; failed: boolean }) {
   const t = useT()
   if (failed) return <p className="mb-8 text-sm text-ink-lo">{t('search.ytmFailed')}</p>
   if (loading)
@@ -552,7 +555,7 @@ function RemoteSection({ items, loading, failed, limit }: { items: ExternalCatal
   return (
     <Section title={t('search.onYtm')} note={t('search.onYtmNote')}>
       <TrackList>
-        {(limit ? items.slice(0, limit) : items).map((e) => (
+        {items.map((e) => (
           <RemoteTrackRow key={e.video_id} item={e} />
         ))}
       </TrackList>

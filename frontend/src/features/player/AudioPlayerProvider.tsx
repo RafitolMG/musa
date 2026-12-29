@@ -138,11 +138,12 @@ type PlayerCtx = {
   seek: (seconds: number) => void
   toggleShuffle: () => void
   cycleRepeat: () => void
-  /** Insert a track to play right after the current one. Starts playing it if
-   * nothing is loaded. */
-  playNext: (track: LibraryItem) => void
-  /** Append a track to the end of the play order (starts playback if idle). */
-  enqueue: (track: LibraryItem) => void
+  /** Insert a track, or several in their order, to play right after the
+   * current one. Starts playing them if nothing is loaded. Resolves to whether
+   * another device took them, when one plays. */
+  playNext: (tracks: LibraryItem | LibraryItem[]) => void | Promise<boolean>
+  /** Append to the end of the play order (starts playback if idle). */
+  enqueue: (tracks: LibraryItem | LibraryItem[]) => void | Promise<boolean>
   /** Drop the entry at the given position in the play order (no-op for the
    * currently playing one). */
   removeFromQueueAt: (orderPos: number) => void
@@ -707,32 +708,20 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
   // These read the current queue/order/pos via closure (deps below) and update
   // both arrays together, keeping `order` a valid permutation of `queue` indices.
 
-  const enqueue = useCallback(
-    (track: LibraryItem) => {
+  const insertAt = useCallback(
+    (at: number, given: LibraryItem | LibraryItem[]) => {
+      const tracks = [given].flat()
       if (pos < 0) {
-        play([track])
+        play(tracks)
         return
       }
-      setQueue([...queue, track])
-      setOrder([...order, queue.length])
+      setQueue([...queue, ...tracks])
+      setOrder([...order.slice(0, at), ...tracks.map((_, i) => queue.length + i), ...order.slice(at)])
     },
     [queue, order, pos, play],
   )
-
-  const playNext = useCallback(
-    (track: LibraryItem) => {
-      if (pos < 0) {
-        play([track])
-        return
-      }
-      const newIdx = queue.length
-      setQueue([...queue, track])
-      const o = [...order]
-      o.splice(pos + 1, 0, newIdx)
-      setOrder(o)
-    },
-    [queue, order, pos, play],
-  )
+  const enqueue = useCallback((tracks: LibraryItem | LibraryItem[]) => insertAt(order.length, tracks), [insertAt, order.length])
+  const playNext = useCallback((tracks: LibraryItem | LibraryItem[]) => insertAt(pos + 1, tracks), [insertAt, pos])
 
   const removeFromQueueAt = useCallback(
     (orderPos: number) => {
@@ -1419,11 +1408,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void, onOk?: () => void) {
+  function remoteSend(action: string, arg?: Record<string, unknown>, orElse?: () => void, onOk?: () => void, onFail?: () => void) {
     const to = remoteRef.current
     if (!to) return
     void connect.command(to.id, action, arg).then((a) => {
       if (a.ok) return onOk?.()
+      onFail?.()
       // Gone without a word (the server holds it a few seconds in case it
       // comes back): what was asked for plays here instead.
       if (a.error === 'offline' && orElse) return orElse()
@@ -1460,6 +1450,23 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     st.hold = window.setTimeout(() => setRemoteVolume(null), REMOTE_VOLUME_HOLD_MS)
   }
 
+  /** Queue songs on the other device. A command carries one, and they go in
+   *  turn so they arrive in order. Resolves with the first; from one that fails
+   *  on, no more are sent. */
+  async function remoteQueue(action: 'play_next' | 'enqueue', tracks: LibraryItem[]): Promise<boolean> {
+    const send = (track: LibraryItem) =>
+      new Promise<boolean>((done) => {
+        if (!remoteRef.current) return done(false)
+        remoteSend(action, { track }, undefined, () => done(true), () => done(false))
+      })
+    const [first, ...rest] = tracks
+    if (!first || !(await send(first))) return false
+    void (async () => {
+      for (const track of rest) if (!(await send(track))) return
+    })()
+    return true
+  }
+
   const remoteActionsRef = useRef<Partial<PlayerActions>>({})
   remoteActionsRef.current = {
     play: (q, startAt = 0) => {
@@ -1487,8 +1494,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     seek: (seconds) => remoteSend('seek', { position: Math.max(0, seconds) }),
     toggleShuffle: () => remoteSend('shuffle', { on: !remoteState?.shuffle }),
     cycleRepeat: () => remoteSend('repeat', { mode: nextRepeat(remoteState?.repeat ?? 'off') }),
-    playNext: (track) => remoteSend('play_next', { track }),
-    enqueue: (track) => remoteSend('enqueue', { track }),
+    // Each goes in right after the song playing, so the last one goes first.
+    playNext: (tracks) => (remoteState?.track ? remoteQueue('play_next', [tracks].flat().reverse()) : remoteQueue('enqueue', [tracks].flat())),
+    enqueue: (tracks) => remoteQueue('enqueue', [tracks].flat()),
     setVolume: (v) => {
       if (remote?.caps.volume) remoteSetVolume(v)
     },
@@ -1502,7 +1510,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
    *  has it as a preview: it's queued as what it is now. */
   function withLanded(k: ActionKey, args: unknown[]): unknown[] {
     if (k === 'play') return [withKept(args[0] as LibraryItem[]), ...args.slice(1)]
-    if (k === 'playNext' || k === 'enqueue') return withKept(args as LibraryItem[])
+    if (k === 'playNext' || k === 'enqueue') return [withKept([args[0] as LibraryItem | LibraryItem[]].flat())]
     return args
   }
 
