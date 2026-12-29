@@ -254,17 +254,24 @@ impl App {
 
     /// The ⋯ key on a playlist page.
     pub fn playlist_menu(self: &Rc<Self>, x: f32, y: f32) {
-        let Some(p) = self.coll.borrow().playlist.clone() else { return };
         let n = self.coll.borrow().tracks.len();
         let mut entries: Vec<MenuEntry> = vec![];
         let add = |entries: &mut Vec<MenuEntry>, id: &str, icon: &str, text: String, danger: bool| {
             entries.push(MenuEntry { id: id.into(), icon: icon.into(), text: text.into(), enabled: true, danger, ..Default::default() });
         };
+        let Some(p) = self.coll.borrow().playlist.clone() else {
+            // Me gusta
+            add(&mut entries, "pl-select", "list-checks", self.t("select.songs"), false);
+            return self.open_menu_entries(entries, x, y);
+        };
         if p.is_owner {
             add(&mut entries, "pl-edit", "pencil", self.t("playlist.edit"), false);
-            if n > 1 {
-                add(&mut entries, "pl-reorder", "arrow-up-down", self.t("playlist.reorder"), false);
-            }
+        }
+        if n > 0 {
+            add(&mut entries, "pl-select", "list-checks", self.t("select.songs"), false);
+        }
+        if p.is_owner && n > 1 {
+            add(&mut entries, "pl-reorder", "arrow-up-down", self.t("playlist.reorder"), false);
         }
         if p.visibility == "public" {
             add(&mut entries, "pl-link", "share-2", self.t("common.copyLink"), false);
@@ -280,10 +287,14 @@ impl App {
     }
 
     pub fn playlist_action(self: &Rc<Self>, id: &str) {
+        if id == "pl-select" {
+            return self.select_start();
+        }
         let Some(p) = self.coll.borrow().playlist.clone() else { return };
         match id {
             "pl-edit" => self.open_edit(Some(&p)),
             "pl-reorder" => {
+                self.select_end();
                 let ui = self.ui();
                 let g = ui.global::<Coll>();
                 g.set_filter(SharedString::default());

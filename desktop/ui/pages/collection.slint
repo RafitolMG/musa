@@ -126,8 +126,8 @@ export global Coll {
     in property <string> off-text;
     in property <string> off-tip;
     callback off-toggle();
-    // the owner's own playlist
-    in property <bool> owner;
+    // the ⋯ key: a playlist, Me gusta
+    in property <bool> has-menu;
     in property <bool> reordering;
     callback move(int, int);
     callback done-reorder();
@@ -212,7 +212,7 @@ export component CollectionPage inherits Page {
             Spinner { y: (parent.height - self.height) / 2; size: 20px; tint: Theme.cool; }
             Text { text: Coll.off-text; font-family: Theme.pixel; font-size: 18px; color: Theme.cool; vertical-alignment: center; }
         }
-        if Coll.owner && !Coll.reordering: IconButton {
+        if Coll.has-menu && !Coll.reordering: IconButton {
             size: "lg"; icon: Icons.ellipsis; icon-size: 24px; label: T.tr("common.more");
             clicked => { MenuAnchor.w = self.width; MenuAnchor.h = self.height; Coll.more(self.absolute-position.x, self.absolute-position.y); }
         }

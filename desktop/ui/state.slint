@@ -93,11 +93,11 @@ export struct TrackItem {
     cover: string,
     duration: string,
     remote: bool,
-    // a preview of it was kept this session (it's in the catalog now)
-    kept: bool,
     liked: bool,
     // saved on this computer: the row takes the cover from the file
     saved: bool,
+    // in the selection (Sel)
+    selected: bool,
     // remote download: 0 idle, 1 working, 2 done, 3 failed
     dl: int,
     pct: int,
@@ -212,6 +212,38 @@ export global Act {
     // app has the server resolve its preview ahead.
     callback hover(string, int, /* on */ bool);
     callback press(string, int);
+    // A click for the selection: in or out, or with Shift everything from
+    // the last one. False for a row that can't be selected.
+    callback pick(string, int, /* shift */ bool) -> bool;
+}
+
+export struct MenuEntry {
+    id: string,
+    icon: string,
+    text: string,
+    hint: string,
+    danger: bool,
+    divider: bool,
+    enabled: bool,
+}
+
+// Selecting many songs of the page (src/select.rs): while it's on, a click
+// on a row selects it, and the bar over the player acts on them all.
+export global Sel {
+    in property <bool> active;
+    in property <int> count;
+    // every row on the page is in
+    in property <bool> all-in;
+    // an action is on its way
+    in property <bool> busy;
+    in property <[MenuEntry]> actions;
+    callback close();
+    callback all();
+    // all, or none once they're all in
+    callback toggle-all();
+    callback act(/* id */ string);
+    // the menu with the actions from this one on
+    callback more(/* from */ int, /* x */ length, /* y */ length);
 }
 
 // A cover-first card for shelves and grids.
